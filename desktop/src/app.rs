@@ -2413,6 +2413,9 @@ pub fn composer_changed(&mut self) {
         if let Some(d) = self.detail.as_mut() {
             d.permission_mode = Some(mode.into());
         }
+        // Picking a mode closes the menu, as picking a model does: left open, the click that
+        // closes it later is spent there and the composer does not take the focus.
+        self.popup = None;
         self.act(fmt::mode_label(mode), move || api::set_mode(&id, mode));
     }
 
