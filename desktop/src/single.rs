@@ -9,8 +9,11 @@ mod imp {
 
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{
-        CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject,
+        CreateEventW, CreateMutexW, INFINITE, OpenMutexW, SetEvent, WaitForSingleObject,
     };
+
+    /// The standard right to wait on an object, which is all a look at the mutex needs.
+    const SYNCHRONIZE: u32 = 0x0010_0000;
 
     const MUTEX: &str = "Local\\dev.qjoly.hooked-rune.single";
     const EVENT: &str = "Local\\dev.qjoly.hooked-rune.open";
@@ -30,21 +33,32 @@ mod imp {
             crate::tray::trace("single: guard off (HOOKED_MULTI_INSTANCE)");
             return true;
         }
+        // The names are built first and kept alive on purpose: a temporary freed between a Win32
+        // call and `GetLastError` can overwrite the error, which is what hid a running instance.
+        let (mutex_name, event_name) = (wide(MUTEX), wide(EVENT));
         // SAFETY: the names are NUL-terminated and outlive the calls; the security attributes are
         // null (the defaults).
         unsafe {
             // The event first: a second launch that sees the mutex is sure to find it.
-            let event = CreateEventW(std::ptr::null(), 0, 0, wide(EVENT).as_ptr());
+            let event = CreateEventW(std::ptr::null(), 0, 0, event_name.as_ptr());
             if event.is_null() {
                 crate::tray::trace(&format!("single: no guard, event error {}", GetLastError()));
                 return true;
             }
-            let mutex = CreateMutexW(std::ptr::null(), 0, wide(MUTEX).as_ptr());
+            // A running instance holds the mutex, and opening it is a plain yes or no.
+            if !OpenMutexW(SYNCHRONIZE, 0, mutex_name.as_ptr()).is_null() {
+                crate::tray::trace("single: another instance runs, asking it to come forward");
+                SetEvent(event);
+                return false;
+            }
+            let mutex = CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
+            let error = GetLastError();
             if mutex.is_null() {
-                crate::tray::trace(&format!("single: no guard, mutex error {}", GetLastError()));
+                crate::tray::trace(&format!("single: no guard, mutex error {error}"));
                 return true;
             }
-            if GetLastError() == ERROR_ALREADY_EXISTS {
+            // Two launches that both found the mutex missing: the later one sees it exist here.
+            if error == ERROR_ALREADY_EXISTS {
                 crate::tray::trace("single: another instance runs, asking it to come forward");
                 SetEvent(event);
                 return false;
