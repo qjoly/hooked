@@ -431,6 +431,26 @@ rustup target add x86_64-pc-windows-gnu
 cargo zigbuild -p hooked-rune --release --target x86_64-pc-windows-gnu
 """
 
+# The service holds the Windows build for the desktop apps to update from (Settings → This app →
+# Updates). The binary and its checksum are in place before the manifest that announces them.
+[tasks.desktop-windows-publish]
+description = "Build the Windows desktop app and publish it to the service, for the desktop apps to update from"
+depends = ["desktop-windows"]
+run = '''
+set -e
+BUILDS="${HOOKED_DESKTOP_BUILDS_DIR:-${HOOKED_DATA_DIR:-$HOME/.claude/hooked}/desktop-builds}"
+OUT="$BUILDS/windows-x64"
+mkdir -p "$OUT"
+cp desktop/target/x86_64-pc-windows-gnu/release/hooked-rune.exe "$OUT/hooked-rune.exe.new"
+if command -v sha256sum >/dev/null 2>&1; then SUM=$(sha256sum "$OUT/hooked-rune.exe.new" | cut -d' ' -f1); else SUM=$(shasum -a 256 "$OUT/hooked-rune.exe.new" | cut -d' ' -f1); fi
+echo "$SUM  hooked-rune.exe" > "$OUT/hooked-rune.exe.sha256.new"
+printf '{"commit":"%s","builtAt":%s,"date":"%s"}\n' "$(git rev-parse --short=7 HEAD)" "$(git log -1 --format=%ct)" "$(git log -1 --format=%cs)" > "$OUT/manifest.json.new"
+mv "$OUT/hooked-rune.exe.new" "$OUT/hooked-rune.exe"
+mv "$OUT/hooked-rune.exe.sha256.new" "$OUT/hooked-rune.exe.sha256"
+mv "$OUT/manifest.json.new" "$OUT/manifest.json"
+echo "published $(git rev-parse --short=7 HEAD) ($SUM) to $OUT"
+'''
+
 # The Android SDK comes from Android Studio or the command-line tools, not from mise.
 [tasks.android]
 description = "Build the Android tablet app and install it on the device adb sees"

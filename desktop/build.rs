@@ -1,4 +1,5 @@
-//! Stamps the build with the commit it comes from (`HOOKED_BUILD_COMMIT`, `HOOKED_BUILD_DATE`), so
+//! Stamps the build with the commit it comes from (`HOOKED_BUILD_COMMIT`, `HOOKED_BUILD_DATE`,
+//! `HOOKED_BUILD_TIME`), so
 //! that Settings can say which binary is running. `HOOKED_BUILD_COMMIT` set in the environment
 //! wins, for a build made outside a git checkout.
 
@@ -19,12 +20,21 @@ fn main() {
     // Edits to what this crate is built from, not the rest of the repository.
     let dirty = git(&["status", "--porcelain", "--untracked-files=no", "--", "."]).is_some();
     let date = git(&["log", "-1", "--format=%cs"]).unwrap_or_default();
+    // When the commit was made, in seconds: what tells which of two builds is the newer. The
+    // published builds carry the same number in their manifest.
+    let time = std::env::var("HOOKED_BUILD_TIME")
+        .ok()
+        .filter(|t| t.parse::<u64>().is_ok())
+        .or_else(|| git(&["log", "-1", "--format=%ct"]))
+        .unwrap_or_else(|| "0".into());
     println!(
         "cargo:rustc-env=HOOKED_BUILD_COMMIT={commit}{}",
         if dirty { "+" } else { "" }
     );
     println!("cargo:rustc-env=HOOKED_BUILD_DATE={date}");
+    println!("cargo:rustc-env=HOOKED_BUILD_TIME={time}");
     println!("cargo:rerun-if-env-changed=HOOKED_BUILD_COMMIT");
+    println!("cargo:rerun-if-env-changed=HOOKED_BUILD_TIME");
     // A new commit moves the branch's ref, not HEAD itself: both are watched.
     for path in [
         git(&["rev-parse", "--git-path", "HEAD"]),

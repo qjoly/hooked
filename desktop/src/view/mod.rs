@@ -187,6 +187,23 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
         )
 }
 
+/// A newer build of this app is on the service: a small button that opens where it is installed.
+fn update_chip(s: &Hooked, k: &Kit) -> Option<El> {
+    let offer = s.upd.pending().filter(|_| s.upd.busy == crate::update::Busy::Idle)?;
+    Some(
+        Button::new("Update")
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .help(format!(
+                "A newer build of this app is on the service ({}). Opens Settings → This app.",
+                offer.commit
+            ))
+            .on_press(|s: &mut Hooked| s.go(Page::Settings))
+            .build(k)
+            .key("tb-update"),
+    )
+}
+
 fn flash(k: &Kit, msg: &str, error: bool) -> El {
     let c = if error { &k.c.danger } else { &k.c.success };
     row()
@@ -592,6 +609,7 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
                 .justify_center()
                 .child(omni),
         )
+        .children(update_chip(s, k))
         .child(
             s.flash
                 .as_ref()

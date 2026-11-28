@@ -132,6 +132,38 @@ pub fn get_from(base: &str, path: &str) -> Result<Value, String> {
     read(a.get(&format!("{base}{path}")).call())
 }
 
+/// The desktop build the service holds for `platform`.
+pub fn desktop_latest(platform: &str) -> Result<Value, String> {
+    get(&format!("/api/desktop/latest?platform={}", enc(platform)))
+}
+
+/// Saves what the service serves at `path` into `dest`, and returns its SHA-256 as hex. The file is
+/// streamed to disk and hashed on the way: a build is tens of megabytes.
+#[cfg(windows)]
+pub fn download(path: &str, dest: &std::path::Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+    let a: Agent = config()
+        .timeout_global(Some(Duration::from_secs(600)))
+        .build()
+        .into();
+    let (url, _) = target(path, None)?;
+    let resp = success(a.get(&url).call())?;
+    let mut body = resp.into_body().into_with_config().limit(u64::MAX).reader();
+    let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+    let (mut hash, mut buf) = (Sha256::new(), vec![0u8; 64 * 1024]);
+    loop {
+        let n = body.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+    }
+    file.sync_all().map_err(|e| e.to_string())?;
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
     let (url, _) = target(path, None)?;
     let resp = success(agent().get(&url).call())?;

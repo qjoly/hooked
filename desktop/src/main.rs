@@ -37,6 +37,7 @@ mod shortcuts;
 mod single;
 mod systheme;
 mod terminal;
+mod update;
 mod tray;
 mod view;
 
@@ -184,6 +185,7 @@ fn poll(s: &mut Hooked, clock: f64, tx: &mut Tx) -> bool {
     let now = fmt::now_ms();
     let mut changed = s.poll_panel(clock, tx);
     changed |= systheme::refresh(now.max(0) as u64);
+    s.poll_update(now);
     s.stash_draft();
     s.refresh_logo();
     s.poll_run(now);
@@ -265,6 +267,7 @@ fn main() {
     if !single::acquire() {
         return;
     }
+    update::cleanup();
     let _ = rune_notify::register(&rune_notify::Identity::new(
         "dev.qjoly.hooked-rune",
         "hooked",

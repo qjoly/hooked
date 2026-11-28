@@ -277,6 +277,8 @@ pub struct Hooked {
     pub theme_dark: std::cell::Cell<bool>,
     pub attach_seq: u64,
     pub queued: Vec<String>,
+    /// Updating this app from the build the service holds.
+    pub upd: crate::update::State,
     pub sending: bool,
 
     pub q_sel: Vec<BTreeSet<usize>>,
@@ -610,6 +612,7 @@ impl Hooked {
             theme_dark: std::cell::Cell::new(true),
             attach_seq: 0,
             queued: Vec::new(),
+            upd: Default::default(),
             sending: false,
             q_sel: Vec::new(),
             q_other: Vec::new(),

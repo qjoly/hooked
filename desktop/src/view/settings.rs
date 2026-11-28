@@ -297,6 +297,61 @@ fn build_line(k: &Kit) -> El {
     )
 }
 
+/// The build the service holds for this app, when it is newer: the way to update from it.
+fn update_line(s: &Hooked, k: &Kit) -> El {
+    use crate::update::{Busy, PLATFORM};
+    if PLATFORM.is_none() {
+        return el();
+    }
+    let u = &s.upd;
+    let pending = u.pending();
+    let status = match (u.busy, pending, &u.error, &u.latest) {
+        (Busy::Installing, ..) => "Downloading and checking the update; the app restarts when it is done.".to_string(),
+        (_, Some(o), ..) if o.sha256.is_none() => format!(
+            "Update available: {} · {}. The service holds no checksum for it, so it cannot be installed.",
+            o.commit, o.date
+        ),
+        (_, Some(o), ..) => format!("Update available: {} · {}", o.commit, o.date),
+        (_, None, Some(e), _) => format!("Could not check: {e}"),
+        (Busy::Checking, ..) => "Checking…".to_string(),
+        (_, None, None, Some(_)) => "Up to date.".to_string(),
+        _ => "Not checked yet.".to_string(),
+    };
+    let idle = u.busy == Busy::Idle;
+    let install = pending.is_some_and(|o| o.sha256.is_some()) && idle;
+    line(
+        k,
+        "Updates",
+        "The hooked service can hold a newer build of this app. The download is checked against the checksum the service published before it replaces this app, which then restarts.",
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(status)
+                    .key("set-update-status")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted),
+            )
+            .children(install.then(|| {
+                Button::new("Update and restart")
+                    .variant(ButtonVariant::Neutral)
+                    .control_size(ControlSize::Regular)
+                    .on_press(|s: &mut Hooked| s.install_update())
+                    .build(k)
+                    .key("set-update-install")
+            }))
+            .child(
+                Button::new("Check now")
+                    .variant(ButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Regular)
+                    .disabled(!idle)
+                    .on_press(|s: &mut Hooked| s.check_update(true))
+                    .build(k)
+                    .key("set-update-check"),
+            ),
+    )
+}
+
 /// Where this app finds the hooked service. A pref of this app alone, and the way out when
 /// `localhost:4123` is not the service (hooked in WSL2 or on another machine).
 fn server_line(s: &Hooked, k: &Kit) -> El {
@@ -506,6 +561,7 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     card(k, "set-app", "THIS APP")
         .child(server_line(s, k))
         .child(build_line(k))
+        .child(update_line(s, k))
         .child(line(k, "Theme", "Follows the system unless forced.", chips(vec![theme(Theme::System, "System"), theme(Theme::Light, "Light"), theme(Theme::Dark, "Dark")])))
         .child(line(
             k,

@@ -9,7 +9,7 @@ mod imp {
 
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{
-        CreateEventW, CreateMutexW, INFINITE, OpenMutexW, SetEvent, WaitForSingleObject,
+        CreateEventW, CreateMutexW, INFINITE, OpenMutexW, OpenProcess, SetEvent, WaitForSingleObject,
     };
 
     /// The standard right to wait on an object, which is all a look at the mutex needs.
@@ -29,6 +29,7 @@ mod imp {
     /// forward and this one has nothing left to do. The handles stay open until the process ends,
     /// which is what holds the name.
     pub fn acquire() -> bool {
+        wait_for_updated_app();
         if std::env::var_os("HOOKED_MULTI_INSTANCE").is_some() {
             crate::tray::trace("single: guard off (HOOKED_MULTI_INSTANCE)");
             return true;
@@ -67,6 +68,24 @@ mod imp {
             EVENT_HANDLE.store(event as usize, Ordering::Relaxed);
         }
         true
+    }
+
+    /// An app started by an update (`HOOKED_UPDATE_FROM` holds the pid of the one that started it)
+    /// waits for that one to be gone, which is when the single-instance name is free again.
+    fn wait_for_updated_app() {
+        let Some(pid) = std::env::var("HOOKED_UPDATE_FROM")
+            .ok()
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            return;
+        };
+        // SAFETY: a plain handle to a process, waited on once, with a time limit.
+        unsafe {
+            let process = OpenProcess(SYNCHRONIZE, 0, pid);
+            if !process.is_null() {
+                WaitForSingleObject(process, 15_000);
+            }
+        }
     }
 
     /// Brings the window up each time a later launch asks for it.

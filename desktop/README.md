@@ -180,6 +180,24 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   unreachable service. When `localhost:4123` is not where the service answers (WSL2 without localhost forwarding, or another machine), Settings → This app → Server takes its address (`HOOKED_URL` overrides it); the service must listen there, `HOST=0.0.0.0`. The session paths the service reports are WSL's (open in editor), and the
   incident.io binary is looked up at its macOS paths only.
 
+## Updating the app from the service (Windows)
+
+The hooked service can hold a Windows build of this app and the app offers it when it is newer.
+`mise run desktop-windows-publish` builds the exe and writes it to the service's
+`desktop-builds/windows-x64/` folder (under the data dir, or `HOOKED_DESKTOP_BUILDS_DIR`): the exe, its
+`.sha256` and a `manifest.json` (`commit`, `builtAt`, `date`). `GET /api/desktop/latest?platform=windows-x64`
+describes it and `GET /api/desktop/download?platform=windows-x64[&part=sha256]` serves the files; nothing is
+served for a platform with no manifest and binary, and the checksum only when its file is there.
+
+The app asks 8 s after it starts and every 6 h (Settings → This app → Updates has "Check now"). It offers
+a build whose commit differs and was made later than its own (`HOOKED_BUILD_TIME`), through a button in the
+top bar and the Updates line. "Update and restart" downloads to `hooked-rune.exe.new` beside the running
+exe, checks the SHA-256 against the one the service published (a build with no checksum is refused),
+renames the running exe to `.old`, puts the new one in its place and starts it. The new app waits for the
+old one to exit before it takes the single-instance name (`HOOKED_UPDATE_FROM`) and removes the leftovers.
+The checksum guards against a corrupt or truncated download; the service is trusted for what it serves, and
+hooked has no authentication, so only point the app at a service you trust.
+
 ## Terminal: what is still missing
 
 - Rendering: sixel images (Ghostty's VT core has no sixel decoder).
