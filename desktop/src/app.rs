@@ -334,6 +334,15 @@ pub struct Hooked {
 pub const WINDOW: usize = 40;
 const MAX_SPLITS: usize = 3;
 
+/// The composer's bash mode, as the service parses it: `!cmd` or `!!cmd`, not `!!!` or a lone `!`.
+pub fn is_bang_command(text: &str) -> bool {
+    let rest = text.strip_prefix("!!").or_else(|| text.strip_prefix('!'));
+    rest.is_some_and(|r| {
+        let cmd = r.trim();
+        !cmd.is_empty() && !cmd.starts_with('!')
+    })
+}
+
 pub fn compose_plan_feedback(comments: &[(String, String)]) -> String {
     let blocks: Vec<String> = comments
         .iter()
@@ -2218,7 +2227,12 @@ pub fn composer_changed(&mut self) {
             d.session.effort.clone(),
         );
         self.sending = true;
-        self.queued.push(text.clone());
+        // A `!cmd` / `!!cmd` runs as a command and never comes back as a message with its own text,
+        // so it would stay "queued" for good.
+        let queued = !is_bang_command(&text);
+        if queued {
+            self.queued.push(text.clone());
+        }
         self.wake(&id);
         self.spawn(
             move || {
@@ -2228,10 +2242,12 @@ pub fn composer_changed(&mut self) {
                     api::resume(&id, &text, effort.as_deref())
                 }
             },
-            |s, r, _| {
+            move |s, r, _| {
                 s.sending = false;
                 if let Err(e) = r {
-                    s.queued.pop();
+                    if queued {
+                        s.queued.pop();
+                    }
                     s.flash(format!("✗ Send failed: {e}"), true);
                 }
                 s.refresh_detail();
@@ -3156,6 +3172,16 @@ pub fn page_module(page: Page) -> Option<&'static str> {
 #[cfg(test)]
 mod link_tests {
     use super::*;
+
+    #[test]
+    fn bash_mode_is_told_from_prose() {
+        assert!(is_bang_command("!ls"));
+        assert!(is_bang_command("!! echo hi"));
+        assert!(!is_bang_command("!!"));
+        assert!(!is_bang_command("!"));
+        assert!(!is_bang_command("!!!x"));
+        assert!(!is_bang_command("Wow!"));
+    }
 
     #[test]
     fn plan_feedback_quotes_each_passage() {
