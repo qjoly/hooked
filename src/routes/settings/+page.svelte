@@ -783,11 +783,11 @@
     </div>
 
     <div class="card" id="pset-project" data-sec>
-      <h2>Default project</h2>
-      <p class="hint">Working directory used when a session is launched <strong>without</strong> a folder — e.g. from a macOS shortcut that posts to <code>/api/launch</code> with only a prompt. Leave empty to keep requiring an explicit folder.</p>
+      <h2>Default folder</h2>
+      <p class="hint">Where a session runs when it is launched <strong>without</strong> a folder: “Default folder” in New session, a macOS shortcut or an agent's <code>start_session</code> with only a prompt. Left empty, it is <code>~/hooked-workspace</code> (<code>/home/hooked/work</code> in the container), created on first use.</p>
       <div class="cmd-row">
         <select class="cmd-input" value={quickProject} onchange={(e) => updateSettings({ quickLaunchProject: e.currentTarget.value })}>
-          <option value="">— None —</option>
+          <option value="">Built-in default</option>
           {#each projs as [cwd, name] (cwd)}
             <option value={cwd}>{name} — {cwd}</option>
           {/each}

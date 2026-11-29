@@ -32,7 +32,7 @@ import { isValidEffort } from './capabilities.js';
 import { statSafe } from './util.js';
 import { scanSessions } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
-import { readSettings } from './settings.js';
+import { readSettings, workspaceDir } from './settings.js';
 import { enabledModuleIds } from './moduleState.js';
 import { getProvider, getEngine, driverFor, providerLaunchError, defaultProviderId } from './providers.js';
 import { refreshAgentStatus } from './agent-status.js';
@@ -848,13 +848,12 @@ function launchSession(opts, cb) {
     dir = dir || sess.project;
     id = resumeId;
   }
-  // Aucun cwd (ni resume) : projet par défaut des réglages (quickLaunchProject) — permet à un
-  // déclencheur externe (Quick Action macOS) de POST /api/launch avec seulement un prompt.
+  // No folder (nor resume): the default one (cf. workspaceDir), created on first use. A launch from
+  // the dashboard, an MCP start_session or a macOS Quick Action can then send only a prompt.
   if (!dir) {
-    const def = readSettings().quickLaunchProject;
-    if (def) dir = def;
+    dir = workspaceDir();
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { return cb(err400(`cannot create the default folder ${dir}: ${e.message}`)); }
   }
-  if (!dir) return cb(err400('directory (cwd) required'));
   const stDir = statSafe(dir);
   if (!stDir && id && !opts[RESTORED_WORKTREE]) {
     return restoreWorktree(dir).then(

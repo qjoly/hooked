@@ -9,7 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOOKED_DIR, LAUNCH_PERMISSION_MODES, isValidModelArg } from './config.js';
+import { HOME, HOOKED_DIR, LAUNCH_PERMISSION_MODES, isValidModelArg } from './config.js';
 import { EDITOR_KEYS, DEFAULT_EDITOR } from '../src/lib/editors.js';
 import { sanitizeProviders } from './providerConfig.js';
 import { sanitizeModules } from '../modules/index.js';
@@ -303,6 +303,13 @@ function sanitize(raw) {
   };
 }
 
+// Where a session launched without a folder runs: the Default folder setting, else
+// HOOKED_WORKSPACE_DIR (the container image sets it), else ~/hooked-workspace. Not under ~/.claude:
+// Claude Code guards writes there.
+function workspaceDir(settings = readSettings()) {
+  return settings.quickLaunchProject || process.env.HOOKED_WORKSPACE_DIR || path.join(HOME, 'hooked-workspace');
+}
+
 // Lit les réglages (défauts si le fichier est absent/illisible). Pas de cache : lecture directe
 // à chaque appel — le fichier est minuscule et rarement lu (au chargement de page).
 function readSettings() {
@@ -325,4 +332,4 @@ function writeSettings(patch) {
   return merged;
 }
 
-export { SETTINGS_FILE, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings };
+export { SETTINGS_FILE, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings, workspaceDir };
