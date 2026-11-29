@@ -11,6 +11,8 @@
  *   HOOKED_HUB_URL, HOOKED_NODE_ID, HOOKED_HUB_TOKEN_FILE   override hubUrl, nodeId, tokenFile
  *   HOOKED_NODE_MODE                                          'tunnel' | 'direct' | 'off'
  *   HOOKED_NODE_LOCAL_URL                                     this hooked's own URL (default http://localhost:$PORT)
+ *   HOOKED_HUB_CLUSTER_HTTP=1                                 accept plain http to a Kubernetes Service name
+ *                                                             (<svc>.<ns>.svc): a Che workspace's hub (modules/che)
  *
  * No hub URL: the node stays idle. A hub URL that is not https is refused unless its host is
  * loopback: the node token and everything the hub asks for travel over it.
@@ -55,7 +57,7 @@ function resolveHubConfig({ file = null, env = {}, readFile = (p) => fs.readFile
     if (!NODE_ID_RE.test(nodeId)) return { error: `node id "${nodeId}" is invalid (lowercase letters, digits, ".", "_", "-")` };
     return { direct: { nodeId, hubUrl, hubTokenHash, allow: sanitizeAllow(f.allow) } };
   }
-  const problem = hubUrlProblem(hubUrl);
+  const problem = hubUrlProblem(hubUrl, { cluster: env.HOOKED_HUB_CLUSTER_HTTP === '1' });
   if (problem) return { error: problem };
   const nodeId = String(env.HOOKED_NODE_ID || f.nodeId || hostname || '').trim().toLowerCase();
   if (!NODE_ID_RE.test(nodeId)) return { error: `node id "${nodeId}" is invalid (lowercase letters, digits, ".", "_", "-")` };

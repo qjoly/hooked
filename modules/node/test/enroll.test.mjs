@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto';
 // Test credentials are generated per run: no literal in the repo looks like a secret.
 const fake = (prefix = '') => prefix + randomBytes(9).toString('base64url');
 const NODE_TOKEN = fake('hkn_');
-import { parseArgs, UsageError, writeFileAtomic, localCandidates, enableFlagViaApi, enableFlagInFile, runJoin, runStatus, runLeave } from '../lib/enroll.js';
+import { parseArgs, parseAllow, UsageError, writeFileAtomic, localCandidates, enableFlagViaApi, enableFlagInFile, runJoin, runStatus, runLeave } from '../lib/enroll.js';
 import { hubUrlProblem } from '../lib/hubUrl.js';
 import { resolveHubConfig } from '../server/config.js';
 
@@ -109,6 +109,19 @@ describe('hub URL rule (shared with config.js)', () => {
   });
 });
 
+describe('--allow and the cluster rule (Che workspaces)', () => {
+  it('turns on the named allow keys only', () => {
+    expect(parseAllow(undefined).allow).toEqual({ terminal: false, runCommand: false, launch: false, bypassPermissions: false });
+    expect(parseAllow('launch').allow).toEqual({ terminal: false, runCommand: false, launch: true, bypassPermissions: false });
+    expect(parseAllow('launch,nope').error).toMatch(/nope/);
+  });
+  it('accepts plain http to a cluster Service with HOOKED_HUB_CLUSTER_HTTP=1', () => {
+    const file = { hubUrl: 'http://hooked.ns.svc:4123', token: 't', nodeId: 'che-1' };
+    expect(resolveHubConfig({ file }).error).toMatch(/plain http/);
+    expect(resolveHubConfig({ file, env: { HOOKED_HUB_CLUSTER_HTTP: '1' } }).config).toMatchObject({ hubUrl: 'http://hooked.ns.svc:4123', nodeId: 'che-1' });
+  });
+});
+
 describe('writeFileAtomic', () => {
   it('writes 0600 and leaves no temporary file', () => {
     const f = path.join(dir, 'sub', 'x.json');
@@ -175,6 +188,16 @@ describe('hub-join', () => {
     expect(lines()).toMatch(/Tunnel connected/);
     // What the node module will read back.
     expect(resolveHubConfig({ file: JSON.parse(fs.readFileSync(hubFile, 'utf8')), env: {} }).config).toMatchObject({ nodeId: 'mybox', token: NODE_TOKEN });
+  });
+
+  it('--allow and --drive: a Che workspace that lets the hub launch and turns remote driving on', async () => {
+    const hub = await serve(hubRoutes());
+    const lh = localHooked();
+    const local = await serve(lh.routes);
+    expect(await runJoin([hub.url, '--code', 'ABCD-EFGH', '--local-url', local.url, '--allow', 'launch', '--drive'], io())).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'hub.json'), 'utf8')).allow).toEqual({ terminal: false, runCommand: false, launch: true, bypassPermissions: false });
+    expect(lh.state.settings.featureFlags).toEqual({ dockActions: true, multiMachine: true, multiMachineDrive: true });
+    expect(await runJoin([hub.url, '--code', 'ABCD-EFGH', '--allow', 'root'], io())).toBe(2);
   });
 
   it('refuses a plain-http hub, a missing code and a bad name without calling anything', async () => {

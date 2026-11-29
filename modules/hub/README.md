@@ -52,6 +52,10 @@ machine"), and runs the command it shows on the new machine (`mise run hub-join 
   only once the node exists: after a 400 on the id or a 409 the user retries with another name.
   The label is the node's, else the code's, else the id.
 - `leave` sits under `/api/hub/tunnel/` because a node principal only opens that prefix.
+- **Bound codes** (V3, the Che controller, `modules/che`): `createCode({ label, nodeId, owner,
+  ttlMs })` makes a code that only enrolls `nodeId` (another id → 400, the code stays usable), valid
+  `ttlMs` (≤ 1 h), and marks the node `owner: 'che'` in `nodes.json`; `listNodes` reports `owner`.
+  Not reachable from the API: only another module creates them.
 
 ## Nodes (`server/nodes.js`)
 

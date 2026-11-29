@@ -38,6 +38,14 @@ export async function revokeAuthToken(id) {
   const d = await r.json().catch(() => ({}));
   return { ok: r.ok && d.ok, status: r.status, data: d };
 }
+// Pairing codes (server/pairing.js): a one-time code an app trades for a device token.
+export const getPairCodes = () => jget('/api/auth/pair-codes');
+export const createPairCode = (name, scopes) => jpost('/api/auth/pair-codes', { name, scopes });
+export async function cancelPairCode(id) {
+  const r = await fetch('/api/auth/pair-codes?id=' + encodeURIComponent(id), { method: 'DELETE' });
+  const d = await r.json().catch(() => ({}));
+  return { ok: r.ok && d.ok, status: r.status, data: d };
+}
 export const logout = () => jpost('/api/auth/logout', {});
 
 export const getSessions = async () => (await jget('/api/sessions')).sessions;

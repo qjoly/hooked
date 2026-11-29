@@ -1,0 +1,30 @@
+{{- if .Values.che.enabled }}
+# The Che controller (modules/che): DevWorkspaces in one namespace, nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "hooked.fullname" . }}-che
+  namespace: {{ .Values.che.namespace | default .Release.Namespace }}
+  labels:
+    {{- include "hooked.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["workspace.devfile.io"]
+    resources: ["devworkspaces"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "hooked.fullname" . }}-che
+  namespace: {{ .Values.che.namespace | default .Release.Namespace }}
+  labels:
+    {{- include "hooked.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "hooked.fullname" . }}-che
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "hooked.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

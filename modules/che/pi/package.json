@@ -1,0 +1,11 @@
+{
+  "name": "@hooked/pi-che",
+  "version": "0.1.0",
+  "private": true,
+  "description": "hooked's Che module inside a pi session: start sessions in fresh Eclipse Che workspaces.",
+  "type": "module",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./extension.js"]
+  }
+}

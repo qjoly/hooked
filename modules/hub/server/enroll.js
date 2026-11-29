@@ -4,6 +4,9 @@
  * on the new machine).
  *
  *   createCode({ label })   → { id, code, label, expiresAt }: the clear code, returned ONCE
+ *   createCode({ label, nodeId, owner, ttlMs })  a code bound to one node id (any other id is
+ *                           refused, the code stays usable), whose node is marked `owner` in
+ *                           nodes.json: the Che controller's workspaces (modules/che)
  *   listCodes()             → [{ id, label, expiresAt }] pending (never the code)
  *   cancelCode(id)          → boolean
  *   enroll({ code, nodeId, label }, { ip, addNode }) → { status, body }  (see the route's contract)
@@ -55,11 +58,14 @@ function prune() {
 
 const cleanLabel = (label) => (typeof label === 'string' && label.trim() ? label.trim().slice(0, 80) : '');
 
-function createCode({ label } = {}) {
+function createCode({ label, nodeId, owner, ttlMs } = {}) {
   prune();
   if (G.codes.size >= MAX_PENDING) throw new Error('too many pending codes, cancel some first');
   const code = generateCode();
-  const rec = { id: randomBytes(8).toString('hex'), hash: sha256(code), label: cleanLabel(label), expiresAt: now() + CODE_TTL_MS };
+  const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? Math.min(ttlMs, 60 * 60 * 1000) : CODE_TTL_MS;
+  const rec = { id: randomBytes(8).toString('hex'), hash: sha256(code), label: cleanLabel(label), expiresAt: now() + ttl };
+  if (typeof nodeId === 'string' && nodeId) rec.nodeId = nodeId;
+  if (typeof owner === 'string' && /^[a-z]{1,20}$/.test(owner)) rec.owner = owner;
   G.codes.set(rec.id, rec);
   return { id: rec.id, code, label: rec.label, expiresAt: new Date(rec.expiresAt).toISOString() };
 }
@@ -160,6 +166,7 @@ function enroll(body, { ip = '', addNode, idOk = () => true } = {}) {
   }
   const nodeId = body.nodeId.trim().toLowerCase();
   if (!idOk(nodeId)) return err(400, 'a node id is 1-63 characters: lowercase letters, digits, ".", "_" or "-"');
+  if (rec.nodeId && rec.nodeId !== nodeId) return err(400, `this code enrolls the machine "${rec.nodeId}" only (--name ${rec.nodeId})`);
   const label = cleanLabel(body.label) || rec.label || nodeId;
   const mode = body.mode == null || body.mode === 'tunnel' ? 'tunnel' : body.mode;
   let direct = {};
@@ -173,7 +180,7 @@ function enroll(body, { ip = '', addNode, idOk = () => true } = {}) {
   }
   let added;
   try {
-    added = addNode({ id: nodeId, label, ...direct });
+    added = addNode({ id: nodeId, label, ...direct, ...(rec.owner ? { owner: rec.owner } : {}) });
   } catch (e) {
     const msg = e?.message || String(e);
     return err(/already exists/.test(msg) ? 409 : 400, msg);

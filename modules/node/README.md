@@ -19,7 +19,7 @@ optionally, by calling this hooked directly over HTTPS (direct mode, below).
 The normal path: create an enrollment code on the hub (its Machines page), then on this machine:
 
 ```sh
-mise run hub-join https://hub.example --code ABCD-EFGH   # [--name <node-id>] [--label <text>] [--local-url <url>] [--force]
+mise run hub-join https://hub.example --code ABCD-EFGH   # [--name <node-id>] [--label <text>] [--local-url <url>] [--allow launch,…] [--drive] [--force]
 mise run hub-status                                       # hub.json summary + live tunnel; exit 0 only when connected
 mise run hub-leave                                        # revoke on the hub, delete hub.json + hub-token, drop the tunnel
 ```
@@ -34,6 +34,11 @@ mise run hub-leave                                        # revoke on the hub, d
   else localhost / 127.0.0.1 / [::1] on `HOOKED_PORT` (4123). With auth on, set `HOOKED_TOKEN` (a
   device token). If hooked is down or refuses, the flag goes into `settings.json` directly and the
   script says to restart hooked (`mise run service-restart`).
+- `--allow launch,terminal,runCommand,bypassPermissions` turns those `allow` keys on in hub.json
+  (default: all off); `--drive` also turns `multiMachineDrive` on. The Che workspace image uses
+  both (`--allow launch --drive`, `deploy/container/entrypoint.sh`), and `HOOKED_HUB_CLUSTER_HTTP=1`
+  lets it reach the hub over plain http through a cluster Service name (`<svc>.<ns>.svc`), refused
+  otherwise (`lib/hubUrl.js: isClusterServiceHost`).
 - `hub-leave` calls `POST {hub}/api/hub/tunnel/leave` (best effort: an unreachable hub is only a
   warning, revoke the machine on the hub then), deletes the files and posts an empty settings
   patch so the running node disconnects. It leaves the `multiMachine` flag on (this instance may

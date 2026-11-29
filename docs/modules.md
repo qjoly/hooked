@@ -13,6 +13,7 @@ its background work stops, its API answers 404, and new sessions no longer get i
 | Learning | `modules/learning` | Driven sessions review themselves into a skill library of hooked's own (behind the `learning` feature flag) |
 | Machines | `modules/hub` | Multi-machine hub: other hooked instances' sessions, the Machines page, enrolment of machines with one-time codes (flag `multiMachine`); agent tools across machines (`multiMachineDrive`) |
 | Node | `modules/node` | Multi-machine node: `/api/node/info`, the tunnel to a hub (`hub.json`, flag `multiMachine`, no page); the machine tools through the hub (`multiMachineDrive`) |
+| Workspaces | `modules/che` | Sessions in fresh Eclipse Che workspaces that join the hub as ephemeral machines (flag `cheWorkspaces`, needs a Kubernetes API and the hub) |
 
 Everything else (sessions, providers, the dock, Review, digest…) is the core.
 
@@ -53,7 +54,8 @@ top bar tab, the palette's "Go to …", the settings' page lists (`src/lib/nav.j
 
 Aliases: `#modules/*` → `modules/*`, `#server/*` → `server/*` (package.json `imports`). Module code
 reaches the core through `#server/…` and `#lib/…`; the core does not import a module, with one
-exception kept pure: `server/autoTags.js` reads `modules/github/lib/reviewTags.js`.
+exception kept pure: `server/autoTags.js` reads `modules/github/lib/reviewTags.js`. A module may
+build on another: `modules/che` uses the hub's node registry and enrolment codes.
 
 ## The switch
 
@@ -63,7 +65,7 @@ exception kept pure: `server/autoTags.js` reads `modules/github/lib/reviewTags.j
   Android read the same key.
 - `GET /api/modules` lists the modules with `enabled` and `available`. `available` comes from the
   module's own `available()` hook: incident.io needs its desktop app on the machine hooked runs on,
-  and its page is hidden elsewhere, as in the desktop app.
+  Che a Kubernetes API, and their page is hidden elsewhere, as in the desktop app.
 - API routes go through `gated(id, handler)` (`src/lib/server/modules.js`): 404 with a message
   while the module is off.
 - Pages go through `ModuleGate` (web), `page_on()` (desktop) and `moduleOn()` (Android): a visit to

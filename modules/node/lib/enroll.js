@@ -168,14 +168,14 @@ const isAuthRefusal = (status) => status === 401 || status === 403;
  * FULL featureFlags object (writeSettings merges shallowly: a partial object would reset the
  * other flags). → { applied: true, base } | { unreachable } | { authBlocked } | { failed: reason }.
  */
-export async function enableFlagViaApi(candidates, { env = process.env } = {}) {
+export async function enableFlagViaApi(candidates, { env = process.env, flags = ['multiMachine'] } = {}) {
   const got = await localRequest(candidates, '/api/settings', { env });
   if (got.unreachable) return { unreachable: got.unreachable };
   if (isAuthRefusal(got.res.status)) return { authBlocked: true, base: got.base };
   if (!got.res.ok) return { failed: `GET /api/settings answered ${got.res.status}: ${await responseError(got.res)}` };
   let current;
   try { current = await got.res.json(); } catch (_) { return { failed: 'GET /api/settings did not answer JSON' }; }
-  const featureFlags = { ...(current?.featureFlags || {}), multiMachine: true };
+  const featureFlags = { ...(current?.featureFlags || {}), ...Object.fromEntries(flags.map((f) => [f, true])) };
   const posted = await localRequest([got.base], '/api/settings', { method: 'POST', body: { featureFlags }, env });
   if (posted.unreachable) return { unreachable: posted.unreachable };
   if (isAuthRefusal(posted.res.status)) return { authBlocked: true, base: got.base };
@@ -185,10 +185,10 @@ export async function enableFlagViaApi(candidates, { env = process.env } = {}) {
 
 // Turn the multiMachine flag on in settings.json itself (hooked not running, or refusing us):
 // merge featureFlags, keep every other key. Takes effect at hooked's next start.
-export function enableFlagInFile(env = process.env) {
+export function enableFlagInFile(env = process.env, flags = ['multiMachine']) {
   const file = settingsFilePath(env);
   const current = readJsonFile(file) || {};
-  const featureFlags = { ...(current.featureFlags && typeof current.featureFlags === 'object' ? current.featureFlags : {}), multiMachine: true };
+  const featureFlags = { ...(current.featureFlags && typeof current.featureFlags === 'object' ? current.featureFlags : {}), ...Object.fromEntries(flags.map((f) => [f, true])) };
   writeFileAtomic(file, JSON.stringify({ ...current, featureFlags }, null, 2) + '\n');
   return file;
 }
@@ -240,13 +240,24 @@ export async function waitForTunnel(base, { env = process.env, timeoutMs = 20000
   }
 }
 
-const JOIN_USAGE = 'usage: mise run hub-join <hubUrl> --code XXXX-XXXX [--name <node-id>] [--label <text>] [--local-url <url>] [--direct <this-node-url>] [--force]';
+const JOIN_USAGE = 'usage: mise run hub-join <hubUrl> --code XXXX-XXXX [--name <node-id>] [--label <text>] [--local-url <url>] [--direct <this-node-url>] [--allow launch,terminal,runCommand,bypassPermissions] [--drive] [--force]';
+
+// --allow's value: the hub.json allow keys to turn on. → { allow } | { error }.
+export function parseAllow(raw) {
+  const allow = { ...ALLOW_OFF };
+  if (raw === undefined) return { allow };
+  for (const k of String(raw).split(',').map((x) => x.trim()).filter(Boolean)) {
+    if (!(k in allow)) return { error: `--allow: "${k}" is not one of ${Object.keys(ALLOW_OFF).join(', ')}` };
+    allow[k] = true;
+  }
+  return { allow };
+}
 
 /** `mise run hub-join`. → exit code. */
 export async function runJoin(argv, { env = process.env, out = console.log, err = console.error, hostname = os.hostname(), pollTimeoutMs = 20000, pollIntervalMs = 1000 } = {}) {
   let args;
   try {
-    args = parseArgs(argv, { code: 'string', name: 'string', label: 'string', 'local-url': 'string', direct: 'string', force: 'boolean' });
+    args = parseArgs(argv, { code: 'string', name: 'string', label: 'string', 'local-url': 'string', direct: 'string', allow: 'string', drive: 'boolean', force: 'boolean' });
   } catch (e) { err(`hub-join: ${e.message}`); err(JOIN_USAGE); return 2; }
   const { positional, flags } = args;
   if (flags.help) { out(JOIN_USAGE); return 0; }
@@ -254,8 +265,11 @@ export async function runJoin(argv, { env = process.env, out = console.log, err 
   const code = String(flags.code || '').trim();
   if (!code) { err('hub-join: missing --code (the enrollment code shown on the hub\'s Machines page)'); err(JOIN_USAGE); return 2; }
   const hubUrl = normalizeHubUrl(positional[0]);
-  const problem = hubUrlProblem(hubUrl);
+  const problem = hubUrlProblem(hubUrl, { cluster: env.HOOKED_HUB_CLUSTER_HTTP === '1' });
   if (problem) { err(`hub-join: ${problem}`); return 2; }
+  const allowed = parseAllow(flags.allow);
+  if (allowed.error) { err(`hub-join: ${allowed.error}`); return 2; }
+  const flagsOn = flags.drive ? ['multiMachine', 'multiMachineDrive'] : ['multiMachine'];
   const nodeId = String(flags.name || hostname || '').trim().toLowerCase();
   if (!NODE_ID_RE.test(nodeId)) { err(`hub-join: node id "${nodeId}" is invalid (lowercase letters, digits, ".", "_", "-"; set one with --name)`); return 2; }
 
@@ -290,8 +304,8 @@ export async function runJoin(argv, { env = process.env, out = console.log, err 
 
   const tokenFile = tokenFilePath(env);
   const hub = direct
-    ? { nodeId: r.nodeId, hubUrl, tokenFile, mode: 'direct', tunnel: false, url: direct.url, hubTokenHash: sha256Hex(direct.hubToken), allow: { ...ALLOW_OFF } }
-    : { nodeId: r.nodeId, hubUrl, tokenFile, tunnel: true, allow: { ...ALLOW_OFF } };
+    ? { nodeId: r.nodeId, hubUrl, tokenFile, mode: 'direct', tunnel: false, url: direct.url, hubTokenHash: sha256Hex(direct.hubToken), allow: allowed.allow }
+    : { nodeId: r.nodeId, hubUrl, tokenFile, tunnel: true, allow: allowed.allow };
   if (flags['local-url']) hub.localUrl = String(flags['local-url']).trim().replace(/\/+$/, '');
   try {
     writeFileAtomic(tokenFile, r.token + '\n');
@@ -300,10 +314,10 @@ export async function runJoin(argv, { env = process.env, out = console.log, err 
   out(`Enrolled as "${r.nodeId}". Wrote ${hubFile} and ${tokenFile}.`);
 
   const candidates = localCandidates({ localUrl: flags['local-url'], env });
-  const flag = await enableFlagViaApi(candidates, { env });
+  const flag = await enableFlagViaApi(candidates, { env, flags: flagsOn });
   if (!flag.applied) {
     let file;
-    try { file = enableFlagInFile(env); } catch (e) { err(`hub-join: could not turn the multiMachine flag on: ${e.message}`); return 1; }
+    try { file = enableFlagInFile(env, flagsOn); } catch (e) { err(`hub-join: could not turn the multiMachine flag on: ${e.message}`); return 1; }
     if (flag.authBlocked) {
       out(`hooked at ${flag.base} refused the settings call (auth is on). The multiMachine flag is set in ${file}:`);
       out('rerun with HOOKED_TOKEN=<device token> to apply it live, or restart hooked (`mise run service-restart`).');

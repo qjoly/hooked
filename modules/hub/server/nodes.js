@@ -10,6 +10,8 @@
  *   onNodesChange(fn)            → unsubscribe; a node connected, disconnected, or the registry changed
  *   addNode({ id, label })       → { id, label, mode, token }: the clear token, returned ONCE
  *   addNode({ id, label, mode: 'direct', url, hubToken })   a direct node (same return)
+ *   addNode({ id, label, owner: 'che' })   a node another module manages (modules/che: a Che
+ *                                workspace); listNodes reports `owner`, and only that module removes it
  *   revokeNode(id)               removes the node and closes its channel
  *   validNodeId(id)              the registry's id rule (enrolment validates with it)
  *
@@ -75,8 +77,12 @@ function normalizeEntry(e) {
     return out;
   }
   if (typeof e.tokenHash !== 'string' || !/^[0-9a-f]{64}$/.test(e.tokenHash)) return null;
-  return { id: e.id, label, mode: 'tunnel', tokenHash: e.tokenHash, createdAt: Number(e.createdAt) || 0, ...crossNodeField(e) };
+  return { id: e.id, label, mode: 'tunnel', tokenHash: e.tokenHash, createdAt: Number(e.createdAt) || 0, ...crossNodeField(e), ...ownerField(e) };
 }
+
+// `owner`: the module that created and manages the node (modules/che), absent for a machine the
+// owner enrolled.
+const ownerField = (e) => (typeof e.owner === 'string' && /^[a-z]{1,20}$/.test(e.owner) ? { owner: e.owner } : {});
 
 function normalizeRegistry(raw) {
   const seen = new Set();
@@ -119,7 +125,7 @@ const entryOf = (id) => loadRegistry().find((n) => n.id === id) || null;
 // Enrolls a node. The clear token (node → hub) is returned ONCE (to hand to the node's hub.json);
 // only its hash is stored. A direct node also brings its URL and the hub→node token, stored as is
 // (the caller validated both: enroll.js).
-function addNode({ id, label, mode = 'tunnel', url, hubToken } = {}) {
+function addNode({ id, label, mode = 'tunnel', url, hubToken, owner } = {}) {
   const nid = String(id || '').trim().toLowerCase();
   if (!ID_RE.test(nid)) throw new Error('a node id is 1-63 characters: lowercase letters, digits, ".", "_" or "-"');
   const list = loadRegistry();
@@ -132,6 +138,7 @@ function addNode({ id, label, mode = 'tunnel', url, hubToken } = {}) {
     mode: 'tunnel',
     tokenHash: sha256(token),
     createdAt: Date.now(),
+    ...ownerField({ owner }),
   };
   // ── direct mode ──
   if (mode === 'direct') {
@@ -238,6 +245,7 @@ function listNodes() {
       status: nodeStatus(n.id),
       lastSeen: seen ? new Date(seen).toISOString() : null,
       version: G.versions.get(n.id) || null,
+      ...(n.owner ? { owner: n.owner } : {}),
     };
   });
 }

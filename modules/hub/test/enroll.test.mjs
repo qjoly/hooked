@@ -182,6 +182,19 @@ describe('POST /api/hub/enroll', () => {
   });
 });
 
+describe('codes bound to a node (the Che controller)', () => {
+  it('only enroll that node id, and mark the node with its owner', async () => {
+    const { code } = enroll.createCode({ label: 'ws', nodeId: 'che-0001', owner: 'che', ttlMs: 30 * 60 * 1000 });
+    const wrong = await call(api.enrollPOST, ev('POST', '/api/hub/enroll', { body: { code, nodeId: 'laptop' } }));
+    expect(wrong.status).toBe(400);
+    expect(wrong.body.error).toMatch(/che-0001/);
+    const ok = await call(api.enrollPOST, ev('POST', '/api/hub/enroll', { body: { code, nodeId: 'che-0001' } }));
+    expect(ok.status).toBe(200);
+    expect(nodes.listNodes().find((n) => n.id === 'che-0001')).toMatchObject({ owner: 'che' });
+    nodes.revokeNode('che-0001');
+  });
+});
+
 describe('the guard', () => {
   const decide = (pathname, method = 'POST', principal = null) => auth.guardDecision({ mode: 'login', method, pathname, principal });
 

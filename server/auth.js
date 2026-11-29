@@ -348,9 +348,10 @@ function originMatches({ origin, referer, host, forwardedHost }) {
   return targets.includes(from);
 }
 
-// Paths that never need a principal: the login page and its endpoint, the hub's node enrolment
-// (the one-time code is the credential, modules/hub/api.js), and static files.
-const EXEMPT_PATHS = new Set(['/login', '/api/auth/login', '/api/hub/enroll', '/favicon.ico', '/manifest.webmanifest', '/service-worker.js', '/robots.txt']);
+// Paths that never need a principal: the login page and its endpoint, the pairing-code exchange
+// (server/pairing.js) and the hub's node enrolment (modules/hub/api.js), where the one-time code is
+// the credential, and static files.
+const EXEMPT_PATHS = new Set(['/login', '/api/auth/login', '/api/auth/pair', '/api/hub/enroll', '/favicon.ico', '/manifest.webmanifest', '/service-worker.js', '/robots.txt']);
 const EXEMPT_PREFIXES = ['/_app/', '/fonts/', '/icon'];
 const isExemptPath = (p) => EXEMPT_PATHS.has(p) || EXEMPT_PREFIXES.some((x) => p.startsWith(x));
 const isApiPath = (p) => p === '/api' || p.startsWith('/api/');

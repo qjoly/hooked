@@ -205,7 +205,7 @@
           <span class="main">
             <span class="name">{n.label || n.id}</span>
             <span class="meta">
-              {#if n.label && n.label !== n.id}<span class="id">{n.id}</span> · {/if}{MODES[n.mode] || n.mode || '—'}{#if n.version} · v{n.version}{/if}
+              {#if n.label && n.label !== n.id}<span class="id">{n.id}</span> · {/if}{MODES[n.mode] || n.mode || '—'}{#if n.version} · v{n.version}{/if}{#if n.owner === 'che'} · <a href="/workspaces">Che workspace</a>{/if}
               · {st === 'online' ? 'connected' : 'last seen ' + seen(n.lastSeen)}
             </span>
           </span>

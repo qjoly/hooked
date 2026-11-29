@@ -5,6 +5,7 @@
   import { data, ui, settings, updateSettings, groupName } from '#lib/state.svelte.js';
   import { getDefaults, pickFolder, getUsage, getWorktreeBases, getProviderOptions, getProfiles, getHubNodes, getProviders, getSettings } from '#lib/api.js';
   import { launchMachines, launchedSession } from '#lib/remote.js';
+  import { moduleOn } from '#modules/index.js';
   import Composer from './Composer.svelte';
   import ModelEffort from './ModelEffort.svelte';
   import Icon from '#lib/components/Icon.svelte';
@@ -21,6 +22,9 @@
   let hubNodes = $state([]);
   onMount(async () => { try { hubNodes = (await getHubNodes()).nodes || []; } catch (_) {} });
   const machines = $derived(launchMachines(hubNodes));
+  // Che workspaces (modules/che): a session in a fresh workspace is created on its own page (repo,
+  // branch, prompt), offered here as one more target.
+  const cheOn = $derived(moduleOn(settings, 'che'));
   let machine = $state(untrack(() => page.url.searchParams.get('node') || null));
   // The chosen machine's settings and providers; this machine's come from the shared state.
   let mcfg = $state(null);
@@ -331,13 +335,16 @@
         <a class="ns-prompts-edit" href="/prompts" title="Manage the prompt library"><Icon name="pencil" size={13} /></a>
       </div>
     {/if}
-    {#if machines.length}
+    {#if machines.length || cheOn}
       <div class="ns-machines" role="radiogroup" aria-label="Machine">
         <span class="ns-machines-lbl"><Icon name="monitor" size={13} /> Machine</span>
         {#each machines as m (m.id ?? '')}
           <button type="button" class="me-pill ns-prov-btn" class:on={machine === m.id} role="radio" aria-checked={machine === m.id}
                   onclick={() => pickMachine(m.id)} title={m.id ? `Launch on the machine ${m.label}` : 'Launch on this machine'}>{m.label}</button>
         {/each}
+        {#if cheOn}
+          <a class="me-pill ns-prov-btn" href="/workspaces?new=1" title="Launch in a fresh Eclipse Che workspace (repository, branch, prompt)"><Icon name="package" size={12} /> Che workspace…</a>
+        {/if}
       </div>
     {/if}
     <Composer bind:this={composer} newSession node={machine} project={cwd} profile={isClaude ? profileId : ""} {model} effort={compatible ? '' : effort} {mode} {provider} worktree={worktreeSpec} {ephemeral} {onLaunched} {groupWith} />

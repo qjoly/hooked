@@ -2,7 +2,7 @@
   import { untrack, onMount } from 'svelte';
   import { data, ui, settings, updateSettings, openModal, setTheme, setScheme, setCorners, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
   import { tagColor } from '#lib/format.js';
-  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, pickFolder, getRemoteControl, getCapabilities, getPiOptions, getWarmup, runWarmup, listWorktrees, removeWorktree, cleanupWorktrees, pullCheckouts, getAuthSession, setAuthPassword, getAuthTokens, createAuthToken, revokeAuthToken, logout } from '#lib/api.js';
+  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, pickFolder, getRemoteControl, getCapabilities, getPiOptions, getWarmup, runWarmup, listWorktrees, removeWorktree, cleanupWorktrees, pullCheckouts, getAuthSession, setAuthPassword, getAuthTokens, createAuthToken, revokeAuthToken, getPairCodes, createPairCode, cancelPairCode, logout } from '#lib/api.js';
   import { COMPACT_LEAD_MS, CACHED_READ_SHARE } from '#lib/promptCache.js';
   import { isHideableModel, isHideablePiModel } from '#lib/models.js';
   import { knownProjects } from '#lib/projects.js';
@@ -532,10 +532,17 @@
   let tokName = $state('');
   let tokDrive = $state(false);
   let tokFresh = $state(null);   // { name, token } — the clear token, shown once
+  let pairCodes = $state([]);    // pending pairing codes (never the code itself)
+  let pairName = $state('');
+  let pairDrive = $state(true);
+  let pairFresh = $state(null);  // { name, code, link, expiresAt } — shown once
   const authMode = $derived(settings.auth || 'off');
   async function loadAuth() {
     try { authInfo = await getAuthSession(); } catch (_) { authInfo = null; }
-    if (authInfo?.canManage) { try { authTokens = (await getAuthTokens()).tokens || []; } catch (_) { authTokens = []; } }
+    if (authInfo?.canManage) {
+      try { authTokens = (await getAuthTokens()).tokens || []; } catch (_) { authTokens = []; }
+      try { pairCodes = (await getPairCodes()).codes || []; } catch (_) { pairCodes = []; }
+    }
   }
   $effect(() => { if (accessOn) loadAuth(); });
   async function setAuthMode(mode) {
@@ -563,6 +570,19 @@
     if (!confirm(`Revoke the token “${t.name}”? Whatever uses it loses access at once.`)) return;
     const res = await revokeAuthToken(t.id);
     authMsg = res.ok ? '' : '✗ ' + (res.data?.error || 'failed');
+    loadAuth();
+  }
+  async function addPairCode() {
+    const res = await createPairCode(pairName, pairDrive ? ['read', 'drive'] : ['read']);
+    if (!res.ok) { authMsg = '✗ ' + (res.data?.error || 'failed'); return; }
+    pairFresh = { name: res.data.name, code: res.data.code, link: res.data.link, expiresAt: res.data.expiresAt };
+    pairName = ''; authMsg = '';
+    loadAuth();
+  }
+  async function dropPairCode(c) {
+    const res = await cancelPairCode(c.id);
+    authMsg = res.ok ? '' : '✗ ' + (res.data?.error || 'failed');
+    if (pairFresh && res.ok) pairFresh = null;
     loadAuth();
   }
   async function signOut() {
@@ -1386,6 +1406,31 @@
                 <span class="rc-path"><strong>{t.name}</strong> · {t.scopes.join(', ')}</span>
                 <span class="rc-state">created {fmtDate(t.createdAt)} · last used {fmtDate(t.lastUsedAt)}</span>
                 <button class="rc-rm" onclick={() => dropToken(t)} title="Revoke" aria-label="Revoke token {t.name}"><Icon name="close" size={13} /></button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <h3 class="sc-section" style="margin-top:16px">Pair a device</h3>
+        <p class="hint">A one-time code for the desktop, Android or iOS app: open the link on the device (or type the code in its connection screen) and it trades the code for its own device token. Valid 15 minutes, single use.</p>
+        <div class="cmd-row">
+          <input class="cmd-input" placeholder="Name, e.g. tablet (optional)" bind:value={pairName} maxlength="80" />
+          <label class="check" style="margin:0"><input type="checkbox" bind:checked={pairDrive} /> <span>Can drive sessions</span></label>
+          <button class="save" onclick={addPairCode}>Create code</button>
+        </div>
+        {#if pairFresh}
+          <div class="restart-notice" style="margin-top:10px">
+            <span>Code <code class="tok">{pairFresh.code}</code>{#if pairFresh.link} · link <code class="tok">{pairFresh.link}</code>{/if} — until {fmtDate(pairFresh.expiresAt)}.</span>
+            {#if pairFresh.link}<button class="chip" onclick={() => { navigator.clipboard?.writeText(pairFresh.link); }}>Copy link</button>{/if}
+            <button class="chip" onclick={() => (pairFresh = null)}>Done</button>
+          </div>
+        {/if}
+        {#if pairCodes.length}
+          <ul class="rc-list">
+            {#each pairCodes as c (c.id)}
+              <li class="rc-row">
+                <span class="rc-path"><strong>{c.name || 'unnamed device'}</strong> · {c.scopes.join(', ')}</span>
+                <span class="rc-state">pending until {fmtDate(c.expiresAt)}</span>
+                <button class="rc-rm" onclick={() => dropPairCode(c)} title="Cancel" aria-label="Cancel pairing code {c.name}"><Icon name="close" size={13} /></button>
               </li>
             {/each}
           </ul>

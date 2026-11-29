@@ -11,13 +11,22 @@ export function isLoopbackHost(host) {
   return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h) || h.endsWith('.localhost');
 }
 
+// A Kubernetes Service name inside the cluster (<svc>.<ns>.svc[.cluster.local]): traffic that never
+// leaves the cluster network. Che workspaces (modules/che) reach their hub this way.
+export function isClusterServiceHost(host) {
+  const h = String(host || '').toLowerCase();
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.[a-z0-9]([a-z0-9-]*[a-z0-9])?\.svc(\.cluster\.local)?$/.test(h);
+}
+
 // Why this hub URL is refused, or null: https only, or plain http on a loopback host (the node
-// token and everything the hub asks for travel over it).
-export function hubUrlProblem(raw) {
+// token and everything the hub asks for travel over it). With `cluster` (HOOKED_HUB_CLUSTER_HTTP=1,
+// set by the Che controller), plain http to a cluster Service name is accepted too.
+export function hubUrlProblem(raw, { cluster = false } = {}) {
   let u;
   try { u = new URL(String(raw)); } catch (_) { return `hub URL "${raw}" is not a URL`; }
   if (u.protocol === 'https:') return null;
   if (u.protocol === 'http:' && isLoopbackHost(u.hostname)) return null;
+  if (u.protocol === 'http:' && cluster && isClusterServiceHost(u.hostname)) return null;
   if (u.protocol === 'http:') return `hub URL ${u.origin} is plain http: the node token would travel in clear (use https, or a loopback host)`;
   return `hub URL ${u.origin}: only https (or http on loopback) is supported`;
 }
