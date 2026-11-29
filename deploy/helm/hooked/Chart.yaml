@@ -2,7 +2,7 @@ apiVersion: v2
 name: hooked
 description: Dashboard that drives Claude Code sessions, in a single pod with a persistent home.
 type: application
-version: 0.2.0
+version: 0.3.0
 appVersion: "2.0.0"
 home: https://github.com/qjoly/hooked
 sources:

@@ -46,11 +46,32 @@ pi:
   packages: []
   #  - git:github.com/5omeOtherGuy/pi-mistral-subscription@v0.3.0
 
+# MCP servers given to every session, in the shape of a project's .mcp.json `mcpServers`. Values of
+# `env` and `headers` may be references resolved at launch: { fromEnv: NAME } or { file: PATH },
+# typically fed by `secrets` below. An edit reaches new sessions without a restart.
+mcpServers: {}
+#  context7:
+#    command: npx
+#    args: [-y, "@upstash/context7-mcp"]
+#  wiki:
+#    type: http
+#    url: https://wiki.example.com/mcp
+#    headers:
+#      Authorization: { fromEnv: WIKI_TOKEN }
+
+secrets:
+  # One key of an existing Secret as an environment variable.
+  env: {}
+  #  WIKI_TOKEN: { secret: hooked-tokens, key: wiki }
+  # Existing Secrets mounted read-only as files: /etc/hooked/secrets/<secret>/<key>.
+  files: []
+  #  - hooked-ssh
+
 # Plain environment variables.
 env: {}
 #  HOOKED_NO_CONTINUE: "1"
 
-# Secrets or ConfigMaps loaded whole as environment, e.g. GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN.
+# Secrets or ConfigMaps loaded whole as environment (one variable per key), e.g. GH_TOKEN.
 envFrom: []
 #  - secretRef:
 #      name: hooked-tokens
