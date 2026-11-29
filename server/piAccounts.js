@@ -16,7 +16,7 @@ import path from 'node:path';
 import { HOME, PI_AGENT_DIR } from './config.js';
 import { loginEnv } from './agent.js';
 import { providerConfigs } from './providers.js';
-import { resolvePiBin, piBinaryAvailable, piEnvFor } from './piAgent.js';
+import { resolvePiBin, piBinaryAvailable, piEnvFor, piCatalogFor } from './piAgent.js';
 import { clearPiCatalog } from './piCatalog.js';
 import { stripCliAnsi, parseAuthUrl, wantsPaste } from './mcp.js';
 
@@ -101,15 +101,25 @@ async function checkOne(profile, env, id, fresh) {
   return value;
 }
 
-// Every pi profile with the providers worth showing: those stored or ready, plus ALWAYS.
+// `pi auth check` does not load extensions (pi issue #9448), so a sign-in an extension provides
+// (the Mistral subscription) reads as not_ready. pi's catalog does load them and only lists models
+// it can use: a provider with models there is signed in.
+export function withCatalog(checked, catalogProviders) {
+  if (checked.status === 'ready' || !catalogProviders.has(checked.id)) return checked;
+  return { ...checked, status: 'ready', reason: 'extension' };
+}
+
+// Every pi profile with the providers worth showing: those stored, ready or in the catalog, plus ALWAYS.
 export async function piAccounts({ fresh = false } = {}) {
   const out = [];
   for (const profile of piProfiles()) {
     const base = { key: profile.key, label: profile.label, dir: profile.dir };
     if (!piBinaryAvailable(profile.provider)) { out.push({ ...base, available: false, providers: [], known: [] }); continue; }
     const env = await envOf(profile);
-    const ids = [...new Set([...ALWAYS, ...storedProviders(profile.dir)])];
-    const providers = await Promise.all(ids.map((id) => checkOne(profile, env, id, fresh)));
+    const catalog = await piCatalogFor(profile.provider, { ...process.env, ...(await loginEnv()) }).catch(() => []);
+    const inCatalog = new Set(catalog.map((m) => m.provider));
+    const ids = [...new Set([...ALWAYS, ...storedProviders(profile.dir), ...inCatalog])];
+    const providers = (await Promise.all(ids.map((id) => checkOne(profile, env, id, fresh)))).map((p) => withCatalog(p, inCatalog));
     out.push({ ...base, available: true, providers, known: await knownProviders(profile, env) });
   }
   return out;
