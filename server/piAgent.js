@@ -25,6 +25,7 @@ import { PI_SESSIONS_DIR, PI_AGENT_DIR } from './config.js';
 import { syncCommonMcpToPi } from './piCommonMcp.js';
 import { hookedPiPackage, hookedPackageEnabled, hookedPackageEnv, handleUiRequest } from './piHooked.js';
 import { modulePiPackages } from './moduleState.js';
+import { readSettings } from './settings.js';
 import { suggestFollowup } from './piFollowup.js';
 
 // Follow-up suggestions at the end of a turn (server/piFollowup.js); HOOKED_PI_FOLLOWUPS=0 turns them off.
@@ -382,6 +383,9 @@ function piArgsFor(st, { resumeId, model, effort, name }, provider) {
   const eff = effort || (!resumeId && provider && provider.defaultEffort) || null;
   if (eff) args.push('--thinking', eff);
   if (name) args.push('--name', name);
+  // Settings → System prompt, after pi's own (same text on every launch, so a resume keeps it).
+  const append = readSettings().systemPromptAppend;
+  if (append) args.push('--append-system-prompt', append);
   const extra = provider && Array.isArray(provider.args) ? [...provider.args] : [];
   // hooked's own package: tools, permission / question / plan cards, quotas (cf. pi-package/).
   if (hookedPackageEnabled(provider)) {

@@ -73,6 +73,9 @@ const DEFAULTS = {
   // un raccourci macOS (Quick Action) qui POST /api/launch avec seulement un prompt. '' = aucun ;
   // launchSession exige alors un cwd explicite comme avant.
   quickLaunchProject: '',
+  // Instructions added after the agent's own system prompt in every new session (Claude: the SDK's
+  // preset `append`; pi: --append-system-prompt). '' = none.
+  systemPromptAppend: '',
   // Provider used by launches that name none (macOS Quick Action, PR review…): any provider id.
   defaultProvider: 'claude',
   // Providers (cf. server/providerConfig.js, docs/providers.md). Keyed by id; a bare string is the
@@ -166,6 +169,7 @@ function sanitize(raw) {
     typeof o.quickLaunchProject === 'string' && o.quickLaunchProject.startsWith('/')
       ? o.quickLaunchProject.slice(0, 4096)
       : '';
+  const systemPromptAppend = typeof o.systemPromptAppend === 'string' ? o.systemPromptAppend.trim().slice(0, 20_000) : '';
   // providers: built-ins always present (bare mode string when not customised), custom entries
   // kept when they name an engine. defaultProvider: any configured id, else 'claude'.
   const providers = sanitizeProviders(o.providers);
@@ -276,6 +280,7 @@ function sanitize(raw) {
     defaultEffort,
     defaultMode,
     quickLaunchProject,
+    systemPromptAppend,
     defaultProvider,
     providers,
     defaultProfile,

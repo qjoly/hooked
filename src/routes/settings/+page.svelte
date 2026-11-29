@@ -30,6 +30,7 @@
     { id: 'pset-prgate', label: 'PR approval gate' },
     { id: 'pset-models', label: 'Models' },
     { id: 'pset-project', label: 'Default project' },
+    { id: 'pset-prompt', label: 'System prompt' },
     { id: 'pset-remote-control', label: 'Remote control' },
     { id: 'pset-digest', label: 'Daily digest' },
     { id: 'pset-warmup', label: '5-hour window' },
@@ -782,6 +783,13 @@
       {/if}
     </div>
 
+    <div class="card" id="pset-prompt" data-sec>
+      <h2>System prompt</h2>
+      <p class="hint">Instructions added after the agent's own system prompt, in every new session (Claude and pi): your conventions, the language to answer in, what to never do… They apply to sessions launched from now on; a Claude session keeps the prompt it started with.</p>
+      <textarea class="cmd-input sp-input" rows="6" spellcheck="false" placeholder="e.g. Answer in French. Commit messages in English, signed. Never push to main."
+                value={settings.systemPromptAppend || ''} onchange={(e) => updateSettings({ systemPromptAppend: e.currentTarget.value })}></textarea>
+    </div>
+
     <div class="card" id="pset-project" data-sec>
       <h2>Default folder</h2>
       <p class="hint">Where a session runs when it is launched <strong>without</strong> a folder: “Default folder” in New session, a macOS shortcut or an agent's <code>start_session</code> with only a prompt. Left empty, it is <code>~/hooked-workspace</code> (<code>/home/hooked/work</code> in the container), created on first use.</p>
@@ -1387,6 +1395,7 @@
   .cmd-row { display: flex; align-items: center; gap: var(--space-10); flex-wrap: wrap; }
   .cmd-input { flex: 1; min-width: 240px; background: var(--surface); border: 1px solid var(--border2); border-radius: var(--radius-8); padding: var(--space-9) var(--space-12); color: var(--text); font-size: var(--t-ui); font-family: inherit; }
   .cmd-input:focus { outline: none; border-color: var(--accent); }
+  .sp-input { width: 100%; box-sizing: border-box; resize: vertical; font-family: var(--mono); line-height: 1.5; }
   .save { background: var(--accent); border: none; color: #fff; border-radius: var(--radius-8); padding: var(--space-9) var(--space-16); cursor: pointer; font-weight: 600; font-size: var(--t-ui); }
   .save:hover { background: var(--accent-d); }
   .status { color: var(--muted); font-size: var(--t-ui); }

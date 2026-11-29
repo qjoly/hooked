@@ -535,6 +535,11 @@ function sdkOptions({ cwd, model, effort, permissionMode, resumeId, input, st, e
   if (Object.keys(servers).length) opts.mcpServers = servers;
   const plugins = extensionPlugins({ cwd });
   if (plugins.length) opts.plugins = plugins;
+  // Settings → System prompt, after Claude Code's own. The CLI records the prompt at a session's
+  // first request and reuses it on resume, so a change reaches new sessions and never breaks the
+  // cache of a running one.
+  const append = readSettings().systemPromptAppend;
+  if (append) opts.systemPrompt = { type: 'preset', preset: 'claude_code', append };
   return opts;
 }
 
