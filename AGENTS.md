@@ -435,6 +435,15 @@ The trap that shapes everything:
   (`<task-notification>`, with the same three redundant carriers as `server/background.js`) both
   live in the main transcript.
 
+## Theme tokens (`src/app.css`, `docs/theming.md`)
+
+- **No literal radius or spacing in a component.** Use `var(--radius-N)` / `var(--space-N)` (named
+  after their px value), so `--roundness`, `--radius-max` and `--density` reach every element.
+  `test/themeTokens.test.mjs` fails on a literal; a new value needs its token in app.css's shape
+  and spacing block.
+- The user's `theme.css` is linked after `<body>`'s content in `app.html`, so it also follows Vite's
+  dev `<style>` tags, and reloads live through the `userTheme` SSE event.
+
 ## Svelte 5
 
 - Reactivity trap: `if (term && x) …` short-circuits when `term` is null (it is created asynchronously), so the prop `x` is never read and therefore never tracked as a dependency. A change to `x` then does not re-run the effect. Read tracked dependencies before the guards.

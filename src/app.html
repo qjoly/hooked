@@ -36,5 +36,7 @@
 </head>
 <body>
   <div style="display: contents">%sveltekit.body%</div>
+  <!-- The user's theme.css, last so it wins ties with hooked's own rules. -->
+  <link id="user-theme" rel="stylesheet" href="/api/theme.css" />
 </body>
 </html>

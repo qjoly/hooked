@@ -5,6 +5,7 @@
 import { sanitizeModules } from '#modules/index.js';
 import { loadModules } from './modules.svelte.js';
 import { floating } from './floating.svelte.js';
+import { reloadUserTheme } from './theme.svelte.js';
 import { getSessionsFull, connectSSE, getSettings, saveSettings as apiSaveSettings, getTags, saveTags, replaceTags, suggestTags, getSessionMeta, saveSessionMeta, groupOp, kill, getAccount, getProviders } from './api.js';
 import { setProviderList } from './providers.js';
 import { NOTIFY_KINDS, notifyKeyFor, countsForBadge } from './notify.js';
@@ -692,6 +693,7 @@ export function startLive() {
       if (ui.incognito && !data.sessions.some((x) => x.id === session)) return;
       floating.query = { spec, session };
     },
+    onUserTheme: reloadUserTheme,
   });
   // filet : rafraîchit la liste régulièrement même sans évènement
   setInterval(scheduleRefresh, 5000);

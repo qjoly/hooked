@@ -158,37 +158,37 @@
 {/if}
 
 <style>
-  h2.section { margin: 22px 0 12px; font-size: var(--t-body); font-weight: 700; }
-  .notice { margin: 0 0 12px; padding: 8px 11px; border-radius: 9px; background: var(--bg2); border: 1px solid var(--border); color: var(--muted); font-size: var(--t-ui); overflow-wrap: anywhere; }
-  .list { display: flex; flex-direction: column; gap: 8px; }
-  .card { position: relative; border: 1px solid var(--border); border-radius: 12px; background: var(--bg2); padding: 10px 12px; }
-  .row { display: flex; align-items: center; gap: 11px; }
-  .avatar { width: 36px; height: 36px; border-radius: 50%; flex: none; background: var(--chip); color: var(--muted); display: flex; align-items: center; justify-content: center; }
-  .who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+  h2.section { margin: var(--space-22) 0 var(--space-12); font-size: var(--t-body); font-weight: 700; }
+  .notice { margin: 0 0 var(--space-12); padding: var(--space-8) var(--space-11); border-radius: var(--radius-9); background: var(--bg2); border: 1px solid var(--border); color: var(--muted); font-size: var(--t-ui); overflow-wrap: anywhere; }
+  .list { display: flex; flex-direction: column; gap: var(--space-8); }
+  .card { position: relative; border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--bg2); padding: var(--space-10) var(--space-12); }
+  .row { display: flex; align-items: center; gap: var(--space-11); }
+  .avatar { width: 36px; height: 36px; border-radius: var(--radius-round); flex: none; background: var(--chip); color: var(--muted); display: flex; align-items: center; justify-content: center; }
+  .who { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; flex: 1 1 auto; }
   .title strong { font-size: var(--t-body); }
   .meta { font-size: var(--t-meta); color: var(--muted); }
   .warn { font-size: var(--t-meta); color: var(--attention); font-weight: 600; }
-  .acts { display: flex; align-items: center; gap: 6px; flex: none; }
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg2); color: var(--text); font-size: var(--t-ui); font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .acts { display: flex; align-items: center; gap: var(--space-6); flex: none; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-6); padding: var(--space-7) var(--space-11); border: 1px solid var(--border); border-radius: var(--radius-10); background: var(--bg2); color: var(--text); font-size: var(--t-ui); font-weight: 600; cursor: pointer; white-space: nowrap; }
   .btn:hover:not(:disabled) { background: var(--hover); }
   .btn:disabled { opacity: .5; cursor: default; }
   .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
-  .btn.ghost { border-color: transparent; background: none; color: var(--muted); padding: 6px; }
+  .btn.ghost { border-color: transparent; background: none; color: var(--muted); padding: var(--space-6); }
   .link { background: none; border: none; color: var(--muted); font-size: var(--t-ui); cursor: pointer; padding: 0; text-decoration: underline; }
-  .link.danger { color: var(--attention); margin-top: 10px; }
-  .menu { position: absolute; right: 8px; top: 48px; z-index: 5; min-width: 200px; padding: 4px; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
-  .menu button { text-align: left; background: none; border: none; color: var(--text); font-size: var(--t-ui); padding: 8px 10px; border-radius: 7px; cursor: pointer; }
+  .link.danger { color: var(--attention); margin-top: var(--space-10); }
+  .menu { position: absolute; right: 8px; top: 48px; z-index: 5; min-width: 200px; padding: var(--space-4); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-10); box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
+  .menu button { text-align: left; background: none; border: none; color: var(--text); font-size: var(--t-ui); padding: var(--space-8) var(--space-10); border-radius: var(--radius-7); cursor: pointer; }
   .menu button:hover { background: var(--hover); }
   .menu button.danger { color: var(--attention); }
-  .auth { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
+  .auth { margin-top: var(--space-10); border-top: 1px solid var(--border); padding-top: var(--space-10); }
   .sub { margin: 0; color: var(--muted); font-size: var(--t-ui); line-height: 1.5; }
-  .urlrow { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+  .urlrow { display: flex; gap: var(--space-8); align-items: center; margin: var(--space-8) 0; }
   .url { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--t-meta); color: var(--accent); }
-  .pick { flex: 1 1 auto; min-width: 0; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg2); color: var(--text); font-size: var(--t-ui); }
+  .pick { flex: 1 1 auto; min-width: 0; padding: var(--space-8) var(--space-11); border: 1px solid var(--border); border-radius: var(--radius-9); background: var(--bg2); color: var(--text); font-size: var(--t-ui); }
   .pick:focus { outline: none; border-color: var(--accent); }
-  .waiting { display: inline-flex; align-items: center; gap: 6px; }
-  .raw { margin: 8px 0 0; padding: 10px; background: var(--bg3); border-radius: 8px; font-family: var(--mono); font-size: var(--t-meta); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; color: var(--muted); }
-  .add { margin: 12px 0 6px; }
-  .hint { margin: 0 0 8px; font-size: var(--t-meta); color: var(--muted); line-height: 1.5; }
-  .hint code { background: var(--bg3); padding: 1px 5px; border-radius: 5px; font-size: var(--t-micro); }
+  .waiting { display: inline-flex; align-items: center; gap: var(--space-6); }
+  .raw { margin: var(--space-8) 0 0; padding: var(--space-10); background: var(--bg3); border-radius: var(--radius-8); font-family: var(--mono); font-size: var(--t-meta); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; color: var(--muted); }
+  .add { margin: var(--space-12) 0 var(--space-6); }
+  .hint { margin: 0 0 var(--space-8); font-size: var(--t-meta); color: var(--muted); line-height: 1.5; }
+  .hint code { background: var(--bg3); padding: 1px var(--space-5); border-radius: var(--radius-5); font-size: var(--t-micro); }
 </style>

@@ -21,10 +21,10 @@
 </div>
 
 <style>
-  .cf-title { font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; padding-right: 24px; }
-  .cf-msg { font-size: var(--t-ui); color: var(--muted); line-height: 1.55; margin-top: 8px; white-space: pre-wrap; }
-  .cf-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-  .cf-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 9px; padding: 8px 16px; font: inherit; font-size: var(--t-ui); font-weight: 600; cursor: pointer; border: 1px solid transparent; }
+  .cf-title { font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; padding-right: var(--space-24); }
+  .cf-msg { font-size: var(--t-ui); color: var(--muted); line-height: 1.55; margin-top: var(--space-8); white-space: pre-wrap; }
+  .cf-foot { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-20); }
+  .cf-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-6); border-radius: var(--radius-9); padding: var(--space-8) var(--space-16); font: inherit; font-size: var(--t-ui); font-weight: 600; cursor: pointer; border: 1px solid transparent; }
   .cf-cancel { background: var(--chip); color: var(--text); border-color: var(--border); }
   .cf-cancel:hover { background: var(--hover); }
   .cf-confirm { background: var(--accent); color: var(--accent-fg); font-weight: 700; }

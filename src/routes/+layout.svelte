@@ -154,8 +154,8 @@
 <style>
   .skip-link {
     position: fixed; top: -100px; left: 16px; z-index: 9999;
-    background: var(--accent); color: var(--accent-fg); padding: 8px 16px;
-    border-radius: 0 0 8px 8px; font-weight: 700; font-size: var(--t-ui);
+    background: var(--accent); color: var(--accent-fg); padding: var(--space-8) var(--space-16);
+    border-radius: 0 0 var(--radius-8) var(--radius-8); font-weight: 700; font-size: var(--t-ui);
     text-decoration: none; transition: top .15s;
   }
   .skip-link:focus { top: 0; }
@@ -166,11 +166,11 @@
   main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
   /* Contrôles focus : flottants en haut à droite, seulement en mode focus. */
-  .focus-ctl { display: none; position: fixed; top: 12px; right: 14px; gap: 6px; z-index: 20; }
+  .focus-ctl { display: none; position: fixed; top: 12px; right: 14px; gap: var(--space-6); z-index: 20; }
   :global(body.focus) .focus-ctl { display: flex; }
   .focus-fab-btn {
     width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; font-size: var(--t-body);
-    border: 1px solid var(--border2); background: var(--bg2); color: var(--text); border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--border2); background: var(--bg2); color: var(--text); border-radius: var(--radius-9); cursor: pointer;
     box-shadow: var(--shadow-sm); opacity: .85; transition: opacity .12s, background .12s;
   }
   .focus-fab-btn:hover { opacity: 1; background: var(--hover); }

@@ -95,7 +95,7 @@
 {/if}
 
 <style>
-  .fw { display: flex; align-items: center; gap: 22px; }
+  .fw { display: flex; align-items: center; gap: var(--space-22); }
   .fw-dial { position: relative; width: var(--size); height: var(--size); flex: 0 0 auto; }
   .fw-dial svg { width: 100%; height: 100%; display: block; overflow: visible; }
   .fw-arc {
@@ -112,7 +112,7 @@
   .fw-empty { fill: none; stroke: var(--border); stroke-width: 14; stroke-dasharray: 4 6; }
   .fw-centre {
     position: absolute; inset: 27%; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    text-align: center; pointer-events: none; gap: 2px; min-width: 0;
+    text-align: center; pointer-events: none; gap: var(--space-2); min-width: 0;
   }
   .fw-c-n {
     font-family: var(--font-display); font-size: 40px; line-height: 1; font-weight: 750; letter-spacing: -.03em;
@@ -124,10 +124,10 @@
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
   }
 
-  .fw-legend { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; flex: 1 1 auto; min-width: 0; }
+  .fw-legend { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-10); flex: 1 1 auto; min-width: 0; }
   .fw-key {
-    display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 8px;
-    border: 1px solid transparent; border-radius: 8px; background: none; cursor: pointer;
+    display: flex; align-items: center; gap: var(--space-8); width: 100%; min-width: 0; padding: var(--space-6) var(--space-8);
+    border: 1px solid transparent; border-radius: var(--radius-8); background: none; cursor: pointer;
     font: inherit; font-size: var(--t-ui); color: var(--text); text-align: left;
     transition: background .12s, border-color .12s;
   }
@@ -146,10 +146,10 @@
   .fw-hook { stroke: var(--shell-accent-fg); }
 
   @media (max-width: 640px) {
-    .fw { gap: 14px; }
+    .fw { gap: var(--space-14); }
     .fw-dial { width: 132px; height: 132px; }
     .fw-c-n { font-size: 32px; }
     .fw-legend { grid-template-columns: 1fr; }
-    .fw-key { padding: 7px 8px; min-height: 36px; }
+    .fw-key { padding: var(--space-7) var(--space-8); min-height: 36px; }
   }
 </style>
