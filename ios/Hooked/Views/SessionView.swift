@@ -7,6 +7,8 @@ struct SessionView: View {
     @State private var store: SessionStore
     @State private var atBottom = true
     @State private var confirmKill = false
+    /// Mirrors LiveActivities.isFollowing for the menu (ActivityKit is not observable).
+    @State private var following = false
 
     init(id: String, sessions: SessionsStore) {
         self.sessions = sessions
@@ -211,6 +213,15 @@ struct SessionView: View {
             Toggle("Auto-approve tools", isOn: Binding(get: { d?.autoApprove ?? false }, set: { on in Task { await store.setAutoApprove(on) } }))
                 .disabled(!live)
             Divider()
+            if LiveActivities.available, let s = summary, let server = app.config {
+                Button {
+                    if following { LiveActivities.stop(s.id); following = false }
+                    else { following = (try? LiveActivities.follow(s, server: server)) != nil }
+                } label: {
+                    Label(following ? "Stop following on Lock Screen" : "Follow on Lock Screen",
+                          systemImage: following ? "lock.slash" : "lock.rectangle.stack")
+                }
+            }
             Button { Task { await store.load() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
             if live && store.isBusy {
                 Button { Task { await store.interrupt() } } label: { Label("Interrupt", systemImage: "stop.circle") }
@@ -222,5 +233,6 @@ struct SessionView: View {
             Image(systemName: "ellipsis.circle")
         }
         .accessibilityLabel("Session controls")
+        .onAppear { following = LiveActivities.isFollowing(store.id) }
     }
 }

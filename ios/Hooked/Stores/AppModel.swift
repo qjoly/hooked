@@ -72,8 +72,16 @@ final class AppModel {
 
     private func persist() { ServerList.save(servers, active: activeId) }
 
-    /// A pairing link adds the server, or updates the one at the same address, then switches to it.
+    /// `hooked://session/<id>?server=<uuid>` (a Lock Screen banner) opens that session; a pairing
+    /// link adds the server, or updates the one at the same address, then switches to it.
     func handle(url: URL) {
+        if url.scheme == "hooked", url.host == "session", let id = url.pathComponents.dropFirst().first {
+            let server = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "server" }?.value.flatMap(UUID.init(uuidString:))
+            if let server, server != activeId { select(server) }
+            path = [id]
+            return
+        }
         guard var c = ServerConfig.fromDeepLink(url) else { return }
         if let known = servers.first(where: { $0.sameAddress(as: c) }) {
             c.id = known.id
