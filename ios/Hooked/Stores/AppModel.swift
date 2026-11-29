@@ -3,39 +3,82 @@ import Observation
 
 @MainActor @Observable
 final class AppModel {
-    private(set) var config: ServerConfig?
+    /// Every hooked the app knows, and the one it is connected to.
+    private(set) var servers: [ServerConfig] = []
+    private(set) var activeId: UUID?
     private(set) var client: HookedClient?
     private(set) var sessions: SessionsStore?
     var capabilities = Capabilities()
     var path: [String] = []
 
     init() {
-        if let c = ServerConfig.load() { connect(c) }
+        let saved = ServerList.load()
+        servers = saved.servers
+        if let c = saved.servers.first(where: { $0.id == saved.active }) ?? saved.servers.first { connect(c) }
     }
 
-    var savedConfig: ServerConfig? { config ?? ServerConfig.load() }
+    var config: ServerConfig? { servers.first { $0.id == activeId } }
 
+    /// Adds a server, or updates the one with the same id, and switches to it.
     func save(_ c: ServerConfig) {
-        c.save()
+        if let i = servers.firstIndex(where: { $0.id == c.id }) { servers[i] = c } else { servers.append(c) }
         connect(c)
+    }
+
+    func select(_ id: UUID) {
+        guard id != activeId, let c = servers.first(where: { $0.id == id }) else { return }
+        connect(c)
+    }
+
+    /// Removing the active server moves to the next one, or back to the connect screen.
+    func remove(_ id: UUID) {
+        servers.removeAll { $0.id == id }
+        if id == activeId {
+            if let next = servers.first { connect(next) } else { disconnect() }
+        } else {
+            persist()
+        }
+    }
+
+    func move(from: IndexSet, to: Int) {
+        servers.move(fromOffsets: from, toOffset: to)
+        persist()
     }
 
     private func connect(_ c: ServerConfig) {
         sessions?.stop()
-        config = c
+        activeId = c.id
+        persist()
         path = []
+        capabilities = Capabilities()
         let client = HookedClient(config: c)
         self.client = client
         let store = SessionsStore(client: client)
         sessions = store
         store.start()
         Task { [weak self] in
-            if let caps = try? await client.capabilities() { self?.capabilities = caps }
+            if let caps = try? await client.capabilities(), self?.activeId == c.id { self?.capabilities = caps }
         }
     }
 
+    private func disconnect() {
+        sessions?.stop()
+        sessions = nil
+        client = nil
+        activeId = nil
+        path = []
+        persist()
+    }
+
+    private func persist() { ServerList.save(servers, active: activeId) }
+
+    /// A pairing link adds the server, or updates the one at the same address, then switches to it.
     func handle(url: URL) {
-        guard let c = ServerConfig.fromDeepLink(url) else { return }
+        guard var c = ServerConfig.fromDeepLink(url) else { return }
+        if let known = servers.first(where: { $0.sameAddress(as: c) }) {
+            c.id = known.id
+            if c.name.isEmpty { c.name = known.name }
+        }
         save(c)
     }
 }
