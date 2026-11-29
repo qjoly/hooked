@@ -1,0 +1,116 @@
+# hooked has no authentication of its own, and whoever reaches it runs commands through its
+# sessions. Keep the Service internal and put your own access control in front (an ingress with
+# OIDC, Tailscale, Teleport...).
+
+image:
+  repository: ghcr.io/qjoly/hooked
+  # Pin a `sha-<commit>` or release tag in production.
+  tag: latest
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# The home directory (/home/hooked): hooked's state, Claude's transcripts and credentials, and the
+# projects the sessions work in. Sessions live in the process, so there is one replica only.
+persistence:
+  enabled: true
+  size: 20Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  # Use an existing PVC instead of creating one.
+  existingClaim: ""
+
+service:
+  type: ClusterIP
+  port: 4123
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: hooked.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# Identity for the commits sessions make.
+git:
+  name: ""
+  email: ""
+
+pi:
+  # pi packages (extensions) installed on the home volume at each start, by an init container.
+  # Pin a tag; a newer tag upgrades on the next start. Removing one here does not uninstall it.
+  packages: []
+  #  - git:github.com/5omeOtherGuy/pi-mistral-subscription@v0.3.0
+
+# MCP servers given to every session, in the shape of a project's .mcp.json `mcpServers`. Values of
+# `env` and `headers` may be references resolved at launch: { fromEnv: NAME } or { file: PATH },
+# typically fed by `secrets` below. An edit reaches new sessions without a restart.
+mcpServers: {}
+#  context7:
+#    command: npx
+#    args: [-y, "@upstash/context7-mcp"]
+#  wiki:
+#    type: http
+#    url: https://wiki.example.com/mcp
+#    headers:
+#      Authorization: { fromEnv: WIKI_TOKEN }
+
+secrets:
+  # One key of an existing Secret as an environment variable.
+  env: {}
+  #  WIKI_TOKEN: { secret: hooked-tokens, key: wiki }
+  # Existing Secrets mounted read-only as files: /etc/hooked/secrets/<secret>/<key>.
+  files: []
+  #  - hooked-ssh
+
+# Plain environment variables.
+env: {}
+#  HOOKED_NO_CONTINUE: "1"
+
+# Secrets or ConfigMaps loaded whole as environment (one variable per key), e.g. GH_TOKEN.
+envFrom: []
+#  - secretRef:
+#      name: hooked-tokens
+
+extraVolumes: []
+extraVolumeMounts: []
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    memory: 6Gi
+
+podSecurityContext:
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+serviceAccount:
+  create: true
+  name: ""
+  # Sessions get no Kubernetes API access unless you grant it.
+  automountToken: false
+  annotations: {}
+
+# Lets a shutdown save the snapshot of driven sessions, resumed on the next start.
+terminationGracePeriodSeconds: 30
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

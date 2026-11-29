@@ -78,3 +78,4 @@ export * as searchIndex from './searchIndex.js';
 // erreur — le barrel deviendrait faux en silence.
 export * as symbols from './symbols.js';
 export * from './sessionSchedules.js';
+export * from './piAccounts.js';

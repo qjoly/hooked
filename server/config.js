@@ -19,7 +19,8 @@ const EVENTS_FILE = path.join(HOOKED_DIR, 'events.jsonl');
 // implicit `default` profile, i.e. today's behaviour.
 const PROFILES_FILE = path.join(HOOKED_DIR, 'profiles.json');
 // MCP servers hooked adds to every session, whatever the account (cf. server/mcpServers.js).
-const MCP_COMMON_FILE = path.join(HOOKED_DIR, 'mcp-common.json');
+// HOOKED_MCP_COMMON_FILE points it elsewhere, e.g. a ConfigMap the Helm chart mounts.
+const MCP_COMMON_FILE = process.env.HOOKED_MCP_COMMON_FILE || path.join(HOOKED_DIR, 'mcp-common.json');
 // journal des lancements faits par hooked (cwd, modèle, effort, worktree), pour l'historique.
 const LAUNCHES_FILE = path.join(HOOKED_DIR, 'launches.jsonl');
 // résolution persistée session_id (claude) → modèle/effort : garde l'effort et le modèle affichés
