@@ -121,6 +121,10 @@ struct SessionsListView: View {
                     .accessibilityLabel("Servers")
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Button { app.path.append(ScheduledView.route) } label: { Image(systemName: "clock") }
+                    .accessibilityLabel("Scheduled tasks")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { showNew = true } label: { Image(systemName: "plus") }
                     .accessibilityLabel("New session")
             }
