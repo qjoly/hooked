@@ -85,7 +85,7 @@
               <div class="avatar"><Icon name="zap" size={15} /></div>
               <div class="who">
                 <div class="title"><strong>{v.id}</strong></div>
-                <span class={v.status === 'ready' ? 'meta' : 'warn'}>{LABEL[v.status] || v.status}</span>
+                <span class={v.status === 'ready' ? 'meta' : 'warn'}>{LABEL[v.status] || v.status}{#if v.reason === 'extension'} · through a pi extension{/if}</span>
               </div>
               <div class="acts">
                 {#if v.status !== 'ready' && !flowFor(p, v.id)}

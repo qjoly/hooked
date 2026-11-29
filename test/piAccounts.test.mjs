@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseKnownProviders, parseCheck, storedProviders, wantsKey, piProfiles } from '../server/piAccounts.js';
+import { parseKnownProviders, parseCheck, storedProviders, wantsKey, piProfiles, withCatalog } from '../server/piAccounts.js';
 
 describe('pi accounts parsing', () => {
   it('reads the provider list pi prints for an unknown one', () => {
@@ -30,6 +30,14 @@ describe('pi accounts parsing', () => {
     expect(wantsKey('\x1b[1mEnter Mistral API key:\x1b[0m ')).toBe(true);
     expect(wantsKey('Paste the code Anthropic shows after you sign in: (code#state): ')).toBe(false);
     expect(wantsKey('Enter Mistral API key: ••••\r\nSaved.\r\n')).toBe(false);
+  });
+
+  it('counts a provider with models in the catalog as signed in (extension sign-ins)', () => {
+    const cat = new Set(['mistral']);
+    expect(withCatalog({ id: 'mistral', status: 'not_ready', reason: 'credentials_not_configured' }, cat))
+      .toEqual({ id: 'mistral', status: 'ready', reason: 'extension' });
+    expect(withCatalog({ id: 'openai', status: 'not_ready', reason: 'x' }, cat).status).toBe('not_ready');
+    expect(withCatalog({ id: 'mistral', status: 'ready', reason: null }, cat).reason).toBeNull();
   });
 
   it('groups pi providers by agent dir', () => {
