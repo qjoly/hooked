@@ -12,7 +12,7 @@ if [ -n "$GIT_AUTHOR_EMAIL" ] && ! git config --global user.email >/dev/null; th
   git config --global user.email "$GIT_AUTHOR_EMAIL"
 fi
 if [ ! -s "$HOME/.claude/.credentials.json" ] && [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -z "$ANTHROPIC_API_KEY" ]; then
-  echo "[hooked] Claude is not signed in yet: kubectl exec -it <pod> -- claude, then /login" >&2
+  echo "[hooked] Claude is not signed in yet: Accounts (top right) in the dashboard, or kubectl exec -it <pod> -- claude then /login" >&2
 fi
 cd /app
 exec node build

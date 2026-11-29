@@ -5,6 +5,7 @@
   import { accountAction, getAccount, getProfiles, getUsage, profilesAction } from '#lib/api.js';
   import { initials } from '#lib/format.js';
   import Icon from './Icon.svelte';
+  import PiAccounts from './PiAccounts.svelte';
 
   // One list of accounts, the main one first. A card is keyed by `key`: '' for the main account (the
   // Claude Code login of this machine), else the id of the profile that has an account of its own.
@@ -303,6 +304,8 @@
     <button class="btn" onclick={addAccount} disabled={!newName.trim() || adding || !!login}>{adding ? 'Adding…' : 'Add account'}</button>
   </div>
   <p class="hint">Each account signs in on its own, and runs the sessions you start on it: pick it in <b>New session</b>, or make it the default from its menu.</p>
+
+  <PiAccounts />
 
   <h2 class="section">Servers</h2>
   <div class="list">

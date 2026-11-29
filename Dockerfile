@@ -20,6 +20,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && apt-get update && apt-get install -y --no-install-recommends gh \
   && rm -rf /var/lib/apt/lists/*
 
+# pi, for pi-based providers (Mistral…); signed in from the Accounts panel.
+ARG PI_VERSION=1.6.1
+RUN npm install -g --no-fund --no-audit "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+  && npm cache clean --force && pi --version
+
 WORKDIR /app
 COPY --from=build /app/build ./build
 COPY --from=build /app/node_modules ./node_modules
