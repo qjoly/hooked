@@ -13,6 +13,7 @@
   import { cacheCountdown } from '#lib/promptCache.js';
   import { dragSession, dropSession, dropDetach } from '#lib/groupDnd.js';
   import Icon from '#lib/components/Icon.svelte';
+  import { watchSchedules, tasksOf, scheduleStatus, scheduleIcon } from '#lib/sessionSchedules.svelte.js';
 
   // Local clock: the elapsed time and the cache countdown move between two data refreshes.
   let nowMs = $state(Date.now());
@@ -177,6 +178,17 @@
   const hiddenCount = $derived(Math.max(0, shown.length - windowed.length));
 
   const isSnoozed = (s) => snoozeUntil(s.id) > nowMs;
+  $effect(() => { if (settings.featureFlags?.sessionSchedules) return watchSchedules(); });
+  // The session's next scheduled task (the soonest active one, else a paused one), for the row mark.
+  function nextSchedule(s) {
+    if (!settings.featureFlags?.sessionSchedules) return null;
+    const ts = tasksOf(s.id);
+    if (!ts.length) return null;
+    const active = ts.filter((t) => !t.paused).sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity));
+    const t = active[0] || ts[0];
+    const title = ts.map((x) => `${x.label}: ${scheduleStatus(x, nowMs, fmtSpan)} — ${x.prompt}`).join('\n');
+    return { t, title, n: ts.length };
+  }
   const wakeOf = (u) => Math.min(...u.all.map((s) => snoozeUntil(s.id) || Infinity));
   const sections = $derived.by(() => {
     if (!byStatus) return [];
@@ -525,6 +537,7 @@
 {#snippet row(s, unit, collapsedU, child = false)}
   {@const left = cacheLeft(s)}
   {@const wake = isSnoozed(s) ? snoozeUntil(s.id) : 0}
+  {@const sch = nextSchedule(s)}
   <div class="ssb-row" class:cur={s.id === currentId} class:dim={wake || (unit ? !unitHas(unit, isActive) : !isActive(s))}
        class:child class:ghead={!!unit}
        role="button" tabindex="0" onclick={() => open(s)}
@@ -540,6 +553,7 @@
       <!-- Marqueur incognito : utile hors du mode (quelles sessions seront visibles) ; dans le
            mode, toutes les sessions listées le sont, l'afficher partout serait du bruit. -->
       {#if !ui.incognito && isIncognito(s.id)}<span class="ssb-pin-mark" title="Incognito"><Icon name="eye-off" size={11} /></span>{/if}
+      {#if sch}<span class="ssb-pin-mark ssb-sched" class:paused={sch.t.paused} title={sch.title}><Icon name={scheduleIcon(sch.t)} size={11} />{#if sch.n > 1}<sub>{sch.n}</sub>{/if}</span>{/if}
       {#if !groupByProject}<span class="ssb-lot" style="--lot:{lotColor(projectKey(s))}" title={projectKey(s)}></span>{/if}
       <span class="ssb-name" title={unit ? 'Group · mother session: ' + sessionTitle(s) : undefined}>{unit ? groupName(s.id) : sessionTitle(s)}</span>
       {#if showProviders}<span class="ssb-prov" class:pi={providerEngine(s.provider, data.providerList) !== 'claude'} class:colored={!!providerColor(s.provider, data.providerList)} style={providerBadgeStyle(s.provider, data.providerList)} title="{providerLabel(s.provider, data.providerList)} session">{providerShort(s.provider, data.providerList)}</span>{/if}
@@ -751,6 +765,9 @@
   .ssb-row.cur .ssb-name { font-weight: 700; color: var(--accent-d); }
   .ssb-ago { flex: 0 0 auto; font-size: var(--t-micro); color: var(--muted); font-variant-numeric: tabular-nums; }
   .ssb-pin-mark { flex: 0 0 auto; font-size: var(--t-micro); line-height: 1; opacity: .8; }
+  .ssb-sched { display: inline-flex; align-items: flex-end; color: var(--accent); }
+  .ssb-sched.paused { color: var(--muted); }
+  .ssb-sched sub { font-size: 8px; line-height: 1; }
   /* actions au survol : groupe ancré à droite, masqué au repos, révélé au hover de la ligne */
   /* The icons sit on the row's own colour, faded in from the left: a transparent strip let them
      draw straight over the title. */

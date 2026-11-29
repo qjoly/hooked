@@ -235,24 +235,24 @@ describe('sidebarCache', () => {
 
 describe('featureFlags', () => {
   it('defaults every flag to off', () => {
-    expect(readSettings().featureFlags).toEqual({ dockActions: false, showPanels: false, learning: false });
+    expect(readSettings().featureFlags).toEqual({ dockActions: false, showPanels: false, learning: false, sessionSchedules: false });
   });
 
   it('round-trips a flag switched on', () => {
-    expect(writeSettings({ featureFlags: { dockActions: true } }).featureFlags).toEqual({ dockActions: true, showPanels: false, learning: false });
-    expect(readSettings().featureFlags).toEqual({ dockActions: true, showPanels: false, learning: false });
+    expect(writeSettings({ featureFlags: { dockActions: true } }).featureFlags).toEqual({ dockActions: true, showPanels: false, learning: false, sessionSchedules: false });
+    expect(readSettings().featureFlags).toEqual({ dockActions: true, showPanels: false, learning: false, sessionSchedules: false });
   });
 
   it('drops unknown flags and treats anything but true as off', () => {
-    expect(writeSettings({ featureFlags: { dockActions: 'yes', bogus: true } }).featureFlags).toEqual({ dockActions: false, showPanels: false, learning: false });
-    expect(writeSettings({ featureFlags: 'on' }).featureFlags).toEqual({ dockActions: false, showPanels: false, learning: false });
+    expect(writeSettings({ featureFlags: { dockActions: 'yes', bogus: true } }).featureFlags).toEqual({ dockActions: false, showPanels: false, learning: false, sessionSchedules: false });
+    expect(writeSettings({ featureFlags: 'on' }).featureFlags).toEqual({ dockActions: false, showPanels: false, learning: false, sessionSchedules: false });
   });
 });
 
 describe('showPanels feature flag', () => {
   it('turns on alone', () => {
-    expect(writeSettings({ featureFlags: { showPanels: true, learning: false } }).featureFlags).toEqual({ dockActions: false, showPanels: true, learning: false });
-    expect(writeSettings({ featureFlags: { showPanels: false, learning: false } }).featureFlags.showPanels).toBe(false);
+    expect(writeSettings({ featureFlags: { showPanels: true, learning: false, sessionSchedules: false } }).featureFlags).toEqual({ dockActions: false, showPanels: true, learning: false, sessionSchedules: false });
+    expect(writeSettings({ featureFlags: { showPanels: false, learning: false, sessionSchedules: false } }).featureFlags.showPanels).toBe(false);
   });
 });
 

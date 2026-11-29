@@ -17,8 +17,8 @@ function counter(id) {
   return c;
 }
 
-export function onTurnEnd({ id, toolIters, waiting }) {
-  if (!id) return;
+export function onTurnEnd({ id, engine, toolIters, waiting, isError, ephemeral, closing }) {
+  if (!id || engine !== 'claude' || isError || ephemeral || closing) return;
   const c = counter(id);
   c.turns += 1;
   c.toolIters += toolIters || 0;

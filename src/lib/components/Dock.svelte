@@ -8,6 +8,7 @@
   import Background from './Background.svelte';
   import GhDetail from './GhDetail.svelte';
   import Screenshots from './Screenshots.svelte';
+  import SessionSchedules from './SessionSchedules.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import { fmtCost, prLabel, issueLabel } from '#lib/format.js';
   import { prState, prStateIcon } from '#lib/prState.svelte.js';
@@ -116,6 +117,9 @@
     </nav>
     <GhDetail url={ghOpen} onfix={fixCheck} />
   {:else}
+  {#if settings.featureFlags?.sessionSchedules}
+    <SessionSchedules {id} />
+  {/if}
   {#if todos.length}
     <div class="dcard">
       <button class="dh" onclick={() => toggle('todos')}>

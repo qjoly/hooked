@@ -353,6 +353,16 @@
         queueMicrotask(() => ta && ta.focus());
         return;
       }
+      // `/later …` (server/sessionSchedules.js): scheduled, nothing went to the model.
+      if (res.data.task || res.data.tasks) {
+        const tk = res.data.task;
+        status = { text: tk ? `✓ scheduled ${tk.label}` : `${res.data.tasks.length} scheduled task(s)`, cls: 'ok' };
+        setTimeout(() => { status = { text: '', cls: '' }; }, 4000);
+        ui.tick++;
+        busy = false;
+        queueMicrotask(() => ta && ta.focus());
+        return;
+      }
       // file d'attente + scroll auto : on signale au parent le message tout juste envoyé.
       if (!newSession && onSent) onSent(full);
       if (newSession && onLaunched) onLaunched(res.data.cwd || project);

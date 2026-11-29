@@ -246,6 +246,22 @@ touching the module.
 - **Agent tools are CommonJS** (`tools.cjs` on `mcp/http.cjs`): the MCP server is plain Node, and
   the same definitions back the module's pi package.
 
+## Scheduled tasks in a session (`server/sessionSchedules.js`, flag `sessionSchedules`)
+
+A prompt sent into an existing session, with its context: once (`in 30m`, `at 15:00`), every N, or on
+a cron schedule. The Cron module starts a new session per run; this does not. After Hermes' `/loop`.
+
+- **Three ways in**: `/later …` in the composer (intercepted in `pushReply` through
+  `agentExtensions.onCommand`, never sent to the model), the dock card, and the MCP tools
+  `schedule_in_session` / `list_session_schedules` / `cancel_session_schedule` (own session by
+  launch key, so not for pi). `/loop` and `/schedule` stay Claude Code's.
+- **A run is an ordinary user message**, sent only while the session is idle (no turn, no pending
+  question); missed runs collapse into one, and the next run is anchored on the fire. A session that
+  is not live is resumed with the run as its prompt; an archived one pauses the task.
+- **Stops**: `LOOP_COMPLETE` on its own line in the reply, `--times`, 100 runs (pauses). Interrupting
+  a run pauses it. Firing is service-only (it resumes sessions), like the Cron scheduler.
+- The cron parser lives in `src/lib/cron.js`, shared with the Cron module.
+
 ## Incognito mode (`ui.incognito`, `incognito` flag in `session-meta.json`)
 
 This is for screen sharing. While the mode is on, the dashboard shows only the sessions marked

@@ -114,7 +114,7 @@
     (s.subSessions || []).length || (s.bgJobs || []).length ||
     (s.prLinks || []).length || (s.issueLinks || []).length || (s.screenshots || []).length
   ));
-  const showDock = $derived(!!s && (dockHasContent || !!settings.featureFlags?.dockActions));
+  const showDock = $derived(!!s && (dockHasContent || !!settings.featureFlags?.dockActions || !!settings.featureFlags?.sessionSchedules));
 
   // Lentilles du workspace : Converse, Ship, Branch et MCP. Le panneau Shell (mirroir xterm d'un
   // pane tmux) a disparu avec la migration hors tmux : il n'y a plus de terminal à mirrorer, la
