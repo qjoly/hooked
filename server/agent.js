@@ -2144,6 +2144,7 @@ async function sideFork(id, { prompt, allowTool = () => false, maxTurns = 8, tim
   return {
     text: (typeof result?.result === 'string' && result.result.trim()) || text,
     costUsd: result?.total_cost_usd || 0,
+    turns: result?.num_turns ?? null,
     isError: !!result?.is_error,
   };
 }

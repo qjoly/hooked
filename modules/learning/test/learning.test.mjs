@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { reviewDue, parseReviewAnswer, renderSkillMd, TURN_INTERVAL, TOOL_INTERVAL } from '../lib/learning.js';
+import { reviewDue, parseReviewAnswer, renderSkillMd, reviewPrompt, skillsForPrompt, TURN_INTERVAL, TOOL_INTERVAL, MAX_INLINE_SKILLS } from '../lib/learning.js';
 import { moduleOn } from '../../index.js';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-learned-'));
@@ -37,6 +37,16 @@ describe('learning rules', () => {
     expect(r.rejected.map((x) => x.reason)).toEqual(['invalid name', 'locked']);
     const upd = '```json\n' + JSON.stringify({ actions: [action({ op: 'update' })] }) + '\n```';
     expect(parseReviewAnswer(upd).rejected[0].reason).toBe('no such skill');
+  });
+
+  it('puts the existing skills in the prompt while they fit, then only their index', () => {
+    const small = { name: 'a-skill', description: 'A.', raw: '---\nname: a-skill\n---\n\nRule A.' };
+    const big = { name: 'big-skill', description: 'Big.', raw: 'x'.repeat(MAX_INLINE_SKILLS) };
+    const p = reviewPrompt({ skills: [small, big], locked: ['a-skill'], dir: '/lib' });
+    expect(p).toContain('### a-skill (locked, do not update)\n---\nname: a-skill');
+    expect(p).toContain('### big-skill\n(Big.; full text not included)');
+    expect(p).toMatch(/Do not call any tool/);
+    expect(skillsForPrompt([])).toBe('(none yet)');
   });
 
   it('reports an answer that is not JSON', () => {
