@@ -12,9 +12,11 @@ flag (Settings → Feature flags), then switchable like any module.
   (`lib/learning.js`), counted in memory. Not after hooked's `/compact`, an error, an ephemeral
   session, or while a question is pending. "Review" on the page runs one now, with an optional focus.
 - **How**: `sideFork()` (`server/agent.js`) resumes the session as a non-persisted fork with the same
-  options, so the review reads the cached prefix. Tools are refused by a `PreToolUse` hook except
-  Read/Glob/Grep, never removed (that would change the prefix). `hook.cjs` ignores the fork
-  (`HOOKED_SIDE_FORK`).
+  options, so the review reads the cached prefix. It is one turn: the existing skills' text is in the
+  prompt (up to `MAX_INLINE_SKILLS`) and every tool is refused by a `PreToolUse` hook, never removed
+  (that would change the prefix). Each extra turn would re-read the whole conversation: on a long
+  session a review used to cost about $11 in API terms, mostly from the reads of its tool turns.
+  `hook.cjs` ignores the fork (`HOOKED_SIDE_FORK`). Each review records its cost and turns.
 - **The fork does not write.** It answers with a JSON list of `create` / `update` actions; hooked
   validates them (name, sizes, locks, at most 3) and writes `SKILL.md`.
 - **Every write is in `ledger.jsonl`** with the content it replaced: Revert puts it back (reverting a
