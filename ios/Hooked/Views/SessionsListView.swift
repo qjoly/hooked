@@ -94,24 +94,49 @@ struct SessionsListView: View {
             }
         }
         .refreshable { await store.refresh() }
-        .navigationTitle("hooked")
+        .navigationTitle(title)
+        // Tapping the title switches between the saved hooked instances.
+        .toolbarTitleMenu {
+            ForEach(app.servers) { s in
+                Button { app.select(s.id) } label: {
+                    if s.id == app.activeId { Label(s.label, systemImage: "checkmark") } else { Text(s.label) }
+                }
+            }
+            Divider()
+            Button { showSettings = true } label: { Label("Manage servers…", systemImage: "server.rack") }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                    .accessibilityLabel("Connection settings")
+                // The large title shows no menu chevron: switching lives here too, one tap away.
+                Menu {
+                    ForEach(app.servers) { s in
+                        Button { app.select(s.id) } label: {
+                            if s.id == app.activeId { Label(s.label, systemImage: "checkmark") } else { Text(s.label) }
+                        }
+                    }
+                    Divider()
+                    Button { showSettings = true } label: { Label("Manage servers…", systemImage: "server.rack") }
+                } label: { Image(systemName: app.servers.count > 1 ? "server.rack" : "gearshape") }
+                    .accessibilityLabel("Servers")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showNew = true } label: { Image(systemName: "plus") }
                     .accessibilityLabel("New session")
             }
         }
-        .sheet(isPresented: $showSettings) { ConnectView(editing: true) }
+        .sheet(isPresented: $showSettings) { ServersView() }
         .sheet(isPresented: $showNew) {
             NewSessionView(store: store) { id in
                 showNew = false
                 app.path.append(id)
             }
         }
+    }
+
+    /// The active server's name once there is a choice, else plain "hooked".
+    private var title: String {
+        guard let c = app.config else { return "hooked" }
+        return app.servers.count > 1 || !c.name.isEmpty ? c.label : "hooked"
     }
 
     @ViewBuilder private func section(_ title: String, _ list: [SessionUnit]) -> some View {
