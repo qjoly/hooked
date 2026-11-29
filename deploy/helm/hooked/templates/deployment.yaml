@@ -33,6 +33,32 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.pi.packages }}
+      initContainers:
+        # Installs pi packages on the home volume before hooked starts. A failure (network, bad ref)
+        # only warns: hooked still starts, with whatever was installed before.
+        - name: pi-packages
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          command:
+            - bash
+            - -c
+            - |
+              for p in "$@"; do
+                pi install "$p" || echo "[hooked] could not install pi package $p" >&2
+              done
+            - pi-packages
+            {{- range . }}
+            - {{ . | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: home
+              mountPath: /home/hooked
+            - name: tmp
+              mountPath: /tmp
+      {{- end }}
       containers:
         - name: hooked
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"

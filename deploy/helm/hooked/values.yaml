@@ -40,6 +40,12 @@ git:
   name: ""
   email: ""
 
+pi:
+  # pi packages (extensions) installed on the home volume at each start, by an init container.
+  # Pin a tag; a newer tag upgrades on the next start. Removing one here does not uninstall it.
+  packages: []
+  #  - git:github.com/5omeOtherGuy/pi-mistral-subscription@v0.3.0
+
 # Plain environment variables.
 env: {}
 #  HOOKED_NO_CONTINUE: "1"
