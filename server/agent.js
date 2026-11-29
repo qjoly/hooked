@@ -36,6 +36,7 @@ import { readSettings } from './settings.js';
 import { enabledModuleIds } from './moduleState.js';
 import { getProvider, getEngine, driverFor, providerLaunchError, defaultProviderId } from './providers.js';
 import { refreshAgentStatus } from './agent-status.js';
+import { extensionPlugins, emitTurnEnd } from './agentExtensions.js';
 import { buildToolCatalog } from './llmTools.js';
 import { contextFromUsage, compactDue } from '../src/lib/promptCache.js';
 import { joinGroup, setSessionMeta, isIncognitoSession } from './sessionMeta.js';
@@ -531,6 +532,8 @@ function sdkOptions({ cwd, model, effort, permissionMode, resumeId, input, st, e
   const hookedMcp = hookedMcpServer(st.launchKey);
   const servers = { ...(mcp || {}), ...(hookedMcp ? { hooked: hookedMcp } : {}) };
   if (Object.keys(servers).length) opts.mcpServers = servers;
+  const plugins = extensionPlugins({ cwd });
+  if (plugins.length) opts.plugins = plugins;
   return opts;
 }
 
@@ -701,6 +704,8 @@ async function readLoop(st) {
         if (st.onId) { const f = st.onId; st.onId = null; f(st); }
       }
       if (!st.sawMsg) { st.sawMsg = true; clearTimeout(st.watchdog); settleReady(st, true); }
+      const ownCompact = st.autoCompacting;
+      if (msg.type === 'assistant' && (msg.message?.content || []).some((b) => b.type === 'tool_use')) st.turnToolIters++;
       const changed = applyMessage(st, msg);
       st.lastMsgAt = Date.now();
       if (isRequestStart(msg)) st.lastRequestAt = Date.now();
@@ -720,7 +725,13 @@ async function readLoop(st) {
         try { setSessionMeta(st.id, { archived: true }); } catch (_) {}
         killSession(st.id, () => {});
       }
-      if (msg.type === 'result') refreshAgentStatus(st, true);
+      if (msg.type === 'result') {
+        refreshAgentStatus(st, true);
+        if (!ownCompact && !msg.is_error && !st.closeAfterTurn && !st.ephemeral) {
+          emitTurnEnd({ id: st.id, cwd: st.cwd, toolIters: st.turnToolIters, waiting: !!st.pendingAsk });
+        }
+        st.turnToolIters = 0;
+      }
       else if (msg.type === 'assistant' || (msg.type === 'system' && msg.subtype === 'init')) refreshAgentStatus(st);
     }
   } catch (e) {
@@ -942,6 +953,9 @@ function launchSession(opts, cb) {
     autoCompacting: false,      // the turn in flight is hooked's own /compact (cf. startAutoCompact)
     dropNextSuggestion: false,  // a suggestion computed after our /compact must not replace the real one
     modelSwitch: null,          // { force, held } around a setModel() we initiated (PreModelSwitch hook)
+    ephemeral: ephemeral === true,
+    turnToolIters: 0,           // assistant messages with a tool call in the turn in flight (cf. emitTurnEnd)
+    sdkLaunch: null,            // { env, mcp } the CLI was spawned with, reused by sideFork()
   };
   // Enregistrés SYNCHRONEMENT (avant l'attente de l'env) : une reprise concurrente de la même
   // session doit être rejetée tout de suite, et la session doit être annulable pendant son démarrage.
@@ -1003,6 +1017,7 @@ function launchSession(opts, cb) {
       return;
     }
     try {
+      st.sdkLaunch = { env, mcp: injected.servers };
       st.q = query({ prompt: input, options: sdkOptions({ cwd: dir, model, effort, permissionMode, resumeId: id, input, st, env, mcp: injected.servers }) });
     } catch (e) {
       st.error = 'agent sdk query failed: ' + ((e && e.message) || e);
@@ -2063,6 +2078,59 @@ function clearAgentState() {
   for (const st of live.values()) { st.activity = null; st.followup = null; }
 }
 
+// A throwaway fork of a live Claude session, for work that must not touch its conversation (cf.
+// modules/learning). Same options as the parent, so the request reuses its cached prefix; tools are
+// refused by a PreToolUse hook rather than removed, since removing them would change that prefix.
+// Not persisted, and hook.cjs skips it (HOOKED_SIDE_FORK), so no session shows up in the dashboard.
+async function sideFork(id, { prompt, allowTool = () => false, maxTurns = 8, timeoutMs = 5 * 60_000 } = {}) {
+  const st = agentSession(id);
+  if (!st || st.engine !== 'claude' || !st.sdkLaunch || !st.id) throw err400('no live Claude session for this id');
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  timer.unref?.();
+  const allowed = (name, input) => { try { return !!allowTool(name, input); } catch (_) { return false; } };
+  const REFUSED = 'Not available in this review.';
+  const opts = {
+    ...sdkOptions({
+      cwd: st.cwd, model: st.model, effort: st.effort, permissionMode: st.permissionMode, resumeId: st.id, st,
+      env: { ...st.sdkLaunch.env, HOOKED_SIDE_FORK: '1' }, mcp: st.sdkLaunch.mcp,
+    }),
+    abortController: abort,
+    forkSession: true,
+    persistSession: false,
+    includePartialMessages: false,
+    promptSuggestions: false,
+    maxTurns,
+    stderr: () => {},
+    canUseTool: async (name, input) => (allowed(name, input)
+      ? { behavior: 'allow', updatedInput: input }
+      : { behavior: 'deny', message: REFUSED }),
+    hooks: {
+      PreToolUse: [{ hooks: [async (input) => ({ hookSpecificOutput: allowed(input.tool_name, input.tool_input)
+        ? { hookEventName: 'PreToolUse', permissionDecision: 'allow' }
+        : { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REFUSED } })] }],
+    },
+  };
+  let text = '';
+  let result = null;
+  try {
+    for await (const msg of query({ prompt, options: opts })) {
+      if (msg.type === 'assistant') {
+        const t = (msg.message?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+        if (t) text = t;
+      } else if (msg.type === 'result') result = msg;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  if (abort.signal.aborted && !result) throw new Error('review timed out');
+  return {
+    text: (typeof result?.result === 'string' && result.result.trim()) || text,
+    costUsd: result?.total_cost_usd || 0,
+    isError: !!result?.is_error,
+  };
+}
+
 export {
   agentAlive, agentSession, liveSessionIds, liveSessionCwds,
   agentBusy, agentActivity, agentFollowup, agentLastProse, agentMode, agentAutoApprove, agentPendingAsk,
@@ -2077,5 +2145,5 @@ export {
   isRequestStart, shouldAutoCompact, autoCompactTick, startAutoCompactScheduler, agentCacheInfo, decideModelSwitch,
   runInteractiveCommand, formatInteractiveCommand, whenReady, settleReady,
   parseBangCommand, formatLocalCommand, stripAnsi, runLocalCommand,
-  PLAN_ACTIONS, err400,
+  PLAN_ACTIONS, err400, sideFork,
 };
