@@ -1,8 +1,12 @@
 // Pure rules of the Learning module: when a review is due, what a review may write.
 
-export const TURN_INTERVAL = 10;   // user turns since the last review
-export const TOOL_INTERVAL = 15;   // tool-calling iterations since the last review
+// A review re-reads the whole conversation: spaced out so it stays cheap on long sessions.
+export const TURN_INTERVAL = 20;   // user turns since the last review
+export const TOOL_INTERVAL = 40;   // tool-calling iterations since the last review
 export const MAX_ACTIONS = 3;
+// The existing skills go into the prompt, so the review answers in one turn without reading files
+// (each extra turn re-reads the conversation). Past this many characters, only their index does.
+export const MAX_INLINE_SKILLS = 40_000;
 export const MAX_BODY = 20_000;
 export const MAX_DESCRIPTION = 300;
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
@@ -50,10 +54,24 @@ export function renderSkillMd({ name, description, body }) {
   return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body.trim()}\n`;
 }
 
+// The existing skills as the review sees them: full text while they fit MAX_INLINE_SKILLS, then
+// name and description only. `skills` carry their SKILL.md in `raw`.
+export function skillsForPrompt(skills, locked = []) {
+  if (!skills.length) return '(none yet)';
+  let budget = MAX_INLINE_SKILLS;
+  return skills.map((s) => {
+    const head = `### ${s.name}${locked.includes(s.name) ? ' (locked, do not update)' : ''}`;
+    const raw = String(s.raw || '').trim();
+    if (raw && raw.length <= budget) {
+      budget -= raw.length;
+      return `${head}\n${raw}`;
+    }
+    return `${head}\n(${s.description || 'no description'}; full text not included)`;
+  }).join('\n\n');
+}
+
 export function reviewPrompt({ skills, locked, dir, focus }) {
-  const index = skills.length
-    ? skills.map((s) => `- ${s.name}: ${s.description}${locked.includes(s.name) ? ' (locked)' : ''} — ${s.path}`).join('\n')
-    : '(none yet)';
+  const index = skillsForPrompt(skills, locked);
   return [
     '[hooked learning review] This is not a request from the user. Do not continue their task.',
     '',
@@ -69,10 +87,10 @@ export function reviewPrompt({ skills, locked, dir, focus }) {
     '',
     'A skill covers a class of tasks: rules and steps, not a narrative. Prefer updating an existing learned skill over creating a near-duplicate. Most turns teach nothing new: an empty list is a fine answer.',
     '',
-    'Existing learned skills:',
+    'Existing learned skills (their full text, so you can update one without reading any file):',
     index,
     '',
-    'You may only use Read, Glob and Grep (to read an existing skill before updating it). Every other tool is refused.',
+    'Do not call any tool: everything you need is above, and every tool is refused. Answer in this single reply.',
     '',
     `Answer with ONLY one fenced json block, at most ${MAX_ACTIONS} actions. An update replaces the whole body, so carry over what still holds.`,
     '```json',
