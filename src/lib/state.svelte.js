@@ -120,9 +120,9 @@ export function unarchive(id) { if (isArchived(id)) patchMeta(id, { archived: fa
 // hooked kills the CLI subprocesses, `SessionEnd` fires, the session flips to 'ended' and used to
 // leave the active list on the spot — so a session you never archived had to be hunted down in the
 // Archived tab. A session that ended in the last 24 h stays where you look for it, with its Resume
-// button. Only an EXPLICIT archive moves a session immediately.
+// button. Only an EXPLICIT archive moves a session immediately. A pinned session never goes cold.
 export function isSessionArchived(s) {
-  return !!s && (isArchived(s.id) || isFinishedAndCold(s));
+  return !!s && (isArchived(s.id) || (!ui.pinned.includes(s.id) && isFinishedAndCold(s)));
 }
 // ─── Mode incognito (drapeau par session dans session-meta, cf. server/sessionMeta.js) ───────
 // Pour les screenshares : quand le mode est actif, le dashboard n'affiche QUE les sessions
