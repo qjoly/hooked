@@ -384,7 +384,8 @@
   .err { display: flex; gap: var(--space-6); align-items: flex-start; margin: var(--space-8) 0 0; color: var(--attention); font-size: var(--t-meta); }
 
   .list { display: flex; flex-direction: column; gap: var(--space-8); }
-  .card { position: relative; border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--bg2); padding: var(--space-10) var(--space-12); }
+  /* overflow: the global .card clips, which hid the actions menu below the card. */
+  .card { position: relative; overflow: visible; cursor: default; border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--bg2); padding: var(--space-10) var(--space-12); }
   .card.def { border-color: var(--accent); }
   .row { display: flex; align-items: center; gap: var(--space-11); }
   .avatar {
