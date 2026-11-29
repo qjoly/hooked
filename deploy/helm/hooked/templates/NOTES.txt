@@ -1,0 +1,14 @@
+hooked has no authentication of its own: anyone who reaches it can run commands through its sessions.
+Keep it behind your own access control.
+
+1. Sign Claude in, once (the credentials stay on the volume):
+
+   kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "hooked.fullname" . }} -- claude
+   then type /login, follow the link, and quit with /exit.
+
+2. Open it:
+
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "hooked.fullname" . }} 4123:{{ .Values.service.port }}
+   then http://localhost:4123
+
+Projects live under /home/hooked/work (clone them from a session or with kubectl exec).
