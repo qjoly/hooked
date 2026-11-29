@@ -51,6 +51,21 @@ helm upgrade hooked deploy/helm/hooked -n hooked --reuse-values \
 replace the interactive login. Anything else a session needs, an SSH key for pushes or a signing
 key, goes in through `extraVolumes` / `extraVolumeMounts`, or into `/home/hooked` directly.
 
+## pi packages
+
+`pi.packages` lists pi extensions to install on the volume, by an init container, at each start.
+Pin a tag: a newer one upgrades on the next start; removing an entry does not uninstall it.
+
+```yaml
+pi:
+  packages:
+    - git:github.com/5omeOtherGuy/pi-mistral-subscription@v0.3.0
+```
+
+A sign-in that an extension adds (the Mistral subscription above) is only offered by pi's own
+`/login`, not by `pi auth login`, so not by the Accounts panel either (pi issue #9448). Do it once
+in the pod: `kubectl exec -it deploy/hooked -- pi`, then `/login`.
+
 ## Not available in a pod
 
 The macOS integrations (Ghostty, the folder picker, opening an editor), the desktop and mobile
