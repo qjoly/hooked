@@ -5,6 +5,7 @@
 import { sanitizeModules } from '#modules/index.js';
 import { loadModules } from './modules.svelte.js';
 import { floating } from './floating.svelte.js';
+import { reloadUserTheme } from './theme.svelte.js';
 import { getSessionsFull, connectSSE, getSettings, saveSettings as apiSaveSettings, getTags, saveTags, replaceTags, suggestTags, getSessionMeta, saveSessionMeta, groupOp, kill, getAccount, getProviders } from './api.js';
 import { setProviderList } from './providers.js';
 import { NOTIFY_KINDS, notifyKeyFor, countsForBadge } from './notify.js';
@@ -400,9 +401,10 @@ export function cycleTheme() {
 // 'legacy' = data-scheme="legacy" → ancien thème crème/terracotta ;
 // 'datadog' = data-scheme="datadog" → violet Datadog, surfaces froides, densité d'outil ;
 // 'gruvbox' = data-scheme="gruvbox" → palette gruvbox (crème / brun chaud, accent orange) ;
-// 'claude'  = data-scheme="claude"  → la webui de Claude Desktop (ivoire chaud, argile, rayons larges).
+// 'claude'  = data-scheme="claude"  → la webui de Claude Desktop (ivoire chaud, argile, rayons larges) ;
+// 'hermes'  = data-scheme="hermes"  → Hermes Desktop (neutres GitHub, bleu Nous, angles quasi vifs).
 const SCHEME_KEY = 'hooked.scheme';
-const SCHEME_ORDER = ['default', 'indigo', 'legacy', 'datadog', 'gruvbox', 'claude'];
+const SCHEME_ORDER = ['default', 'indigo', 'legacy', 'datadog', 'gruvbox', 'claude', 'hermes'];
 function readScheme() {
   if (typeof localStorage === 'undefined') return 'default';
   try { const s = localStorage.getItem(SCHEME_KEY); return SCHEME_ORDER.includes(s) ? s : 'default'; }
@@ -692,6 +694,7 @@ export function startLive() {
       if (ui.incognito && !data.sessions.some((x) => x.id === session)) return;
       floating.query = { spec, session };
     },
+    onUserTheme: reloadUserTheme,
   });
   // filet : rafraîchit la liste régulièrement même sans évènement
   setInterval(scheduleRefresh, 5000);

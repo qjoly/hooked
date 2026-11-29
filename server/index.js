@@ -53,6 +53,7 @@ export * from './profileRemoval.js';
 export * from './mcpServers.js';
 export * from './images.js';
 export * from './userFiles.js';
+export * from './userTheme.js';
 export * from './screenshots.js';
 export * from './shutdown.js';
 export * from './status.js';

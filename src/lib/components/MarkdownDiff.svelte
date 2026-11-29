@@ -19,6 +19,6 @@
 </div>
 
 <style>
-  .mdd { padding: 10px 0; }
-  .mdd-empty { padding: 4px 24px; color: var(--muted); font-style: italic; }
+  .mdd { padding: var(--space-10) 0; }
+  .mdd-empty { padding: var(--space-4) var(--space-24); color: var(--muted); font-style: italic; }
 </style>

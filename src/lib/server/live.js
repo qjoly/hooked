@@ -2,7 +2,7 @@
 // clients SSE, partagés par toutes les requêtes /api/stream. Reprend la logique de
 // l'ancien server.js (fs.watch HOOKED_DIR + PROJECTS_DIR récursif, débounce, heartbeat).
 import fs from 'node:fs';
-import { HOOKED_DIR, PROJECTS_DIR, onShutdown } from './core.js';
+import { HOOKED_DIR, PROJECTS_DIR, USER_THEME_FILE, onShutdown } from './core.js';
 
 const encoder = new TextEncoder();
 const TICK = encoder.encode('data: tick\n\n');
@@ -34,6 +34,8 @@ function ensureStarted() {
   // (récursif — macOS/Windows) pour pousser dès qu'un message est écrit.
   watch(PROJECTS_DIR, { recursive: true });
   setInterval(broadcast, 4000).unref();
+  // Polled rather than fs.watch: it follows a symlinked theme.css and survives atomic saves.
+  fs.watchFile(USER_THEME_FILE, { interval: 1000, persistent: false }, onUserTheme);
   // Ces watchers sont les DEUX handles qui retenaient le processus après un Ctrl+C : adapter-node
   // ferme le listener HTTP mais ne sort jamais, donc un handle non libéré fait vivre le processus
   // pour toujours. Ils sont unref() (comme le heartbeat juste au-dessus) et fermés à l'arrêt.
@@ -54,10 +56,15 @@ function watch(dir, opts) {
 // drainent pas et adapter-node attend son SHUTDOWN_TIMEOUT (30 s) avant de fermer le serveur.
 export function stopLive() {
   for (const w of state.watchers.splice(0)) { try { w.close(); } catch (_) {} }
+  fs.unwatchFile(USER_THEME_FILE);
   clearTimeout(state.debounce);
   for (const c of [...state.clients]) { try { c.close(); } catch (_) {} }
   state.clients.clear();
   state.started = false;
+}
+
+function onUserTheme(cur, prev) {
+  if (cur.mtimeMs !== prev.mtimeMs || cur.size !== prev.size) broadcastEvent('userTheme', {});
 }
 
 // A named event for the open dashboards (e.g. a chart Claude asked to show), next to the ticks.

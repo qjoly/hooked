@@ -351,7 +351,7 @@ The one good-news empty state: a roasted-brown cup with rising steam, the only p
 The coffee world is the default and lives on bare `:root` (light), `@media (prefers-color-scheme: dark) :root:not([data-theme="light"])` and `:root[data-theme="dark"]` (identical dark values). Every other scheme is selected with `data-scheme` on `<html>`:
 
 - `:root[data-scheme]` is the **base of every other scheme** and is the whole **indigo** scheme (the former default; `indigo` adds nothing). It restores the indigo values and neutralises the coffee-only tokens: `--font-display` → `--font`, `--shell-*` → the panel tokens, `--grain*: none`, `--icon-tint: initial`, `--bubble-user-*` → accent, `--bar-fill` → indigo gradient, `--lot-display: none` and `--lot-*` → `--bar-fill`, plus its own tags and code inks. It must stay above the scheme blocks (equal specificity).
-- `legacy`, `gruvbox`, `claude` and `datadog` each override on top of that base, light then dark (`(0,3,0)` dark selectors). `claude` adds component radii; `datadog` adds a full layout layer and draws states as bars instead of shaped dots.
+- `legacy`, `gruvbox`, `claude`, `hermes` and `datadog` each override on top of that base, light then dark (`(0,3,0)` dark selectors). `claude` adds component radii; `hermes` caps radii at 4px and unboxes the conversation; `datadog` adds a full layout layer and draws states as bars instead of shaped dots.
 - `data-corners="sharp"` is a third, orthogonal axis that zeroes every radius.
 
 A new coffee-only token must get a neutral value in `:root[data-scheme]`, or every other scheme inherits coffee.

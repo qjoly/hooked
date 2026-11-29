@@ -77,38 +77,38 @@
 </div>
 
 <style>
-  .et-head { margin-bottom: 16px; padding-right: 24px; }
+  .et-head { margin-bottom: var(--space-16); padding-right: var(--space-24); }
   .et-title { font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; }
-  .et-sess { font-size: var(--t-ui); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
-  .et-label { display: block; font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 14px 0 7px; }
-  .et-add { display: flex; gap: 8px; }
+  .et-sess { font-size: var(--t-ui); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: var(--space-2); }
+  .et-label { display: block; font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: var(--space-14) 0 var(--space-7); }
+  .et-add { display: flex; gap: var(--space-8); }
   .et-add input {
-    flex: 1; background: var(--input); border: 1px solid var(--border); border-radius: 9px;
-    padding: 9px 12px; font: inherit; font-size: var(--t-ui); color: var(--text);
+    flex: 1; background: var(--input); border: 1px solid var(--border); border-radius: var(--radius-9);
+    padding: var(--space-9) var(--space-12); font: inherit; font-size: var(--t-ui); color: var(--text);
   }
   .et-add input::placeholder { color: var(--muted); }
   .et-add input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .et-addbtn {
-    background: var(--accent); color: var(--accent-fg); border: none; border-radius: 9px;
-    padding: 0 16px; font: inherit; font-size: var(--t-ui); font-weight: 700; cursor: pointer;
+    background: var(--accent); color: var(--accent-fg); border: none; border-radius: var(--radius-9);
+    padding: 0 var(--space-16); font: inherit; font-size: var(--t-ui); font-weight: 700; cursor: pointer;
   }
   .et-addbtn:hover { background: var(--accent-d); }
-  .et-list { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-  .et-empty { color: var(--muted); font-size: var(--t-ui); padding: 10px 2px; }
+  .et-list { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); }
+  .et-empty { color: var(--muted); font-size: var(--t-ui); padding: var(--space-10) var(--space-2); }
   .et-row {
-    display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
-    background: var(--bg2); border: 1px solid var(--border); border-radius: 10px;
-    padding: 9px 11px; cursor: pointer; font: inherit; color: var(--text); transition: background .12s, border-color .12s;
+    display: flex; align-items: center; gap: var(--space-10); width: 100%; text-align: left;
+    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-10);
+    padding: var(--space-9) var(--space-11); cursor: pointer; font: inherit; color: var(--text); transition: background .12s, border-color .12s;
   }
   .et-row:hover { border-color: var(--border2); }
   .et-row.on { background: var(--accent-soft); border-color: var(--accent); }
-  .et-sw { width: 11px; height: 11px; border-radius: 4px; flex: 0 0 auto; }
+  .et-sw { width: 11px; height: 11px; border-radius: var(--radius-4); flex: 0 0 auto; }
   .et-name { flex: 1; font-size: var(--t-ui); }
   .et-check { color: var(--accent); flex: 0 0 auto; }
-  .et-foot { display: flex; justify-content: flex-end; margin-top: 18px; }
+  .et-foot { display: flex; justify-content: flex-end; margin-top: var(--space-18); }
   .et-done {
-    background: var(--chip); color: var(--text); border: 1px solid var(--border); border-radius: 9px;
-    padding: 8px 18px; font: inherit; font-size: var(--t-ui); font-weight: 600; cursor: pointer;
+    background: var(--chip); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-9);
+    padding: var(--space-8) var(--space-18); font: inherit; font-size: var(--t-ui); font-weight: 600; cursor: pointer;
   }
   .et-done:hover { background: var(--hover); }
   .et-done:disabled { opacity: .6; cursor: progress; }

@@ -78,13 +78,13 @@
 <style>
   /* Tout en variables CSS, comme TerminalBlock : suit clair/sombre et toutes les palettes. */
   /* width 100% : la bulle parente est élargie pour nous (cf. ChatBubble), on la remplit. */
-  .pb { width: 100%; margin: 6px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg3); overflow: hidden; }
+  .pb { width: 100%; margin: var(--space-6) 0; border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--bg3); overflow: hidden; }
   /* vivant = contour d'accent : dans un fil long, on repère d'un coup d'œil le terminal actif */
   .pb:not(.dead) { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 
   .pb-head {
-    display: flex; align-items: center; gap: 7px; min-width: 0;
-    padding: 4px 6px 4px 9px; background: var(--chip); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: var(--space-7); min-width: 0;
+    padding: var(--space-4) var(--space-6) var(--space-4) var(--space-9); background: var(--chip); border-bottom: 1px solid var(--border);
   }
   .pb-ico { color: var(--muted); display: inline-flex; flex: 0 0 auto; }
   .pb-cmd {
@@ -99,19 +99,19 @@
   }
   .pb-tag {
     flex: 0 0 auto; font-family: var(--mono); font-size: var(--t-micro); font-weight: 700;
-    color: var(--muted); background: var(--bg2); border-radius: 4px; padding: 1px 5px;
+    color: var(--muted); background: var(--bg2); border-radius: var(--radius-4); padding: 1px var(--space-5);
   }
   .pb-tag.live { color: var(--success); background: var(--success-soft); }
   .pb-x {
     flex: 0 0 auto; background: transparent; border: 1px solid var(--border); color: var(--muted);
-    border-radius: 5px; padding: 2px 5px; cursor: pointer; display: inline-flex; align-items: center;
+    border-radius: var(--radius-5); padding: var(--space-2) var(--space-5); cursor: pointer; display: inline-flex; align-items: center;
   }
   .pb-x:hover:not(:disabled) { color: var(--danger); background: var(--hover); }
 
   /* hauteur fixe : un terminal dans un fil ne doit pas pousser la conversation à l'infini */
   .pb-term { height: 340px; display: flex; flex-direction: column; }
   .pb-gone {
-    padding: 7px 10px; font-family: var(--mono); font-size: var(--t-micro);
+    padding: var(--space-7) var(--space-10); font-family: var(--mono); font-size: var(--t-micro);
     color: var(--muted); font-style: italic;
   }
 </style>

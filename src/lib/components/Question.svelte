@@ -227,16 +227,16 @@
 </div>
 
 <style>
-  .q-opt-row { display: flex; align-items: stretch; gap: 6px; }
+  .q-opt-row { display: flex; align-items: stretch; gap: var(--space-6); }
   .q-opt-row :global(.q-opt) { flex: 1; }
   .q-annotate {
-    flex-shrink: 0; width: 36px; border: 1px solid var(--border); border-radius: 12px;
+    flex-shrink: 0; width: 36px; border: 1px solid var(--border); border-radius: var(--radius-12);
     background: var(--bg2); color: var(--muted); cursor: pointer; font-size: var(--t-body);
     transition: border-color .12s, color .12s, background .12s;
   }
   .q-annotate:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-d); }
   .q-annotate.on { border-color: var(--accent); color: #fff; background: var(--accent); }
   .q-annotate:disabled { opacity: .5; cursor: default; }
-  .q-note { margin-top: 6px; padding-left: 27px; }
-  .q-note textarea { width: 100%; font: inherit; font-size: var(--t-ui); padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); resize: vertical; box-sizing: border-box; }
+  .q-note { margin-top: var(--space-6); padding-left: var(--space-27); }
+  .q-note textarea { width: 100%; font: inherit; font-size: var(--t-ui); padding: var(--space-6) var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--surface); color: var(--text); resize: vertical; box-sizing: border-box; }
 </style>

@@ -59,7 +59,7 @@
   }
 </script>
 
-<h2 style="margin:0 0 4px"><Icon name="link" size={18} /> Move to another account</h2>
+<h2 style="margin:0 0 var(--space-4)"><Icon name="link" size={18} /> Move to another account</h2>
 <p class="intro">
   Stops <b>{r.title || 'this session'}</b> and resumes it from its conversation on another account or
   server. Its history, tags and group stay. {#if r.busy}<b>A turn is in progress and will be lost.</b>{:else}A turn in progress would be lost.{/if}
@@ -100,9 +100,9 @@
 {/if}
 
 <style>
-  .intro { color: var(--muted); font-size: var(--t-ui); line-height: 1.5; margin: 0 0 14px; }
+  .intro { color: var(--muted); font-size: var(--t-ui); line-height: 1.5; margin: 0 0 var(--space-14); }
   .muted { color: var(--muted); font-size: var(--t-ui); }
-  .hint { color: var(--muted); font-size: var(--t-meta); line-height: 1.5; margin: 8px 0 0; }
-  .err { display: flex; gap: 6px; align-items: flex-start; color: var(--attention); font-size: var(--t-meta); margin: 10px 0 0; }
-  .link { background: none; border: none; color: var(--muted); font-size: var(--t-ui); cursor: pointer; text-decoration: underline; padding: 0 0 0 12px; }
+  .hint { color: var(--muted); font-size: var(--t-meta); line-height: 1.5; margin: var(--space-8) 0 0; }
+  .err { display: flex; gap: var(--space-6); align-items: flex-start; color: var(--attention); font-size: var(--t-meta); margin: var(--space-10) 0 0; }
+  .link { background: none; border: none; color: var(--muted); font-size: var(--t-ui); cursor: pointer; text-decoration: underline; padding: 0 0 0 var(--space-12); }
 </style>
