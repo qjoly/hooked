@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readSettings } from './settings.js';
-import { MODULES, MODULE_IDS, moduleOn } from '../modules/index.js';
+import { MODULES, MODULE_IDS, moduleOn, moduleActive } from '../modules/index.js';
+import { flagOn } from '../src/lib/featureFlags.js';
 
 // The repo root can't be derived from import.meta.dirname alone: in dev this file runs from
 // <repo>/server, the prod bundle from build/server/chunks. process.cwd() first: `npm run live` and
@@ -28,12 +29,13 @@ function modulesDir() {
   return null;
 }
 
+// On = switched on in Settings → Modules and, for a module behind a feature flag, that flag on.
 function moduleEnabled(id, settings = readSettings()) {
-  return MODULE_IDS.includes(id) && moduleOn(settings, id);
+  return MODULE_IDS.includes(id) && moduleActive(settings, id);
 }
 
 function enabledModuleIds(settings = readSettings()) {
-  return MODULE_IDS.filter((id) => moduleOn(settings, id));
+  return MODULE_IDS.filter((id) => moduleActive(settings, id));
 }
 
 // The pi packages of the modules that are on (modules/<id>/pi), absolute paths.
@@ -45,9 +47,11 @@ function modulePiPackages(settings = readSettings()) {
     .filter((p) => { try { return fs.statSync(path.join(p, 'package.json')).isFile(); } catch (_) { return false; } });
 }
 
-// The modules as the dashboard lists them.
+// The modules as the dashboard lists them. `enabled` is the switch; `flagged` says the module's
+// feature flag is off (GET /api/modules reports such a module unavailable, so the native apps,
+// which do not know the flags, hide it too).
 function listModules(settings = readSettings()) {
-  return MODULES.map((m) => ({ ...m, enabled: moduleOn(settings, m.id) }));
+  return MODULES.map((m) => ({ ...m, enabled: moduleOn(settings, m.id), flagged: !!m.flag && !flagOn(settings, m.flag) }));
 }
 
 export { modulesDir, moduleEnabled, enabledModuleIds, modulePiPackages, listModules };

@@ -1,0 +1,295 @@
+/*
+ * The hub's nodes: the registry (nodes.json), their credentials, their state, and a transport per
+ * node (transport.js). This is the contract the rest of the hub codes against:
+ *
+ *   startNodes() / stopNodes()   load the registry, register the auth verifier ('hub-nodes'), watch
+ *                                for offline nodes / undo all of it (channels closed, pending
+ *                                requests answered 502)
+ *   listNodes()                  [{ id, label, mode, status, lastSeen, version }]
+ *   transportFor(id)             { mode, request(method, path, { headers, body, signal }), status() } | null
+ *   onNodesChange(fn)            → unsubscribe; a node connected, disconnected, or the registry changed
+ *   addNode({ id, label })       → { id, label, mode, token }: the clear token, returned ONCE
+ *   revokeNode(id)               removes the node and closes its channel
+ *   validNodeId(id)              the registry's id rule (enrolment validates with it)
+ *
+ * nodes.json (HOOKED_DIR, mode 0600) is an array:
+ *   { id, label, mode: 'tunnel', tokenHash, createdAt }   the node connects to us (sha256 of its token)
+ *   { id, label, mode: 'direct', url, token }             V2: we call the node (DirectTransport is a stub)
+ *
+ * Pinned on globalThis like the other registries: Vite re-executes this file after a change in
+ * `npm run live`, and the open channels must survive it.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { HOOKED_DIR } from '#server/config.js';
+import { registerTokenVerifier, unregisterTokenVerifier } from '#server/auth.js';
+import { createTunnelHub } from './tunnelHub.js';
+import { tunnelTransport, directTransport } from './transport.js';
+
+const NODES_FILE = path.join(HOOKED_DIR, 'nodes.json');
+const VERIFIER = 'hub-nodes';
+// A node without a channel for this long is offline (it gets this long to reconnect unnoticed).
+const OFFLINE_AFTER_MS = 45_000;
+const OFFLINE_CHECK_MS = 5_000;
+const ID_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+const MAX_NODES = 100;
+
+const G = (globalThis[Symbol.for('hooked.hub.nodes')] ??= {
+  started: false,
+  cache: null,          // { mtimeMs, list } — nodes.json, reloaded when its mtime changes
+  hub: null,            // the tunnel hub (tunnelHub.js), one per start
+  lastChannel: new Map(), // id → ms of the last time a channel was open (connect or drop)
+  lastSeen: new Map(),  // id → ms of the last contact
+  versions: new Map(),  // id → hooked version the node announced
+  incompatible: new Set(), // ids whose last connection spoke another protocol
+  listeners: new Set(),
+  timer: null,
+  snapshot: '',         // last statuses, to fire onNodesChange on a transition
+});
+
+const sha256 = (s) => createHash('sha256').update(String(s)).digest('hex');
+const isTunnelPath = (p) => p === '/api/hub/tunnel' || String(p || '').startsWith('/api/hub/tunnel/');
+
+// ─── nodes.json ────────────────────────────────────────────────────────────────────────────
+
+function normalizeEntry(e) {
+  if (!e || typeof e !== 'object' || typeof e.id !== 'string' || !ID_RE.test(e.id)) return null;
+  const label = typeof e.label === 'string' && e.label.trim() ? e.label.trim().slice(0, 80) : e.id;
+  if (e.mode === 'direct') {
+    if (typeof e.url !== 'string' || typeof e.token !== 'string') return null;
+    return { id: e.id, label, mode: 'direct', url: e.url, token: e.token };
+  }
+  if (typeof e.tokenHash !== 'string' || !/^[0-9a-f]{64}$/.test(e.tokenHash)) return null;
+  return { id: e.id, label, mode: 'tunnel', tokenHash: e.tokenHash, createdAt: Number(e.createdAt) || 0 };
+}
+
+function normalizeRegistry(raw) {
+  const seen = new Set();
+  const out = [];
+  for (const e of Array.isArray(raw) ? raw : []) {
+    const n = normalizeEntry(e);
+    if (n && !seen.has(n.id)) { seen.add(n.id); out.push(n); }
+  }
+  return out;
+}
+
+function loadRegistry() {
+  let mtimeMs = 0;
+  try { mtimeMs = fs.statSync(NODES_FILE).mtimeMs; } catch (_) { G.cache = { mtimeMs: 0, list: [] }; return G.cache.list; }
+  if (G.cache && G.cache.mtimeMs === mtimeMs) return G.cache.list;
+  let list;
+  try { list = normalizeRegistry(JSON.parse(fs.readFileSync(NODES_FILE, 'utf8'))); } catch (_) { list = []; }
+  const changed = G.cache && G.cache.mtimeMs !== 0;
+  G.cache = { mtimeMs, list };
+  if (changed) setTimeout(emit, 0); // edited by hand while running
+  return list;
+}
+
+function saveRegistry(list) {
+  fs.mkdirSync(HOOKED_DIR, { recursive: true });
+  const tmp = NODES_FILE + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2) + '\n', { mode: 0o600 });
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, NODES_FILE);
+  let mtimeMs = 0;
+  try { mtimeMs = fs.statSync(NODES_FILE).mtimeMs; } catch (_) {}
+  G.cache = { mtimeMs, list };
+  emit();
+}
+
+const validNodeId = (id) => typeof id === 'string' && ID_RE.test(id);
+
+const entryOf = (id) => loadRegistry().find((n) => n.id === id) || null;
+
+// Enrolls a tunnel node. The clear token is returned ONCE (to hand to the node's hub.json); only its
+// hash is stored.
+function addNode({ id, label } = {}) {
+  const nid = String(id || '').trim().toLowerCase();
+  if (!ID_RE.test(nid)) throw new Error('a node id is 1-63 characters: lowercase letters, digits, ".", "_" or "-"');
+  const list = loadRegistry();
+  if (list.some((n) => n.id === nid)) throw new Error(`node ${nid} already exists`);
+  if (list.length >= MAX_NODES) throw new Error('too many nodes');
+  const token = 'hkn_' + randomBytes(32).toString('base64url');
+  const entry = {
+    id: nid,
+    label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 80) : nid,
+    mode: 'tunnel',
+    tokenHash: sha256(token),
+    createdAt: Date.now(),
+  };
+  saveRegistry([...list, entry]);
+  return { id: entry.id, label: entry.label, mode: entry.mode, token };
+}
+
+function revokeNode(id) {
+  const list = loadRegistry();
+  const next = list.filter((n) => n.id !== id);
+  if (next.length === list.length) return false;
+  saveRegistry(next);
+  G.hub?.closeChannel(id, 'node revoked');
+  G.lastChannel.delete(id);
+  G.lastSeen.delete(id);
+  G.versions.delete(id);
+  G.incompatible.delete(id);
+  return true;
+}
+
+// The tunnel node a token belongs to, or null.
+function verifyNodeToken(token) {
+  if (typeof token !== 'string' || !token.startsWith('hkn_')) return null;
+  const h = Buffer.from(sha256(token));
+  for (const n of loadRegistry()) {
+    if (n.mode !== 'tunnel') continue;
+    const b = Buffer.from(n.tokenHash);
+    if (b.length === h.length && timingSafeEqual(b, h)) return n;
+  }
+  return null;
+}
+
+// The node behind a tunnel request (bearer token), or null.
+function nodeOfRequest(request) {
+  const m = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.get('authorization') || '');
+  return m ? verifyNodeToken(m[1]) : null;
+}
+
+// auth.js verifier: a node token is a principal on the tunnel routes only, nowhere else.
+function nodeVerifier(token, event) {
+  if (event?.url && !isTunnelPath(event.url.pathname)) return null;
+  const n = verifyNodeToken(token);
+  return n ? { kind: 'node', id: n.id, scopes: ['node'] } : null;
+}
+
+// ─── state ─────────────────────────────────────────────────────────────────────────────────
+
+function nodeStatus(id) {
+  const n = entryOf(id);
+  if (!n) return 'offline';
+  if (G.incompatible.has(id)) return 'incompatible';
+  if (n.mode !== 'tunnel') return 'offline'; // direct: V2
+  if (G.hub?.hasChannel(id)) return 'online';
+  const at = G.lastChannel.get(id);
+  return G.started && at && Date.now() - at < OFFLINE_AFTER_MS ? 'online' : 'offline';
+}
+
+function listNodes() {
+  return loadRegistry().map((n) => {
+    const seen = G.lastSeen.get(n.id);
+    return {
+      id: n.id,
+      label: n.label,
+      mode: n.mode,
+      status: nodeStatus(n.id),
+      lastSeen: seen ? new Date(seen).toISOString() : null,
+      version: G.versions.get(n.id) || null,
+    };
+  });
+}
+
+function transportFor(id) {
+  const n = entryOf(id);
+  if (!n) return null;
+  const status = () => nodeStatus(id);
+  if (n.mode === 'direct') return directTransport(n, status);
+  if (!G.hub) {
+    // Not started: a transport that says so instead of a null the caller would take for "unknown".
+    return { mode: 'tunnel', status, request: async () => new Response(JSON.stringify({ ok: false, error: 'node offline' }), { status: 502, headers: { 'Content-Type': 'application/json' } }) };
+  }
+  return tunnelTransport(G.hub, id, status);
+}
+
+function onNodesChange(fn) {
+  G.listeners.add(fn);
+  return () => G.listeners.delete(fn);
+}
+
+function emit() {
+  G.snapshot = statusSnapshot();
+  for (const fn of [...G.listeners]) {
+    try { fn(); } catch (_) { /* a listener's failure is its own */ }
+  }
+}
+
+const statusSnapshot = () => JSON.stringify(listNodes().map((n) => [n.id, n.status]));
+
+function touch(id) {
+  G.lastSeen.set(id, Date.now());
+}
+
+// ─── lifecycle ─────────────────────────────────────────────────────────────────────────────
+
+function startNodes() {
+  if (G.started) return;
+  G.started = true;
+  loadRegistry();
+  G.hub = createTunnelHub({
+    verify: nodeOfRequest,
+    onConnect(id, { version, compatible }) {
+      touch(id);
+      if (version) G.versions.set(id, version);
+      if (compatible) { G.incompatible.delete(id); G.lastChannel.set(id, Date.now()); } else G.incompatible.add(id);
+      emit();
+    },
+    onDisconnect(id) {
+      touch(id);
+      G.lastChannel.set(id, Date.now());
+      emit();
+    },
+    onContact: touch,
+  });
+  registerTokenVerifier(VERIFIER, nodeVerifier);
+  G.snapshot = statusSnapshot();
+  G.timer = setInterval(() => {
+    const snap = statusSnapshot();
+    if (snap !== G.snapshot) emit();
+  }, OFFLINE_CHECK_MS);
+  G.timer.unref?.();
+}
+
+function stopNodes() {
+  if (!G.started) return;
+  G.started = false;
+  unregisterTokenVerifier(VERIFIER);
+  clearInterval(G.timer);
+  G.timer = null;
+  const hub = G.hub;
+  G.hub = null;
+  hub?.close('hub stopped');
+  G.lastChannel.clear();
+  emit();
+}
+
+const nodesRunning = () => G.started;
+
+// The routes' handlers (api.js). Closed with 503 while the hub is stopped.
+const stopped = () => new Response(JSON.stringify({ ok: false, error: 'the hub is not running' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
+const tunnelRoutes = {
+  tunnel: (request) => (G.hub ? G.hub.handleTunnel(request) : stopped()),
+  response: (request, reqId) => (G.hub ? G.hub.handleResponse(request, reqId) : stopped()),
+  body: (request, reqId) => (G.hub ? G.hub.handleBody(request, reqId) : stopped()),
+  chunk: (request, reqId, searchParams) => (G.hub ? G.hub.handleChunk(request, reqId, searchParams) : stopped()),
+  probe: (request) => (G.hub ? G.hub.handleProbe(request) : stopped()),
+  leave: (request) => leave(request),
+};
+
+// POST /api/hub/tunnel/leave: a node unenrols itself (the node-side CLI). Same check as the
+// tunnel (bearer node token, X-Hooked-Node naming that node), then revokeNode: its channel closes
+// and its token stops working. Works whether or not the hub is running.
+function leave(request) {
+  const res = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  const node = nodeOfRequest(request);
+  if (!node) return res(401, { ok: false, error: 'node authentication required' });
+  const claimed = request.headers.get('x-hooked-node');
+  if (!claimed) return res(400, { ok: false, error: 'X-Hooked-Node is required' });
+  if (claimed !== node.id) return res(403, { ok: false, error: 'this token belongs to another node' });
+  revokeNode(node.id);
+  return res(200, { ok: true, nodeId: node.id });
+}
+
+export {
+  NODES_FILE, OFFLINE_AFTER_MS,
+  startNodes, stopNodes, nodesRunning,
+  listNodes, transportFor, onNodesChange,
+  addNode, revokeNode, validNodeId, verifyNodeToken, nodeVerifier, normalizeRegistry, isTunnelPath,
+  tunnelRoutes,
+};

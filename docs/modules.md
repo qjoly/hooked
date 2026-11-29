@@ -11,6 +11,8 @@ its background work stops, its API answers 404, and new sessions no longer get i
 | Cron | `modules/cron` | Scheduled sessions: a prompt launched on a five-field cron schedule |
 | Flows | `modules/flows` | Pipelines of driven sessions, walked like a CI pipeline |
 | Learning | `modules/learning` | Driven sessions review themselves into a skill library of hooked's own (behind the `learning` feature flag) |
+| Machines | `modules/hub` | Multi-machine hub: other hooked instances' sessions, the Machines page, enrolment of machines with one-time codes (flag `multiMachine`) |
+| Node | `modules/node` | Multi-machine node: `/api/node/info`, the tunnel to a hub (`hub.json`, flag `multiMachine`, no page) |
 
 Everything else (sessions, providers, the dock, Review, digest…) is the core.
 
@@ -20,7 +22,7 @@ Everything else (sessions, providers, the dock, Review, digest…) is the core.
 modules/
   index.js              finds the modules: every folder with a manifest.js (pure, UI and server)
   <id>/
-    manifest.js         { id, label, icon, page, order, tint, description }
+    manifest.js         { id, label, icon, page?, order, tint, description, flag? }
     README.md           how the module works, its traps
     server/             server code; index.js exports its lifecycle (below)
     lib/                pure code shared by the server and the page
@@ -67,6 +69,24 @@ exception kept pure: `server/autoTags.js` reads `modules/github/lib/reviewTags.j
 - Pages go through `ModuleGate` (web), `page_on()` (desktop) and `moduleOn()` (Android): a visit to
   a switched-off page says so instead of failing.
 
+### Behind a feature flag
+
+A manifest may name a feature flag (`flag: 'multiMachine'`, a key of `FEATURE_FLAGS` in
+`server/settings.js`). While that flag is off the module behaves as if it did not exist, whatever
+its switch says: `moduleActive(settings, id)` (`modules/index.js`, = switch on AND flag on) is what
+the lifecycle (`applyModuleSettings`), `moduleEnabled` / `enabledModuleIds` (tools, pi packages),
+`gated()` and the navigation (`pageAvailable`) ask. The Modules card lists the module only once the
+flag is on, `ModuleGate` points to the flag, and `GET /api/modules` reports it `available: false`
+(with `flagged: true`), so the desktop and Android apps hide it without knowing the flags. Toggling
+the flag starts or stops the module without a restart, like its switch.
+
+A route that needs a further flag on top of the module's uses `gatedFlag(id, flag, handler)`.
+
+### Modules without a page
+
+`page` is optional: a module with none gets no tab, no palette entry and no page shim
+(`modules/node`). `test/modules.test.mjs` only asks for a page shim when `page` is set.
+
 ## Lifecycle (`server/modules.js`)
 
 Each `modules/<id>/server/index.js` exports, all optional:
@@ -103,8 +123,8 @@ Both are read at launch: a switch applies to new sessions (and to a session afte
 
 ## Adding a module
 
-1. Create `modules/<id>/` with at least `manifest.js` (its `id` is the folder name, `page` a key no
-   core page uses), `server/index.js` (`export default {}` is enough) and `README.md`.
+1. Create `modules/<id>/` with at least `manifest.js` (its `id` is the folder name, `page`, if any, a
+   key no core page uses; `flag` if it sits behind a feature flag), `server/index.js` (`export default {}` is enough) and `README.md`.
 2. Add the two route files: `src/routes/<page>/+page.svelte` (the page in `<ModuleGate id>`) and,
    if it has an API, `src/routes/api/<…>/+server.js` re-exporting `modules/<id>/api.js`.
 3. Then whatever it needs: server code, `api.js` with `gated(id, …)`, a page in `ui/`, agent tools

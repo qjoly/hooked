@@ -4,7 +4,7 @@
   // "+ Session" button. Replaces the old 14-icon left rail.
   import { page } from '$app/state';
   import { ui, data, settings, account, cycleTheme, toggleNotify, toggleIncognitoMode, openModal, isArchived, isSessionArchived, snoozeUntil } from '#lib/state.svelte.js';
-  import { getUsage } from '#lib/api.js';
+  import { getUsage, jget } from '#lib/api.js';
   import { initials, needsDecision, sessionDot, fmtTokens, fmtCost } from '#lib/format.js';
   import { providerShort, usesClaudeAccount } from '#lib/providers.js';
   import { NAV_TABS, NAV_KEYS, pageHref, pageAvailable } from '#lib/nav.js';
@@ -44,6 +44,21 @@
   const tabActive = (t) => t.key === 'sessions'
     ? (path === '/sessions' || path.startsWith('/session/') || path.startsWith('/new'))
     : path.startsWith(t.href);
+
+  // Multi-machine hub: a quiet machines indicator once at least one node is declared (the Machines
+  // page holds the details). Polled on the live ticks, at most every 10 s, and only while the hub
+  // module is active (its API answers 404 otherwise); nothing is fetched on a hooked without it.
+  const hubOn = $derived(pageAvailable('machines', settings, modulesAvail));
+  let machines = $state([]);
+  let machinesAt = 0;
+  $effect(() => {
+    void ui.tick;
+    if (!hubOn) { machines = []; return; }
+    if (Date.now() - machinesAt < 10_000) return;
+    machinesAt = Date.now();
+    jget('/api/hub/nodes').then((d) => { machines = Array.isArray(d?.nodes) ? d.nodes : []; }).catch(() => { machines = []; });
+  });
+  const machinesOnline = $derived(machines.filter((n) => n.status === 'online').length);
 
   // decisions badge: sessions awaiting a human decision (question / plan / permission / waiting).
   // A session snoozed from the Deck doesn't count — snoozing means "stop nagging me about it".
@@ -232,6 +247,13 @@
       <Icon name={ui.incognito ? 'eye-off' : 'eye'} size={16} tint={false} />
       {#if ui.incognito}<span class="tb-incog-lbl">Incognito</span>{/if}
     </button>
+    {#if machines.length}
+      <a class="tb-icon tb-machines" href="/machines" aria-label="Machines"
+         title="Machines: {machinesOnline} of {machines.length} online">
+        <Icon name="monitor" size={16} tint={false} />
+        <span class="tb-mdot" class:all={machinesOnline === machines.length} class:none={!machinesOnline}></span>
+      </a>
+    {/if}
     <button class="tb-icon" class:on={ui.notify} onclick={toggleNotify} aria-label="Toggle notifications"
             title={ui.notify ? 'Notifications: on' : 'Notifications: off'}>
       {#if ui.notify}
@@ -367,6 +389,13 @@
   .tb-icon.incog {
     width: auto; gap: 5px; padding: 0 9px; background: var(--shell-accent); color: var(--shell-accent-fg);
   }
+  .tb-machines { position: relative; }
+  .tb-mdot {
+    position: absolute; right: 6px; bottom: 6px; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--warn); box-shadow: 0 0 0 1.5px var(--shell-bg, var(--bg));
+  }
+  .tb-mdot.all { background: var(--success); }
+  .tb-mdot.none { background: var(--muted); }
   .tb-incog-lbl { font-size: var(--t-meta); font-weight: 700; letter-spacing: .02em; }
   .tb-icon.active { background: var(--shell-hover); color: var(--shell-fg); }
 

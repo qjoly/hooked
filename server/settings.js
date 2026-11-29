@@ -33,9 +33,20 @@ const FEATURE_FLAGS = [
   'showPanels', // show_panel MCP tool: sandboxed Luau panels in the Rune desktop app; applies from the next launch or resume
   'learning', // the Learning module: driven sessions review themselves into a skill library of hooked's own
   'sessionSchedules', // scheduled tasks inside a session: /later, the dock card and the agent's schedule tools
+  'multiMachine', // V1 multi-machine: the hub and node modules (Machines page, other hooked instances' sessions in the list)
+  'multiMachineDrive', // V2 multi-machine: drive the sessions of another machine from the hub (needs multiMachine)
+  'cheWorkspaces', // V3 multi-machine: Eclipse Che workspaces as machines
+  'accessControl', // authentication: Settings → Access, /login, /api/auth/*, the exposure warning (cf. server/auth.js)
 ];
 
+// Authentication of the HTTP API (cf. server/auth.js): 'off' = none (the historical behaviour),
+// 'tokens' = every /api/* request needs a bearer token, 'login' = browser password + cookie, bearer
+// tokens accepted too.
+const AUTH_MODES = ['off', 'tokens', 'login'];
+
 const DEFAULTS = {
+  // Who may use the API (server/auth.js). 'off' by default: nothing changes until switched on.
+  auth: 'off',
   // Locale (BCP-47) used by the composer's voice dictation (Web Speech API). E.g. fr-FR, en-US.
   speechLang: 'fr-FR',
   // Voice dictation on/off (composer mic button, Web Speech API). Default true: a settings.json
@@ -263,6 +274,7 @@ function sanitize(raw) {
   const rawFf = o.featureFlags && typeof o.featureFlags === 'object' ? o.featureFlags : {};
   const featureFlags = Object.fromEntries(FEATURE_FLAGS.map((k) => [k, rawFf[k] === true]));
   return {
+    auth: AUTH_MODES.includes(o.auth) ? o.auth : 'off',
     autoGitSync: !!o.autoGitSync,
     autoPullProjects: !!o.autoPullProjects,
     autoPrReviewTag: o.autoPrReviewTag === undefined ? true : !!o.autoPrReviewTag,
@@ -325,4 +337,4 @@ function writeSettings(patch) {
   return merged;
 }
 
-export { SETTINGS_FILE, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings };
+export { SETTINGS_FILE, AUTH_MODES, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings };

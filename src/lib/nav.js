@@ -1,4 +1,4 @@
-import { MODULES, moduleOfPage, moduleOn } from '#modules/index.js';
+import { MODULES, moduleOfPage, moduleActive } from '#modules/index.js';
 
 // Navigation spaces shown next to the Deck in the top bar. The user picks which appear via
 // settings.navTabs (a list of keys); the rest go to the top bar's More menu and the omnibar. `Deck` is always
@@ -17,14 +17,14 @@ const CORE_TABS = [
 ];
 export const NAV_TABS = [
   ...CORE_TABS,
-  ...MODULES.map((m) => ({ key: m.page, label: m.label, icon: m.icon, href: '/' + m.page, tint: m.tint || 'var(--accent)', order: m.order ?? 1000, module: m.id })),
+  ...MODULES.filter((m) => m.page).map((m) => ({ key: m.page, label: m.label, icon: m.icon, href: '/' + m.page, tint: m.tint || 'var(--accent)', order: m.order ?? 1000, module: m.id })),
 ].sort((a, b) => a.order - b.order);
 export const NAV_KEYS = NAV_TABS.map((t) => t.key);
-// A page shows unless it belongs to a module that is switched off (Settings → Modules) or cannot
-// work on this machine (`avail`, from GET /api/modules).
+// A page shows unless it belongs to a module that is switched off (Settings → Modules), sits behind
+// a feature flag that is off, or cannot work on this machine (`avail`, from GET /api/modules).
 export function pageAvailable(key, settings, avail = {}) {
   const m = moduleOfPage(key);
-  return !m || (moduleOn(settings, m) && avail[m] !== false);
+  return !m || (moduleActive(settings, m) && avail[m] !== false);
 }
 // href for a page key (used by the logo / default-page redirect). 'deck' → '/'.
 export function pageHref(key) {

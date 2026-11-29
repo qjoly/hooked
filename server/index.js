@@ -43,6 +43,7 @@ export * from './mcp.js';
 export * from './plugins.js';
 export * from './skills.js';
 export * from './modules.js';
+export * from './sessionSources.js';
 export * from './trace.js';
 export * from './account.js';
 export * from './profiles.js';

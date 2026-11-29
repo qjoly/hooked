@@ -27,6 +27,8 @@
   import Mcp from './Mcp.svelte';
   import Trace from './Trace.svelte';
   import Icon from '#lib/components/Icon.svelte';
+  import MachineBadge from './MachineBadge.svelte';
+  import { canDrive, READ_ONLY_HINT } from '#lib/remote.js';
   import { editorFor } from '#lib/editors.js';
   import { providerInfo, providerEngine, can } from '#lib/providers.js';
   import { conversationToMarkdown } from '#lib/exportConversation.js';
@@ -54,6 +56,11 @@
   let modeStatus = $state('');
   let modeOverride = $state(null);  // mode visé en optimiste, tant que les hooks ne le reflètent pas
 
+  // Another machine's session (multi-machine hub): the list entry carries `node` / `nodeLabel` (the
+  // detail comes from that machine as is). Read-only in V1: no composer, answers, mode or model
+  // switches, Resume or Archive here; the hub refuses those writes anyway (server/remoteRoute.js).
+  const machine = $derived(data.sessions.find((x) => x.id === id && x.node) || null);
+  const drive = $derived(canDrive(machine, settings));
   // mode affiché : choix optimiste sinon mode réel remonté par les hooks (défaut : Normal).
   const modeView = $derived(modeOverride || (s && s.permissionMode) || 'default');
   // The session's provider (cf. #lib/providers.js): its label names the agent in the view, and its
@@ -831,6 +838,7 @@
         <button class="sess-name" onclick={startRename} title="Rename this session (local)">{sessionTitle(s)}</button>
       {/if}
       <span class="head-meta" title={s.project || ''}>{#if s.repo || s.projectName}<span class="head-lot" style="--lot:{lotColor(s.repo || s.projectName)}"></span>{/if}{s.repo || s.projectName || '?'}{#if s.gitBranch} · <Icon name="git-branch" size={13} /> {s.gitBranch}{/if}</span>
+      <MachineBadge session={machine} />
       {#if s.profile}
         <span class="head-profile" class:missing={s.profile.missing} title={s.profile.missing ? 'This session ran on a connection profile that is no longer in profiles.json' : 'Connection profile of this session'}><Icon name="link" size={12} /> {s.profile.label}</span>
       {/if}
@@ -867,14 +875,14 @@
           <!-- modèle/effort + mode de permission vivent dans le menu ⋯ ; seul le retour
                éphémère d'un changement (✓ Auto, ✗ failed…) s'affiche ici. -->
           {#if modeStatus || meStatus}<span class="strip-status">{modeStatus || meStatus}</span>{/if}
-        {:else}
+        {:else if drive}
           {#if resumeStatus}<span class="strip-status err">{resumeStatus}</span>{/if}
           <button class="resume-btn" disabled={resuming} onclick={resume}
                   title="Resume this {agentLbl} session, driven by hooked">{#if resuming}<Icon name="queued" size={14} />{:else}<Icon name="in-progress" size={14} tint={false} />{/if} Resume</button>
         {/if}
         <!-- The one Archive control: stops the session when it runs, hides it, reversible. -->
-        <button class="archive-btn" disabled={archiving} onclick={archive}
-                title={archived ? 'Restore this session to the live fleet' : s.live ? 'Stop the running session and move it to Archived' : 'Move this session to Archived'}>{#if archiving}<Icon name="queued" size={14} tint={false} />{:else if archived}<Icon name="unarchive" size={14} tint={false} /> Unarchive{:else}<Icon name="archive" size={14} tint={false} /> <span class="ab-lbl">Archive</span>{/if}</button>
+        {#if drive}<button class="archive-btn" disabled={archiving} onclick={archive}
+                title={archived ? 'Restore this session to the live fleet' : s.live ? 'Stop the running session and move it to Archived' : 'Move this session to Archived'}>{#if archiving}<Icon name="queued" size={14} tint={false} />{:else if archived}<Icon name="unarchive" size={14} tint={false} /> Unarchive{:else}<Icon name="archive" size={14} tint={false} /> <span class="ab-lbl">Archive</span>{/if}</button>{/if}
         {#if !inSplit}
           <button class="hdr-icon-btn" title="Split with the most recent session (⌘/Ctrl+⇧+S)"
                   aria-label="Split view" disabled={!canSplit()} onclick={() => splitWithMostRecent(id)}><Icon name="pane" size={16} /></button>
@@ -884,7 +892,7 @@
           <div class="hdr-menu">
             <!-- Réglages fréquents (modèle/effort + mode de permission) : rangés ici en
                  permanence pour garder l'en-tête compact — le titre reste l'info principale. -->
-            {#if s.live}
+            {#if s.live && drive}
               {@const cur = modeMeta(modeView)}
               <div class="hdr-menu-cmds">
                 {#if sb.modelEffort !== false}
@@ -1031,9 +1039,18 @@
           </div>
         {/if}
       </div>
-      {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
-      {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
-      {#if s.live}
+      {#if drive}
+        {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
+        {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
+      {:else if s.pendingQuestion || s.pendingPlan}
+        <div class="remote-ro" inert>
+          {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
+          {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
+        </div>
+      {/if}
+      {#if s.live && !drive}
+        <div class="remote-ro-bar" title={READ_ONLY_HINT}><Icon name="eye" size={13} /> Read-only (V1) — this session runs on another machine.</div>
+      {:else if s.live}
         <!-- La carte de follow-up est rendue PAR le composer, dans son socle : elle ne défile plus
              avec le transcript. Elle n'existait de toute façon que pour une session pilotée
              (`followupSuggestion` vient du registre de l'Agent SDK), donc rien n'est perdu à la
@@ -1412,5 +1429,12 @@
   @keyframes wl-bounce {
     0%, 80%, 100% { transform: translateY(0); opacity: .45; }
     40% { transform: translateY(-3px); opacity: 1; }
+  }
+  /* another machine's session, read-only in V1: its pending question or plan shown, not answerable */
+  .remote-ro { display: contents; }
+  .remote-ro-bar {
+    display: flex; align-items: center; gap: 6px; flex: 0 0 auto;
+    margin: 6px 12px 10px; padding: 9px 12px; border: 1px dashed var(--border); border-radius: 10px;
+    font-size: var(--t-ui); color: var(--muted); background: var(--bg2);
   }
 </style>

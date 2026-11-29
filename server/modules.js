@@ -7,7 +7,7 @@
  * service (loops that launch sessions only run there) or a bare `npm run live`.
  */
 import { readSettings } from './settings.js';
-import { moduleOn } from '../modules/index.js';
+import { moduleActive } from '../modules/index.js';
 // Every module's lifecycle, found by its folder: '../modules/<id>/server/index.js' → id.
 const found = import.meta.glob('../modules/*/server/index.js', { eager: true, import: 'default' });
 const HOOKS = Object.fromEntries(Object.entries(found).map(([file, hooks]) => [file.split('/')[2], hooks || {}]));
@@ -23,10 +23,12 @@ function bootModules({ service = false } = {}) {
 }
 
 // Starts the modules switched on, stops the ones switched off, and hands the settings to the rest.
+// A module behind a feature flag (manifest `flag`) counts as off while the flag is off, so toggling
+// the flag starts or stops it like its own switch does.
 function applyModuleSettings(settings = readSettings()) {
   if (!REG.booted) return;
   for (const [id, hooks] of Object.entries(HOOKS)) {
-    const on = moduleOn(settings, id);
+    const on = moduleActive(settings, id);
     try {
       if (on && !REG.running.has(id)) {
         REG.running.add(id);

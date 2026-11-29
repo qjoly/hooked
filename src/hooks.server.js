@@ -1,6 +1,11 @@
 import { promisify } from 'node:util';
 import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
+import { authMode, authenticate, guardDecision, exposureWarning, accessControlOn, isAccessControlPath } from '#server/auth.js';
+import { hasSessionSources, ownerOf, sourceRequest, listSessionSources, localIdsKnown, mergeRemoteSessions } from '#server/sessionSources.js';
+import { buildSessionsWarm } from '#server/stats.js';
+import { routeRemoteRequest } from '#server/remoteRoute.js';
+import { flagOn } from '#lib/featureFlags.js';
 import { startDigestScheduler, startRemoteControl, readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startWarmupScheduler, startAutoCompactScheduler, applyGitSyncSetting, applyAutoTagSetting, startWorktreeCleanup, startAutoPull, loadExternalEngines, bootModules, startSessionSchedules } from '#lib/server/core.js';
 
 const gzip = promisify(gzipCb);
@@ -54,12 +59,82 @@ bootModules({ service: !dev || !!process.env.HOOKED_MODE });
 // Scheduled tasks inside sessions: their extension everywhere, the firing loop in the service only.
 startSessionSchedules({ service: !dev || !!process.env.HOOKED_MODE });
 
+// Exposed beyond loopback with no authentication: say so loudly, but keep starting (phones and
+// tablets pair over HOST=0.0.0.0). adapter-node listens on HOST, 0.0.0.0 when unset; a bare Vite
+// dev server stays on localhost unless told otherwise.
+{
+  const host = dev ? process.env.HOST : (process.env.HOST ?? '0.0.0.0');
+  const warning = accessControlOn() ? exposureWarning(host, authMode()) : null;
+  if (warning) console.warn(warning);
+}
+
+// A hub's per-machine API shim (`/n/<node>/api/…`, src/routes/n) is guarded as the API it proxies.
+const guardPath = (p) => (p.startsWith('/n/') ? (/^\/n\/[^/]+(\/api(?:\/.*)?)$/.exec(p)?.[1] ?? p) : p);
+
+// Authentication (settings → auth, server/auth.js). With auth 'off' every request goes through as
+// before; `locals.principal` is still filled when the request carries credentials.
+async function guard(event) {
+  const mode = authMode();
+  let principal = null;
+  try {
+    principal = await authenticate(event, mode);
+  } catch (e) {
+    // Auth off must never break a request; auth on fails closed (principal stays null).
+    console.warn('[hooked] authentication error:', e?.message || e);
+  }
+  event.locals.principal = principal;
+  const h = event.request.headers;
+  const d = guardDecision({
+    mode,
+    method: event.request.method,
+    pathname: guardPath(event.url.pathname),
+    search: event.url.search,
+    principal,
+    origin: h.get('origin'),
+    referer: h.get('referer'),
+    host: h.get('host'),
+    forwardedHost: h.get('x-forwarded-host'),
+  });
+  if (d.allow) return null;
+  if (d.redirect) return new Response(null, { status: 303, headers: { Location: d.redirect } });
+  // X-Hooked-Auth tells the dashboard to go to the login page (src/lib/api.js).
+  return new Response(JSON.stringify({ ok: false, error: d.error, auth: mode }), {
+    status: d.status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Hooked-Auth': mode },
+  });
+}
+
+// Multi-machine hub (server/remoteRoute.js): an /api request that names a session of another
+// machine is answered by that machine, streamed back as is. Only asked once a session source is
+// registered (the hub module with a node), so a hooked without nodes never reads a body here.
+const routeRemote = (event) => routeRemoteRequest(event, {
+  ownerOf,
+  sourceRequest,
+  labelOf: (id) => listSessionSources().find((s) => s.id === id)?.label,
+  drive: () => flagOn(readSettings(), 'multiMachineDrive'),
+});
+
 // adapter-node does not compress responses, and the dashboard polls JSON that is mostly repetitive
 // text (transcripts, file changes): gzip turns several MB per refresh into a few hundred KB, which
 // matters as soon as hooked is viewed over Wi-Fi. SSE streams are left alone (they must flush).
 const MIN_COMPRESS = 1024;
 export async function handle({ event, resolve }) {
-  const response = await resolve(event);
+  // Access control off (feature flag, server/auth.js): its page and API do not exist. Settings are
+  // only read for those paths, so other requests pay nothing.
+  if (isAccessControlPath(event.url.pathname) && !accessControlOn()) {
+    if (!event.url.pathname.startsWith('/api/')) return new Response(null, { status: 303, headers: { Location: '/' } });
+    return new Response(JSON.stringify({ ok: false, error: 'access control is off (Settings → Feature flags)' }), {
+      status: 404, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    });
+  }
+  const denied = await guard(event);
+  if (denied) return denied;
+  // Before the first routing decision, learn this hooked's own session ids once: a local session must
+  // never be routed to a machine announcing the same id (server/sessionSources.js).
+  if (hasSessionSources() && !localIdsKnown()) {
+    try { mergeRemoteSessions(await buildSessionsWarm()); } catch (_) { /* routing stays conservative */ }
+  }
+  const response = (hasSessionSources() && await routeRemote(event)) || await resolve(event);
   if (!event.url.pathname.startsWith('/api/')) return response;
   if (response.status === 304 || !response.body || response.headers.has('content-encoding')) return response;
   if (!/\bgzip\b/.test(event.request.headers.get('accept-encoding') || '')) return response;

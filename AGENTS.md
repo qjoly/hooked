@@ -223,6 +223,26 @@ Every session belongs to exactly one group. A session on its own is an implicit 
 - **Archiving the parent archives the whole group.** A child is archived on its own and stays in
   its group.
 
+## Authentication (`server/auth.js`, settings → `auth`)
+
+`off` (default, the historical open API), `tokens` (every `/api/*` request needs `Authorization:
+Bearer`), `login` (browser password + `hooked_session` cookie, bearer accepted too). The guard is
+the pure `guardDecision()`, wired in `src/hooks.server.js`, which puts the caller on
+`event.locals.principal` (`{ kind: 'user'|'device'|'node', id, scopes, via }`).
+
+- **No loopback exemption once auth is on**: a reverse proxy on the same host makes every request
+  local. hooked's own MCP server gets an in-memory per-process token as `HOOKED_TOKEN`
+  (`hookedMcpServer`), always, so switching auth on does not cut running sessions' tools.
+- **Secrets are hashed in `auth.json`** (0600): scrypt for the password, sha256 for device tokens
+  and browser sessions. Sessions are persisted so a deploy does not sign every browser out.
+- **Other modules add credentials** with `registerTokenVerifier(name, fn)`; `fn(token, event)`
+  returns a principal or null, a throw denies.
+- Cookie-authenticated writes need a same-host `Origin`/`Referer` (CSRF); bearer writes skip it.
+  Tokens without the `drive` scope are read-only.
+- `POST /api/settings` refuses `login` without a password and `tokens` without a device token, so
+  the switch can't lock the owner out. hooked never refuses to start on `HOST=0.0.0.0` with auth
+  off (mobile pairing relies on it); it logs a warning.
+
 ## Modules (`modules/`, `server/modules.js`, `docs/modules.md`)
 
 GitHub, incident.io, Cron and Flows are modules: one folder each (`modules/<id>/`: server code,

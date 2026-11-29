@@ -2,16 +2,38 @@
 
 import { deltaQuery, mergeDetail } from './detailDelta.js';
 
+// A signed-out browser (login mode, session expired or revoked): back to the login page. The
+// server marks such a 401 with X-Hooked-Auth (src/hooks.server.js).
+function authGate(r) {
+  if (r.status !== 401 || r.headers.get('x-hooked-auth') !== 'login') return;
+  if (typeof location === 'undefined' || location.pathname === '/login') return;
+  location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+}
+
 export async function jget(url) {
   const r = await fetch(url);
+  authGate(r);
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
 export async function jpost(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  authGate(r);
   const d = await r.json().catch(() => ({}));
   return { ok: r.ok && d.ok, status: r.status, data: d };
 }
+
+// Authentication (server/auth.js): who am I, the password, device tokens.
+export const getAuthSession = () => jget('/api/auth/session');
+export const setAuthPassword = (password, current) => jpost('/api/auth/password', { password, current });
+export const getAuthTokens = () => jget('/api/auth/tokens');
+export const createAuthToken = (name, scopes) => jpost('/api/auth/tokens', { name, scopes });
+export async function revokeAuthToken(id) {
+  const r = await fetch('/api/auth/tokens?id=' + encodeURIComponent(id), { method: 'DELETE' });
+  const d = await r.json().catch(() => ({}));
+  return { ok: r.ok && d.ok, status: r.status, data: d };
+}
+export const logout = () => jpost('/api/auth/logout', {});
 
 export const getSessions = async () => (await jget('/api/sessions')).sessions;
 // Liste + providers configurés (claude/pi) en un seul appel — cf. /api/sessions.

@@ -8,6 +8,7 @@
 // Every folder with a manifest is a module: adding one is creating its folder, removing one is
 // deleting it (plus its two route files in src/routes, cf. docs/modules.md). Vite resolves the
 // glob at build time, for the server bundle and the browser alike.
+
 const found = import.meta.glob('./*/manifest.js', { eager: true, import: 'default' });
 
 export const MODULES = Object.values(found).sort((a, b) => (a.order ?? 1000) - (b.order ?? 1000));
@@ -25,8 +26,20 @@ export function moduleFlagOn(settings, id) {
   return !flag || settings?.featureFlags?.[flag] === true;
 }
 
-// The module a nav page belongs to (null for a core page).
+// The feature flag a module sits behind (manifest `flag`, null for none).
+export function moduleFlag(id) {
+  return MODULES.find((m) => m.id === id)?.flag || null;
+}
+
+// The name the multi-machine code uses for "this module runs and shows": since moduleOn checks the
+// manifest flag itself, an active module is simply one that is on.
+export function moduleActive(settings, id) {
+  return moduleOn(settings, id);
+}
+
+// The module a nav page belongs to (null for a core page). A module may have no page (node).
 export function moduleOfPage(page) {
+  if (!page) return null;
   const m = MODULES.find((x) => x.page === page);
   return m ? m.id : null;
 }

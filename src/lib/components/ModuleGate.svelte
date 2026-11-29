@@ -1,22 +1,29 @@
 <script>
-  // The page of a module (modules/index.js), or a notice while that module is switched off.
+  // The page of a module (modules/index.js), or a notice while that module is switched off or its
+  // feature flag (manifest `flag`) is off.
   import { settings } from '#lib/state.svelte.js';
   import { MODULES, moduleOn } from '#modules/index.js';
+  import { flagOn } from '#lib/featureFlags.js';
   import Icon from './Icon.svelte';
 
   let { id, children } = $props();
   const mod = $derived(MODULES.find((m) => m.id === id));
   const on = $derived(moduleOn(settings, id));
+  const flagged = $derived(!!mod?.flag && !flagOn(settings, mod.flag));
 </script>
 
-{#if on}
+{#if on && !flagged}
   {@render children?.()}
 {:else}
   <section class="module-off">
     <Icon name={mod?.icon || 'package'} size={22} />
     <h2>{mod?.label || id} is off</h2>
     <p>{mod?.description}</p>
-    <p><a href="/settings#pset-modules">Turn it on in Settings → Modules</a></p>
+    {#if flagged}
+      <p><a href="/settings#pset-flags">Turn on the {mod.flag} feature flag in Settings → Feature flags</a></p>
+    {:else}
+      <p><a href="/settings#pset-modules">Turn it on in Settings → Modules</a></p>
+    {/if}
   </section>
 {/if}
 

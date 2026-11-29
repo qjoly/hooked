@@ -2,7 +2,7 @@
 // clients SSE, partagés par toutes les requêtes /api/stream. Reprend la logique de
 // l'ancien server.js (fs.watch HOOKED_DIR + PROJECTS_DIR récursif, débounce, heartbeat).
 import fs from 'node:fs';
-import { HOOKED_DIR, PROJECTS_DIR, onShutdown } from './core.js';
+import { HOOKED_DIR, PROJECTS_DIR, onShutdown, onSourceTick } from './core.js';
 
 const encoder = new TextEncoder();
 const TICK = encoder.encode('data: tick\n\n');
@@ -11,6 +11,25 @@ const TICK = encoder.encode('data: tick\n\n');
 // recrée pas les watchers ni le Set de clients à chaque hot-reload.
 const g = globalThis;
 const state = (g.__hookedLive ??= { clients: new Set(), started: false, debounce: null, watchers: [] });
+
+// A remote machine's sessions changed (server/sessionSources.js, notifySourceTick): an unnamed
+// message carrying the node id. Every client takes any `data:` line as a tick (web onmessage, the
+// desktop app past its panel/spec payloads, Android), so nothing breaks; a client that cares can read
+// the id. Coalesced per node like the local ticks. Re-subscribed on a Vite re-execution.
+state.nodeTicks ??= new Map();
+state.offSourceTick?.();
+state.offSourceTick = onSourceTick((id) => {
+  if (state.nodeTicks.has(id)) return;
+  const t = setTimeout(() => {
+    state.nodeTicks.delete(id);
+    const msg = encoder.encode(`data: ${JSON.stringify({ node: id })}\n\n`);
+    for (const c of state.clients) {
+      try { c.enqueue(msg); } catch (_) { state.clients.delete(c); }
+    }
+  }, 250);
+  t.unref?.();
+  state.nodeTicks.set(id, t);
+});
 
 function broadcast() {
   for (const c of state.clients) {

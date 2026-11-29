@@ -1,0 +1,159 @@
+/*
+ * Session sources: where sessions that do not run on this machine come from. The hub module
+ * registers one source per connected node (whatever the transport, tunnel or direct); the core only
+ * knows this registry, never a module.
+ *
+ * A source is `{ label, list(), status(), request(method, path, { headers, body, signal }) }`:
+ *   - list()    → the node's sessions, already stamped as the node's /api/sessions sends them;
+ *   - status()  → 'online' | 'offline' | 'incompatible';
+ *   - request() → Promise<Response>, an HTTP request to the node's own API (`path` is the node's).
+ *
+ * GET /api/sessions appends `remoteSessions()` to the local list (`mergeRemoteSessions`), each
+ * session carrying `node` (the source id) and `nodeLabel`. A local session wins over a remote one
+ * with the same id. With no source registered the local list is returned as is (same array).
+ *
+ * `ownerOf(id)` keeps a session's last known source while that source is offline, so a request for
+ * it fails with "machine unreachable" instead of a misleading "session not found" from the local
+ * service (same rule as the desktop app's remote instances, desktop/src/remote.rs). The owner map
+ * is refreshed from an online source's list, and forgotten when the source is unregistered.
+ *
+ * Pinned on globalThis like the other registries: Vite re-executes this file after a change in
+ * `npm run live`, and the sources the hub registered must still be known.
+ */
+
+const REG = (globalThis[Symbol.for('hooked.sessionSources')] ??= {
+  sources: new Map(), // id → source
+  owner: new Map(),   // session id → source id
+  localIds: null,     // ids of this hooked's own sessions, from the last merge (null: never listed)
+  listeners: new Set(), // notifySourceTick subscribers (src/lib/server/live.js)
+});
+
+const STATUSES = new Set(['online', 'offline', 'incompatible']);
+
+function registerSessionSource(id, source) {
+  if (!id || typeof id !== 'string') throw new Error('a session source needs an id');
+  if (!source || typeof source.list !== 'function' || typeof source.status !== 'function' || typeof source.request !== 'function') {
+    throw new Error(`session source ${id}: list(), status() and request() are required`);
+  }
+  // A re-registration (reconnect) keeps the owners known so far: the next online list refreshes them.
+  REG.sources.set(id, source);
+}
+
+function unregisterSessionSource(id) {
+  REG.sources.delete(id);
+  for (const [sid, owner] of REG.owner) if (owner === id) REG.owner.delete(sid);
+}
+
+function sourceStatus(id) {
+  const src = REG.sources.get(id);
+  if (!src) return 'offline';
+  try {
+    const st = src.status();
+    return STATUSES.has(st) ? st : 'offline';
+  } catch (_) { return 'offline'; }
+}
+
+function sourceLabel(id) {
+  return REG.sources.get(id)?.label || id;
+}
+
+// The registered sources: [{ id, label, status }].
+function listSessionSources() {
+  return [...REG.sources.keys()].map((id) => ({ id, label: sourceLabel(id), status: sourceStatus(id) }));
+}
+
+function hasSessionSources() {
+  return REG.sources.size > 0;
+}
+
+// One source's sessions, stamped with `node` / `nodeLabel`. An incompatible node lists nothing (its
+// payload cannot be trusted); an offline one lists what its source still returns (its own cache,
+// if it keeps one). An online list refreshes the owner map for that source.
+function sourceSessions(id) {
+  const src = REG.sources.get(id);
+  const status = sourceStatus(id);
+  if (!src || status === 'incompatible') return [];
+  let list;
+  try { list = src.list(); } catch (_) { list = []; }
+  if (!Array.isArray(list)) list = [];
+  const label = sourceLabel(id);
+  const out = list.filter((s) => s && typeof s.id === 'string').map((s) => ({ ...s, node: id, nodeLabel: label }));
+  if (status === 'online') {
+    for (const [sid, owner] of REG.owner) if (owner === id) REG.owner.delete(sid);
+    // A remote session never takes over a local one: a machine announcing the id of a session that
+    // runs here (a bug, or a hostile node) must not have that session's requests routed to it.
+    for (const s of out) if (!REG.localIds?.has(s.id)) REG.owner.set(s.id, id);
+  }
+  return out;
+}
+
+// Every source's sessions, in registration order.
+function remoteSessions() {
+  const out = [];
+  for (const id of REG.sources.keys()) out.push(...sourceSessions(id));
+  return out;
+}
+
+// The local list followed by the remote sessions whose id is not local. No source: `local` itself.
+function mergeRemoteSessions(local) {
+  const known = new Set(local.map((s) => s.id));
+  REG.localIds = known;
+  if (!REG.sources.size) return local;
+  for (const sid of known) REG.owner.delete(sid);
+  return [...local, ...remoteSessions().filter((s) => !known.has(s.id))];
+}
+
+// The source a session belongs to (its last known one, even while offline), or null for a local or
+// unknown session.
+// A local id is never remote. An id not seen yet (a request right after a restart, before any list
+// was built) is looked up in the sources' current lists, so routing does not depend on a dashboard
+// having fetched /api/sessions first.
+function ownerOf(sessionId) {
+  if (!sessionId || REG.localIds?.has(sessionId)) return null;
+  if (!REG.owner.has(sessionId) && REG.sources.size) remoteSessions();
+  return REG.owner.get(sessionId) ?? null;
+}
+
+// Whether the local ids are known (a merge ran since boot). The router primes them once otherwise.
+const localIdsKnown = () => REG.localIds !== null;
+
+const unreachable = (status, error) => new Response(JSON.stringify({ ok: false, error }), {
+  status, headers: { 'Content-Type': 'application/json' },
+});
+
+// A request to a source's API. Never throws: a missing, offline or incompatible source, or a failed
+// transport, answers 502 with a message naming the machine (504 on a timeout/abort).
+async function sourceRequest(id, method, path, opts = {}) {
+  const src = REG.sources.get(id);
+  if (!src) return unreachable(502, `machine ${id} is not connected`);
+  const status = sourceStatus(id);
+  const label = sourceLabel(id);
+  if (status === 'offline') return unreachable(502, `machine ${label} is unreachable`);
+  if (status === 'incompatible') return unreachable(502, `machine ${label} runs an incompatible hooked version`);
+  try {
+    return await src.request(method, path, opts);
+  } catch (e) {
+    if (e && e.name === 'AbortError') return unreachable(504, `machine ${label} did not answer`);
+    return unreachable(502, `machine ${label} is unreachable: ${e?.message || e}`);
+  }
+}
+
+// A source's sessions changed: the open dashboards refetch the list. Subscribers get the source id;
+// src/lib/server/live.js turns it into an unnamed SSE message `data: {"node":"<id>"}`, which every
+// existing client (web, desktop, Android) takes as a plain tick.
+function notifySourceTick(id) {
+  for (const fn of REG.listeners) {
+    try { fn(id); } catch (_) { /* a listener never breaks the others */ }
+  }
+}
+
+// Subscribes to notifySourceTick; returns the unsubscribe function.
+function onSourceTick(fn) {
+  REG.listeners.add(fn);
+  return () => REG.listeners.delete(fn);
+}
+
+export {
+  registerSessionSource, unregisterSessionSource, listSessionSources, hasSessionSources, sourceStatus,
+  remoteSessions, mergeRemoteSessions, ownerOf, localIdsKnown, sourceRequest, notifySourceTick, onSourceTick,
+};
