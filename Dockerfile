@@ -17,8 +17,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bash ca-certificates curl git gnupg jq less openssh-client procps ripgrep tini unzip \
   && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli.gpg \
   && echo "deb [signed-by=/usr/share/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
-  && apt-get update && apt-get install -y --no-install-recommends gh \
+  && curl -fsSL https://mise.jdx.dev/gpg-key.pub | gpg --dearmor -o /usr/share/keyrings/mise.gpg \
+  && echo "deb [signed-by=/usr/share/keyrings/mise.gpg] https://mise.jdx.dev/deb stable main" > /etc/apt/sources.list.d/mise.list \
+  && apt-get update && apt-get install -y --no-install-recommends gh mise \
   && rm -rf /var/lib/apt/lists/*
+
+# mise's tools live in HOME (the volume) and survive restarts; its shims go on the PATH of login
+# shells, which is the environment hooked gives its sessions (loginEnv), so a project's mise.toml
+# just works.
+RUN printf '%s\n' 'export PATH="$HOME/.local/share/mise/shims:$PATH"' > /etc/profile.d/mise.sh
 
 # kubectl, for sessions given Kubernetes access (chart: serviceAccount.automountToken), e.g. to
 # drive sandboxes. Verified against its published checksum.
