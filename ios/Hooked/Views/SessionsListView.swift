@@ -23,10 +23,11 @@ struct SessionsListView: View {
     /// Groups as units under their mother, filed by their most urgent member.
     private var groups: (needs: [SessionUnit], working: [SessionUnit], idle: [SessionUnit], ended: [SessionUnit]) {
         let cutoff = Date().addingTimeInterval(-86400)
-        let byId = Dictionary(store.sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let visible = store.sessions.filter { !store.archived.contains($0.id) }
+        let byId = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var order: [String] = []
         var buckets: [String: [Session]] = [:]
-        for s in store.sessions {
+        for s in visible {
             if buckets[s.motherId] == nil { order.append(s.motherId) }
             buckets[s.motherId, default: []].append(s)
         }
@@ -156,10 +157,21 @@ struct SessionsListView: View {
         ForEach(list) { u in
             NavigationLink(value: u.mother.id) { SessionRow(session: u.mother) }
                 .listRowBackground(Theme.card)
+                // Archiving a group's mother archives the whole group, as on the web.
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveButton(u.all) }
             ForEach(u.children) { c in
                 NavigationLink(value: c.id) { ChildRow(session: c) }
                     .listRowBackground(Theme.card)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveButton([c]) }
             }
+        }
+    }
+
+    private func archiveButton(_ sessions: [Session]) -> some View {
+        Button(role: .destructive) {
+            Task { await store.archive(sessions) }
+        } label: {
+            Label("Archive", systemImage: "archivebox")
         }
     }
 }

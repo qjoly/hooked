@@ -6,6 +6,8 @@ final class SessionsStore {
     let client: HookedClient
 
     private(set) var sessions: [Session] = []
+    /// Archived on the server (session-meta.json): left out of the list, as on the web.
+    private(set) var archived: Set<String> = []
     private(set) var loaded = false
     var error: String?
 
@@ -34,6 +36,18 @@ final class SessionsStore {
         }
     }
 
+    /// Archives sessions (a group's mother takes its members along, the caller passes them all) and
+    /// stops the ones still running, as the web does.
+    func archive(_ list: [Session]) async {
+        archived.formUnion(list.map(\.id))
+        for s in list {
+            _ = try? await client.post("api/session-meta", ["id": JSON(s.id), "archived": true])
+            if s.live { try? await client.kill(s.id) }
+            LiveActivities.stop(s.id)
+        }
+        await refresh()
+    }
+
     func stop() {
         streamTask?.cancel()
         streamTask = nil
@@ -57,8 +71,14 @@ final class SessionsStore {
     func refresh() async {
         lastRefresh = Date()
         do {
+            async let meta = try? client.get("api/session-meta")
             let list = try await client.sessions()
+            if let m = await meta?["meta"].object {
+                let ids = Set(m.compactMap { $0.value["archived"].bool ? $0.key : nil })
+                if ids != archived { archived = ids }
+            }
             if list != sessions { sessions = list }
+            LiveActivities.update(list, serverId: client.config.id)
             loaded = true
             error = nil
         } catch is CancellationError {
