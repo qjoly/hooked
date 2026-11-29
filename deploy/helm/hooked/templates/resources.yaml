@@ -87,3 +87,17 @@ spec:
           {{- end }}
     {{- end }}
 {{- end }}
+{{- if .Values.mcpServers }}
+---
+# mcp-common.json: MCP servers hooked adds to every session. Read at each launch, so an edit applies
+# to new sessions without a restart once the kubelet has synced the volume.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "hooked.fullname" . }}-mcp
+  labels:
+    {{- include "hooked.labels" . | nindent 4 }}
+data:
+  mcp-common.json: |
+    {{- dict "mcpServers" .Values.mcpServers | toPrettyJson | nindent 4 }}
+{{- end }}

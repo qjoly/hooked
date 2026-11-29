@@ -85,6 +85,17 @@ spec:
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
+            {{- range $name, $ref := .Values.secrets.env }}
+            - name: {{ $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $ref.secret }}
+                  key: {{ $ref.key }}
+            {{- end }}
+            {{- if .Values.mcpServers }}
+            - name: HOOKED_MCP_COMMON_FILE
+              value: /etc/hooked/mcp/mcp-common.json
+            {{- end }}
           {{- with .Values.envFrom }}
           envFrom:
             {{- toYaml . | nindent 12 }}
@@ -110,6 +121,16 @@ spec:
               mountPath: /home/hooked
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.mcpServers }}
+            - name: mcp
+              mountPath: /etc/hooked/mcp
+              readOnly: true
+            {{- end }}
+            {{- range .Values.secrets.files }}
+            - name: secret-{{ . }}
+              mountPath: /etc/hooked/secrets/{{ . }}
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -123,6 +144,16 @@ spec:
           {{- end }}
         - name: tmp
           emptyDir: {}
+        {{- if .Values.mcpServers }}
+        - name: mcp
+          configMap:
+            name: {{ include "hooked.fullname" . }}-mcp
+        {{- end }}
+        {{- range .Values.secrets.files }}
+        - name: secret-{{ . }}
+          secret:
+            secretName: {{ . }}
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

@@ -37,19 +37,48 @@ kubectl -n hooked port-forward svc/hooked 4123:4123
   the same version. It updates with the image, not in place.
 - **No Kubernetes API access** for sessions by default (`serviceAccount.automountToken: false`).
 
-## Tokens and git
+## Secrets
 
-Load secrets as environment with `envFrom`:
+The chart never holds a secret value: it points at Secrets that already exist (created by hand,
+External Secrets, Sealed Secrets...).
 
-```bash
-kubectl -n hooked create secret generic hooked-tokens --from-literal=GH_TOKEN=ghp_…
-helm upgrade hooked deploy/helm/hooked -n hooked --reuse-values \
-  --set 'envFrom[0].secretRef.name=hooked-tokens'
+```yaml
+envFrom:                  # a whole Secret, one variable per key
+  - secretRef: { name: hooked-tokens }
+secrets:
+  env:                    # one key as one variable
+    WIKI_TOKEN: { secret: wiki, key: token }
+  files:                  # mounted read-only at /etc/hooked/secrets/<secret>/<key>
+    - hooked-ssh
 ```
 
-`CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY` in that secret
-replace the interactive login. Anything else a session needs, an SSH key for pushes or a signing
-key, goes in through `extraVolumes` / `extraVolumeMounts`, or into `/home/hooked` directly.
+`GH_TOKEN` there signs `gh` in. `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
+`ANTHROPIC_API_KEY` replace the interactive Claude login.
+
+## MCP servers
+
+`mcpServers` is given to every session, whatever its account: the `mcpServers` of a project's
+`.mcp.json`. Values of `env` and `headers` may reference a secret, resolved when a session starts:
+
+```yaml
+mcpServers:
+  context7:
+    command: npx
+    args: [-y, "@upstash/context7-mcp"]
+  wiki:
+    type: http
+    url: https://wiki.example.com/mcp
+    headers:
+      Authorization: { fromEnv: WIKI_TOKEN }       # from secrets.env or envFrom
+  internal:
+    command: internal-mcp
+    env:
+      API_KEY: { file: /etc/hooked/secrets/internal/api-key }   # from secrets.files
+```
+
+They land in a ConfigMap that hooked reads at each launch (`HOOKED_MCP_COMMON_FILE`): an edit reaches
+new sessions without a restart. A reference that does not resolve refuses the launch, naming the
+server. A server that needs OAuth is signed in from the session's MCP lens.
 
 ## pi packages
 
