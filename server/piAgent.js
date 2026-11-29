@@ -21,7 +21,8 @@ import crypto from 'node:crypto';
 import { scanPiSessions } from './pi.js';
 import { providerEnv, modelMatches } from './providerConfig.js';
 import { piCatalog } from './piCatalog.js';
-import { PI_SESSIONS_DIR } from './config.js';
+import { PI_SESSIONS_DIR, PI_AGENT_DIR } from './config.js';
+import { syncCommonMcpToPi } from './piCommonMcp.js';
 import { hookedPiPackage, hookedPackageEnabled, hookedPackageEnv, handleUiRequest } from './piHooked.js';
 import { modulePiPackages } from './moduleState.js';
 import { suggestFollowup } from './piFollowup.js';
@@ -407,6 +408,11 @@ async function piStart(st, opts, ctx) {
     ...piEnvFor(opts.env || process.env, provider),
     ...(withPackage ? hookedPackageEnv(st, ctx.hookedMcp ? ctx.hookedMcp() : null) : {}),
   };
+  // The common MCP servers (mcp-common.json) reach pi through its own mcp.json.
+  try {
+    const sync = syncCommonMcpToPi(env.PI_CODING_AGENT_DIR || PI_AGENT_DIR);
+    for (const w of sync.warnings) console.log('[hooked] pi mcp: ' + w);
+  } catch (e) { console.log('[hooked] pi mcp: ' + (e.message || e)); }
   const args = piArgsFor(st, opts, provider);
   const client = new PiRpcClient(args, { cwd: st.cwd, env, bin: piBin(provider) });
   st.pi = client;
