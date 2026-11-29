@@ -199,6 +199,14 @@ PORT=4123 npm start
 
 </details>
 
+<details>
+<summary><strong>On Kubernetes</strong></summary>
+
+An image (`ghcr.io/qjoly/hooked`) and a Helm chart (`deploy/helm/hooked`) run hooked in a single
+pod with a persistent home. See [docs/kubernetes.md](docs/kubernetes.md).
+
+</details>
+
 ## Configuration
 
 Most settings live in the dashboard (`⌘,`): default model, effort and mode, shortcuts, theme,
