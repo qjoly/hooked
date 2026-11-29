@@ -8,7 +8,13 @@
   // command to run on the new machine; the owner can cancel pending codes and revoke machines. Those
   // routes are the owner's: for anyone else GET /api/hub/enroll-codes answers 403 and the controls
   // stay hidden.
+  //
+  // V2 (multiMachineDrive): each tunnel machine gets a "cross-node" switch (POST
+  // /api/hub/nodes/cross-node, owner only) letting its agent tools reach the other machines, and a
+  // collapsed section lists the last cross-machine calls (GET /api/hub/journal, owner only). Both
+  // stay hidden while the flag is off (the routes answer 404, `crossNode` is absent from the nodes).
   import { untrack } from 'svelte';
+  import { jget, jpost } from '#lib/api.js';
   import { ui, data } from '#lib/state.svelte.js';
   import { ago } from '#lib/format.js';
   import { copyText } from '#lib/clipboard.js';
@@ -30,6 +36,8 @@
   let msg = $state('');
   let copied = $state('');      // which copy button just succeeded
   let clock = $state(Date.now());
+  let journal = $state(null);   // [{ at, caller, machine, method, path, status }] | null (not available)
+  let journalOpen = $state(false);
 
   async function load() {
     loadedAt = Date.now();
@@ -38,13 +46,24 @@
   async function loadCodes() {
     try { codes = (await getEnrollCodes()).codes || []; canManage = true; } catch (_) { canManage = false; codes = []; }
   }
+  async function loadJournal() {
+    try { journal = (await jget('/api/hub/journal?limit=100')).entries || []; } catch (_) { journal = null; }
+  }
+  async function toggleCrossNode(n) {
+    const on = !n.crossNode;
+    if (on && !confirm(`Let the agents of “${n.label || n.id}” reach the other machines (list them, read and drive their sessions through this hub)? Each machine's own rules still apply.`)) return;
+    const res = await jpost('/api/hub/nodes/cross-node', { id: n.id, on });
+    msg = res.ok ? '' : (res.data?.error || 'could not change the grant');
+    load();
+  }
   $effect(() => {
     void ui.tick;
     untrack(() => { if (Date.now() - loadedAt >= 3000) load(); });
   });
   $effect(() => {
     loadCodes();
-    const t = setInterval(() => { load(); loadCodes(); }, 10000);
+    loadJournal();
+    const t = setInterval(() => { load(); loadCodes(); loadJournal(); }, 10000);
     return () => clearInterval(t);
   });
   // The countdowns.
@@ -192,12 +211,38 @@
           </span>
           <span class="sessions" title="Sessions of this machine in the list">{counts[n.id] || 0} session{(counts[n.id] || 0) === 1 ? '' : 's'}</span>
           <span class="badge st-{st}">{st}</span>
+          {#if canManage && n.mode === 'tunnel' && typeof n.crossNode === 'boolean'}
+            <button class="chip xn" class:on={n.crossNode} onclick={() => toggleCrossNode(n)}
+              title={n.crossNode ? "This machine's agents may reach the other machines. Click to withdraw." : "Let this machine's agents reach the other machines (agent tools across machines)"}
+              aria-pressed={n.crossNode}>cross-node {n.crossNode ? 'on' : 'off'}</button>
+          {/if}
           {#if canManage}
             <button class="rm" onclick={() => revoke(n)} title="Revoke" aria-label="Revoke machine {n.label || n.id}"><Icon name="trash" size={13} /></button>
           {/if}
         </li>
       {/each}
     </ul>
+  {/if}
+
+  {#if canManage && journal}
+    <details class="journal" bind:open={journalOpen}>
+      <summary>Cross-machine calls <span class="muted">({journal.length}{journal.length >= 100 ? '+' : ''})</span></summary>
+      <p class="hint">Calls made by agent tools from one machine to another through this hub: who, where, what, and the answer's status. Never the content (prompts, replies). Kept in memory, emptied by a restart.</p>
+      {#if journal.length}
+        <ul class="jl">
+          {#each journal as j, i (i)}
+            <li>
+              <span class="muted">{seen(j.at)}</span>
+              <span class="id">{j.caller}</span> → <span class="id">{j.machine}</span>
+              <code>{j.method} {j.path}</code>
+              <span class="badge" class:bad={j.status >= 400}>{j.status}</span>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="empty">No call yet.</p>
+      {/if}
+    </details>
   {/if}
 </section>
 
@@ -250,4 +295,10 @@
   .badge.st-incompatible { color: var(--warn); }
   .rm { flex: none; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
   .rm:hover { border-color: #f04438; color: #f04438; }
+  .xn { font-size: var(--t-micro); padding: 3px 9px; color: var(--muted); }
+  .xn.on { color: var(--accent); border-color: var(--accent); }
+  .journal { margin-top: 18px; font-size: var(--t-ui); }
+  .journal summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+  .jl li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; font-size: var(--t-meta); border-bottom: 1px solid var(--border); }
+  .badge.bad { color: #f04438; }
 </style>

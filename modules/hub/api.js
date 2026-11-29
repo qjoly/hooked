@@ -3,11 +3,16 @@
  * multiMachine feature flag is off (gated reads the manifest's `flag`).
  */
 import { json } from '@sveltejs/kit';
-import { gated } from '#lib/server/modules.js';
+import { gated, gatedFlag } from '#lib/server/modules.js';
+import { flagOn } from '#lib/featureFlags.js';
+import { readSettings } from '#server/settings.js';
+import { sessionIdForLaunchKey } from '#server/agent.js';
 import { fail, readJson } from '#lib/server/respond.js';
 import { authMode, canManageCredentials, clientAddressOf, rateKeyOf } from '#server/auth.js';
 import { listNodes } from './server/hub.js';
-import { tunnelRoutes, addNode, revokeNode, validNodeId } from './server/nodes.js';
+import { tunnelRoutes, addNode, revokeNode, validNodeId, transportFor, crossNodeGranted, setCrossNode } from './server/nodes.js';
+import { crossRequest } from './server/cross.js';
+import { recordCall, listJournal } from './server/journal.js';
 import { createCode, listCodes, cancelCode, enroll } from './server/enroll.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
@@ -26,8 +31,19 @@ function publicOrigin(event) {
   return `${proto}://${host}`;
 }
 
-// GET /api/hub/nodes: the machines this hub knows.
-export const GET = gated('hub', () => json({ nodes: listNodes() }));
+// GET /api/hub/nodes: the machines this hub knows. With multiMachineDrive on, each carries its
+// cross-node grant (`crossNode`), and a node holding that grant may list them too (its agent tools:
+// list_machines); a node without it is refused, also with auth off.
+export const GET = gated('hub', (event) => {
+  const nodes = listNodes();
+  if (!flagOn(readSettings(), 'multiMachineDrive')) return json({ nodes });
+  const p = event.locals?.principal;
+  if (p?.kind === 'node' || /^Bearer\s+hkn_/i.test(event.request.headers.get('authorization') || '')) {
+    if (!(p?.kind === 'node' && p.scopes?.includes('cross-node'))) return fail(403, 'node credentials only open the tunnel');
+    return json({ nodes });
+  }
+  return json({ nodes: nodes.map((n) => ({ ...n, crossNode: crossNodeGranted(n.id) })) });
+});
 
 // DELETE /api/hub/nodes?id=<node id>: revoke a machine (owner only). Its channel closes, its token
 // stops working, and its sessions leave the list once the aggregation hears of it.
@@ -89,3 +105,29 @@ export const tunnelChunkPOST = gated('hub', ({ request, params, url }) => tunnel
 export const tunnelProbePOST = gated('hub', ({ request }) => tunnelRoutes.probe(request));
 // POST /api/hub/tunnel/leave: the node revokes itself (bearer node token + X-Hooked-Node).
 export const tunnelLeavePOST = gated('hub', ({ request }) => tunnelRoutes.leave(request));
+
+// ─── V2: agent tools across machines (multiMachineDrive) ─────────────────────────────────────
+
+// /api/hub/cross/<machine>/api/<path>: a machine's API for an agent tool, this hub's or a node's
+// with the cross-node grant (server/cross.js). Journaled.
+const cross = gatedFlag('hub', 'multiMachineDrive', (event) => crossRequest(event, { transportFor, record: recordCall, sessionIdForKey: sessionIdForLaunchKey }));
+export { cross as crossGET, cross as crossHEAD, cross as crossPOST, cross as crossPUT, cross as crossPATCH, cross as crossDELETE };
+
+// POST /api/hub/nodes/cross-node { id, on }: grant (or withdraw) a node the right to reach the other
+// machines with its agent tools. Owner only.
+export const crossNodePOST = gatedFlag('hub', 'multiMachineDrive', async (event) => {
+  if (!owner(event)) return notOwner();
+  const body = (await readJson(event.request)) || {};
+  if (typeof body.id !== 'string' || !body.id) return fail(400, 'id required');
+  if (typeof body.on !== 'boolean') return fail(400, 'on must be true or false');
+  const r = setCrossNode(body.id, body.on);
+  if (!r) return fail(404, 'no such tunnel machine');
+  return json({ ok: true, ...r });
+});
+
+// GET /api/hub/journal?limit= → { ok, entries: [{ at, caller, machine, method, path, status }] },
+// newest first. Owner only. Never a body (server/journal.js).
+export const journalGET = gatedFlag('hub', 'multiMachineDrive', (event) => {
+  if (!owner(event)) return notOwner();
+  return json({ ok: true, entries: listJournal(event.url.searchParams.get('limit')) }, { headers: NO_STORE });
+});

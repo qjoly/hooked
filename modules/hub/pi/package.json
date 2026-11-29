@@ -1,0 +1,11 @@
+{
+  "name": "@hooked/pi-hub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "hooked's Machines (hub) module inside a pi session: list the machines of the fleet and drive their sessions.",
+  "type": "module",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./extension.js"]
+  }
+}

@@ -77,13 +77,14 @@ describe('nodes.json', () => {
     ])).toEqual([{ id: 'd', label: 'Direct', mode: 'direct', url: 'https://d.example', token: 't' }]);
   });
 
-  it('gives a direct node a stub transport answering 501', async () => {
+  it('gives a direct node a direct transport (unreachable: 502, offline)', async () => {
     const list = JSON.parse(fs.readFileSync(nodes.NODES_FILE, 'utf8'));
-    fs.writeFileSync(nodes.NODES_FILE, JSON.stringify([...list, { id: 'direct1', mode: 'direct', url: 'https://x', token: 't' }]));
+    fs.writeFileSync(nodes.NODES_FILE, JSON.stringify([...list, { id: 'direct1', mode: 'direct', url: 'http://127.0.0.1:9', token: 't' }]));
     const t = nodes.transportFor('direct1');
     expect(t.mode).toBe('direct');
-    expect((await t.request('GET', '/api/sessions')).status).toBe(501);
+    expect((await t.request('GET', '/api/sessions')).status).toBe(502);
     expect(t.status()).toBe('offline');
+    nodes.revokeNode('direct1');
   });
 });
 

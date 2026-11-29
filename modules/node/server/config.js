@@ -4,6 +4,10 @@
  *   { "nodeId": "laptop", "hubUrl": "https://hub.example", "tokenFile": "~/.config/hooked/hub-token",
  *     "tunnel": true, "allow": { "terminal": false, "runCommand": false, "launch": false, "bypassPermissions": false } }
  *
+ * Direct mode (optional, `hub-join --direct`): "mode": "direct", "tunnel": false and "hubTokenHash"
+ * (sha256 of the token the hub presents when it calls this node). Nothing is dialled; the node
+ * recognises the hub's token instead (direct.js).
+ *
  *   HOOKED_HUB_URL, HOOKED_NODE_ID, HOOKED_HUB_TOKEN_FILE   override hubUrl, nodeId, tokenFile
  *   HOOKED_NODE_MODE                                          'tunnel' | 'direct' | 'off'
  *   HOOKED_NODE_LOCAL_URL                                     this hooked's own URL (default http://localhost:$PORT)
@@ -32,18 +36,25 @@ function sanitizeAllow(raw) {
 /**
  * Pure: the effective configuration from hub.json's content and the environment.
  *   → { config: { nodeId, hubUrl, token, mode, allow, localUrl } }
- *   | { idle: reason }      nothing to connect to (no config, mode off/direct)
+ *   | { direct: { nodeId, hubUrl, hubTokenHash, allow } }   direct mode: the hub calls us
+ *   | { idle: reason }      nothing to connect to (no config, mode off, direct without hubTokenHash)
  *   | { error: reason }     a config that cannot be used (logged by the caller)
  */
 function resolveHubConfig({ file = null, env = {}, readFile = (p) => fs.readFileSync(p, 'utf8'), hostname = os.hostname(), port = PORT } = {}) {
   const f = file && typeof file === 'object' ? file : {};
   const hubUrl = String(env.HOOKED_HUB_URL || f.hubUrl || '').trim().replace(/\/+$/, '');
-  let mode = String(env.HOOKED_NODE_MODE || (f.tunnel === false ? 'direct' : 'tunnel')).toLowerCase();
+  let mode = String(env.HOOKED_NODE_MODE || (f.mode === 'direct' || f.tunnel === false ? 'direct' : 'tunnel')).toLowerCase();
   if (!MODES.includes(mode)) return { error: `HOOKED_NODE_MODE "${mode}" is not one of ${MODES.join(', ')}` };
   if (!hubUrl) return { idle: 'no hub configured' };
   if (mode === 'off') return { idle: 'node mode off' };
-  // Direct mode: the hub calls this node (V2), there is nothing to dial from here.
-  if (mode === 'direct') return { idle: 'direct mode: the hub calls this node' };
+  // ── direct mode ── the hub calls this node: nothing to dial, a token to recognise.
+  if (mode === 'direct') {
+    const hubTokenHash = typeof f.hubTokenHash === 'string' ? f.hubTokenHash.trim().toLowerCase() : '';
+    if (!/^[0-9a-f]{64}$/.test(hubTokenHash)) return { idle: 'direct mode without hubTokenHash (mise run hub-join --direct writes it)' };
+    const nodeId = String(env.HOOKED_NODE_ID || f.nodeId || hostname || '').trim().toLowerCase();
+    if (!NODE_ID_RE.test(nodeId)) return { error: `node id "${nodeId}" is invalid (lowercase letters, digits, ".", "_", "-")` };
+    return { direct: { nodeId, hubUrl, hubTokenHash, allow: sanitizeAllow(f.allow) } };
+  }
   const problem = hubUrlProblem(hubUrl);
   if (problem) return { error: problem };
   const nodeId = String(env.HOOKED_NODE_ID || f.nodeId || hostname || '').trim().toLowerCase();

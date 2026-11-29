@@ -312,6 +312,12 @@ pub struct PageData {
     /// Settings → Remote instances: the two fields of the add form.
     pub remote_name: TextEdit,
     pub remote_url: TextEdit,
+    /// Its token, masked.
+    pub remote_token: TextEdit,
+    /// Settings → This app → Server (`crate::server`): address, token (masked), pairing link.
+    pub server_url: TextEdit,
+    pub server_token: TextEdit,
+    pub server_link: TextEdit,
     pub wt_location: Option<TextEdit>,
     pub wt_names: Option<TextEdit>,
     pub wt_cleanup: Option<Value>,

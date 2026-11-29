@@ -15,6 +15,7 @@
  *     started → 502.
  */
 import { randomBytes } from 'node:crypto';
+import { DROP_RESPONSE_HEADERS } from '#server/relayPolicy.js';
 
 const PROTOCOL = '1';
 const PING_MS = 15_000;
@@ -27,12 +28,6 @@ const CHUNK_HIGH_WATER = 1024 * 1024;
 // How long the hub drains a cancelled streamed response before cutting its connection.
 const DRAIN_MS = 10_000;
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
-// Never relayed from the node's response: hop-by-hop, the encoding the node's fetch already undid,
-// and the node's cookies (they mean nothing on the hub's origin).
-const DROP_RESPONSE_HEADERS = new Set([
-  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'trailers',
-  'transfer-encoding', 'upgrade', 'content-encoding', 'content-length', 'set-cookie',
-]);
 
 const jsonResponse = (status, data, headers = {}) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers },

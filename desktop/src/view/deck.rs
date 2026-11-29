@@ -349,7 +349,14 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
     let mut decide_col = col().key("deck-decide").w_full().gap(26.0);
     if !s.connected {
         decide_col = decide_col.child(
-            text("hooked is not answering on localhost:4123. Start it with `mise run start`.")
+            text(if crate::server::auth_failed() {
+                format!("{}.", crate::server::AUTH_REQUIRED)
+            } else {
+                format!(
+                    "hooked is not answering on {}. Start it with `mise run start`.",
+                    crate::server::host_label()
+                )
+            })
                 .font(k.ty.body)
                 .color(k.c.danger.fg),
         );

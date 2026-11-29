@@ -4,7 +4,7 @@
  * (desktop/src/remote.rs tests), plus V1's read-only rule.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { remoteRouteDecision, routeRemoteRequest, relayResponse, forwardRequestHeaders } from '../server/remoteRoute.js';
+import { remoteRouteDecision, routeRemoteRequest, relayResponse, forwardRequestHeaders, mergeMachineMaps, withMergedMap, invalidateMachineMaps } from '../server/remoteRoute.js';
 
 const OWNERS = { 'r-1': 'mini', 'r-2': 'mini', 'r-3': 'box' };
 const ownerOf = (id) => OWNERS[id] ?? null;
@@ -64,17 +64,76 @@ describe('remoteRouteDecision', () => {
     expect(drive).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses what is bound to a machine, keeps its reads local', () => {
+  it('refuses what opens a window on a machine, keeps its reads local', () => {
     for (const [path, body] of [
-      ['/api/terminal', { cwd: '/srv', sessionId: 'r-1' }],
       ['/api/open-editor', { id: 'r-1' }],
       ['/api/open-ghostty', { id: 'r-1' }],
     ]) {
-      const d = decide('POST', path, body, { drive: true });
-      expect(d).toMatchObject({ action: 'refuse', status: 403 });
-      expect(d.error).toContain('mini.lan');
+      for (const drive of [false, true]) {
+        const d = decide('POST', path, body, { drive });
+        expect(d).toMatchObject({ action: 'refuse', status: 403 });
+        expect(d.error).toContain('mini.lan');
+      }
     }
+  });
+
+  it('keeps shells machine-bound in V1, forwards them once driving is on', () => {
+    // V1: a read stays local (this machine's shells for that session), a write is refused.
     expect(decide('GET', '/api/terminal?sessionId=r-1')).toEqual(LOCAL);
+    const v1 = decide('POST', '/api/terminal', { cwd: '/srv', sessionId: 'r-1' });
+    expect(v1).toMatchObject({ action: 'refuse', status: 403 });
+    expect(v1.error).toMatch(/Not available for a session of machine "mini.lan"/);
+    expect(decide('POST', '/api/run-command', { id: 'r-1', command: 'ls' })).toMatchObject({ action: 'refuse', status: 403 });
+    // V2: forwarded; the node decides with its hub.json allow.terminal / allow.runCommand.
+    expect(decide('GET', '/api/terminal?sessionId=r-1', null, { drive: true })).toEqual(FORWARD('mini'));
+    expect(decide('POST', '/api/terminal', { cwd: '/srv', sessionId: 'r-1' }, { drive: true })).toEqual(FORWARD('mini'));
+    expect(decide('POST', '/api/run-command', { id: 'r-3', command: 'ls' }, { drive: true })).toEqual(FORWARD('box'));
+  });
+
+  it('forwards every session-scoped write once driving is on', () => {
+    const writes = [
+      ['/api/reply', { id: 'r-1', text: 'hi' }],
+      ['/api/reply', { id: 'r-1', selections: [{ multi: false, indices: [0] }] }],
+      ['/api/plan', { id: 'r-1', action: 'approve' }],
+      ['/api/interrupt', { id: 'r-1' }],
+      ['/api/kill', { id: 'r-1' }],
+      ['/api/mode', { id: 'r-1', mode: 'plan' }],
+      ['/api/model', { id: 'r-1', model: 'opus', effort: 'high' }],
+      ['/api/auto-approve', { id: 'r-1', on: true }],
+      ['/api/claude', { action: 'restart', id: 'r-1' }],
+      ['/api/claude', { action: 'move', id: 'r-1', profile: 'x' }],
+      ['/api/launch', { resumeId: 'r-1', prompt: '' }],
+      ['/api/fork', { id: 'r-1', forkUuid: 'abcdef12' }],
+      ['/api/delete', { id: 'r-1' }],
+      ['/api/tags', { id: 'r-1', tags: ['x'] }],
+      ['/api/tags', { suggest: 'r-1' }],
+      ['/api/session-meta', { id: 'r-1', archived: true }],
+      ['/api/session-meta', { op: 'leave', id: 'r-1' }],
+      ['/api/review', { id: 'r-1', action: 'comment', thread: {} }],
+      ['/api/review', { id: 'r-1', action: 'sent', ids: ['t-1', 't-2'] }],
+      ['/api/panel', { op: 'send', session: 'r-1', id: 'panel', value: 1 }],
+      ['/api/pr-watch', { op: 'watch', id: 'r-1', url: 'https://github.com/o/r/pull/1' }],
+    ];
+    for (const [path, body] of writes) {
+      expect(decide('POST', path, body, { drive: true }), path).toEqual(FORWARD('mini'));
+      expect(decide('POST', path, body, { drive: false }), path).toMatchObject({ action: 'refuse', status: 403 });
+    }
+  });
+
+  it('routes a bulk body to the one machine of its sessions, refuses a mix', () => {
+    const bulk = (ids) => decide('POST', '/api/session-meta', { ids, archived: true }, { drive: true });
+    expect(bulk(['r-1', 'r-2'])).toEqual(FORWARD('mini'));
+    expect(bulk(['l-1', 'l-2'])).toEqual(LOCAL);
+    expect(bulk([])).toEqual(LOCAL);
+    for (const ids of [['r-1', 'r-3'], ['r-1', 'l-1'], ['l-1', 'r-3']]) {
+      expect(bulk(ids)).toMatchObject({ action: 'refuse', status: 400 });
+    }
+    // a single key on one machine and ids on another
+    expect(decide('POST', '/api/x', { id: 'r-1', ids: ['r-3'] }, { drive: true })).toMatchObject({ action: 'refuse', status: 400 });
+    // ids that are not sessions (review thread ids) do not route anything
+    expect(decide('POST', '/api/review', { id: 'l-1', action: 'sent', ids: ['t-1'] }, { drive: true })).toEqual(LOCAL);
+    // V1 still refuses a bulk write to a machine
+    expect(decide('POST', '/api/session-meta', { ids: ['r-1'] })).toMatchObject({ action: 'refuse', status: 403 });
   });
 
   it('refuses a group spanning two machines', () => {
@@ -143,5 +202,93 @@ describe('relay helpers', () => {
   it('forwards only negotiation headers', () => {
     expect(forwardRequestHeaders(new Headers({ cookie: 'a', 'accept-encoding': 'gzip', accept: 'text/event-stream', 'last-event-id': '3' })))
       .toEqual({ accept: 'text/event-stream', 'last-event-id': '3' });
+  });
+});
+
+describe('refusals and merged maps', () => {
+  const jsonRes = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  it('names the machine when it refuses a forwarded write itself', async () => {
+    const sourceRequest = vi.fn(async () => jsonRes({ ok: false, error: 'remote driving is off on this node (feature flag multiMachineDrive)' }, 403));
+    const ev = {
+      url: new URL('http://hub/api/tags'),
+      request: new Request('http://hub/api/tags', { method: 'POST', body: JSON.stringify({ id: 'r-1', tags: ['x'] }), headers: { 'content-type': 'application/json' } }),
+      locals: {},
+    };
+    const res = await routeRemoteRequest(ev, { ownerOf, sourceRequest, labelOf, drive: true });
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe('Machine "mini.lan" refused: remote driving is off on this node (feature flag multiMachineDrive)');
+    expect(ev.locals.remoteNode).toBe('mini');
+  });
+
+  it('merges each machine\'s entries for its own sessions only', () => {
+    const merged = mergeMachineMaps(
+      { 'l-1': ['a'], 'r-1': ['stale'] },
+      { mini: { 'r-1': ['b'], 'r-3': ['not mini\'s'], 'l-1': ['no'] }, box: { 'r-3': ['c'] } },
+      ownerOf,
+    );
+    expect(merged).toEqual({ 'l-1': ['a'], 'r-1': ['b'], 'r-3': ['c'] });
+  });
+
+  it('answers a forwarded write with the map of every machine', async () => {
+    const sourceRequest = vi.fn(async (node) => jsonRes({ tags: node === 'box' ? { 'r-3': ['c'] } : {} }));
+    const res = await withMergedMap('/api/tags', jsonRes({ ok: true, tags: { 'r-1': ['x'] } }), 'mini', {
+      ownerOf, sourceRequest, nodes: () => ['mini', 'box'], localMap: () => ({ 'l-1': ['a'] }),
+    });
+    expect(await res.json()).toEqual({ ok: true, tags: { 'l-1': ['a'], 'r-1': ['x'], 'r-3': ['c'] } });
+    expect(sourceRequest).toHaveBeenCalledTimes(1);
+    expect(sourceRequest.mock.calls[0].slice(0, 3)).toEqual(['box', 'GET', '/api/tags']);
+  });
+
+  it('keeps a machine\'s last known map when it does not answer, and leaves other paths alone', async () => {
+    const local = () => jsonRes({ meta: { 'l-1': { archived: true } } });
+    const deps = (sourceRequest) => ({ ownerOf, sourceRequest, nodes: () => ['box'], localMap: () => ({}) });
+    await withMergedMap('/api/session-meta', local(), null, deps(async () => jsonRes({ meta: { 'r-3': { archived: true } } })));
+    const res = await withMergedMap('/api/session-meta', local(), null, deps(async () => jsonRes({ ok: false }, 502)));
+    expect((await res.json()).meta).toEqual({ 'l-1': { archived: true }, 'r-3': { archived: true } });
+    const other = jsonRes({ x: 1 });
+    expect(await withMergedMap('/api/sessions', other, null, deps(vi.fn()))).toBe(other);
+  });
+});
+
+describe('merged maps: cache and validator', () => {
+  const ownerOfC = (id) => (id.startsWith('c-') ? 'cache-a' : null);
+  const jsonRes2 = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+  const local = () => jsonRes2({ tags: { 'l-1': ['a'] } });
+
+  it('asks a quiet machine again only after a tick (at most every 2 s) or after 30 s', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-29T10:00:00Z') });
+    try {
+      const sourceRequest = vi.fn(async () => jsonRes2({ tags: { 'c-1': ['x'] } }));
+      const deps = { ownerOf: ownerOfC, sourceRequest, nodes: () => ['cache-a'], localMap: () => ({}) };
+      await withMergedMap('/api/tags', local(), null, deps);
+      await withMergedMap('/api/tags', local(), null, deps);
+      expect(sourceRequest).toHaveBeenCalledTimes(1); // fresh: served from the cache
+      invalidateMachineMaps('cache-a');
+      await withMergedMap('/api/tags', local(), null, deps);
+      expect(sourceRequest).toHaveBeenCalledTimes(1); // a tick, but under 2 s
+      vi.setSystemTime(new Date('2026-11-29T10:00:03Z'));
+      await withMergedMap('/api/tags', local(), null, deps);
+      expect(sourceRequest).toHaveBeenCalledTimes(2); // tick + 2 s: fetched again
+      vi.setSystemTime(new Date('2026-11-29T10:00:20Z'));
+      await withMergedMap('/api/tags', local(), null, deps);
+      expect(sourceRequest).toHaveBeenCalledTimes(2); // no tick, under 30 s
+      vi.setSystemTime(new Date('2026-11-29T10:00:40Z'));
+      await withMergedMap('/api/tags', local(), null, deps);
+      expect(sourceRequest).toHaveBeenCalledTimes(3); // 30 s old: fetched anyway
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('answers 304 to a dashboard that already has the merged map', async () => {
+    const deps = { ownerOf: () => null, sourceRequest: vi.fn(), nodes: () => [], localMap: () => ({}) };
+    const first = await withMergedMap('/api/session-meta', jsonRes2({ meta: { 'l-9': { archived: true } } }), null, deps);
+    const etag = first.headers.get('etag');
+    expect(etag).toMatch(/^W\/"m/);
+    const again = await withMergedMap('/api/session-meta', jsonRes2({ meta: { 'l-9': { archived: true } } }), null, { ...deps, ifNoneMatch: etag });
+    expect(again.status).toBe(304);
+    const changed = await withMergedMap('/api/session-meta', jsonRes2({ meta: { 'l-9': { archived: false } } }), null, { ...deps, ifNoneMatch: etag });
+    expect(changed.status).toBe(200);
   });
 });

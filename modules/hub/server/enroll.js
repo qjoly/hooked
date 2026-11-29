@@ -7,6 +7,8 @@
  *   listCodes()             → [{ id, label, expiresAt }] pending (never the code)
  *   cancelCode(id)          → boolean
  *   enroll({ code, nodeId, label }, { ip, addNode }) → { status, body }  (see the route's contract)
+ *   enroll({ code, nodeId, label, mode: 'direct', url, hubToken }, …)   optional direct mode: the
+ *                           hub will call the node at `url` with `hubToken` (directUrlProblem)
  *
  * A code is `XXXX-XXXX` over an alphabet without look-alikes (no 0/O/1/I), valid 15 minutes, single
  * use. Only its sha256 is kept, in memory, pinned on globalThis: a hooked restart drops every pending
@@ -103,6 +105,37 @@ function noteFailure(ip) {
   if (G.failures.size > 10000) G.failures.delete(G.failures.keys().next().value);
 }
 
+// ─── direct mode ───────────────────────────────────────────────────────────────────────────
+// The node's URL as the hub will call it carries the hub→node token on every request: https, or
+// plain http on a loopback host only (a node on the same machine, tests). A private LAN address is
+// NOT accepted over http: anyone on that network would read the token.
+
+const HUB_TOKEN_RE = /^[A-Za-z0-9_-]{32,256}$/;
+
+function isLoopbackHost(host) {
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h) || h.endsWith('.localhost');
+}
+
+// Why a direct node URL is refused, or null.
+function directUrlProblem(raw) {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048) return 'a direct node needs its url';
+  let u;
+  try { u = new URL(raw.trim()); } catch (_) { return `"${raw}" is not a URL`; }
+  if (u.username || u.password) return 'the node URL must not carry credentials';
+  if (u.search || u.hash) return 'the node URL must not carry a query or a fragment';
+  if (u.protocol === 'https:') return null;
+  if (u.protocol === 'http:' && isLoopbackHost(u.hostname)) return null;
+  if (u.protocol === 'http:') return `${u.origin} is plain http: the hub's token would travel in clear (use https, or a loopback host)`;
+  return `${u.origin}: only https (or http on loopback) is supported`;
+}
+
+// The URL as stored: no trailing slash.
+const normalizeDirectUrl = (raw) => {
+  const u = new URL(raw.trim());
+  return (u.origin + u.pathname).replace(/\/+$/, '');
+};
+
 // ─── the exchange ──────────────────────────────────────────────────────────────────────────
 
 const reply = (status, body, headers) => ({ status, body, headers });
@@ -128,15 +161,25 @@ function enroll(body, { ip = '', addNode, idOk = () => true } = {}) {
   const nodeId = body.nodeId.trim().toLowerCase();
   if (!idOk(nodeId)) return err(400, 'a node id is 1-63 characters: lowercase letters, digits, ".", "_" or "-"');
   const label = cleanLabel(body.label) || rec.label || nodeId;
+  const mode = body.mode == null || body.mode === 'tunnel' ? 'tunnel' : body.mode;
+  let direct = {};
+  if (mode === 'direct') {
+    const problem = directUrlProblem(body.url);
+    if (problem) return err(400, problem);
+    if (typeof body.hubToken !== 'string' || !HUB_TOKEN_RE.test(body.hubToken)) return err(400, 'a direct node needs a hubToken (32-256 characters: letters, digits, "_" or "-")');
+    direct = { mode: 'direct', url: normalizeDirectUrl(body.url), hubToken: body.hubToken };
+  } else if (mode !== 'tunnel') {
+    return err(400, `mode "${body.mode}" is not "tunnel" or "direct"`);
+  }
   let added;
   try {
-    added = addNode({ id: nodeId, label });
+    added = addNode({ id: nodeId, label, ...direct });
   } catch (e) {
     const msg = e?.message || String(e);
     return err(/already exists/.test(msg) ? 409 : 400, msg);
   }
   G.codes.delete(rec.id);
-  return reply(200, { ok: true, nodeId: added.id, token: added.token });
+  return reply(200, { ok: true, nodeId: added.id, token: added.token, ...(mode === 'direct' ? { mode: 'direct' } : {}) });
 }
 
 // For tests.
@@ -145,6 +188,6 @@ const _codeRecords = () => [...G.codes.values()].map((c) => ({ ...c }));
 
 export {
   ALPHABET, CODE_TTL_MS, CODE_RE,
-  normalizeCode, createCode, listCodes, cancelCode, enroll, enrollAllowed,
+  normalizeCode, createCode, listCodes, cancelCode, enroll, enrollAllowed, directUrlProblem,
   _resetEnroll, _codeRecords,
 };

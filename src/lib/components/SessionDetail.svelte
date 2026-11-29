@@ -28,7 +28,8 @@
   import Trace from './Trace.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import MachineBadge from './MachineBadge.svelte';
-  import { canDrive, READ_ONLY_HINT } from '#lib/remote.js';
+  import { canDrive, canOpenHere, READ_ONLY_HINT } from '#lib/remote.js';
+  import { provideMachine } from '#lib/machineContext.js';
   import { editorFor } from '#lib/editors.js';
   import { providerInfo, providerEngine, can } from '#lib/providers.js';
   import { conversationToMarkdown } from '#lib/exportConversation.js';
@@ -59,8 +60,13 @@
   // Another machine's session (multi-machine hub): the list entry carries `node` / `nodeLabel` (the
   // detail comes from that machine as is). Read-only in V1: no composer, answers, mode or model
   // switches, Resume or Archive here; the hub refuses those writes anyway (server/remoteRoute.js).
+  // With multiMachineDrive on it is driven like a local one: the writes naming the session are
+  // routed by the hub, and the calls that name none (its shells, image uploads, its machine's
+  // models) go to that machine's API through `driveNode` (also handed to the children).
   const machine = $derived(data.sessions.find((x) => x.id === id && x.node) || null);
   const drive = $derived(canDrive(machine, settings));
+  const driveNode = $derived(drive && machine ? machine.node : null);
+  provideMachine(() => driveNode);
   // mode affiché : choix optimiste sinon mode réel remonté par les hooks (défaut : Normal).
   const modeView = $derived(modeOverride || (s && s.permissionMode) || 'default');
   // The session's provider (cf. #lib/providers.js): its label names the agent in the view, and its
@@ -73,12 +79,13 @@
   let piOpts = $state(null);
   let piOptsFor = null;
   $effect(() => {
-    const p = s?.provider;
-    if (!isPi || !p || piOptsFor === p) return;
-    piOptsFor = p;
+    const p = s?.provider, n = driveNode;
+    const key = (n || '') + ' ' + p;
+    if (!isPi || !p || piOptsFor === key) return;
+    piOptsFor = key;
     piOpts = null;
     let alive = true;
-    getProviderOptions(p).then((o) => { if (alive) piOpts = o; }).catch(() => {});
+    getProviderOptions(p, false, n).then((o) => { if (alive) piOpts = o; }).catch(() => {});
     return () => { alive = false; };
   });
   const piModelOpts = $derived(piOpts
@@ -205,7 +212,7 @@
   async function refreshTerms() {
     // jget renvoie le corps BRUT (`{ok, terminals}`), pas la forme `{ok, data}` de jpost. Chercher
     // la liste sous `data` levait donc une TypeError à chaque appel, et `terms` restait vide.
-    const res = await listTerminals(id).catch(() => null);
+    const res = await listTerminals(id, driveNode).catch(() => null);
     if (!res || !res.ok) return;
     // Inline PTYs (a `!!command` rendered in the conversation) are tagged with the session so they
     // close with it, but they are not tabs here: two xterms on one PTY would fight over its size.
@@ -222,7 +229,7 @@
   async function newTerm() {
     if (termBusy || !s || !s.project) return;
     termBusy = true;
-    const res = await openTerminal(s.project, id).catch((e) => ({ ok: false, data: { error: e.message } }));
+    const res = await openTerminal(s.project, id, undefined, undefined, driveNode).catch((e) => ({ ok: false, data: { error: e.message } }));
     termBusy = false;
     if (res.ok) { termOpen = true; termId = res.data.id; await refreshTerms(); }
     else alert('✗ ' + (res.data.error || 'failed to open a terminal'));
@@ -230,7 +237,7 @@
   async function closeTerm(tid) {
     if (termBusy) return;
     termBusy = true;
-    await killTerminal(tid).catch(() => {});
+    await killTerminal(tid, driveNode).catch(() => {});
     termBusy = false;
     await refreshTerms();
   }
@@ -646,7 +653,7 @@
   }
   async function doRemoveWorktree(force) {
     wtRemoving = true;
-    const res = await removeWorktree(s.project, force).catch((e) => ({ ok: false, data: { error: e.message } }));
+    const res = await removeWorktree(s.project, force, driveNode).catch((e) => ({ ok: false, data: { error: e.message } }));
     wtRemoving = false;
     if (res.ok) {
       alert('✓ Worktree removed' + (res.data.keptBranch ? ` — branch ${res.data.branch} kept (it has commits the base does not)` : ''));
@@ -896,7 +903,7 @@
               {@const cur = modeMeta(modeView)}
               <div class="hdr-menu-cmds">
                 {#if sb.modelEffort !== false}
-                  <ModelEffort compact profile={s.profile?.id || ''} bind:model={editModel} bind:effort={editEffort} onchange={applyModelEffort} disabled={meBusy}
+                  <ModelEffort compact node={driveNode} profile={s.profile?.id || ''} bind:model={editModel} bind:effort={editEffort} onchange={applyModelEffort} disabled={meBusy}
                                modelOpts={isPi ? piModelOpts : null} effortList={isPi ? piEffortList : null}
                                modelOptsLabel={`${agentLbl} models`} hiddenExtra={pinfo.hiddenModels || null} />
                 {/if}
@@ -929,8 +936,10 @@
             <button class="vscode-btn" onclick={() => openModal('cost', { sessionId: id })} title="Estimated cost breakdown for this session"><Icon name="cost" size={14} /> Cost · {fmtCost(s.cost)}{#if s.subagentCost > 0} (+{fmtCost(s.subagentCost)} agents){/if}</button>
             <div class="hdr-div"></div>
             <button class="vscode-btn" title="Copy a shareable link that opens this session in hooked" onclick={copyLink}>{#if linkCopied}<Icon name="check" size={14} /> copied{:else}<Icon name="link" size={14} /> Copy link{/if}</button>
+            {#if canOpenHere(machine)}
             <button class="vscode-btn" disabled={editorBusy} onclick={openEditor} title="Open the entire project in {prefEditor.label} (change it in Settings → Editor)">{#if editorBusy}<Icon name="queued" size={14} />{:else}<Icon name={prefEditor.icon} size={14} />{/if} Open in {prefEditor.label}</button>
             <button class="vscode-btn" disabled={ghosttyBusy} onclick={openGhostty} title="Open the project folder in Ghostty">{#if ghosttyBusy}<Icon name="queued" size={14} />{:else}<Icon name="ghostty" size={14} />{/if} Open in Ghostty</button>
+            {/if}
             <button class="vscode-btn" onclick={copyResumeCmd}
                     title={s.live
                       ? `Copy the command that resumes this ${agentLbl} session — WARNING: hooked is driving it right now, running the command too would fight over the session lock`
@@ -938,7 +947,7 @@
             <button class="vscode-btn" onclick={copyExport} title="Copy the conversation as Markdown to the clipboard">{#if exportCopied}<Icon name="check" size={14} /> copied{:else}<Icon name="copy" size={14} /> Copy as Markdown{/if}</button>
             {#if s.worktreeOf}
               <div class="hdr-div"></div>
-              <button class="vscode-btn" onclick={() => goto('/new?project=' + encodeURIComponent(s.project))} title="Start another session in this git worktree ({s.gitBranch || s.project})"><Icon name="git-branch" size={14} /> New session in this worktree</button>
+              <button class="vscode-btn" onclick={() => goto('/new?project=' + encodeURIComponent(s.project) + (driveNode ? '&node=' + encodeURIComponent(driveNode) : ''))} title="Start another session in this git worktree ({s.gitBranch || s.project})"><Icon name="git-branch" size={14} /> New session in this worktree</button>
               <button class="vscode-btn del-btn" disabled={wtRemoving} onclick={removeSessionWorktree} title="Delete this git worktree from disk (refused while a session runs in it)">{#if wtRemoving}<Icon name="queued" size={14} tint={false} />{:else}<Icon name="trash" size={14} tint={false} />{/if} Remove worktree</button>
               <div class="hdr-div"></div>
             {/if}
@@ -1055,7 +1064,7 @@
              avec le transcript. Elle n'existait de toute façon que pour une session pilotée
              (`followupSuggestion` vient du registre de l'Agent SDK), donc rien n'est perdu à la
              faire dépendre de ce `{#if}`. Seul le masquage remonte ici, car il est persisté. -->
-        <Composer bind:this={composer} {id} project={s.project} lastPrompt={s.lastPrompt || ''} {onSent}
+        <Composer bind:this={composer} {id} node={driveNode} project={s.project} lastPrompt={s.lastPrompt || ''} {onSent}
                   provider={s.provider || 'claude'}
                   followup={showFollowup ? followup : null} onFollowupDismiss={dismissFollowup} />
       {/if}

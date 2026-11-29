@@ -11,8 +11,8 @@ its background work stops, its API answers 404, and new sessions no longer get i
 | Cron | `modules/cron` | Scheduled sessions: a prompt launched on a five-field cron schedule |
 | Flows | `modules/flows` | Pipelines of driven sessions, walked like a CI pipeline |
 | Learning | `modules/learning` | Driven sessions review themselves into a skill library of hooked's own (behind the `learning` feature flag) |
-| Machines | `modules/hub` | Multi-machine hub: other hooked instances' sessions, the Machines page, enrolment of machines with one-time codes (flag `multiMachine`) |
-| Node | `modules/node` | Multi-machine node: `/api/node/info`, the tunnel to a hub (`hub.json`, flag `multiMachine`, no page) |
+| Machines | `modules/hub` | Multi-machine hub: other hooked instances' sessions, the Machines page, enrolment of machines with one-time codes (flag `multiMachine`); agent tools across machines (`multiMachineDrive`) |
+| Node | `modules/node` | Multi-machine node: `/api/node/info`, the tunnel to a hub (`hub.json`, flag `multiMachine`, no page); the machine tools through the hub (`multiMachineDrive`) |
 
 Everything else (sessions, providers, the dock, Review, digest…) is the core.
 

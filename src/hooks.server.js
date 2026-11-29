@@ -2,10 +2,11 @@ import { promisify } from 'node:util';
 import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
 import { authMode, authenticate, guardDecision, exposureWarning, accessControlOn, isAccessControlPath } from '#server/auth.js';
-import { hasSessionSources, ownerOf, sourceRequest, listSessionSources, localIdsKnown, mergeRemoteSessions } from '#server/sessionSources.js';
+import { hasSessionSources, ownerOf, sourceRequest, listSessionSources, localIdsKnown, mergeRemoteSessions, onSourceTick } from '#server/sessionSources.js';
 import { buildSessionsWarm } from '#server/stats.js';
-import { routeRemoteRequest } from '#server/remoteRoute.js';
+import { routeRemoteRequest, mergedMapKey, withMergedMap, invalidateMachineMaps } from '#server/remoteRoute.js';
 import { flagOn } from '#lib/featureFlags.js';
+import { readTags, readSessionMeta } from '#lib/server/core.js';
 import { startDigestScheduler, startRemoteControl, readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startWarmupScheduler, startAutoCompactScheduler, applyGitSyncSetting, applyAutoTagSetting, startWorktreeCleanup, startAutoPull, loadExternalEngines, bootModules, startSessionSchedules } from '#lib/server/core.js';
 
 const gzip = promisify(gzipCb);
@@ -107,12 +108,31 @@ async function guard(event) {
 // Multi-machine hub (server/remoteRoute.js): an /api request that names a session of another
 // machine is answered by that machine, streamed back as is. Only asked once a session source is
 // registered (the hub module with a node), so a hooked without nodes never reads a body here.
+const driveOn = () => flagOn(readSettings(), 'multiMachineDrive');
 const routeRemote = (event) => routeRemoteRequest(event, {
   ownerOf,
   sourceRequest,
   labelOf: (id) => listSessionSources().find((s) => s.id === id)?.label,
-  drive: () => flagOn(readSettings(), 'multiMachineDrive'),
+  drive: driveOn,
 });
+// With driving on, the per-session maps (tags, session meta) are answered merged across machines,
+// so a write to a remote session's tags or archive flag shows up in the hub's list.
+const mergeMaps = (event, response) => withMergedMap(event.url.pathname, response, event.locals?.remoteNode ?? null, {
+  ownerOf,
+  sourceRequest,
+  nodes: () => listSessionSources().filter((s) => s.status === 'online').map((s) => s.id),
+  localMap: (key) => (key === 'tags' ? readTags() : readSessionMeta()),
+  ifNoneMatch: event.request.headers.get('if-none-match'),
+});
+// A machine's tick means its maps may have changed (server/remoteRoute.js caches them). Subscribed
+// once per process (pinned: a Vite re-execution must not stack listeners).
+globalThis[Symbol.for('hooked.remoteRoute.tickSub')] ??= onSourceTick((node) => invalidateMachineMaps(node));
+const routed = async (event, resolve) => {
+  if (!hasSessionSources()) return resolve(event);
+  const response = (await routeRemote(event)) || await resolve(event);
+  if (!mergedMapKey(event.url.pathname) || event.locals?.principal?.kind === 'node' || !driveOn()) return response;
+  return mergeMaps(event, response);
+};
 
 // adapter-node does not compress responses, and the dashboard polls JSON that is mostly repetitive
 // text (transcripts, file changes): gzip turns several MB per refresh into a few hundred KB, which
@@ -134,7 +154,7 @@ export async function handle({ event, resolve }) {
   if (hasSessionSources() && !localIdsKnown()) {
     try { mergeRemoteSessions(await buildSessionsWarm()); } catch (_) { /* routing stays conservative */ }
   }
-  const response = (hasSessionSources() && await routeRemote(event)) || await resolve(event);
+  const response = await routed(event, resolve);
   if (!event.url.pathname.startsWith('/api/')) return response;
   if (response.status === 304 || !response.body || response.headers.has('content-encoding')) return response;
   if (!/\bgzip\b/.test(event.request.headers.get('accept-encoding') || '')) return response;

@@ -130,10 +130,12 @@ describe('module tools', () => {
 
   it('pi sessions get the pi packages of the modules that are on', async () => {
     const { modulePiPackages, enabledModuleIds } = await import('../server/moduleState.js');
-    const pkgs = modulePiPackages({ modules: {} });
+    // A module behind a feature flag only counts once its flag is on.
+    const featureFlags = Object.fromEntries(FLAGGED.map((m) => [m.flag, true]));
+    const pkgs = modulePiPackages({ modules: {}, featureFlags });
     for (const id of withTools) {
       expect(pkgs).toContain(path.join(DIR, id, 'pi'));
-      expect(modulePiPackages({ modules: { [id]: false } })).not.toContain(path.join(DIR, id, 'pi'));
+      expect(modulePiPackages({ modules: { [id]: false }, featureFlags })).not.toContain(path.join(DIR, id, 'pi'));
     }
     const [a] = UNFLAGGED;
     expect(enabledModuleIds({ modules: { [a]: false } })).toEqual(UNFLAGGED.filter((x) => x !== a));

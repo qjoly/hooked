@@ -460,14 +460,11 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
         .on_press(|s: &mut Hooked| s.go_new(None))
         .build(k)
         .key("tb-new");
+    let reason = crate::server::unreachable_reason();
     let live = connection_dot(
         k,
         s.connected,
-        if s.connected {
-            "Connected to hooked"
-        } else {
-            "hooked is unreachable on localhost:4123"
-        },
+        if s.connected { "Connected to hooked" } else { &reason },
     );
     // Pages picked in Settings → navigation are tabs; the others (and Incidents, once the
     // incident.io app is there) sit in a "More" menu, as on the web. The open page always shows
@@ -2062,7 +2059,10 @@ pub fn remote_badge(k: &Kit, r: &crate::remote::Instance) -> El {
         .center_y()
         .radius(if crate::theme::sharp() { 0.0 } else { 4.0 })
         .fill(crate::theme::remote_color(k.dark))
-        .help(format!("Remote session: runs on the hooked instance “{}” ({})", r.name, r.url))
+        .help(match &r.node {
+            Some(node) => format!("Runs on the machine “{}” ({node}), reached through this hub", r.name),
+            None => format!("Remote session: runs on the hooked instance “{}” ({})", r.name, r.url),
+        })
         .child(glyph(&icons::GLOBE, 10.0, ink))
         .child(text(r.name.to_uppercase()).font(f).color(ink))
 }

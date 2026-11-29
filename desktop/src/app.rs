@@ -283,6 +283,13 @@ pub struct Hooked {
     pub new_mode: String,
     /// Launch provider (any enabled provider id) — new-session screen.
     pub new_provider: String,
+    /// The hub machine a new session is launched on (`crate::hub`), `None` for the service.
+    pub new_machine: Option<String>,
+    /// Favorite projects of each hub machine, fetched when it is first picked.
+    pub machine_favs: HashMap<String, Vec<String>>,
+    /// The hub refused a reply to this session: driving another machine is off. (session id,
+    /// the hub's message), shown over the composer until a send goes through.
+    pub read_only: Option<(String, String)>,
     /// Providers of this hooked (enabled flags + descriptors), refreshed with the session list.
     pub providers: api::Providers,
     /// /api/provider-options payload per provider (models / thinking / modes), loaded once per
@@ -440,6 +447,11 @@ impl Hooked {
         );
         let incognito = prefs.get("incognito").unwrap_or(false);
         let usage_view = api::UsageView::from_key(prefs.get::<String>("usageView").as_deref());
+        // Before any request: the address and token of the service (`crate::server`).
+        let server_url: Option<String> = prefs.get("serverUrl");
+        let server_token: Option<String> = prefs.get("serverToken");
+        crate::server::configure(server_url.as_deref(), server_token.as_deref());
+        crate::server::protect(prefs.path());
         let remote_on: bool = prefs.get("remoteInstances").unwrap_or(false);
         let remotes: Vec<crate::remote::Instance> = prefs.get("remotes").unwrap_or_default();
         crate::remote::configure(remote_on, &remotes);
@@ -592,6 +604,9 @@ impl Hooked {
             new_effort: None,
             new_mode: "default".into(),
             new_provider: "claude".into(),
+            new_machine: None,
+            machine_favs: HashMap::new(),
+            read_only: None,
             providers: api::Providers::default(),
             prov_opts: HashMap::new(),
             provider_usage: Vec::new(),
@@ -608,7 +623,12 @@ impl Hooked {
             palette_all_cites: false,
             focus: false,
             lens_data: crate::lenses::LensData::default(),
-            pages: crate::pages::PageData::default(),
+            pages: crate::pages::PageData {
+                server_url: TextEdit::new(server_url.unwrap_or_default()),
+                server_token: TextEdit::new(server_token.unwrap_or_default()).secure(),
+                remote_token: TextEdit::new("").secure(),
+                ..Default::default()
+            },
             inc: crate::incidents::Incidents::new(
                 incidents_hidden,
                 incident_teams.into_iter().collect(),
@@ -1110,6 +1130,9 @@ impl Hooked {
 
     pub fn save_pref<T: serde::Serialize>(&mut self, key: &str, v: &T) {
         let _ = self.prefs.set(key, v);
+        // The file holds the server's and the remote instances' tokens, and each save replaces
+        // it with a file of the default mode.
+        crate::server::protect(self.prefs.path());
     }
 
     pub fn dark(&self, system_dark: bool) -> bool {
@@ -1736,6 +1759,17 @@ pub fn composer_changed(&mut self) {
         self.new_search = TextEdit::new("");
         self.new_prompt = TextEdit::new("");
         self.new_prompt.focused = true;
+        // The machine picked last time, while it is still online on the hub.
+        let machines = self.launch_machines();
+        if self.new_machine.is_some() && !machines.iter().any(|m| m.node == self.new_machine) {
+            self.new_machine = None;
+        }
+        // A project of another machine than the one picked would launch in a missing folder.
+        if self.new_machine.is_some()
+            && !self.launch_projects().iter().any(|(p, _)| *p == self.new_project.text)
+        {
+            self.new_project = TextEdit::new("");
+        }
     }
 
     pub fn show_earlier(&mut self) {
@@ -2152,6 +2186,7 @@ pub fn composer_changed(&mut self) {
         self.sending = true;
         self.queued.push(text.clone());
         self.wake(&id);
+        let sid = id.clone();
         self.spawn(
             move || {
                 if live {
@@ -2160,11 +2195,27 @@ pub fn composer_changed(&mut self) {
                     api::resume(&id, &text, effort.as_deref())
                 }
             },
-            |s, r, _| {
+            move |s, r, _| {
                 s.sending = false;
-                if let Err(e) = r {
-                    s.queued.pop();
-                    s.flash(format!("✗ Send failed: {e}"), true);
+                match r {
+                    // The hub's machines are read-only until multiMachineDrive: said over the
+                    // composer, and the text goes back in it to send once driving is on.
+                    Err(e) if crate::server::is_read_only(&e) => {
+                        let text = s.queued.pop().unwrap_or_default();
+                        if s.selected.as_deref() == Some(sid.as_str()) && s.composer.text.trim().is_empty() {
+                            s.composer = TextEdit::new(text);
+                        }
+                        s.read_only = Some((sid, e));
+                    }
+                    Err(e) => {
+                        s.queued.pop();
+                        s.flash(format!("✗ Send failed: {e}"), true);
+                    }
+                    Ok(()) => {
+                        if s.read_only.as_ref().is_some_and(|(id, _)| *id == sid) {
+                            s.read_only = None;
+                        }
+                    }
                 }
                 s.refresh_detail();
             },
@@ -2191,18 +2242,20 @@ pub fn composer_changed(&mut self) {
         });
         let bytes: std::sync::Arc<[u8]> = bytes.into();
         let upload = bytes.clone();
-        // The image has to land on the machine whose Claude will read it. A new session is
-        // always local (it is launched with a local cwd), so there is no remote to target.
-        let remote = if self.page == Page::Session {
-            self.detail
+        // The image has to land on the machine whose Claude will read it: the session's, or for
+        // a new session the machine picked for it (a hub's machine, else this service).
+        let (remote, node) = if self.page == Page::Session {
+            let remote = self
+                .detail
                 .as_ref()
                 .filter(|d| d.session.remote.is_some())
-                .map(|d| d.session.id.clone())
+                .map(|d| d.session.id.clone());
+            (remote, None)
         } else {
-            None
+            (None, self.new_machine.clone())
         };
         self.spawn(
-            move || api::upload_image(mime, &upload, remote.as_deref()),
+            move || api::upload_image(mime, &upload, remote.as_deref(), node.as_deref()),
             move |s, r, _| {
                 // Seed the media cache from the bytes in hand, keyed by the server path: the
                 // composer chip gets its thumbnail and the sent message its picture at once.
@@ -2694,6 +2747,8 @@ pub fn composer_changed(&mut self) {
             self.new_ephemeral && info.can("ephemeral"),
         );
         let provider = Some(self.new_provider.clone());
+        // A hub's machine, picked in the New session view; `None` launches on the service.
+        let node = self.new_machine.clone();
         self.sending = true;
         self.spawn(
             move || {
@@ -2707,7 +2762,7 @@ pub fn composer_changed(&mut self) {
                     worktree,
                     ephemeral,
                     provider,
-                })
+                }, node.as_deref())
             },
             |s, r, _| {
                 s.sending = false;
@@ -2717,6 +2772,10 @@ pub fn composer_changed(&mut self) {
                         s.refresh_sessions();
                         s.open_session(&id);
                     }
+                    Err(e) if crate::server::is_read_only(&e) => s.flash(
+                        format!("✗ Launch: {e} (Feature flags of the hub)"),
+                        true,
+                    ),
                     Err(e) => s.flash(format!("✗ Launch: {e}"), true),
                 }
             },
@@ -2950,25 +3009,27 @@ pub fn composer_changed(&mut self) {
 
     /// Projects offered by New session: favourites first, then by last activity, worktrees
     /// folded into their main checkout when asked to.
+    /// The projects of the machine picked in the New session view (the service's own, or a hub
+    /// machine's: its favorites fetched from `/n/<node>/api/settings`).
     pub fn launch_projects(&self) -> Vec<(String, bool)> {
-        let favs: Vec<String> = self
-            .setting("favoriteProjects")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect();
-        let mut out: Vec<(String, bool)> = favs.iter().map(|f| (f.clone(), true)).collect();
-        let mut recent: Vec<&Session> = self.sessions.iter().collect();
-        recent.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
-        for x in recent {
-            let main = x.worktree_of.clone().filter(|_| self.collapse_worktrees);
-            let Some(p) = main.or_else(|| x.project.clone()) else { continue };
-            if !out.iter().any(|(q, _)| *q == p) {
-                out.push((p, false));
-            }
-        }
-        out
+        let node = self.new_machine.as_deref();
+        let favs: Vec<String> = match node {
+            None => self
+                .setting("favoriteProjects")
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect(),
+            Some(n) => self.machine_favs.get(n).cloned().unwrap_or_default(),
+        };
+        crate::hub::machine_projects(node, &favs, &self.sessions, self.collapse_worktrees)
+    }
+
+    /// The machine picker of the New session view: empty unless the service is a hub with a
+    /// machine online. A machine that went offline since it was picked falls back to Local.
+    pub fn launch_machines(&self) -> Vec<crate::hub::Machine> {
+        crate::hub::machines(crate::hub::is_hub(), &crate::hub::nodes())
     }
 
     pub fn pick_folder(&mut self) {
@@ -3193,9 +3254,18 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
         let tick = tick.clone();
         crate::app::spawn_named("hooked-remotes", move || crate::remote::run(tick));
     }
+    {
+        let tick = tick.clone();
+        crate::app::spawn_named("hooked-hub", move || crate::hub::run(tick));
+    }
     crate::app::spawn_named("hooked-events", move || {
         loop {
+            // The server changed in Settings: drop this stream and follow the new one.
+            let seen = crate::server::generation();
             let r = api::follow("/api/stream", |payload| {
+                if crate::server::generation() != seen {
+                    return false;
+                }
                 if payload.starts_with("{\"panel\"")
                     && let Ok(mut v) = serde_json::from_str::<serde_json::Value>(payload)
                     && v["panel"]["id"].is_string()

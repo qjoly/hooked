@@ -10,6 +10,10 @@
  *          → multiMachine flag on, through the running hooked's API (which also makes the node
  *            re-read hub.json and connect), else straight into settings.json (restart needed)
  *          → poll /api/node/info until the tunnel is connected (~20 s)
+ *   join --direct <url>   optional direct mode: the hub will call this node at <url>. A hub→node
+ *          token is generated here, sent in the enroll request ({ mode: 'direct', url, hubToken });
+ *          hub.json gets "mode": "direct" and only its sha256 (hubTokenHash). Refused while this
+ *          hooked's auth is off: the token would protect nothing.
  *   status hub.json summary + the live tunnel state; exit 0 only when connected
  *   leave  POST {hub}/api/hub/tunnel/leave (best effort) → delete hub.json + hub-token
  *          → POST /api/settings {} so the running node drops the tunnel. The multiMachine flag
@@ -22,7 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { NODE_ID_RE, hubUrlProblem, normalizeHubUrl } from './hubUrl.js';
+import { NODE_ID_RE, hubUrlProblem, normalizeHubUrl, isLoopbackHost } from './hubUrl.js';
 
 export class UsageError extends Error {}
 
@@ -96,13 +100,13 @@ const netError = (e) => e?.cause?.code || e?.cause?.message || (e?.name === 'Tim
  * POST {hub}/api/hub/enroll. → { ok: true, nodeId, token } | { ok: false, status, error }
  * (status 0: the hub could not be reached).
  */
-export async function enroll({ hubUrl, code, nodeId, label, timeoutMs = 15000 }) {
+export async function enroll({ hubUrl, code, nodeId, label, direct = null, timeoutMs = 15000 }) {
   let res;
   try {
     res = await fetch(`${hubUrl}/api/hub/enroll`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code, nodeId, ...(label ? { label } : {}) }),
+      body: JSON.stringify({ code, nodeId, ...(label ? { label } : {}), ...(direct ? { mode: 'direct', url: direct.url, hubToken: direct.hubToken } : {}) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
@@ -199,26 +203,50 @@ export async function readNodeInfo(candidates, { env = process.env } = {}) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Poll /api/node/info until the tunnel is connected or refused, or the time is up.
+// ─── direct mode ───────────────────────────────────────────────────────────────────────────
+
+// Why a direct node URL (this node as the hub will call it) is refused, or null: https, or plain
+// http on a loopback host (the hub's token travels over it). Same rule as the hub's.
+export function directUrlProblem(raw) {
+  let u;
+  try { u = new URL(String(raw)); } catch (_) { return `--direct "${raw}" is not a URL`; }
+  if (u.username || u.password || u.search || u.hash) return '--direct takes a plain URL (no credentials, query or fragment)';
+  if (u.protocol === 'https:') return null;
+  if (u.protocol === 'http:' && isLoopbackHost(u.hostname)) return null;
+  if (u.protocol === 'http:') return `--direct ${u.origin} is plain http: the hub's token would travel in clear (use https, or a loopback host)`;
+  return `--direct ${u.origin}: only https (or http on loopback) is supported`;
+}
+
+// This hooked's auth mode as settings.json says ('off' when unset or unreadable).
+export function localAuthMode(env = process.env) {
+  let s;
+  try { s = readJsonFile(settingsFilePath(env)); } catch (_) { s = null; }
+  return s && (s.auth === 'tokens' || s.auth === 'login') ? s.auth : 'off';
+}
+
+export const newHubToken = () => 'hkh_' + crypto.randomBytes(32).toString('base64url');
+export const sha256Hex = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+
+// Poll /api/node/info until the tunnel is connected or refused (direct mode: active), or the time is up.
 export async function waitForTunnel(base, { env = process.env, timeoutMs = 20000, intervalMs = 1000 } = {}) {
   const until = Date.now() + timeoutMs;
   let last = null;
   for (;;) {
     last = await readNodeInfo([base], { env });
     const st = last.info?.hub?.status;
-    if (st === 'connected' || st === 'refused') return last;
+    if (st === 'connected' || st === 'refused' || st === 'direct') return last;
     if (Date.now() >= until) return last;
     await sleep(intervalMs);
   }
 }
 
-const JOIN_USAGE = 'usage: mise run hub-join <hubUrl> --code XXXX-XXXX [--name <node-id>] [--label <text>] [--local-url <url>] [--force]';
+const JOIN_USAGE = 'usage: mise run hub-join <hubUrl> --code XXXX-XXXX [--name <node-id>] [--label <text>] [--local-url <url>] [--direct <this-node-url>] [--force]';
 
 /** `mise run hub-join`. → exit code. */
 export async function runJoin(argv, { env = process.env, out = console.log, err = console.error, hostname = os.hostname(), pollTimeoutMs = 20000, pollIntervalMs = 1000 } = {}) {
   let args;
   try {
-    args = parseArgs(argv, { code: 'string', name: 'string', label: 'string', 'local-url': 'string', force: 'boolean' });
+    args = parseArgs(argv, { code: 'string', name: 'string', label: 'string', 'local-url': 'string', direct: 'string', force: 'boolean' });
   } catch (e) { err(`hub-join: ${e.message}`); err(JOIN_USAGE); return 2; }
   const { positional, flags } = args;
   if (flags.help) { out(JOIN_USAGE); return 0; }
@@ -240,12 +268,30 @@ export async function runJoin(argv, { env = process.env, out = console.log, err 
     return 1;
   }
 
-  out(`Enrolling "${nodeId}" with ${hubUrl}…`);
-  const r = await enroll({ hubUrl, code, nodeId, label: flags.label || undefined });
+  // ── direct mode ── checked before the code is spent.
+  let direct = null;
+  if (flags.direct !== undefined) {
+    const url = String(flags.direct).trim().replace(/\/+$/, '');
+    const bad = directUrlProblem(url);
+    if (bad) { err(`hub-join: ${bad}`); return 2; }
+    const mode = localAuthMode(env);
+    if (mode === 'off') {
+      err('hub-join: refusing --direct while this hooked\'s authentication is off: the hub would call an API anyone can call.');
+      err('Turn it on first (Settings → Access, auth "tokens" or "login"; create a device token before switching to "tokens"), then rerun.');
+      err('Or enroll without --direct: the tunnel (the default) needs no inbound access to this machine.');
+      return 1;
+    }
+    direct = { url, hubToken: newHubToken() };
+  }
+
+  out(`Enrolling "${nodeId}" with ${hubUrl}${direct ? ` in direct mode (the hub will call ${direct.url})` : ''}…`);
+  const r = await enroll({ hubUrl, code, nodeId, label: flags.label || undefined, direct });
   if (!r.ok) { err(`hub-join: ${r.error}`); return 1; }
 
   const tokenFile = tokenFilePath(env);
-  const hub = { nodeId: r.nodeId, hubUrl, tokenFile, tunnel: true, allow: { ...ALLOW_OFF } };
+  const hub = direct
+    ? { nodeId: r.nodeId, hubUrl, tokenFile, mode: 'direct', tunnel: false, url: direct.url, hubTokenHash: sha256Hex(direct.hubToken), allow: { ...ALLOW_OFF } }
+    : { nodeId: r.nodeId, hubUrl, tokenFile, tunnel: true, allow: { ...ALLOW_OFF } };
   if (flags['local-url']) hub.localUrl = String(flags['local-url']).trim().replace(/\/+$/, '');
   try {
     writeFileAtomic(tokenFile, r.token + '\n');
@@ -267,10 +313,11 @@ export async function runJoin(argv, { env = process.env, out = console.log, err 
     }
     return 0;
   }
-  out(`multiMachine flag on (${flag.base}). Waiting for the tunnel…`);
+  out(`multiMachine flag on (${flag.base}). ${direct ? 'Waiting for direct mode…' : 'Waiting for the tunnel…'}`);
   const last = await waitForTunnel(flag.base, { env, timeoutMs: pollTimeoutMs, intervalMs: pollIntervalMs });
   const st = last.info?.hub?.status;
-  if (st === 'connected') out(`Tunnel connected to ${hubUrl}.`);
+  if (st === 'direct') out(`Direct mode active: ${hubUrl} calls this node at ${direct?.url || '(its URL)'}. Check the hub's Machines page for its status.`);
+  else if (st === 'connected') out(`Tunnel connected to ${hubUrl}.`);
   else if (last.status === 404) out('The node module is off on this hooked (Modules card): switch it on to connect.');
   else out(`Tunnel not connected yet (status: ${st || 'unknown'}). Check \`mise run hub-status\` and hooked's logs.`);
   return 0;
@@ -294,6 +341,7 @@ export async function runStatus(argv, { env = process.env, out = console.log, er
     out(`Node id: ${hub.nodeId || '(hostname)'}`);
     out(`Token:   ${tokenState}`);
     out(`Allow:   ${allowed.length ? allowed.join(', ') : 'nothing (read-only)'}`);
+    if (hub.mode === 'direct' || hub.tunnel === false) out(`Mode:    direct (the hub calls ${hub.url || 'this node'})`);
   }
   const live = await readNodeInfo(localCandidates({ localUrl: args.flags['local-url'], fileLocalUrl: hub?.localUrl, env }), { env });
   if (live.unreachable) { out('hooked:  not running (or not reachable)'); return 1; }
@@ -303,6 +351,10 @@ export async function runStatus(argv, { env = process.env, out = console.log, er
   }
   const h = live.info.hub;
   if (!h) { out(`Tunnel:  idle${hub ? ` (hooked at ${live.base} has no usable hub config; see its logs)` : ''}`); return 1; }
+  if (h.status === 'direct') {
+    out(`Direct:  active${h.lastContact ? ` (the hub last called ${new Date(h.lastContact).toISOString()})` : ' (the hub has not called yet)'}`);
+    return 0;
+  }
   out(`Tunnel:  ${h.status}${h.lastContact ? ` (last contact ${new Date(h.lastContact).toISOString()})` : ''}`);
   return h.status === 'connected' ? 0 : 1;
 }

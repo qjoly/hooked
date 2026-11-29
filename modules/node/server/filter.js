@@ -1,16 +1,24 @@
 /*
- * What a hub may ask this node through the tunnel. Pure: the tunnel client asks before every local
- * request, the tests call it directly.
+ * What a hub may ask this node, through the tunnel or directly (direct.js). Pure: both ask before
+ * every local request, the tests call it directly.
  *
  *   - only this hooked's API (`/api/…`), never the tunnel itself nor the auth endpoints;
  *   - `allow` (hub.json) opens the risky routes: terminal → /api/terminal*, runCommand →
  *     /api/run-command, launch → /api/launch, bypassPermissions → a body asking for that mode;
  *   - remote driving (any method but GET/HEAD) needs the node's own multiMachineDrive flag (V2);
+ *   - never a write that acts on this machine rather than on a session: opening a window or a
+ *     native dialog here (editor, Ghostty, folder picker), or changing this hooked's settings (its
+ *     feature flags, multiMachineDrive included, are this machine owner's decision);
+ *   - bypassPermissions: a body setting that mode (a mode switch `{ id, mode }`, a launch or a fork
+ *     `{ permissionMode }`) needs allow.bypassPermissions. A value elsewhere in the body that is
+ *     exactly the mode's name counts too (conservative); a prompt that merely mentions it does not.
  *   - some writes are never relayed, whatever `allow` says: what configures or runs code on this
  *     machine, or acts with its identities (settings, MCP servers, plugins, providers, profiles and
  *     accounts, hooked's own git checkout, GitHub, Grafana, a Claude Code upgrade). Scheduled and
  *     pipelined sessions (cron, flows) count as launches.
  */
+
+import { DROP_REQUEST_HEADERS, DROP_RESPONSE_HEADERS } from '#server/relayPolicy.js';
 
 const SAFE = new Set(['GET', 'HEAD']);
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
@@ -29,17 +37,6 @@ const GUARDED = [
   { key: 'launch', match: (p) => ['/api/launch', '/api/cron', '/api/flows'].some((b) => p === b || p.startsWith(b + '/')) },
 ];
 const under = (p, list) => list.some((b) => p === b || p.startsWith(b + '/'));
-// Request headers the hub sends that never reach the local server: hop-by-hop, credentials (the node
-// authenticates locally with its own internal token), and what describes the hub's connection.
-const DROP_REQUEST_HEADERS = new Set([
-  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer',
-  'transfer-encoding', 'upgrade', 'host', 'content-length', 'accept-encoding', 'authorization', 'cookie',
-  'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded', 'x-real-ip', 'origin', 'referer',
-]);
-// Response headers the node does not relay: hop-by-hop, and the encoding its fetch already undid.
-const DROP_RESPONSE_HEADERS = new Set([
-  'connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-encoding', 'content-length', 'set-cookie',
-]);
 
 const refuse = (status, error) => ({ status, error });
 
@@ -66,7 +63,7 @@ function checkRequest({ method = 'GET', path } = {}, { allow = {}, drive = false
   if (!METHODS.has(m)) return refuse(405, `method ${m} is not relayed`);
   const p = cleanPathname(path);
   if (!p) return refuse(400, 'invalid path');
-  if (p !== '/api' && !p.startsWith('/api/')) return refuse(403, 'only the hooked API is reachable through the tunnel');
+  if (p !== '/api' && !p.startsWith('/api/')) return refuse(403, 'only the hooked API is reachable from the hub');
   // Reading this node's info (id, version) is harmless and lets the hub show it.
   const infoRead = p === '/api/node/info' && SAFE.has(m);
   if (under(p, BLOCKED) && !infoRead) return refuse(403, 'this path is not reachable from the hub');

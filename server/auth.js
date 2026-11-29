@@ -14,7 +14,9 @@
  * an in-memory internal token handed over as HOOKED_TOKEN (cf. internalToken, hookedMcpServer).
  *
  * Other modules plug their own credentials in with registerTokenVerifier(name, fn): `fn(token,
- * event)` returns a principal or null. Principal: { kind: 'user'|'device'|'node', id, scopes }.
+ * event)` returns a principal or null. Principal: { kind: 'user'|'device'|'node'|'hub', id, scopes,
+ * check? }. `check(method, pathname)`, when present, is the principal's own rule: guardDecision
+ * refuses with the `{ status, error }` it returns (a direct-mode hub calling a node, for one).
  *
  * The request guard is a pure function (guardDecision), wired in src/hooks.server.js.
  */
@@ -286,7 +288,7 @@ function registerTokenVerifier(name, fn) {
 
 const unregisterTokenVerifier = (name) => G.verifiers.delete(name);
 
-const KINDS = ['user', 'device', 'node'];
+const KINDS = ['user', 'device', 'node', 'hub'];
 function validPrincipal(p) {
   return p && typeof p === 'object' && KINDS.includes(p.kind) && p.id != null && Array.isArray(p.scopes);
 }
@@ -361,6 +363,13 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  *   { allow: false, status: 303, redirect }        (page, login mode)
  */
 function guardDecision({ mode, method = 'GET', pathname = '/', search = '', principal = null, origin = null, referer = null, host = null, forwardedHost = null }) {
+  // ── principal check hook ── A principal that carries its own rule is held to it whatever the
+  // mode, before anything else (modules/node/server/direct.js: what a direct-mode hub may ask).
+  if (principal && typeof principal.check === 'function') {
+    let r;
+    try { r = principal.check(String(method).toUpperCase(), pathname); } catch (_) { r = { status: 403, error: 'refused' }; }
+    if (r) return { allow: false, status: Number(r.status) || 403, error: String(r.error || 'refused') };
+  }
   if (mode !== 'tokens' && mode !== 'login') return { allow: true };
   if (isExemptPath(pathname)) return { allow: true };
   if (!isApiPath(pathname)) {
@@ -374,10 +383,13 @@ function guardDecision({ mode, method = 'GET', pathname = '/', search = '', prin
   if (!principal) return { allow: false, status: 401, error: 'authentication required' };
   // A node's credentials open its tunnel to the hub (channel, responses, chunks, probe) and
   // nothing else; the tunnel handlers check the token and X-Hooked-Node themselves.
+  // With the owner's cross-node grant (scope 'cross-node', modules/hub/server/nodes.js), it may
+  // also list the machines and call one through the hub (/api/hub/cross/…), and nothing more.
   if (principal.kind === 'node') {
-    return pathname === '/api/hub/tunnel' || pathname.startsWith('/api/hub/tunnel/')
-      ? { allow: true }
-      : { allow: false, status: 403, error: 'node credentials only open the tunnel' };
+    if (pathname === '/api/hub/tunnel' || pathname.startsWith('/api/hub/tunnel/')) return { allow: true };
+    const crossNode = principal.scopes.includes('cross-node')
+      && ((pathname === '/api/hub/nodes' && SAFE_METHODS.has(String(method).toUpperCase())) || pathname.startsWith('/api/hub/cross/'));
+    return crossNode ? { allow: true } : { allow: false, status: 403, error: 'node credentials only open the tunnel' };
   }
   if (!SAFE_METHODS.has(String(method).toUpperCase())) {
     if (principal.via === 'cookie' && !originMatches({ origin, referer, host, forwardedHost })) {

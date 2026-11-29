@@ -1,7 +1,8 @@
 # Node module
 
 The machine side of multi-machine: what lets a hooked **hub** (the `hub` module, on another
-instance) reach this one, through an outbound tunnel (protocol: `modules/hub/README.md`).
+instance) reach this one, through an outbound tunnel (protocol: `modules/hub/README.md`), or,
+optionally, by calling this hooked directly over HTTPS (direct mode, below).
 
 - **Behind the `multiMachine` feature flag** (manifest `flag`), off by default: stopped, 404 and
   out of the Modules card while the flag is off; toggling it starts or stops the module without a
@@ -58,13 +59,68 @@ Written by `hub-join`, or by hand. In `HOOKED_DIR` (`~/.claude/hooked`), mode 06
 - Environment overrides: `HOOKED_HUB_URL`, `HOOKED_NODE_ID`, `HOOKED_HUB_TOKEN_FILE`,
   `HOOKED_NODE_MODE` (`tunnel` | `direct` | `off`), `HOOKED_NODE_LOCAL_URL` (this hooked's own URL,
   default `http://localhost:$PORT`, or `localUrl` in the file).
-- No hub URL, mode `off` or `direct` (V2: the hub calls this node): the module stays idle, nothing
-  connects. A hub URL that is not https is refused (logged) unless its host is loopback.
+- No hub URL or mode `off`: the module stays idle, nothing connects. Mode `direct` (or
+  `"tunnel": false`) with a `hubTokenHash`: direct mode (below); without one, idle. A hub URL that is not https is refused (logged) unless its host is loopback.
 - `allow` opens the risky routes to the hub; all off by default. Every write (any method but
-  GET/HEAD) also needs this node's own `multiMachineDrive` flag.
+  GET/HEAD) also needs this node's own `multiMachineDrive` flag. `launch` covers new sessions and
+  resuming one (`/api/launch` with `resumeId`); `bypassPermissions` covers a mode switch to that
+  mode and a launch or fork asking for it. A write to `/api/settings`, `/api/open-editor`,
+  `/api/open-ghostty` or `/api/pick-folder` is always refused (it acts on this machine itself).
 - The file is re-read on every settings change: a changed config reconnects.
 - The hub's port must not be on fetch's blocked-port list (4190 is one: ManageSieve); the node
   then logs `cannot reach the hub: bad port`.
 
+## Direct mode (optional)
+
+The hub calls this hooked's API instead of this node dialling a tunnel. The tunnel stays the default
+and the recommended mode (no inbound access, no TLS needed here); direct mode is for a node the hub
+can already reach over HTTPS (a server behind a TLS reverse proxy, for instance).
+
+```sh
+# auth must be on first: Settings → Access, create a device token, then auth "tokens" (or "login")
+HOOKED_TOKEN=<device token> mise run hub-join https://hub.example --code ABCD-EFGH --name srv --direct https://srv.example
+```
+
+- **Auth requirement.** The hub's token only means something if the API asks for credentials:
+  run with access control on and auth `tokens` or `login`, which you need anyway as soon as hooked
+  listens beyond loopback (`HOST=0.0.0.0` or a reverse proxy). `hub-join --direct` refuses while
+  `settings.json` says auth `off` (before spending the code).
+- `--direct <url>`: this node's URL **as the hub sees it**; https, or http on a loopback host only
+  (same rule as the hub's). `hub-join` generates the hub→node token (`hkh_…`), sends it to the hub
+  in the enroll request (`mode: 'direct', url, hubToken`) and keeps only its sha256 in `hub.json`
+  (`"mode": "direct"`, `"tunnel": false`, `"hubTokenHash"`, `"url"`). The `hkn_…` token it gets back
+  is still written to `hub-token`: `hub-leave` signs out with it as in tunnel mode.
+- **What the hub may do.** In direct mode the module registers the auth verifier `hub-direct`
+  (`server/direct.js`) instead of opening a tunnel. It turns the hub's token into a principal
+  `{ kind: 'hub', id: <hubUrl>, scopes: ['read', 'drive'], check }`; `guardDecision`
+  (`server/auth.js`) calls `check(method, pathname)` after authentication and refuses with what it
+  returns. `check` is `filter.js: checkRequest`, the same rules as a tunnel request: `/api/…` only,
+  never `/api/auth*` or `/api/hub/tunnel*`, `allow.*` for terminal / run-command / launch, and every
+  write needs **this node's** `multiMachineDrive` flag (read on each request). A write body naming
+  `bypassPermissions` is refused unless `allow.bypassPermissions` (`checkBody`, on a clone of the
+  request).
+- `GET /api/node/info` then reports `hub: { url, status: 'direct', mode: 'direct', lastContact }`
+  (`lastContact`: the hub's last call); `hub-status` prints it and exits 0.
+
+## Agent tools across machines (V2)
+
+`tools.cjs` (and the pi package `pi/`) serves the hub module's machine tools (`list_machines`,
+`machine_list_sessions`, `machine_get_session`, `machine_start_session`, `machine_reply`,
+`machine_interrupt`, `machine_stop`; table in `modules/hub/README.md`) to this node's sessions.
+
+- They call this hooked's `/api/node/upstream/…` (`server/upstream.js`), which forwards
+  `nodes` → `{hub}/api/hub/nodes` and `cross/<machine>/api/…` → `{hub}/api/hub/cross/<machine>/api/…`,
+  nothing else (404), with `Authorization: Bearer <node token>` and `X-Hooked-Node`. The token is read
+  from hub.json / hub-token by the server at each call; a session only holds hooked's internal
+  token, and the response never carries the node token (`set-cookie` and framing headers dropped).
+- The caller's launch key (`X-Hooked-Caller-Key`) is turned into its session id here and sent as
+  `X-Hooked-Caller` for the hub's journal; the key itself does not leave this machine.
+- The hub decides: its owner must grant this node "cross-node" on the Machines page (until then
+  every call answers 403), its `multiMachineDrive` must be on, then the target machine's own rules.
+- Only while `multiMachineDrive` is on **here**: the route answers 404 otherwise, and the tools are
+  not served (read from settings.json when a session starts). 503 while no hub is configured.
+- On an instance that is also the hub (hub module on), these tools yield to the hub module's.
+
 Code: `server/config.js` (hub.json + env), `server/tunnel.js` (the client), `server/filter.js`
-(what the hub may ask), `server/backoff.js`, `server/index.js` (lifecycle).
+(what the hub may ask), `server/direct.js` (direct mode's verifier), `server/upstream.js` (agent
+tools to the hub), `server/backoff.js`, `server/index.js` (lifecycle).

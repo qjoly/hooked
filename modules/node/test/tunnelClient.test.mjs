@@ -58,6 +58,32 @@ describe('path and allow filtering', () => {
     expect(checkBody(null, { allow: {} })).toBeNull();
   });
 
+  it('refuses a mode switch to bypassPermissions unless allowed, other modes pass', () => {
+    const mode = (m) => Buffer.from(JSON.stringify({ id: 's-1', mode: m }));
+    expect(checkBody(mode('bypassPermissions'), { allow: {} })?.error).toMatch(/allow\.bypassPermissions/);
+    expect(checkBody(mode('bypassPermissions'), { allow: { bypassPermissions: true } })).toBeNull();
+    expect(checkBody(mode('acceptEdits'), { allow: {} })).toBeNull();
+    // a fork or a resume asking for that mode too
+    expect(checkBody(Buffer.from(JSON.stringify({ id: 's-1', forkUuid: 'abcdef12', permissionMode: 'bypassPermissions' })), { allow: {} })?.status).toBe(403);
+  });
+
+  it('drives a session only with the node\'s own flag, never acts on the node itself', () => {
+    const drive = { allow: {}, drive: true };
+    expect(checkRequest({ method: 'POST', path: '/api/reply' }, { allow: {} })?.error).toMatch(/multiMachineDrive/);
+    expect(checkRequest({ method: 'POST', path: '/api/reply' }, drive)).toBeNull();
+    expect(checkRequest({ method: 'POST', path: '/api/tags' }, drive)).toBeNull();
+    for (const p of ['/api/settings', '/api/open-editor', '/api/open-ghostty', '/api/pick-folder']) {
+      expect(checkRequest({ method: 'POST', path: p }, drive)?.status, p).toBe(403);
+    }
+    // reading the settings stays possible (the hub's New session pickers use the defaults)
+    expect(checkRequest({ method: 'GET', path: '/api/settings' }, drive)).toBeNull();
+    // launching (a new session, a resume) needs allow.launch
+    expect(checkRequest({ method: 'POST', path: '/api/launch' }, drive)?.error).toMatch(/allow\.launch/);
+    expect(checkRequest({ method: 'POST', path: '/api/launch' }, { allow: { launch: true }, drive: true })).toBeNull();
+    // messages say "from the hub", whatever the transport
+    expect(checkRequest({ method: 'GET', path: '/api/auth/session' }, drive)?.error).toMatch(/from the hub/);
+  });
+
   it('strips hop-by-hop, credentials and the hub\'s connection headers', () => {
     expect(forwardHeaders({
       Accept: 'text/event-stream', Authorization: 'Bearer hub', Cookie: 'a=1', Connection: 'keep-alive', Host: 'hub',
