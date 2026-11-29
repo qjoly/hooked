@@ -285,6 +285,7 @@
     { key: 'datadog', icon: 'dot', color: '#632ca6', label: 'Datadog' },
     { key: 'gruvbox', icon: 'dot', color: '#d65d0e', label: 'Gruvbox' },
     { key: 'claude',  icon: 'dot', color: '#b14f32', label: 'Claude' },
+    { key: 'hermes',  icon: 'dot', color: '#0053fd', label: 'Hermes' },
   ];
   // Forme des angles (3e axe orthogonal : se combine avec n'importe quel clair/sombre et palette).
   const CORNERS = [
@@ -619,7 +620,7 @@
       </div>
 
       <h2 style="margin-top:var(--space-22)">Color scheme</h2>
-      <p class="hint">Palette used for both light and dark. <strong>Coffee</strong> is the default: raw green-coffee surfaces, espresso ink, one flavour-wheel colour per session state. <strong>Indigo</strong> is the previous default. <strong>Legacy</strong> restores the previous warm cream / terracotta look; <strong>Datadog</strong> is a cool purple, tighter corners and flatter surfaces, closer to a monitoring console; <strong>Gruvbox</strong> is the retro warm palette of the editor theme of the same name. (Per-browser preference.)</p>
+      <p class="hint">Palette used for both light and dark. <strong>Coffee</strong> is the default: raw green-coffee surfaces, espresso ink, one flavour-wheel colour per session state. <strong>Indigo</strong> is the previous default. <strong>Legacy</strong> restores the previous warm cream / terracotta look; <strong>Datadog</strong> is a cool purple, tighter corners and flatter surfaces, closer to a monitoring console; <strong>Gruvbox</strong> is the retro warm palette of the editor theme of the same name; <strong>Hermes</strong> follows Hermes Desktop: GitHub neutrals, Nous blue, near-square corners, an unboxed conversation. (Per-browser preference.)</p>
       <div class="chips">
         {#each SCHEMES as s (s.key)}
           <button class="chip" class:active={ui.scheme === s.key} onclick={() => setScheme(s.key)}>

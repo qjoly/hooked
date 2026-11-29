@@ -977,6 +977,171 @@
   font-size: 15px;
 }
 
+/* ─── Color scheme « hermes » — Hermes Desktop (Nous Research) ───────────────────────────────
+   Its "Nous" theme: GitHub Light/Dark Default neutrals and Nous blue (#0053fd, #4a84fe in dark),
+   the sidebar and chrome tinted 5% blue like its window glass, near-square corners, nothing boxed. */
+:root[data-scheme="hermes"] {
+  color-scheme: light;
+  --fg: #1f2328;
+  --card: #ffffff;
+  --hover: #e9effb;
+  --input: #f6f8fa;
+  --chip: #e8edf6;
+  --accent-fg: #ffffff;
+  --code-bg: #0d1117;
+  --warn: #bf8700;  --warn-soft: #fff8c5;
+  --info: #0969da;  --info-soft: #ddf4ff;
+  --success: #1a7f37; --success-soft: #dafbe1;
+  --danger: #cf222e; --danger-soft: #ffebe9;
+  --bg: #f3f7ff;
+  --bg2: #f3f7ff;
+  --bg3: #e8edf6;
+  --panel: #f8fafd;
+  --border: #dfe4ec;
+  --border2: #c3cddc;
+  --muted: #656d76;
+  --accent: #0053fd;
+  --accent-d: #0043cc;
+  --accent-soft: #e3edff;
+  --waiting-ink: #9a6700;
+  --attention-ink: #cf222e;
+  --success-ink: #1a7f37;
+  --working-ink: #1a7f37;
+  --background: #8250df;
+  --idle: #b5b7bd;
+  --ended: #6e7781;
+  --past: #d0d7de;
+  --accent-rgb: 0,83,253;
+  --info-rgb: 9,105,218;
+  --warn-rgb: 191,135,0;
+  --danger-rgb: 207,34,46;
+  --bgjob-rgb: 130,80,223;
+  --success-rgb: 26,127,55;
+  --ink-rgb: 140,149,159;
+  --shadow-rgb: 31,35,40;
+  --shadow: 0 2px 4px -2px rgba(0,0,0,.07), 0 8px 12px -6px rgba(0,0,0,.06), 0 20px 28px -14px rgba(0,0,0,.06);
+  --shadow-sm: none;
+  --overlay: rgba(31,35,40,.3);
+  --track-dark: rgba(31,35,40,.07);
+  --bubble-user-bg: #dae7fd;
+  --code-surface: #0d1117;
+  --code-head: #161b22;
+  --working: var(--success);
+  --bubble-user-fg: var(--fg);
+  --bar-fill: var(--accent);
+  --bar-fill-v: var(--accent);
+  --code-fg: #e6edf3; --code-dim: #6e7681; --code-mute: #7d8590; --code-soft: #b1bac4;
+  --code-selection: rgba(74,132,254,.35);
+  --font: "Segoe WPC", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+  --t-body: 15px;
+  --radius-max: 4px;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-scheme="hermes"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --fg: #e6edf3;
+    --card: #161b22;
+    --hover: #1c2330;
+    --input: #0d1117;
+    --chip: #21262d;
+    --accent-fg: #161616;
+    --code-bg: #010409;
+    --warn: #d29922;  --warn-soft: #2a2414;
+    --info: #58a6ff;  --info-soft: #121d2f;
+    --success: #3fb950; --success-soft: #13261a;
+    --danger: #f85149; --danger-soft: #2d1517;
+    --bg: #050a15;
+    --bg2: #050a15;
+    --bg3: #21262d;
+    --panel: #0d1117;
+    --border: #30363d;
+    --border2: #484f58;
+    --muted: #7d8590;
+    --accent: #4a84fe;
+    --accent-d: #79a3ff;
+    --accent-soft: #17243a;
+    --background: #a371f7;
+    --idle: #6e7681;
+    --ended: #8b949e;
+    --past: #30363d;
+    --accent-rgb: 74,132,254;
+    --info-rgb: 88,166,255;
+    --warn-rgb: 210,153,34;
+    --danger-rgb: 248,81,73;
+    --bgjob-rgb: 163,113,247;
+    --success-rgb: 63,185,80;
+    --ink-rgb: 125,133,144;
+    --shadow-rgb: 0,0,0;
+    --shadow: 0 8px 24px -12px rgba(0,0,0,.6);
+    --shadow-sm: none;
+    --overlay: rgba(1,4,9,.6);
+    --track-dark: rgba(230,237,243,.08);
+    --bubble-user-bg: #07162c;
+    --code-surface: #010409;
+    --code-head: #0d1117;
+  }
+}
+:root[data-scheme="hermes"][data-theme="dark"] {
+  color-scheme: dark;
+  --fg: #e6edf3;
+  --card: #161b22;
+  --hover: #1c2330;
+  --input: #0d1117;
+  --chip: #21262d;
+  --accent-fg: #161616;
+  --code-bg: #010409;
+  --warn: #d29922;  --warn-soft: #2a2414;
+  --info: #58a6ff;  --info-soft: #121d2f;
+  --success: #3fb950; --success-soft: #13261a;
+  --danger: #f85149; --danger-soft: #2d1517;
+  --bg: #050a15;
+  --bg2: #050a15;
+  --bg3: #21262d;
+  --panel: #0d1117;
+  --border: #30363d;
+  --border2: #484f58;
+  --muted: #7d8590;
+  --accent: #4a84fe;
+  --accent-d: #79a3ff;
+  --accent-soft: #17243a;
+  --background: #a371f7;
+  --idle: #6e7681;
+  --ended: #8b949e;
+  --past: #30363d;
+  --accent-rgb: 74,132,254;
+  --info-rgb: 88,166,255;
+  --warn-rgb: 210,153,34;
+  --danger-rgb: 248,81,73;
+  --bgjob-rgb: 163,113,247;
+  --success-rgb: 63,185,80;
+  --ink-rgb: 125,133,144;
+  --shadow-rgb: 0,0,0;
+  --shadow: 0 8px 24px -12px rgba(0,0,0,.6);
+  --shadow-sm: none;
+  --overlay: rgba(1,4,9,.6);
+  --track-dark: rgba(230,237,243,.08);
+  --bubble-user-bg: #07162c;
+  --code-surface: #010409;
+  --code-head: #0d1117;
+}
+
+/* hermes — flat, not boxed: assistant text sits on the page, the user bubble is a light tint, and
+   section captions are small blue capitals. */
+:root[data-scheme="hermes"] .bubble.assistant { background: transparent; border-color: transparent; box-shadow: none; }
+:root[data-scheme="hermes"] .bubble.user { border: 1px solid var(--border); }
+:root[data-scheme="hermes"] .bubble.user .fork-btn { border-color: var(--border2); }
+:root[data-scheme="hermes"] .bubble.user .fork-btn:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-d); }
+:root[data-scheme="hermes"] .bubble.user .fork-state { color: var(--accent-d); }
+:root[data-scheme="hermes"] .bubble.user .md :not(pre) > code { background: var(--code-inline); }
+:root[data-scheme="hermes"] .bubble.user .md a { color: var(--link); text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+:root[data-scheme="hermes"] .bubble.user .md th,
+:root[data-scheme="hermes"] .bubble.user .md td { border-color: var(--border); }
+:root[data-scheme="hermes"] .bubble.user .md th { background: rgba(var(--ink-rgb), .1); }
+:root[data-scheme="hermes"] .bubble.user .md blockquote { border-left-color: var(--border2); color: var(--muted); }
+:root[data-scheme="hermes"] .bubble.user ::selection { background: rgba(var(--accent-rgb), .25); }
+:root[data-scheme="hermes"] .ssb-sec { color: var(--accent); font-weight: 700; letter-spacing: .12em; }
+:root[data-scheme="hermes"] .reply-send { box-shadow: none; }
+
 /* ─── Color scheme « datadog » — violet Datadog, surfaces froides, densité d'outil ───────────
    Troisième palette sur le MÊME axe orthogonal que « legacy » (`data-scheme="datadog"`), donc
    combinable avec clair/sombre et avec l'axe des angles. On ré-override tous les jetons, triplets
