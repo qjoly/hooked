@@ -32,6 +32,7 @@ const FEATURE_FLAGS = [
   'dockActions', // session actions (group, tags, pin, incognito, snooze, archive) at the bottom of the context panel
   'showPanels', // show_panel MCP tool: sandboxed Luau panels in the Rune desktop app; applies from the next launch or resume
   'learning', // the Learning module: driven sessions review themselves into a skill library of hooked's own
+  'sessionSchedules', // scheduled tasks inside a session: /later, the dock card and the agent's schedule tools
 ];
 
 const DEFAULTS = {

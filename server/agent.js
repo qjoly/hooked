@@ -36,7 +36,7 @@ import { readSettings } from './settings.js';
 import { enabledModuleIds } from './moduleState.js';
 import { getProvider, getEngine, driverFor, providerLaunchError, defaultProviderId } from './providers.js';
 import { refreshAgentStatus } from './agent-status.js';
-import { extensionPlugins, emitTurnEnd } from './agentExtensions.js';
+import { extensionPlugins, emitTurnEnd, emitInterrupt, extensionCommand } from './agentExtensions.js';
 import { buildToolCatalog } from './llmTools.js';
 import { contextFromUsage, compactDue } from '../src/lib/promptCache.js';
 import { joinGroup, setSessionMeta, isIncognitoSession } from './sessionMeta.js';
@@ -484,6 +484,7 @@ function hookedMcpServer(launchKey) {
   const settings = readSettings();
   if (settings.showWork) env.HOOKED_SHOW_WORK = '1';
   if (settings.featureFlags?.showPanels) env.HOOKED_SHOW_PANELS = '1';
+  if (settings.featureFlags?.sessionSchedules) env.HOOKED_SESSION_SCHEDULES = '1';
   if (settings.prGate && statSafe(PR_GATE_BIN)?.isFile()) env.HOOKED_PR_GATE = PR_GATE_BIN;
   // The modules switched on (modules/index.js): the server only offers their tools.
   env.HOOKED_MODULES = enabledModuleIds().join(',');
@@ -727,8 +728,11 @@ async function readLoop(st) {
       }
       if (msg.type === 'result') {
         refreshAgentStatus(st, true);
-        if (!ownCompact && !msg.is_error && !st.closeAfterTurn && !st.ephemeral) {
-          emitTurnEnd({ id: st.id, cwd: st.cwd, toolIters: st.turnToolIters, waiting: !!st.pendingAsk });
+        if (!ownCompact) {
+          emitTurnEnd({
+            id: st.id, cwd: st.cwd, engine: st.engine, toolIters: st.turnToolIters, waiting: !!st.pendingAsk,
+            text: st.lastProse, isError: !!msg.is_error, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,
+          });
         }
         st.turnToolIters = 0;
       }
@@ -980,6 +984,12 @@ function launchSession(opts, cb) {
   // End of a turn on a non-Claude driver (readLoop handles the Claude one): an ephemeral session
   // that called archive_this_session closes now.
   st.onTurnEnd = () => {
+    if (st.id) {
+      emitTurnEnd({
+        id: st.id, cwd: st.cwd, engine: st.engine, toolIters: 0, waiting: !!st.pendingAsk,
+        text: st.lastProse, isError: false, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,
+      });
+    }
     if (!st.closeAfterTurn || !st.id) return;
     try { setSessionMeta(st.id, { archived: true }); } catch (_) {}
     killSession(st.id, () => {});
@@ -1444,6 +1454,12 @@ function pushReply(st, id, text, cb, { respond = false, onOutput = null } = {}) 
   if (!parts.length) return cb(err400('text required'));
   // Non-Claude driver: sent through it, fire and forget — the live state arrives through its
   // events. Dispatched BEFORE the `!cmd` bang mode: pi interprets `!command` itself.
+  // A line an extension handles itself (`/later …`, cf. server/sessionSchedules.js).
+  if (parts.length === 1 && parts[0].startsWith('/')) {
+    let handled;
+    try { handled = extensionCommand(id, parts[0]); } catch (e) { return cb(e.code === 400 ? err400(e.message) : e); }
+    if (handled != null) return cb(null, { sessionId: id, sent: 0, ...handled });
+  }
   const drv = driverFor(st);
   if (drv) {
     markReplied(st);
@@ -1634,6 +1650,7 @@ function answerPendingSelection(id, selections, note, cb) {
 function interruptSession(id, cb) {
   const st = drivableSession(id);
   if (!st) return cb(err400('no live agent session for this id'));
+  emitInterrupt(id);
   // Une attente en cours est annulée : la laisser bloquée après un interrupt figerait la session.
   if (st.pendingAsk) {
     const r = st.pendingAsk.resolve;

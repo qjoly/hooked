@@ -1,7 +1,7 @@
 # Cron module
 
 A task launches a new driven session with its prompt on a five-field cron schedule, in local time.
-Tasks live in `cron-tasks.json`; the parser (`lib/cron.js`) is pure and shared with the page's
+Tasks live in `cron-tasks.json`; the parser (`src/lib/cron.js`) is pure and shared with the page's
 preview (the desktop app's `desktop/src/cron.rs` and Android's `CronSchedule.kt` port it).
 
 - **The scheduler only runs in the service** (`server/index.js`: `start({ service })`), so a bare

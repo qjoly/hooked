@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { HOOKED_DIR, LAUNCH_PERMISSION_MODES } from '#server/config.js';
 import { launchSession, killSession, agentAlive, agentBusy, agentPendingAsk, err400 } from '#server/agent.js';
 import { readTags, setTags } from '#server/tags.js';
-import { parseCron, cronMatches, nextRun } from '../lib/cron.js';
+import { parseCron, cronMatches, nextRun } from '#lib/cron.js';
 
 const CRON_FILE = path.join(HOOKED_DIR, 'cron-tasks.json');
 const MAX_RUNS = 20;

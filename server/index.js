@@ -76,3 +76,4 @@ export * as searchIndex from './searchIndex.js';
 // noms trop génériques pour un `export *`, où une collision fait disparaître un symbole SANS
 // erreur — le barrel deviendrait faux en silence.
 export * as symbols from './symbols.js';
+export * from './sessionSchedules.js';

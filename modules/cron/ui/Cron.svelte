@@ -2,7 +2,7 @@
   import { getCronTasks, cronOp } from './api.js';
   import { data, settings } from '#lib/state.svelte.js';
   import { providerListAll, providerEngine, effectiveProvider } from '#lib/providers.js';
-  import { nextRuns } from '../lib/cron.js';
+  import { nextRuns } from '#lib/cron.js';
   import { knownProjects } from '#lib/projects.js';
   import { fmtSpan, ago } from '#lib/format.js';
   import ModelEffort from '#lib/components/ModelEffort.svelte';
