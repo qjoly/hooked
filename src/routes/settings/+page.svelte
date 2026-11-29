@@ -8,7 +8,7 @@
   import { knownProjects } from '#lib/projects.js';
   import { getAllBindings, setBinding, resetBinding, resetAll as resetAllShortcuts, formatKeys, keysFromEvent } from '#lib/shortcuts.js';
   import { NAV_TABS, pageAvailable } from '#lib/nav.js';
-  import { MODULES, moduleOn } from '#modules/index.js';
+  import { MODULES, moduleOn, moduleFlagOn } from '#modules/index.js';
   import { modulesAvail } from '#lib/modules.svelte.js';
   import ModelEffort from '#lib/components/ModelEffort.svelte';
   import Icon from '#lib/components/Icon.svelte';
@@ -1284,7 +1284,7 @@
     <div class="card" id="pset-modules" data-sec>
       <h2>Modules</h2>
       <p class="hint">Features that come as a whole: page, background work and the tools sessions get. A module switched off is gone from the navigation, stops its background work, and new sessions no longer get its tools (running ones keep them until they restart). Shared with the desktop and Android apps.</p>
-      {#each MODULES as m (m.id)}
+      {#each MODULES.filter((x) => moduleFlagOn(settings, x.id)) as m (m.id)}
         <label class="check">
           <input type="checkbox" checked={moduleOn(settings, m.id)}
                  onchange={(e) => updateSettings({ modules: { ...settings.modules, [m.id]: e.currentTarget.checked } })} />
@@ -1322,6 +1322,11 @@
         <input type="checkbox" checked={!!settings.featureFlags?.showPanels}
                onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, showPanels: e.currentTarget.checked } })} />
         <span>Interactive panels: Claude gets the <code>show_panel</code> tool and draws small sandboxed Luau panels in the desktop app (Rune). Applies from the next launch or resume.</span>
+      </label>
+      <label class="check">
+        <input type="checkbox" checked={!!settings.featureFlags?.learning}
+               onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, learning: e.currentTarget.checked } })} />
+        <span>Learning: after some turns, a driven Claude session reviews itself and writes what it learned as skills in a library of hooked's own (never your existing skills). Adds the Learning module.</span>
       </label>
     </div>
     </div>

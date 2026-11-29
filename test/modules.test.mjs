@@ -104,7 +104,7 @@ describe('module tools', () => {
       expect(modulePiPackages({ modules: { [id]: false } })).not.toContain(path.join(DIR, id, 'pi'));
     }
     const [a] = MODULE_IDS;
-    expect(enabledModuleIds({ modules: { [a]: false } })).toEqual(MODULE_IDS.filter((x) => x !== a));
+    expect(enabledModuleIds({ modules: { [a]: false } })).toEqual(MODULE_IDS.filter((x) => x !== a && moduleOn({}, x)));
   });
 });
 

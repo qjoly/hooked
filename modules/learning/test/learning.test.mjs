@@ -1,0 +1,77 @@
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { reviewDue, parseReviewAnswer, renderSkillMd, TURN_INTERVAL, TOOL_INTERVAL } from '../lib/learning.js';
+import { moduleOn } from '../../index.js';
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-learned-'));
+process.env.HOOKED_LEARNED_DIR = TMP;
+const lib = await import('../server/library.js');
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+const action = (over = {}) => ({ op: 'create', name: 'git-commits', description: 'How this user wants commits.', body: '- Sign every commit.', ...over });
+
+describe('learning rules', () => {
+  it('is hidden until its feature flag is on', () => {
+    expect(moduleOn({}, 'learning')).toBe(false);
+    expect(moduleOn({ featureFlags: { learning: true } }, 'learning')).toBe(true);
+    expect(moduleOn({ featureFlags: { learning: true }, modules: { learning: false } }, 'learning')).toBe(false);
+  });
+
+  it('a review is due on either counter', () => {
+    expect(reviewDue({ turns: TURN_INTERVAL - 1, toolIters: TOOL_INTERVAL - 1 })).toBe(false);
+    expect(reviewDue({ turns: TURN_INTERVAL, toolIters: 0 })).toBe(true);
+    expect(reviewDue({ turns: 0, toolIters: TOOL_INTERVAL })).toBe(true);
+  });
+
+  it('keeps the valid actions of the last json block', () => {
+    const text = 'Thinking…\n```json\n{"actions":[]}\n```\nFinal:\n```json\n' + JSON.stringify({ actions: [
+      action(),
+      action({ name: 'Bad Name' }),
+      action({ name: 'locked-one' }),
+      action({ name: 'over-the-limit' }),
+    ] }) + '\n```';
+    const r = parseReviewAnswer(text, { existing: [], locked: ['locked-one'] });
+    expect(r.actions.map((a) => a.name)).toEqual(['git-commits']);
+    expect(r.rejected.map((x) => x.reason)).toEqual(['invalid name', 'locked']);
+    const upd = '```json\n' + JSON.stringify({ actions: [action({ op: 'update' })] }) + '\n```';
+    expect(parseReviewAnswer(upd).rejected[0].reason).toBe('no such skill');
+  });
+
+  it('reports an answer that is not JSON', () => {
+    expect(parseReviewAnswer('Nothing to save.').error).toBe('no JSON answer');
+    expect(parseReviewAnswer('```json\n{"actions":[]}\n```')).toEqual({ actions: [], rejected: [], error: null });
+  });
+});
+
+describe('learned library', () => {
+  beforeEach(() => { fs.rmSync(TMP, { recursive: true, force: true }); fs.mkdirSync(TMP); });
+
+  it('is a plugin whose skills can be written, archived and restored', () => {
+    lib.ensureLibrary();
+    expect(JSON.parse(fs.readFileSync(path.join(TMP, '.claude-plugin', 'plugin.json'), 'utf8')).name).toBe('hooked-learned');
+    expect(lib.applyActions([action()], { session: 's1' })).toHaveLength(1);
+    expect(fs.readFileSync(path.join(TMP, 'skills', 'git-commits', 'SKILL.md'), 'utf8')).toBe(renderSkillMd(action()));
+    expect(lib.listLearned().skills[0]).toMatchObject({ name: 'git-commits', description: 'How this user wants commits.' });
+    lib.archiveSkill('git-commits');
+    expect(lib.listLearned()).toMatchObject({ skills: [], archived: [{ name: 'git-commits' }] });
+    lib.restoreSkill('git-commits');
+    expect(lib.listLearned().skills).toHaveLength(1);
+  });
+
+  it('never writes a locked skill, and reverts an update', () => {
+    lib.applyActions([action()]);
+    const [upd] = lib.applyActions([action({ op: 'update', body: '- Never sign.' })]);
+    lib.revertEntry(upd.id);
+    expect(fs.readFileSync(path.join(TMP, 'skills', 'git-commits', 'SKILL.md'), 'utf8')).toContain('Sign every commit');
+    lib.setLocked('git-commits', true);
+    expect(lib.applyActions([action({ op: 'update', body: 'x' })])).toEqual([]);
+    expect(lib.readLearned('git-commits').history.map((e) => e.op)).toEqual(['revert', 'update', 'create']);
+  });
+
+  it('refuses names that could leave the library', () => {
+    expect(() => lib.archiveSkill('../x')).toThrow('invalid skill name');
+    expect(() => lib.deleteArchived('git-commits')).toThrow('only an archived skill');
+  });
+});
