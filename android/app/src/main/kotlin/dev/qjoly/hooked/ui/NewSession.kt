@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.qjoly.hooked.data.LAUNCH_MODES
+import dev.qjoly.hooked.data.LaunchMachine
 import dev.qjoly.hooked.data.LaunchRequest
 import dev.qjoly.hooked.data.PermissionMode
 import dev.qjoly.hooked.data.appendPrompt
@@ -61,12 +62,14 @@ import dev.qjoly.hooked.data.folderHueIndex
 import dev.qjoly.hooked.data.get
 import dev.qjoly.hooked.data.initialMode
 import dev.qjoly.hooked.data.jsonStrings
+import dev.qjoly.hooked.data.launchMachines
 import dev.qjoly.hooked.data.launchProjects
 import dev.qjoly.hooked.data.launchSession
 import dev.qjoly.hooked.data.newFallback
+import dev.qjoly.hooked.data.onMachine
 import dev.qjoly.hooked.data.promptLibrary
 import dev.qjoly.hooked.data.saveSetting
-import dev.qjoly.hooked.data.SeenProject
+import dev.qjoly.hooked.data.seenOn
 import dev.qjoly.hooked.data.str
 import dev.qjoly.hooked.data.strList
 import dev.qjoly.hooked.data.text
@@ -124,6 +127,17 @@ class NewSessionModel : PageModel() {
     var favs by mutableStateOf<List<String>?>(null)
         private set
 
+    /** A hub with machines online: Local, then each of them; empty otherwise (no picker). */
+    var machines by mutableStateOf<List<LaunchMachine>>(emptyList())
+        private set
+
+    /** The hub machine the session is launched on, null for the service itself. */
+    var machine by mutableStateOf<String?>(null)
+        private set
+
+    /** Each picked machine's favourites, read from its own settings through the hub. */
+    private var machineFavs by mutableStateOf<Map<String, List<String>>>(emptyMap())
+
     /** The pickers are seeded once from the settings, as rune does at startup, unless already touched. */
     private var seeded = false
     var touched = false
@@ -136,8 +150,14 @@ class NewSessionModel : PageModel() {
         prompt = TextFieldValue("")
         favs = null
         incognito = app.prefs.incognito
-        (app.newSessionProject ?: app.settings["quickLaunchProject"].text ?: app.session(app.lastSession)?.project)?.let { project = it }
+        // Those are this service's folders: kept out of a launch on another machine.
+        if (machine == null) (app.newSessionProject ?: app.settings["quickLaunchProject"].text ?: app.session(app.lastSession)?.project)?.let { project = it }
         val c = app.client ?: return
+        viewModelScope.launch {
+            // 404 on a service that is no hub: no picker, everything stays local.
+            machines = launchMachines(c.hubNodes())
+            if (machines.none { it.node == machine }) machine = null
+        }
         viewModelScope.launch {
             try {
                 val s = app.settings.takeIf { it.isNotEmpty() } ?: c.settings()
@@ -148,7 +168,7 @@ class NewSessionModel : PageModel() {
                     val claude = if (s["defaultMode"].text == null) runCatching { c.defaults().mode }.getOrNull() else null
                     mode = initialMode(s, claude)
                 }
-                if (project.isEmpty()) s["quickLaunchProject"].text?.let { project = it }
+                if (project.isEmpty() && machine == null) s["quickLaunchProject"].text?.let { project = it }
                 val u = c.usageRaw()
                 usage = u
                 if (newFallback(s["defaultModel"].text, u)) model = "opus"
@@ -159,7 +179,28 @@ class NewSessionModel : PageModel() {
         }
     }
 
-    fun favorites(app: AppModel): List<String> = favs ?: strList(app.settings["favoriteProjects"])
+    fun favorites(app: AppModel): List<String> =
+        machine?.let { machineFavs[it].orEmpty() } ?: favs ?: strList(app.settings["favoriteProjects"])
+
+    /** Another machine's folders are not this one's: the project starts over, its favourites are fetched. */
+    fun pickMachine(app: AppModel, node: String?) {
+        if (node == machine) return
+        machine = node
+        project = ""
+        custom = false
+        if (node == null || node in machineFavs) return
+        val c = app.client ?: return
+        machineFavs = machineFavs + (node to emptyList())
+        viewModelScope.launch {
+            try {
+                machineFavs = machineFavs + (node to strList(c.get(onMachine(node, "api/settings"))["favoriteProjects"]))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app.say("✗ Projects of ${machines.firstOrNull { it.node == node }?.label ?: node}: ${e.message}")
+            }
+        }
+    }
 
     fun toggleFavorite(app: AppModel, path: String) {
         val next = toggled(favorites(app), path)
@@ -187,7 +228,7 @@ class NewSessionModel : PageModel() {
             // Typing a path refetches; wait for a pause.
             delay(300)
             try {
-                bases = c.worktreeBases(dir)
+                bases = c.worktreeBases(dir, machine)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -202,10 +243,11 @@ class NewSessionModel : PageModel() {
         if (sending) return
         val c = app.client ?: return
         val req = LaunchRequest(cwd, prompt.text.trim(), model, effort, mode, incognito, worktree, wtBase, wtBranch, ephemeral)
+        val node = machine
         sending = true
         viewModelScope.launch {
             try {
-                val id = c.launchSession(req)
+                val id = c.launchSession(req, node)
                 app.say("✓ Session launched")
                 app.refresh()
                 app.open(id)
@@ -352,6 +394,12 @@ private fun Controls(app: AppModel, m: NewSessionModel) {
         f()
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // A hub with machines online: where the session runs.
+        if (m.machines.isNotEmpty()) {
+            Labelled("MACHINE") {
+                Chips { m.machines.forEach { mc -> PageChip(mc.label, m.machine == mc.node) { m.pickMachine(app, mc.node) } } }
+            }
+        }
         Labelled("MODEL") {
             Chips {
                 PageChip("Default", m.model == null) { pick { m.model = null } }
@@ -424,7 +472,8 @@ private fun ProjectColumn(app: AppModel, m: NewSessionModel) {
 
 @Composable
 private fun ProjectList(app: AppModel, m: NewSessionModel, collapse: Boolean) {
-    val seen = app.visible.map { SeenProject(it.project, it.worktreeOf, it.lastActivity) }
+    // The picked machine's sessions only: another machine's folders are not launchable here.
+    val seen = seenOn(app.visible, m.machine)
     val hits = filterProjects(launchProjects(m.favorites(app), seen, collapse), m.search)
     val current = m.project.trim()
     val hues = listOf(k.c.accent, k.c.info.hue, k.c.success.hue, k.c.warning.hue, k.c.danger.hue)
@@ -444,10 +493,13 @@ private fun ProjectList(app: AppModel, m: NewSessionModel, collapse: Boolean) {
                     Text(path.substringAfterLast('/'), style = k.ty.uiMedium, color = k.c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(path, style = k.ty.textXsmall, color = k.c.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                KIconButton(
-                    Lucide.Star, if (fav) "Remove from favorites" else "Add to favorites", { m.toggleFavorite(app, path) },
-                    variant = if (fav) Variant.NEUTRAL else Variant.GHOST_MUTED, size = Size.LARGE,
-                )
+                // The favourites are the service's own setting: not edited for another machine.
+                if (m.machine == null) {
+                    KIconButton(
+                        Lucide.Star, if (fav) "Remove from favorites" else "Add to favorites", { m.toggleFavorite(app, path) },
+                        variant = if (fav) Variant.NEUTRAL else Variant.GHOST_MUTED, size = Size.LARGE,
+                    )
+                }
             }
         }
         ProjectRow(

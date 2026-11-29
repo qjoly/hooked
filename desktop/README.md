@@ -8,8 +8,12 @@ and holds a device token (`hkd_…`, from that hooked's Settings → Access) for
 control on; every request and event stream then carries `Authorization: Bearer <token>`, and a 401
 marked `X-Hooked-Auth` reads "this hooked requires a token". A pairing link
 (`hooked://connect?host=…&port=…&https=1&token=…`) typed there, or "Paste link" from the
-clipboard, sets both (a `code=` one-time code is not exchanged yet). `HOOKED_URL` overrides the
-address. The token is kept in the app's prefs file, chmod 0600 on unix, not in the keychain yet
+clipboard, sets both. A link can carry a one-time pairing code instead of the token
+(`hooked://connect?host=…&port=…&code=ABCD-EFGH`, from that hooked's Settings → Access, single use,
+15 minutes): the app trades it at `POST /api/auth/pair` for a device token named after this machine
+and stores that token as if it had been typed. An unknown, expired or used code, too many attempts
+(429) or a hooked too old to know codes (404: update it, or paste a token) each say so, and the
+server setting is left as it was. `HOOKED_URL` overrides the address. The token is kept in the app's prefs file, chmod 0600 on unix, not in the keychain yet
 (`src/server.rs`).
 
 ```sh

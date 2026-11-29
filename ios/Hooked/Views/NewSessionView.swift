@@ -14,16 +14,33 @@ struct NewSessionView: View {
     @State private var launching = false
     @State private var error: String?
     @State private var showAllProjects = false
+    /// A hub with machines online: Local (nil), then each of them; empty otherwise (no picker).
+    @State private var machines: [HubNode] = []
+    /// The hub machine to launch on, nil for the service itself.
+    @State private var machine: String?
 
     var body: some View {
         NavigationStack {
             Form {
+                let choices = HubNode.launchMachines(machines)
+                if !choices.isEmpty {
+                    Section("Machine") {
+                        Picker("Runs on", selection: $machine) {
+                            ForEach(choices) { c in Text(c.label).tag(c.node) }
+                        }
+                        .onChange(of: machine) { _, _ in
+                            // Another machine's folders are not this one's.
+                            cwd = store.projects(on: machine).first ?? ""
+                            showAllProjects = false
+                        }
+                    }
+                }
                 Section("Project") {
                     TextField("Absolute path", text: $cwd)
                         .font(.system(size: 14, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    let projects = store.projects
+                    let projects = store.projects(on: machine)
                     ForEach(showAllProjects ? projects : Array(projects.prefix(6)), id: \.self) { p in
                         Button { cwd = p } label: {
                             HStack {
@@ -87,6 +104,9 @@ struct NewSessionView: View {
 
     private func loadDefaults() async {
         if cwd.isEmpty, let p = store.projects.first { cwd = p }
+        // 404 on a service that is no hub: no picker, everything stays local.
+        machines = await store.client.hubNodes()
+        if let m = machine, !HubNode.launchMachines(machines).contains(where: { $0.node == m }) { machine = nil }
         if app.capabilities.models.isEmpty, let caps = try? await store.client.capabilities() { app.capabilities = caps }
         guard let d = try? await store.client.defaults() else { return }
         if model.isEmpty { model = d.model ?? "" }
@@ -102,7 +122,7 @@ struct NewSessionView: View {
             let id = try await store.client.launch(
                 cwd: cwd.trimmingCharacters(in: .whitespaces),
                 prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                model: model.nilIfEmpty, effort: effort.nilIfEmpty, mode: mode)
+                model: model.nilIfEmpty, effort: effort.nilIfEmpty, mode: mode, node: machine)
             await store.refresh()
             onLaunched(id)
         } catch {

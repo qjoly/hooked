@@ -22,7 +22,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 
 // The endpoints the session context dock reads, as rune's api.rs, ghdetail.rs and ghrun.rs call them.
 
@@ -37,7 +36,7 @@ private val PICK = mapOf(
  * `changes`), so it is streamed and only the fields the dock reads are kept.
  */
 suspend fun HookedClient.dockData(id: String): DockData = withContext(Dispatchers.IO) {
-    val c = URL(url("api/session", mapOf("id" to id))).openConnection() as HttpURLConnection
+    val c = open(url("api/session", mapOf("id" to id)))
     try {
         c.connectTimeout = 10_000
         c.readTimeout = 30_000
@@ -160,7 +159,7 @@ suspend fun HookedClient.agentTranscript(session: String, agent: String): List<M
 
 /** Raw bytes of a GET, for images. */
 suspend fun HookedClient.bytes(path: String, query: Map<String, String>): ByteArray = withContext(Dispatchers.IO) {
-    val c = URL(url(path, query)).openConnection() as HttpURLConnection
+    val c = open(url(path, query))
     try {
         c.connectTimeout = 10_000
         c.readTimeout = 30_000
@@ -181,7 +180,7 @@ fun HookedClient.screenshotUrl(session: String, path: String) = url("api/screens
  * restarts with its seed on every connection, so a retry would repeat it.
  */
 fun HookedClient.sseOnce(path: String, query: Map<String, String>): Flow<String> = channelFlow {
-    val c = URL(url(path, query)).openConnection() as HttpURLConnection
+    val c = open(url(path, query))
     c.connectTimeout = 10_000
     c.readTimeout = 0
     c.setRequestProperty("Accept", "text/event-stream")

@@ -3,11 +3,11 @@ package dev.qjoly.hooked
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 
 object Api {
+    /** Carries the device token, like every request of the app ([Auth]). */
     fun open(url: String, timeoutMs: Int): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
+        Auth.open(url).apply {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
         }
@@ -15,6 +15,7 @@ object Api {
     fun get(url: String, timeoutMs: Int = 10_000): String {
         val c = open(url, timeoutMs)
         try {
+            Auth.refusal(c.responseCode, null)?.let { throw IOException(it) }
             if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally {

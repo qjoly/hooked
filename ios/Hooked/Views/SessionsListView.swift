@@ -161,6 +161,7 @@ struct ChildRow: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
+            if let m = session.machineLabel { MachineBadge(label: m) }
             Spacer()
             if let d = session.lastActivity {
                 Text(d.shortAge).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
@@ -186,6 +187,7 @@ struct SessionRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 StatePill(style: pill.0, label: pill.1)
+                if let m = session.machineLabel { MachineBadge(label: m) }
                 Spacer()
                 if !session.live {
                     Image(systemName: "pause.circle")

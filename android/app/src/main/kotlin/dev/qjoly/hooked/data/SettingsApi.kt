@@ -39,10 +39,11 @@ suspend fun HookedClient.tagMap(): Map<String, List<String>> = get("api/tags")["
 suspend fun HookedClient.replaceTags(tags: Map<String, List<String>>): JsonElement = post("api/tags", body("replace" to tagsBody(tags)))
 
 /** `{ root, defaultBase, branches }`, or an error for a folder outside git. */
-suspend fun HookedClient.worktreeBases(cwd: String): JsonElement = get("api/worktrees/bases", mapOf("cwd" to cwd), 30_000)
+suspend fun HookedClient.worktreeBases(cwd: String, node: String? = null): JsonElement =
+    get(onMachine(node, "api/worktrees/bases"), mapOf("cwd" to cwd), 30_000)
 
-/** Launches a driven session and returns its id. */
-suspend fun HookedClient.launchSession(req: LaunchRequest): String {
-    val r = post("api/launch", req.json(), 120_000)
+/** Launches a driven session and returns its id; on a hub machine through the hub's `n/<node>/api/launch`. */
+suspend fun HookedClient.launchSession(req: LaunchRequest, node: String? = null): String {
+    val r = post(onMachine(node, "api/launch"), req.json(), 120_000)
     return r["sessionId"].text ?: throw HookedException("The server returned no session id")
 }

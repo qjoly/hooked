@@ -2,7 +2,8 @@
 //! refusal for want of that token reads as.
 //!
 //! Kept in the app's prefs (`serverUrl`, `serverToken`), set in Settings → This app → Server or
-//! from a pairing link (`hooked://connect?host=…&port=…&https=1&token=…`). `HOOKED_URL` still
+//! from a pairing link (`hooked://connect?host=…&port=…&https=1&token=…`, or `&code=ABCD-EFGH`: a
+//! one-time code [`exchange_code`] trades for a token at `POST /api/auth/pair`). `HOOKED_URL` still
 //! wins over the stored address. With access control on (`auth: login|tokens` on the service),
 //! every `/api` call needs `Authorization: Bearer <device token>` (`hkd_…`, created in that
 //! hooked's Settings → Access); the service marks the 401 it answers without one with
@@ -127,7 +128,7 @@ pub struct Pairing {
     /// `http(s)://host:port`.
     pub url: String,
     pub token: Option<String>,
-    /// A one-time code to exchange for a token: not supported yet (V3), reported and ignored.
+    /// A one-time code to exchange for a token ([`exchange_code`]), as the link spells it.
     pub code: Option<String>,
 }
 
@@ -154,8 +155,8 @@ fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `hooked://connect?host=…&port=…&https=1&token=…` (token and port optional, `code=` reported
-/// but unused). A plain `http(s)://` address is taken as the address alone.
+/// `hooked://connect?host=…&port=…&https=1&token=…` (token and port optional; `code=…` instead of
+/// `token=` for a one-time code). A plain `http(s)://` address is taken as the address alone.
 pub fn parse_pairing(link: &str) -> Result<Pairing, String> {
     let link = link.trim();
     if let Some(url) = crate::remote::normalize_url(link) {
@@ -197,6 +198,74 @@ pub fn parse_pairing(link: &str) -> Result<Pairing, String> {
         None => format!("{scheme}://{host}"),
     };
     Ok(Pairing { url, token, code })
+}
+
+/// A pairing code as the service compares it: `XXXX-XXXX`, case and separators ignored. `None`
+/// when it is not eight letters or digits.
+pub fn normalize_code(code: &str) -> Option<String> {
+    let c: String = code.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect();
+    (c.len() == 8).then(|| format!("{}-{}", &c[..4], &c[4..]))
+}
+
+/// What this device calls itself when it pairs: the name the service lists its token under.
+pub fn device_name() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer outlives the call and its length is passed along.
+    let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
+    let host = if ok {
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        String::from_utf8_lossy(&buf[..end]).trim().to_string()
+    } else {
+        String::new()
+    };
+    let host = host.split('.').next().unwrap_or_default();
+    if host.is_empty() { "hooked desktop".into() } else { format!("hooked desktop ({host})") }
+}
+
+/// What a refused exchange reads as, from its status, its body and its `Retry-After`.
+pub fn pair_refusal(status: u16, body: &serde_json::Value, retry_after: Option<&str>) -> String {
+    let said = body.get("error").and_then(serde_json::Value::as_str).filter(|e| !e.trim().is_empty());
+    match status {
+        401 => format!(
+            "{}: create a new code in that hooked's Settings → Access",
+            said.unwrap_or("This pairing code is unknown, expired or already used")
+        ),
+        429 => match retry_after.and_then(|s| s.trim().parse::<u64>().ok()) {
+            Some(s) => format!("Too many pairing attempts: try again in {s} s"),
+            None => "Too many pairing attempts: try again later".into(),
+        },
+        404 => "This hooked does not know pairing codes: update it, or paste a link with a token".into(),
+        400 => format!("The service refused the code: {}", said.unwrap_or("bad request")),
+        _ => said.map_or_else(|| format!("Pairing failed: HTTP {status}"), |e| format!("Pairing failed: {e}")),
+    }
+}
+
+/// `POST <url>/api/auth/pair` with a one-time code: the device token it gives. Public: no token
+/// is sent.
+pub fn exchange_code(url: &str, code: &str, name: &str) -> Result<String, String> {
+    use std::time::Duration;
+    let code = normalize_code(code).ok_or("A pairing code reads XXXX-XXXX")?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_global(Some(Duration::from_secs(15)))
+        .proxy(None)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut resp = agent
+        .post(&format!("{}/api/auth/pair", url.trim_end_matches('/')))
+        .send_json(serde_json::json!({ "code": code, "name": name }))
+        .map_err(|e| format!("hooked is unreachable on {url}: {e}"))?;
+    let status = resp.status().as_u16();
+    let retry = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let body: serde_json::Value = resp.body_mut().read_json().unwrap_or(serde_json::Value::Null);
+    if status != 200 || body.get("ok") == Some(&serde_json::Value::Bool(false)) {
+        return Err(pair_refusal(if status == 200 { 401 } else { status }, &body, retry.as_deref()));
+    }
+    body.get("token")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|t| clean_token(Some(t)))
+        .ok_or_else(|| "The service answered without a token".into())
 }
 
 /// The prefs file holds the token: readable by its owner alone. Called after every save, since a
@@ -254,25 +323,34 @@ impl crate::app::Hooked {
         self.refresh_sessions();
     }
 
-    /// A pairing link, from the paste field or the clipboard.
+    /// A pairing link, from the paste field or the clipboard. A link with a one-time code is
+    /// exchanged for a token first; the server is switched only once that worked.
     pub fn use_pairing_link(&mut self, link: &str) {
-        match parse_pairing(link) {
-            Ok(p) => {
-                // Without a token in the link, the one already stored is kept.
-                let token = p.token.clone().or_else(token);
-                self.pages.server_link = rune::TextEdit::new("");
-                self.apply_server(Some(p.url.clone()), token);
-                if p.code.is_some() {
-                    self.flash(
-                        format!("✓ Connected to {} · one-time codes are not supported yet: paste a link with a token, or type the token", p.url),
-                        false,
-                    );
-                } else {
-                    self.flash(format!("✓ Connected to {}", p.url), false);
-                }
-            }
-            Err(e) => self.flash(format!("✗ {e}"), true),
+        let p = match parse_pairing(link) {
+            Ok(p) => p,
+            Err(e) => return self.flash(format!("✗ {e}"), true),
+        };
+        if let (None, Some(code)) = (&p.token, p.code.clone()) {
+            self.flash(format!("Pairing with {}…", p.url), false);
+            let url = p.url.clone();
+            self.spawn(
+                move || exchange_code(&url, &code, &device_name()),
+                move |s, r, _| match r {
+                    Ok(t) => {
+                        s.pages.server_link = rune::TextEdit::new("");
+                        s.apply_server(Some(p.url.clone()), Some(t));
+                        s.flash(format!("✓ Paired with {}", p.url), false);
+                    }
+                    Err(e) => s.flash(format!("✗ {e}"), true),
+                },
+            );
+            return;
         }
+        // Without a token in the link, the one already stored is kept.
+        let token = p.token.clone().or_else(token);
+        self.pages.server_link = rune::TextEdit::new("");
+        self.apply_server(Some(p.url.clone()), token);
+        self.flash(format!("✓ Connected to {}", p.url), false);
     }
 }
 
@@ -292,7 +370,7 @@ mod tests {
         assert_eq!((p.url.as_str(), p.token.as_deref()), ("http://box", Some("hkd_a+b=")));
         // IPv6
         assert_eq!(parse_pairing("hooked://connect?host=fd00::1&port=80").unwrap().url, "http://[fd00::1]:80");
-        // a one-time code is reported, not used
+        // a one-time code, to exchange
         let p = parse_pairing("hooked://connect?host=hub&port=4123&code=ABCD-EFGH").unwrap();
         assert_eq!((p.token, p.code.as_deref()), (None, Some("ABCD-EFGH")));
         // a plain address
@@ -338,5 +416,94 @@ mod tests {
         assert_eq!(pct_decode("100%"), "100%");
         assert_eq!(pct_decode("%zz"), "%zz");
         assert_eq!(pct_decode("%4"), "%4");
+    }
+
+    #[test]
+    fn a_pairing_code_ignores_case_and_separators() {
+        assert_eq!(normalize_code("abcd-efgh").as_deref(), Some("ABCD-EFGH"));
+        assert_eq!(normalize_code(" AbCd EfGh ").as_deref(), Some("ABCD-EFGH"));
+        assert_eq!(normalize_code("ABCDEFGH").as_deref(), Some("ABCD-EFGH"));
+        assert_eq!(normalize_code("ABC-EFGH"), None);
+        assert_eq!(normalize_code("ABCD-EFGHI"), None);
+        assert!(device_name().starts_with("hooked desktop"));
+    }
+
+    #[test]
+    fn a_refused_exchange_says_what_to_do() {
+        let body = serde_json::json!({ "ok": false, "error": "Code expired" });
+        assert!(pair_refusal(401, &body, None).starts_with("Code expired: create a new code"));
+        assert!(pair_refusal(401, &serde_json::Value::Null, None).contains("unknown, expired or already used"));
+        assert!(pair_refusal(429, &body, Some("30")).contains("30 s"));
+        assert!(pair_refusal(429, &body, None).contains("later"));
+        assert!(pair_refusal(404, &serde_json::Value::Null, None).contains("update it, or paste a link with a token"));
+        assert!(pair_refusal(500, &serde_json::Value::Null, None).contains("HTTP 500"));
+    }
+
+    /// A one-shot HTTP server on a free port: answers one request with `status`, `headers` and
+    /// `body`, and hands back the request it read.
+    fn one_answer(status: &str, headers: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let h = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut req = Vec::new();
+            let mut buf = [0u8; 4096];
+            // Headers, then as much body as Content-Length says.
+            loop {
+                let n = c.read(&mut buf).unwrap();
+                req.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&req).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .unwrap_or(0);
+                    if req.len() >= end + 4 + len || n == 0 {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            c.write_all(reply.as_bytes()).unwrap();
+            String::from_utf8_lossy(&req).to_string()
+        });
+        (url, h)
+    }
+
+    #[test]
+    fn a_code_is_exchanged_for_a_token() {
+        let (url, h) = one_answer(
+            "200 OK",
+            "",
+            r#"{"ok":true,"token":"hkd_new","scopes":["read","drive"],"name":"laptop"}"#,
+        );
+        assert_eq!(exchange_code(&url, "abcd efgh", "laptop").as_deref(), Ok("hkd_new"));
+        let req = h.join().unwrap();
+        assert!(req.starts_with("POST /api/auth/pair "), "{req}");
+        let body: serde_json::Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(body, serde_json::json!({ "code": "ABCD-EFGH", "name": "laptop" }));
+        assert!(!req.to_ascii_lowercase().contains("authorization:"), "{req}");
+    }
+
+    #[test]
+    fn a_refused_code_gives_the_reason() {
+        let (url, h) = one_answer("401 Unauthorized", "", r#"{"ok":false,"error":"Unknown code"}"#);
+        assert!(exchange_code(&url, "ABCD-EFGH", "x").unwrap_err().starts_with("Unknown code"));
+        h.join().unwrap();
+        let (url, h) = one_answer("429 Too Many Requests", "Retry-After: 12\r\n", r#"{"ok":false}"#);
+        assert!(exchange_code(&url, "ABCD-EFGH", "x").unwrap_err().contains("12 s"));
+        h.join().unwrap();
+        let (url, h) = one_answer("404 Not Found", "", "{}");
+        assert!(exchange_code(&url, "ABCD-EFGH", "x").unwrap_err().contains("update it"));
+        h.join().unwrap();
+        // a malformed code never leaves the machine
+        assert!(exchange_code("http://127.0.0.1:9", "ABC", "x").is_err());
     }
 }

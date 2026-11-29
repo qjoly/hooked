@@ -17,8 +17,9 @@ dashboard uses.
 - **Grafana query window**, opened from a query tool or `show_query`.
 - **Background notifications**: a foreground service follows `/api/stream` and notifies when a
   session starts waiting on you. On by default, off in Settings.
-- **Pairing**: host, port and HTTPS, or `hooked://connect?host=192.168.1.20&port=4123` (add
-  `&https=1` behind TLS).
+- **Pairing**: host, port, HTTPS and an optional device token, or a pairing link (see Pair).
+- **Multiple machines**: on a hub, sessions of another machine carry its badge, and New session
+  offers a machine picker (Local + the online machines) that launches through `/n/<node>/api/launch`.
 
 Hover-only controls of rune are always visible or behind a long press.
 
@@ -41,3 +42,18 @@ in Compose.
 
 The tablet has to reach the machine (same LAN, WireGuard or Tailscale), and hooked has to listen on
 it: `HOST=0.0.0.0` when installing the service. Plain HTTP is allowed on purpose, as on iOS.
+
+Open a pairing link on the tablet (or paste it in Settings → Server → "Use link"):
+
+```
+hooked://connect?host=192.168.1.20&port=4123                 # auth off
+hooked://connect?host=192.168.1.20&port=4123&code=ABCD-EFGH  # one-time code
+hooked://connect?host=192.168.1.20&port=4123&token=hkd_…     # device token
+```
+
+Add `&https=1` behind TLS. With access control on (`auth: login|tokens`), the hooked's Settings →
+Access gives a one-time pairing code (single use, 15 minutes): the app trades it at
+`POST /api/auth/pair` for a device token named after the tablet. The token, typed or obtained, is
+kept encrypted with a key of the Android Keystore and sent as `Authorization: Bearer …` on every
+request and event stream. A 401 says to enter the token in Settings → Server; a hooked too old to
+know codes (404) asks to update it or to enter a token instead.

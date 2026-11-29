@@ -32,6 +32,11 @@ struct RootView: View {
             }
         }
         .tint(Theme.accent)
+        .alert("hooked", isPresented: Binding(get: { app.notice != nil }, set: { if !$0 { app.notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(app.notice ?? "")
+        }
         .onChange(of: scenePhase) { _, phase in
             // Streams die in the background anyway; reopen and refetch on return.
             if phase == .background { app.sessions?.stop() } else if phase == .active { app.sessions?.start() }

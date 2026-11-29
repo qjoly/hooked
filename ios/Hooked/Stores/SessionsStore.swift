@@ -19,10 +19,13 @@ final class SessionsStore {
 
     func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
 
-    /// Distinct project paths, most recently active first.
-    var projects: [String] {
+    /// Distinct project paths of this service's own sessions, most recently active first.
+    var projects: [String] { projects(on: nil) }
+
+    /// The same for the sessions of one hub machine (nil: the service itself).
+    func projects(on node: String?) -> [String] {
         var seen = Set<String>()
-        return sessions.compactMap(\.project).filter { seen.insert($0).inserted }
+        return sessions.filter { $0.node == node }.compactMap(\.project).filter { seen.insert($0).inserted }
     }
 
     func start() {

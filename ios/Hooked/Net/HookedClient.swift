@@ -2,6 +2,8 @@ import Foundation
 
 enum HookedError: LocalizedError, Equatable {
     case notDriven(String)
+    /// The service wants a device token, or refused the one sent: the message says where to enter it.
+    case unauthorized(String)
     case server(Int, String)
     case badURL
     case transport(String)
@@ -9,6 +11,7 @@ enum HookedError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notDriven(let m): return m.isEmpty ? "This session is not driven by hooked." : m
+        case .unauthorized(let m): return m
         case .server(let code, let m): return m.isEmpty ? "Server error (\(code))" : m
         case .badURL: return "Invalid server address"
         case .transport(let m): return m
@@ -16,8 +19,11 @@ enum HookedError: LocalizedError, Equatable {
     }
 }
 
+/// The hooked HTTP API. Every request (event streams included, they are built by `request`) carries
+/// `token` as `Authorization: Bearer …` when there is one; without it nothing changes.
 struct HookedClient: Sendable {
     let config: ServerConfig
+    var token: String? = nil
 
     static let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -34,6 +40,7 @@ struct HookedClient: Sendable {
         guard let url = c.url else { throw HookedError.badURL }
         var r = URLRequest(url: url, timeoutInterval: timeout)
         r.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token = TokenStore.clean(token) { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         return r
     }
 
@@ -66,6 +73,11 @@ struct HookedClient: Sendable {
         let msg = body["error"].string ?? ""
         switch status {
         case 200..<300: return
+        case 401: throw HookedError.unauthorized(Pairing.required)
+        // A 403 about the token (read-only scope); the hub's own refusals keep their words.
+        case 403 where msg.isEmpty || msg.localizedCaseInsensitiveContains("token"):
+            let why: String = msg.isEmpty ? "Refused: this device token may not do that" : msg.prefix(1).uppercased() + String(msg.dropFirst())
+            throw HookedError.unauthorized("\(why): enter a token with the drive scope in \(Pairing.whereToFix)")
         case 409: throw HookedError.notDriven(msg)
         default: throw HookedError.server(status, msg)
         }
@@ -127,8 +139,9 @@ extension HookedClient {
         _ = try await post("api/auto-approve", ["id": JSON(id), "on": JSON(on)])
     }
 
-    func launch(cwd: String, prompt: String, model: String?, effort: String?, mode: String?) async throws -> String {
-        let r = try await post("api/launch", ["cwd": JSON(cwd), "prompt": JSON(prompt), "model": JSON(model), "effort": JSON(effort), "permissionMode": JSON(mode)], timeout: 60)
+    /// `node`: a hub machine to launch on, through the hub's `n/<node>/api/launch`; nil for the service itself.
+    func launch(cwd: String, prompt: String, model: String?, effort: String?, mode: String?, node: String? = nil) async throws -> String {
+        let r = try await post(Self.onMachine(node, "api/launch"), ["cwd": JSON(cwd), "prompt": JSON(prompt), "model": JSON(model), "effort": JSON(effort), "permissionMode": JSON(mode)], timeout: 60)
         guard let id = r["sessionId"].text else { throw HookedError.server(200, "The server did not return a session id") }
         return id
     }
@@ -138,6 +151,18 @@ extension HookedClient {
         let mode = (try? await get("api/settings"))?["defaultMode"].text
         _ = try await post("api/launch", ["resumeId": JSON(id), "prompt": JSON(prompt), "effort": JSON(effort),
                                           "permissionMode": JSON(mode?.isEmpty == false ? mode : "default")], timeout: 60)
+    }
+
+    /// The machines of a hub (`GET /api/hub/nodes`); empty when the service is no hub (404) or unreachable.
+    func hubNodes() async -> [HubNode] {
+        guard let j = try? await get("api/hub/nodes", timeout: 8) else { return [] }
+        return HubNode.list(j)
+    }
+
+    /// `path` on a hub machine: the hub's `n/<node>/<path>`; unchanged for the service itself.
+    static func onMachine(_ node: String?, _ path: String) -> String {
+        guard let node, !node.isEmpty else { return path }
+        return "n/\(node)/\(path)"
     }
 
     func uploadImage(jpeg: Data) async throws -> String {

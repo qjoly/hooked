@@ -82,6 +82,7 @@ import dev.qjoly.hooked.ui.kit.Pill
 import dev.qjoly.hooked.ui.kit.Pressable
 import dev.qjoly.hooked.ui.kit.Size
 import dev.qjoly.hooked.ui.kit.Spinner
+import dev.qjoly.hooked.ui.kit.MachineBadge
 import dev.qjoly.hooked.ui.kit.TagPill
 import dev.qjoly.hooked.ui.kit.Variant
 import dev.qjoly.hooked.ui.kit.k
@@ -448,6 +449,7 @@ private fun SessionRow(app: AppModel, lists: Lists, s: Session, depth: Int, grou
                             Text(title, style = k.ty.textSmallMedium, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         }
                         groupPill?.let { Pill(it, c.muted, c.chip) }
+                        s.machineLabel?.let { MachineBadge(it) }
                     }
                     Text(detail(app, s, snoozed, now), style = k.ty.textXsmall, color = c.faint, maxLines = 1)
                     // A folded group's mark (`face`) stands for the children it hides.

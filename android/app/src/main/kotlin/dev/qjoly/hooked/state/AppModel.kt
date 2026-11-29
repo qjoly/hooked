@@ -7,8 +7,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.qjoly.hooked.AppPrefs
+import dev.qjoly.hooked.Auth
+import dev.qjoly.hooked.PairingLink
+import dev.qjoly.hooked.TokenStore
 import dev.qjoly.hooked.ServerConfig
 import dev.qjoly.hooked.WatchService
+import dev.qjoly.hooked.data.AuthException
 import dev.qjoly.hooked.data.Capabilities
 import dev.qjoly.hooked.data.Gauge
 import dev.qjoly.hooked.data.HookedClient
@@ -21,6 +25,7 @@ import dev.qjoly.hooked.data.int
 import dev.qjoly.hooked.data.sseFlow
 import dev.qjoly.hooked.data.str
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -28,6 +33,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 
 /** Where the main area is, as rune's top-level pages. */
@@ -49,6 +55,11 @@ sealed interface Page {
 class AppModel(app: Application) : AndroidViewModel(app) {
     val prefs = UiPrefs(app)
 
+    init {
+        // Before the first client: it carries the stored device token.
+        TokenStore.ensureLoaded(app)
+    }
+
     var config by mutableStateOf(ServerConfig.load(app))
         private set
     var client by mutableStateOf(config?.let(::HookedClient))
@@ -65,6 +76,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var loaded by mutableStateOf(false)
         private set
     var connected by mutableStateOf(false)
+        private set
+
+    /** The service refused the device token or wants one: what to tell the user, null otherwise. */
+    var authError by mutableStateOf<String?>(null)
         private set
     var capabilities by mutableStateOf(Capabilities())
         private set
@@ -158,7 +173,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             landOnDefault()
             while (isActive) {
                 try {
-                    sseFlow(c.url("api/stream")).collect {
+                    sseFlow(c.url("api/stream"), c.token).collect {
                         connected = true
                         if (!onStreamEvent(it)) ticks.tryEmit(kotlin.Unit)
                     }
@@ -205,6 +220,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.tags() }.getOrNull()?.let { if (it != tags) tags = it }
             loaded = true
             connected = true
+            authError = null
             now = System.currentTimeMillis()
             if (now - lastUsage > 60_000) {
                 lastUsage = now
@@ -212,6 +228,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: AuthException) {
+            connected = false
+            loaded = true
+            authError = e.message
         } catch (_: Exception) {
             connected = false
         }
@@ -227,18 +247,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { refresh() }
     }
 
-    /** Tests the server, then switches to it. Returns the error, if any. */
-    suspend fun pair(cfg: ServerConfig): String? {
-        val c = HookedClient(cfg)
+    /**
+     * Tests the server with `token` (the stored one unless given; null or blank for none), then
+     * switches to it and stores both. Returns the error, if any.
+     */
+    suspend fun pair(cfg: ServerConfig, token: String? = Auth.token): String? {
+        val c = HookedClient(cfg, Auth.clean(token))
         return try {
             c.ping()
             cfg.save(getApplication())
+            TokenStore.save(getApplication(), c.token)
             stop()
             config = cfg
             client = c
             sessions = emptyList()
             meta = emptyMap()
             loaded = false
+            authError = null
             page = Page.Deck
             WatchService.restart(getApplication())
             start()
@@ -248,6 +273,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             e.message ?: "Connection failed"
         }
+    }
+
+    /**
+     * A pairing link: its token, or the token its one-time code is exchanged for
+     * (`POST /api/auth/pair`), else the token already stored. Returns the error, if any.
+     */
+    suspend fun pairLink(link: PairingLink): String? {
+        val token = when {
+            link.token != null -> link.token
+            link.code != null -> try {
+                withContext(Dispatchers.IO) { Auth.exchangeCode(link.config.base, link.code, TokenStore.deviceName()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return e.message ?: "Pairing failed"
+            }
+            else -> Auth.token
+        }
+        return pair(link.config, token)
     }
 
     fun changeNotify(on: Boolean) {

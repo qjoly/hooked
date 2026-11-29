@@ -489,7 +489,7 @@ fn server_block(s: &Hooked, k: &Kit) -> El {
         .key("srv-save");
     let link = TextInput::new(&s.pages.server_link)
         .width(Some(360.0))
-        .placeholder("hooked://connect?host=…&port=4123&token=…")
+        .placeholder("hooked://connect?host=…&port=4123&code=… or &token=…")
         .on_edit(|s: &mut Hooked| &mut s.pages.server_link)
         .on_submit(|s: &mut Hooked, _| {
             let l = s.pages.server_link.text.clone();
