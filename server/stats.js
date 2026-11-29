@@ -522,6 +522,8 @@ function buildSessionDetail(id) {
     activity: state === 'working' ? ((agent && agent.activity) || (last && last.tool) || null) : null,
     // suggestion de prompt suivant (message `prompt_suggestion` du SDK) quand le tour est fini.
     followupSuggestion: (agent && state !== 'working') ? agent.followup : null,
+    // the loop guard interrupted a turn (src/lib/loopGuard.js): { tool, count, at }, until a reply.
+    stuck: (agent && agent.stuck) || null,
     // la session est-elle pilotable depuis le dashboard ? (elle tourne dans ce processus hooked)
     live: alive,
     group: groupInfo(id),

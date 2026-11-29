@@ -111,6 +111,11 @@ Claude Code sessions run inside the hooked process, through the Agent SDK's `que
 
 - The first prompt is sent right away. The SDK buffers input until the CLI is ready, so there is nothing to wait for or detect.
 
+- **Loop guard** (`src/lib/loopGuard.js`): 4 failing tool calls in a row with the same tool and input
+  interrupt the turn and set `st.stuck` (shown as a banner) until the user replies. Claude is
+  tracked in `readLoop` (`trackClaudeTools`), pi through `st.onToolResult` from its
+  `tool_execution_*` events. Seen live: codestral resent one broken `codemode` script 20 times.
+
 - **The prompt cache lives on the server, not in the process.** It is keyed on the exact bytes of
   the prefix (tools, then system, then messages) and lives for 1 h after the start of the last
   request (the CLI's automatic TTL on a subscription within plan limits; 5 min in overage or with

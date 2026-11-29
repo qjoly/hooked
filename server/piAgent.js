@@ -26,6 +26,7 @@ import { syncCommonMcpToPi } from './piCommonMcp.js';
 import { hookedPiPackage, hookedPackageEnabled, hookedPackageEnv, handleUiRequest } from './piHooked.js';
 import { modulePiPackages } from './moduleState.js';
 import { readSettings } from './settings.js';
+import { toolSignature } from '../src/lib/loopGuard.js';
 import { suggestFollowup } from './piFollowup.js';
 
 // Follow-up suggestions at the end of a turn (server/piFollowup.js); HOOKED_PI_FOLLOWUPS=0 turns them off.
@@ -210,6 +211,7 @@ function handleEvent(st, rec) {
       st.stream = st.stream || { text: '', thinking: '', tool: null, types: {} };
       st.stream.tool = rec.toolName || null;
       st.stream.toolCall = { id: rec.toolCallId, name: rec.toolName, status: 'running', input: rec.args };
+      (st.piToolSigs ??= new Map()).set(rec.toolCallId, { name: rec.toolName, sig: toolSignature(rec.toolName, rec.args) });
       dirty = true;
       break;
     }
@@ -217,6 +219,13 @@ function handleEvent(st, rec) {
       if (st.stream?.toolCall?.id === rec.toolCallId) {
         st.stream.toolCall.status = rec.isError ? 'error' : 'done';
         st.stream.toolCall.result = textOfToolResult(rec.result);
+      }
+      {
+        const t = st.piToolSigs && st.piToolSigs.get(rec.toolCallId);
+        if (t) {
+          st.piToolSigs.delete(rec.toolCallId);
+          if (typeof st.onToolResult === 'function') st.onToolResult({ ...t, isError: !!rec.isError });
+        }
       }
       st.activity = null;
       dirty = true;
