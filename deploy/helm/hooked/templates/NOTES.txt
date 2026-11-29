@@ -1,10 +1,9 @@
 hooked has no authentication of its own: anyone who reaches it can run commands through its sessions.
 Keep it behind your own access control.
 
-1. Sign Claude in, once (the credentials stay on the volume):
-
-   kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "hooked.fullname" . }} -- claude
-   then type /login, follow the link, and quit with /exit.
+1. Sign in from the dashboard, top right → Accounts: Claude, and pi's providers (Mistral…).
+   Or: kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "hooked.fullname" . }} -- claude, then /login.
+   Everything stays on the volume.
 
 2. Open it:
 

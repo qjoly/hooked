@@ -175,6 +175,8 @@ export const mcpAction = (body) => jpost('/api/mcp', body);
 // `profile`: the account of a connection profile that has one of its own (default: the main one).
 export const getAccount = (profile) => jget('/api/account' + (profile ? '?profile=' + encodeURIComponent(profile) : ''));
 export const accountAction = (body) => jpost('/api/account', body);
+export const getPiAccounts = (fresh = false) => jget('/api/pi-accounts' + (fresh ? '?fresh=1' : ''));
+export const piAccountAction = (body) => jpost('/api/pi-accounts', body);
 
 export const getDigests = () => jget('/api/digest');
 export const getDigest = (date) => jget('/api/digest?date=' + encodeURIComponent(date));

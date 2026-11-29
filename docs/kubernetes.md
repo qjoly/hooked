@@ -16,12 +16,9 @@ helm install hooked deploy/helm/hooked -n hooked --create-namespace \
   --set git.name="Your Name" --set git.email=you@example.com
 ```
 
-Then sign Claude in, once. The credentials stay on the volume:
-
-```bash
-kubectl -n hooked exec -it deploy/hooked -- claude
-# /login, follow the link, then /exit
-```
+Then sign in from the dashboard, top right → Accounts: Claude, and pi's model providers (Mistral
+takes an API key, others an OAuth link). Everything stays on the volume. `kubectl exec -it
+deploy/hooked -- claude` then `/login` works too.
 
 And open it:
 
@@ -57,4 +54,4 @@ key, goes in through `extraVolumes` / `extraVolumeMounts`, or into `/home/hooked
 ## Not available in a pod
 
 The macOS integrations (Ghostty, the folder picker, opening an editor), the desktop and mobile
-apps' local features, and pi unless you build it into the image.
+apps' local features.
