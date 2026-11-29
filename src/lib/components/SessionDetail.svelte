@@ -1037,6 +1037,12 @@
       </div>
       {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
       {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
+      {#if s.stuck}
+        <div class="stuck" role="status">
+          <Icon name="warning" size={15} />
+          <span><strong>Stopped: the agent was going in circles.</strong> <code>{s.stuck.tool}</code> failed {s.stuck.count} times in a row with the same input, so hooked interrupted the turn. Reply to steer it, or switch to a stronger model.</span>
+        </div>
+      {/if}
       {#if s.live}
         <!-- La carte de follow-up est rendue PAR le composer, dans son socle : elle ne défile plus
              avec le transcript. Elle n'existait de toute façon que pour une session pilotée
@@ -1133,6 +1139,8 @@
 
 <style>
   .detail-shell { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .stuck { display: flex; gap: var(--space-8); align-items: flex-start; margin: var(--space-8) var(--space-16); padding: var(--space-10) var(--space-12); border: 1px solid var(--attention); border-radius: var(--radius-10); background: var(--bg2); color: var(--text); font-size: var(--t-ui); line-height: 1.5; }
+  .stuck :global(svg) { flex: none; margin-top: var(--space-2); color: var(--attention); }
   /* split pane: the focused pane gets an accent rail. */
   .detail-shell.in-split.focused { box-shadow: inset 3px 0 0 var(--accent); }
   .detail-shell.in-split:not(.focused) { opacity: .92; }

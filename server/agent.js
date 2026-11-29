@@ -37,6 +37,7 @@ import { enabledModuleIds } from './moduleState.js';
 import { getProvider, getEngine, driverFor, providerLaunchError, defaultProviderId } from './providers.js';
 import { refreshAgentStatus } from './agent-status.js';
 import { extensionPlugins, emitTurnEnd, emitInterrupt, extensionCommand } from './agentExtensions.js';
+import { toolSignature, trackToolResult } from '../src/lib/loopGuard.js';
 import { buildToolCatalog } from './llmTools.js';
 import { contextFromUsage, compactDue } from '../src/lib/promptCache.js';
 import { joinGroup, setSessionMeta, isIncognitoSession } from './sessionMeta.js';
@@ -712,6 +713,7 @@ async function readLoop(st) {
       if (!st.sawMsg) { st.sawMsg = true; clearTimeout(st.watchdog); settleReady(st, true); }
       const ownCompact = st.autoCompacting;
       if (msg.type === 'assistant' && (msg.message?.content || []).some((b) => b.type === 'tool_use')) st.turnToolIters++;
+      trackClaudeTools(st, msg);
       const changed = applyMessage(st, msg);
       st.lastMsgAt = Date.now();
       if (isRequestStart(msg)) st.lastRequestAt = Date.now();
@@ -759,6 +761,33 @@ async function readLoop(st) {
     retireFromLive(st);
     pending.delete(st.launchKey);
     settleExit(st);
+  }
+}
+
+// Loop guard: a finished tool call. LOOP_LIMIT identical failures in a row interrupt the turn and
+// mark the session stuck, until the user replies (a weak model can resend one broken script for
+// minutes, at a turn's cost each time).
+function noteToolResult(st, { name, sig, isError }) {
+  const r = trackToolResult(st.loopGuard, { name, sig, isError });
+  st.loopGuard = r.guard;
+  if (!r.stuck || st.stuck || !st.id) return;
+  st.stuck = { tool: name, count: r.guard.count, at: new Date().toISOString() };
+  console.log(`[hooked] ${st.id}: ${name} failed ${r.guard.count} times in a row with the same input, interrupting`);
+  interruptSession(st.id, () => {});
+}
+
+// The Claude stream: tool_use blocks in assistant messages, their tool_result in user messages.
+function trackClaudeTools(st, msg) {
+  const blocks = (msg.message && Array.isArray(msg.message.content)) ? msg.message.content : [];
+  if (msg.type === 'assistant') {
+    for (const b of blocks) if (b.type === 'tool_use' && b.id) st.toolSigs.set(b.id, { name: b.name, sig: toolSignature(b.name, b.input) });
+  } else if (msg.type === 'user') {
+    for (const b of blocks) {
+      if (b.type !== 'tool_result' || !st.toolSigs.has(b.tool_use_id)) continue;
+      const t = st.toolSigs.get(b.tool_use_id);
+      st.toolSigs.delete(b.tool_use_id);
+      noteToolResult(st, { ...t, isError: !!b.is_error });
+    }
   }
 }
 
@@ -961,12 +990,16 @@ function launchSession(opts, cb) {
     autoCompacting: false,      // the turn in flight is hooked's own /compact (cf. startAutoCompact)
     dropNextSuggestion: false,  // a suggestion computed after our /compact must not replace the real one
     modelSwitch: null,          // { force, held } around a setModel() we initiated (PreModelSwitch hook)
+    toolSigs: new Map(),        // tool_use id → { name, sig }, until its result (cf. noteToolResult)
+    loopGuard: null,            // the run of identical failing calls (src/lib/loopGuard.js)
+    stuck: null,                // { tool, count, at } once the loop guard interrupted a turn
     ephemeral: ephemeral === true,
     turnToolIters: 0,           // assistant messages with a tool call in the turn in flight (cf. emitTurnEnd)
     sdkLaunch: null,            // { env, mcp } the CLI was spawned with, reused by sideFork()
   };
   // Enregistrés SYNCHRONEMENT (avant l'attente de l'env) : une reprise concurrente de la même
   // session doit être rejetée tout de suite, et la session doit être annulable pendant son démarrage.
+  st.onToolResult = (info) => noteToolResult(st, info);
   pending.set(st.launchKey, st);
   if (id) live.set(id, st); // reprise : l'id est connu d'avance, la session est pilotable tout de suite
   // A resumed session's cache clock starts from its transcript: the last response stands for the
@@ -1447,6 +1480,8 @@ function deliverReply(id, text, cb, opts = {}) {
 
 function markReplied(st) {
   st.busy = true;
+  st.stuck = null; // the user stepped in: the loop guard starts over
+  st.loopGuard = null;
   st.followup = null; // la suggestion précédente n'a plus de sens
   st.dropNextSuggestion = false; // a real turn: its suggestion is wanted again
 }
@@ -2167,5 +2202,5 @@ export {
   isRequestStart, shouldAutoCompact, autoCompactTick, startAutoCompactScheduler, agentCacheInfo, decideModelSwitch,
   runInteractiveCommand, formatInteractiveCommand, whenReady, settleReady,
   parseBangCommand, formatLocalCommand, stripAnsi, runLocalCommand,
-  PLAN_ACTIONS, err400, sideFork,
+  PLAN_ACTIONS, err400, sideFork, trackClaudeTools,
 };
