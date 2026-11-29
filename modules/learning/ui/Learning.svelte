@@ -161,7 +161,7 @@
               <span class="at" title={r.startedAt}>{ago(r.startedAt)}</span>
               <span class="op">{r.trigger}</span>
               <span class="why" class:err={!!r.error}>
-                <a href="/session/{r.session}">{titleOf(r.session)}</a> · {summary(r)}{#if r.rejected?.length} · {r.rejected.length} rejected{/if}{#if r.costUsd} · ${r.costUsd.toFixed(3)}{/if}
+                <a href="/session/{r.session}">{titleOf(r.session)}</a> · {summary(r)}{#if r.rejected?.length} · {r.rejected.length} rejected{/if}{#if r.costUsd} · ${r.costUsd.toFixed(3)}{/if}{#if r.turns} · {r.turns} turn{r.turns > 1 ? 's' : ''}{/if}
               </span>
             </li>
           {/each}

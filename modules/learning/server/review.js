@@ -1,14 +1,16 @@
 /*
  * The review loop: counts each driven Claude session's turns and tool iterations, and once enough
  * went by, asks a side fork of the session (cf. sideFork) what it learned. The fork answers in
- * JSON; hooked validates and writes, so the fork itself only gets read-only tools.
+ * JSON; hooked validates and writes. The existing skills are in the prompt and every tool is refused,
+ * so the review is one turn: each extra turn would re-read the whole conversation.
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { sideFork, agentSession, liveSessionIds } from '#server/agent.js';
 import { reviewDue, reviewPrompt, parseReviewAnswer } from '../lib/learning.js';
 import { ensureLibrary, listLearned, applyActions, addReview } from './library.js';
 
-const READ_ONLY = new Set(['Read', 'Glob', 'Grep']);
+const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (_) { return ''; } };
 const COUNTERS = (globalThis[Symbol.for('hooked.learning.counters')] ??= new Map());
 
 function counter(id) {
@@ -37,12 +39,14 @@ export async function runReview(id, { trigger = 'manual', focus = '' } = {}) {
   const base = { id: reviewId, session: id, trigger, startedAt };
   try {
     const dir = ensureLibrary();
-    const { skills, locked } = listLearned();
+    const { skills: listed, locked } = listLearned();
+    const skills = listed.map((s) => ({ ...s, raw: readText(s.path) }));
     const prompt = reviewPrompt({ skills, locked, dir, focus: String(focus || '').trim() });
-    const res = await sideFork(id, { prompt, allowTool: (name) => READ_ONLY.has(name), maxTurns: 10 });
+    // Two turns at most: the answer, plus room for one refused tool call before it.
+    const res = await sideFork(id, { prompt, allowTool: () => false, maxTurns: 2 });
     const parsed = parseReviewAnswer(res.text, { existing: skills.map((s) => s.name), locked });
     const applied = applyActions(parsed.actions, { session: id, review: reviewId });
-    const r = { ...base, endedAt: new Date().toISOString(), costUsd: res.costUsd, applied, rejected: parsed.rejected, error: res.isError ? 'the review turn failed' : parsed.error };
+    const r = { ...base, endedAt: new Date().toISOString(), costUsd: res.costUsd, turns: res.turns, applied, rejected: parsed.rejected, error: res.isError ? 'the review turn failed' : parsed.error };
     addReview(r);
     return r;
   } catch (e) {
