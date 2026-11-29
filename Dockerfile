@@ -48,7 +48,8 @@ ENV HOME=/home/hooked \
     HOOKED_PORT=4123 \
     BODY_SIZE_LIMIT=21M \
     NODE_ENV=production \
-    HOOKED_MODE=prod
+    HOOKED_MODE=prod \
+    HOOKED_WORKSPACE_DIR=/home/hooked/work
 RUN mkdir -p /home/hooked && chown node:node /home/hooked
 USER node
 EXPOSE 4123

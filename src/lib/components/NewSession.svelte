@@ -158,12 +158,13 @@
       const preset = page.url.searchParams.get('project');
       if (preset && !projs.some(([c]) => c === preset)) { customCwd = preset; selected = '__custom'; }
       else if (preset) selected = preset;
-      else selected = projs.length ? projs[0][0] : '__custom';
+      else selected = projs.length ? projs[0][0] : '__default';
     }
-    if (selected !== '__custom' && !hits.some(([c]) => c === selected)) selected = hits.length ? hits[0][0] : '__custom';
+    if (selected !== '__custom' && selected !== '__default' && !hits.some(([c]) => c === selected)) selected = hits.length ? hits[0][0] : '__default';
   });
 
-  const cwd = $derived(selected === '__custom' ? customCwd.trim() : selected);
+  // '' = no folder: the server runs the session in the default folder (cf. workspaceDir).
+  const cwd = $derived(selected === '__custom' ? customCwd.trim() : selected === '__default' ? '' : selected);
 
   // Non-Claude provider: its options (models of its catalog, thinking / effort levels, modes)
   // come from /api/provider-options, and model / effort / mode are re-seeded on a switch.
@@ -300,6 +301,12 @@
         <label class="lf-label">Project</label>
         <input type="search" class="lf-input" placeholder="Search a project…" bind:value={search} />
         <div class="lf-picklist" role="listbox" aria-label="Projects">
+          <div class="lf-pick" class:sel={selected === '__default'} tabindex="0" role="option" aria-selected={selected === '__default'}
+               onclick={() => (selected = '__default')}
+               onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selected = '__default'; } }}>
+            <span class="lf-chip" style="background:var(--accent-soft)"><Icon name="folder" size={15} color="var(--accent)" /></span>
+            <span class="lf-pick-main"><span class="pn">Default folder</span><span class="pp">{claudeDefaults?.workspace || 'set in Settings → Default folder'}</span></span>
+          </div>
           {#if hits.length}
             {#each hits as [c, name, fav]}
               {@const [hc, hbg] = hue(c)}
@@ -315,7 +322,7 @@
               </div>
             {/each}
           {:else}
-            <div class="lf-empty">No project — use "Other folder…"</div>
+            <div class="lf-empty">No project yet: use the default folder, or "Other folder…"</div>
           {/if}
           <div class="lf-pick custom" class:sel={selected === '__custom'} tabindex="0" role="option" aria-selected={selected === '__custom'}
                onclick={chooseFolder}
