@@ -20,6 +20,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && apt-get update && apt-get install -y --no-install-recommends gh \
   && rm -rf /var/lib/apt/lists/*
 
+# kubectl, for sessions given Kubernetes access (chart: serviceAccount.automountToken), e.g. to
+# drive sandboxes. Verified against its published checksum.
+ARG KUBECTL_VERSION=v1.36.4
+RUN arch="$(dpkg --print-architecture)" \
+  && curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" \
+  && echo "$(curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl.sha256")  /usr/local/bin/kubectl" | sha256sum -c - \
+  && chmod +x /usr/local/bin/kubectl && kubectl version --client
+
 # pi, for pi-based providers (Mistral…); signed in from the Accounts panel.
 ARG PI_VERSION=1.6.1
 RUN npm install -g --no-fund --no-audit "@earendil-works/pi-coding-agent@${PI_VERSION}" \
