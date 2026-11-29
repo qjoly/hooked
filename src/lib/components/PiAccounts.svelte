@@ -161,7 +161,8 @@
   h2.section { margin: var(--space-22) 0 var(--space-12); font-size: var(--t-body); font-weight: 700; }
   .notice { margin: 0 0 var(--space-12); padding: var(--space-8) var(--space-11); border-radius: var(--radius-9); background: var(--bg2); border: 1px solid var(--border); color: var(--muted); font-size: var(--t-ui); overflow-wrap: anywhere; }
   .list { display: flex; flex-direction: column; gap: var(--space-8); }
-  .card { position: relative; border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--bg2); padding: var(--space-10) var(--space-12); }
+  /* overflow: the global .card clips, which hid the actions menu below the card. */
+  .card { position: relative; overflow: visible; cursor: default; border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--bg2); padding: var(--space-10) var(--space-12); }
   .row { display: flex; align-items: center; gap: var(--space-11); }
   .avatar { width: 36px; height: 36px; border-radius: var(--radius-round); flex: none; background: var(--chip); color: var(--muted); display: flex; align-items: center; justify-content: center; }
   .who { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; flex: 1 1 auto; }
