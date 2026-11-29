@@ -4,6 +4,7 @@
   import { reply, interrupt, launch, getFiles, getCommands, uploadImage } from '#lib/api.js';
   import { loadSessions, ui, settings, wakeSession, data } from '#lib/state.svelte.js';
   import { agentName } from '#lib/format.js';
+  import { refreshSchedules } from '#lib/sessionSchedules.svelte.js';
   import { createSpeechToText } from '#lib/speech.svelte.js';
   import { prepareImage } from '#lib/imageResize.js';
 
@@ -360,6 +361,7 @@
         const tk = res.data.task;
         status = { text: tk ? `✓ scheduled ${tk.label}` : `${res.data.tasks.length} scheduled task(s)`, cls: 'ok' };
         setTimeout(() => { status = { text: '', cls: '' }; }, 4000);
+        refreshSchedules();
         ui.tick++;
         busy = false;
         queueMicrotask(() => ta && ta.focus());

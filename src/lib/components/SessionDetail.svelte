@@ -23,6 +23,7 @@
   import Composer from './Composer.svelte';
   import Review from './Review.svelte';
   import Dock from './Dock.svelte';
+  import { watchSchedules, tasksOf } from '#lib/sessionSchedules.svelte.js';
   import Terminal from './Terminal.svelte';
   import Mcp from './Mcp.svelte';
   import Trace from './Trace.svelte';
@@ -128,7 +129,10 @@
     (s.subSessions || []).length || (s.bgJobs || []).length ||
     (s.prLinks || []).length || (s.issueLinks || []).length || (s.screenshots || []).length
   ));
-  const showDock = $derived(!!s && (dockHasContent || !!settings.featureFlags?.dockActions || !!settings.featureFlags?.sessionSchedules));
+  // The Scheduled card only shows in a session that has a task (opt-in through /later or the agent).
+  const hasSchedules = $derived(!!settings.featureFlags?.sessionSchedules && !!s && tasksOf(s.id).length > 0);
+  $effect(() => { if (settings.featureFlags?.sessionSchedules) return watchSchedules(); });
+  const showDock = $derived(!!s && (dockHasContent || !!settings.featureFlags?.dockActions || hasSchedules));
 
   // Lentilles du workspace : Converse, Ship, Branch et MCP. Le panneau Shell (mirroir xterm d'un
   // pane tmux) a disparu avec la migration hors tmux : il n'y a plus de terminal à mirrorer, la
