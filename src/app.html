@@ -11,6 +11,7 @@
        • palette (color-scheme) — 'default' (défaut, café) → aucun attribut ; 'indigo' (ancien défaut), 'legacy' (crème/terracotta)
          'datadog' (violet Datadog), 'gruvbox', 'claude' (webui Claude) et 'hermes' (Hermes Desktop) → data-scheme forcé.
        • coins — 'round' (défaut) → aucun attribut ; 'sharp' → data-corners, tout à angle vif.
+       • interface — 'full' (default) → no attribute; 'minimal' → data-interface, less chrome.
        Doit rester synchro avec state.svelte.js. -->
   <script>
     (function () {
@@ -21,6 +22,8 @@
         if (s === 'indigo' || s === 'legacy' || s === 'datadog' || s === 'gruvbox' || s === 'claude' || s === 'hermes') document.documentElement.setAttribute('data-scheme', s);
         var c = localStorage.getItem('hooked.corners');
         if (c === 'sharp') document.documentElement.setAttribute('data-corners', c);
+        var i = localStorage.getItem('hooked.interface');
+        if (i === 'minimal') document.documentElement.setAttribute('data-interface', i);
       } catch (e) {}
     })();
   </script>

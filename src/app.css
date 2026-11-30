@@ -2586,3 +2586,31 @@ html { scrollbar-color: var(--border2) transparent; scrollbar-width: thin; }
 @media (pointer: coarse) and (max-width: 900px) {
   .pane-back { min-width: 40px; min-height: 40px; }
 }
+
+/* ── Minimal interface (Settings → Theme → Interface, data-interface="minimal") ─────────────────
+   Fourth axis, orthogonal to light/dark, palette and corners. It keeps the conversation, the
+   session list and the main actions, and hides the secondary chrome. CSS only: every hidden
+   control stays reachable through the command palette, the ⋯ menus or Settings. Web only: the
+   desktop and mobile apps draw their own UI. */
+:root[data-interface="minimal"] {
+  /* !important: palettes and dark mode set these tokens with more specific selectors. */
+  --shadow: none !important;
+  --shadow-sm: none !important;
+  --grain: none !important;
+}
+/* Top bar: tabs, search, new session, settings. Incognito stays visible while it is on, because
+   a mode that empties the dashboard must keep its own off switch in sight. */
+:root[data-interface="minimal"] :is(.tb-gauges, .tb-word, .tb-omni kbd),
+:root[data-interface="minimal"] .tb-actions .tb-icon:not(.incog):not([href="/settings"]) { display: none; }
+/* Session header: title, project, state, Resume / Archive, ⋯ menu, lenses. */
+:root[data-interface="minimal"] :is(.ctx-gauge, .cache-badge, .head-tags, .head-profile, .hdr-icon-btn, .lens-kbd, .subtab .count) { display: none; }
+/* Conversation: no thinking blocks, an unboxed assistant (as in the Hermes palette). */
+:root[data-interface="minimal"] .bubble .thinking { display: none; }
+:root[data-interface="minimal"] .bubble.assistant { background: transparent; border-color: transparent; box-shadow: none; }
+/* Composer: keep the status line, drop the keyboard cheat sheet. The terminal strip goes too
+   (key 2 still opens the panel). */
+:root[data-interface="minimal"] :is(.composer-foot .hint, .term-drawer) { display: none; }
+/* Dock: tasks, changes, agents and links stay; the action grid and screenshots go. */
+:root[data-interface="minimal"] :is(.dacts, .dcard-shots) { display: none; }
+/* Deck and sidebar: no fleet wheel, no live tool line, no tag pills. */
+:root[data-interface="minimal"] :is(.wheel-card, .fpills, .fcard .fact, .ssb-tags) { display: none; }
