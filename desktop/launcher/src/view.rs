@@ -10,7 +10,7 @@ use crate::branches::{self, Row};
 use crate::catalog::Entry;
 use crate::extensions::Ext;
 use crate::flow::Step;
-use crate::{GitForm, Kind, Run, State, Status};
+use crate::{GitForm, Kind, Rollback, Run, State, Status};
 
 const LOG_TAIL_LINES: usize = 30;
 
@@ -411,6 +411,7 @@ fn run_panel(run: &Run, k: &Kit) -> El {
         );
     }
     let full_log = match (&run.failure, &run.app_failure) {
+        (Some(f), _) if f.rollback == Rollback::NotNeeded => Some(f.log.clone()),
         (Some(f), _) => Some(format!("{}\n\n--- rollback ---\n{}", f.log, f.undo_log)),
         (None, Some(f)) => Some(f.log.clone()),
         (None, None) => None,
@@ -505,17 +506,13 @@ fn step_line(step: Step, status: Status, run: &Run, k: &Kit) -> El {
 }
 
 fn failure(f: &crate::Failure, kind: Kind, k: &Kit) -> El {
-    let undo = match &f.undone {
-        None => callout(k, &k.c.warning, "Rolling back…"),
-        Some(Ok(())) => text(if kind == Kind::Switch {
-            "Rolled back: the checkout and the service are as before."
-        } else {
-            "Rolled back: the extensions folder and the service are as before."
-        })
-            .font(k.ty.text_small)
-            .color(k.c.text_base)
-            .wrap(),
-        Some(Err(e)) => callout(k, &k.c.danger, format!("Rollback incomplete, fix by hand:\n{e}")),
+    let note = |msg: &str| text(msg).font(k.ty.text_small).color(k.c.text_base).wrap();
+    let what = if kind == Kind::Switch { "the checkout" } else { "the extensions folder" };
+    let undo = match &f.rollback {
+        Rollback::Running => callout(k, &k.c.warning, "Rolling back…"),
+        Rollback::Done(Ok(())) => note(&format!("Rolled back: {what} and the service are as before.")),
+        Rollback::Done(Err(e)) => callout(k, &k.c.danger, format!("Rollback incomplete, fix by hand:\n{e}")),
+        Rollback::NotNeeded => note(&format!("Nothing was changed: {what} and the service are as before.")),
     };
     let out = col()
         .gap(10.0)

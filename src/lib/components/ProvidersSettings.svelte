@@ -179,31 +179,31 @@
 </div>
 
 <style>
-  .pv-default { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 12px; }
+  .pv-default { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; margin: var(--space-4) 0 var(--space-12); }
   .pv-default select { max-width: 240px; }
   .pv-lbl { font-size: var(--t-meta, 12px); color: var(--muted); font-weight: 600; }
-  .pv-hint { font-size: var(--t-meta, 12px); color: var(--muted); margin: 6px 0; line-height: 1.45; }
-  .pv-list { display: flex; flex-direction: column; gap: 6px; }
-  .pv-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg2, transparent); }
+  .pv-hint { font-size: var(--t-meta, 12px); color: var(--muted); margin: var(--space-6) 0; line-height: 1.45; }
+  .pv-list { display: flex; flex-direction: column; gap: var(--space-6); }
+  .pv-row { display: flex; align-items: center; gap: var(--space-10); padding: var(--space-8) var(--space-10); border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--bg2, transparent); }
   .pv-row.off { opacity: .65; }
-  .pv-badge { font-family: var(--mono); font-size: 10px; line-height: 1; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 3px 4px; min-width: 22px; text-align: center; }
+  .pv-badge { font-family: var(--mono); font-size: 10px; line-height: 1; color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-4); padding: var(--space-3) var(--space-4); min-width: 22px; text-align: center; }
   .pv-badge.colored { color: var(--prov); border-color: var(--prov); }
-  .pv-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .pv-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .pv-name { font-weight: 600; }
-  .pv-name code { font-weight: 400; color: var(--muted); margin-left: 4px; }
+  .pv-name code { font-weight: 400; color: var(--muted); margin-left: var(--space-4); }
   .pv-meta { font-size: var(--t-meta, 12px); color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
   .pv-mode { width: auto; flex: 0 0 auto; }
-  .pv-btn { display: inline-flex; align-items: center; gap: 4px; background: transparent; border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; color: var(--fg, inherit); cursor: pointer; }
-  .pv-btn.wide { margin-top: 6px; padding: 5px 10px; }
+  .pv-btn { display: inline-flex; align-items: center; gap: var(--space-4); background: transparent; border: 1px solid var(--border); border-radius: var(--radius-6); padding: var(--space-4) var(--space-6); color: var(--fg, inherit); cursor: pointer; }
+  .pv-btn.wide { margin-top: var(--space-6); padding: var(--space-5) var(--space-10); }
   .pv-btn.danger:hover { color: var(--danger, #d33); border-color: var(--danger, #d33); }
-  .pv-save { display: inline-flex; align-items: center; gap: 4px; background: var(--accent); color: var(--accent-fg, #fff); border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  .pv-save { display: inline-flex; align-items: center; gap: var(--space-4); background: var(--accent); color: var(--accent-fg, #fff); border: 0; border-radius: var(--radius-6); padding: var(--space-5) var(--space-10); cursor: pointer; }
   .pv-save:disabled, .pv-btn:disabled { opacity: .5; cursor: default; }
-  .pv-editor { margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
-  .pv-ed-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .pv-editor { margin-top: var(--space-10); padding: var(--space-10); border: 1px solid var(--border); border-radius: var(--radius-8); }
+  .pv-ed-head { display: flex; align-items: center; gap: var(--space-8); margin-bottom: var(--space-6); }
   .pv-id { max-width: 200px; }
   .pv-json { width: 100%; font-family: var(--mono); font-size: 12px; min-height: 180px; }
-  .pv-actions, .pv-add { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .pv-actions, .pv-add { display: flex; align-items: center; gap: var(--space-8); margin-top: var(--space-8); flex-wrap: wrap; }
   .pv-add select { max-width: 260px; }
-  .pv-err { color: var(--danger, #d33); font-size: var(--t-meta, 12px); margin-top: 6px; }
-  .pv-ext { margin-top: 14px; }
+  .pv-err { color: var(--danger, #d33); font-size: var(--t-meta, 12px); margin-top: var(--space-6); }
+  .pv-ext { margin-top: var(--space-14); }
 </style>

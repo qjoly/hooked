@@ -42,7 +42,7 @@
 
 <style>
   .rd { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-  .rd-in { max-width: 860px; margin: 0 auto; padding: 24px 32px 64px; font-size: var(--t-body); line-height: 1.6; color: var(--text); }
-  .rd-path { color: var(--muted); font-family: var(--mono); font-size: var(--t-micro); margin-bottom: 16px; word-break: break-all; }
+  .rd-in { max-width: 860px; margin: 0 auto; padding: var(--space-24) var(--space-32) var(--space-64); font-size: var(--t-body); line-height: 1.6; color: var(--text); }
+  .rd-path { color: var(--muted); font-family: var(--mono); font-size: var(--t-micro); margin-bottom: var(--space-16); word-break: break-all; }
   .rd-msg { color: var(--muted); font-style: italic; }
 </style>

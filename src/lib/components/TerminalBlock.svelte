@@ -72,15 +72,15 @@
 <style>
   /* Tout en variables CSS : le bloc suit le thème clair/sombre et la palette active. */
   .tb {
-    margin: 6px 0; border: 1px solid var(--border); border-radius: 8px;
+    margin: var(--space-6) 0; border: 1px solid var(--border); border-radius: var(--radius-8);
     background: var(--bg3); overflow: hidden;
   }
   /* Échec : un liseré gauche suffit à le signaler sans repeindre tout le bloc en rouge. */
   .tb.failed { border-left: 2px solid var(--danger); }
 
   .tb-head {
-    display: flex; align-items: center; gap: 7px; min-width: 0;
-    padding: 4px 6px 4px 9px;
+    display: flex; align-items: center; gap: var(--space-7); min-width: 0;
+    padding: var(--space-4) var(--space-6) var(--space-4) var(--space-9);
     background: var(--chip); border-bottom: 1px solid var(--border);
   }
   .tb-ico { color: var(--muted); display: inline-flex; flex: 0 0 auto; }
@@ -95,32 +95,32 @@
     max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .tb-exit {
-    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px;
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--space-3);
     font-family: var(--mono); font-size: var(--t-micro); font-weight: 700;
-    color: var(--success); padding: 1px 5px; border-radius: 4px;
+    color: var(--success); padding: 1px var(--space-5); border-radius: var(--radius-4);
     background: var(--success-soft);
   }
   .tb.failed .tb-exit { color: var(--danger); background: var(--danger-soft); }
   .tb-copy {
     flex: 0 0 auto; background: transparent; border: 1px solid var(--border);
-    color: var(--muted); border-radius: 5px; padding: 2px 5px; cursor: pointer;
+    color: var(--muted); border-radius: var(--radius-5); padding: var(--space-2) var(--space-5); cursor: pointer;
     display: inline-flex; align-items: center;
   }
   .tb-copy:hover { color: var(--text); background: var(--hover); }
 
   .tb-out {
-    margin: 0; padding: 8px 10px; max-height: 320px; overflow: auto;
+    margin: 0; padding: var(--space-8) var(--space-10); max-height: 320px; overflow: auto;
     font-family: var(--mono); font-size: var(--t-meta); line-height: 1.5;
     color: var(--text); background: var(--bg3);
     white-space: pre-wrap; word-break: break-word;
   }
   .tb-empty {
-    padding: 6px 10px; font-family: var(--mono); font-size: var(--t-micro);
+    padding: var(--space-6) var(--space-10); font-family: var(--mono); font-size: var(--t-micro);
     color: var(--muted); font-style: italic;
   }
   .tb-trunc {
-    display: flex; align-items: center; gap: 5px;
-    padding: 4px 10px; border-top: 1px solid var(--border);
+    display: flex; align-items: center; gap: var(--space-5);
+    padding: var(--space-4) var(--space-10); border-top: 1px solid var(--border);
     font-family: var(--mono); font-size: var(--t-micro); color: var(--warn); background: var(--warn-soft);
   }
 </style>

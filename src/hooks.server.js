@@ -1,7 +1,7 @@
 import { promisify } from 'node:util';
 import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
-import { startDigestScheduler, startRemoteControl, readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startWarmupScheduler, startAutoCompactScheduler, applyGitSyncSetting, applyAutoTagSetting, startWorktreeCleanup, startAutoPull, loadExternalEngines, bootExtensions, setExtensionsNotifier } from '#lib/server/core.js';
+import { startDigestScheduler, startRemoteControl, readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startWarmupScheduler, startAutoCompactScheduler, applyGitSyncSetting, applyAutoTagSetting, startWorktreeCleanup, startAutoPull, loadExternalEngines, bootExtensions, setExtensionsNotifier, startSessionSchedules } from '#lib/server/core.js';
 import { broadcastEvent } from '#lib/server/live.js';
 
 const gzip = promisify(gzipCb);
@@ -57,6 +57,8 @@ if (!dev || process.env.HOOKED_MODE) {
 startWarmupScheduler();
 // Same reasons for auto-compact (settings → autoCompact): every tick reads the setting.
 startAutoCompactScheduler();
+// Scheduled tasks inside sessions: their extension everywhere, the firing loop in the service only.
+startSessionSchedules({ service: !dev || !!process.env.HOOKED_MODE });
 
 // adapter-node does not compress responses, and the dashboard polls JSON that is mostly repetitive
 // text (transcripts, file changes): gzip turns several MB per refresh into a few hundred KB, which

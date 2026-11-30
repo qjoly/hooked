@@ -616,9 +616,50 @@ const SHOW_PANEL = {
 };
 if (process.env.HOOKED_SHOW_PANELS === '1') TOOLS.push(SHOW_PANEL);
 
+// Scheduled tasks inside the calling session (server/sessionSchedules.js), named by its launch key.
+const scheduleCall = (body) => (process.env.HOOKED_LAUNCH_KEY
+  ? httpRequest('POST', '/api/session-schedules', { ...body, launchKey: process.env.HOOKED_LAUNCH_KEY })
+  : Promise.resolve({ error: 'this session is not driven by hooked, it cannot schedule tasks in itself' }));
+const SCHEDULE_TOOLS = [
+  {
+    name: 'schedule_in_session',
+    description:
+      'Schedules a prompt to be sent back to you in THIS session later, with the whole conversation as context: ' +
+      'once ("in 20m", "at 15:00", "at 2026-12-01 09:00"), recurring ("every 10m") or on a cron schedule ' +
+      '("cron 0 9 * * 1-5"). It arrives as a user message when you are idle; if the session ended, hooked resumes it. ' +
+      'Use it to come back to something that is not ready yet (a CI run, a deploy, a review) instead of polling with ' +
+      'sleep. A recurring task stops when your reply to it ends with LOOP_COMPLETE on its own line, after `times` ' +
+      'runs, or after 100 runs. Keep intervals to how often the state really changes: every run is a full turn.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        when: { type: 'string', description: '"in 20m", "at 15:00", "every 10m" or "cron <5 fields>"' },
+        prompt: { type: 'string', description: 'What to do when it fires, written for your future self' },
+        times: { type: 'integer', minimum: 1, description: 'Recurring only: stop after this many runs' },
+      },
+      required: ['when', 'prompt'],
+      additionalProperties: false,
+    },
+    run: (a) => scheduleCall({ op: 'add', when: a.when, prompt: a.prompt, times: a.times }),
+  },
+  {
+    name: 'list_session_schedules',
+    description: 'Lists the tasks scheduled in this session, with their id, schedule, runs and next run.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run: () => scheduleCall({ op: 'list' }),
+  },
+  {
+    name: 'cancel_session_schedule',
+    description: 'Cancels a task scheduled in this session (id from list_session_schedules).',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
+    run: (a) => scheduleCall({ op: 'cancel', id: a.id }),
+  },
+];
+if (process.env.HOOKED_SESSION_SCHEDULES === '1') TOOLS.push(...SCHEDULE_TOOLS);
+
 // Every core tool name, offered here or not: an extension tool may not take one.
 function coreToolNames() {
-  return new Set([...TOOLS, ...SHOW_TOOLS, SHOW_PANEL].map((t) => t.name));
+  return new Set([...TOOLS, ...SHOW_TOOLS, SHOW_PANEL, ...SCHEDULE_TOOLS].map((t) => t.name));
 }
 
 // Tools of the extensions switched on, after the core ones. hooked lists their files, in

@@ -8,6 +8,8 @@
   import Background from './Background.svelte';
   import GhDetail from './GhDetail.svelte';
   import Screenshots from './Screenshots.svelte';
+  import SessionSchedules from './SessionSchedules.svelte';
+  import { tasksOf } from '#lib/sessionSchedules.svelte.js';
   import Icon from '#lib/components/Icon.svelte';
   import { fmtCost, prLabel, issueLabel } from '#lib/format.js';
   import { prState, prStateIcon } from '#lib/prState.svelte.js';
@@ -116,6 +118,9 @@
     </nav>
     <GhDetail url={ghOpen} onfix={fixCheck} />
   {:else}
+  {#if settings.featureFlags?.sessionSchedules && tasksOf(id).length}
+    <SessionSchedules {id} />
+  {/if}
   {#if todos.length}
     <div class="dcard">
       <button class="dh" onclick={() => toggle('todos')}>
@@ -318,7 +323,7 @@
   .dock-hide {
     position: absolute; top: 8px; right: 8px; z-index: 4; width: 22px; height: 22px; padding: 0;
     display: flex; align-items: center; justify-content: center; border: 1px solid var(--border2);
-    background: var(--bg2); color: var(--muted); border-radius: 7px; cursor: pointer; font-size: var(--t-meta); line-height: 1;
+    background: var(--bg2); color: var(--muted); border-radius: var(--radius-7); cursor: pointer; font-size: var(--t-meta); line-height: 1;
     opacity: 0; transition: opacity .12s, background .12s, color .12s;
   }
   .dock:hover .dock-hide { opacity: 1; }
@@ -327,7 +332,7 @@
 
   .dcard { border: none; border-radius: 0; background: transparent; border-bottom: 1px solid var(--border); overflow: hidden; flex: 0 0 auto; }
   .dh {
-    display: flex; align-items: center; gap: 7px; width: 100%; padding: 10px 14px 7px;
+    display: flex; align-items: center; gap: var(--space-7); width: 100%; padding: var(--space-10) var(--space-14) var(--space-7);
     background: none; border: none; font: 750 var(--t-micro) var(--font); letter-spacing: .07em;
     text-transform: uppercase; color: var(--muted); cursor: pointer; text-align: left;
   }
@@ -336,10 +341,10 @@
   .dh-n { margin-left: auto; font-size: var(--t-micro); color: var(--muted); font-weight: 600; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
   .dh-chev { flex: 0 0 auto; color: var(--muted); font-size: var(--t-micro); transition: transform .12s; }
   .dh-chev.open { transform: rotate(180deg); }
-  .dprog { height: 2px; background: var(--bg3); margin: 0 14px 6px; border-radius: 0; overflow: hidden; }
+  .dprog { height: 2px; background: var(--bg3); margin: 0 var(--space-14) var(--space-6); border-radius: 0; overflow: hidden; }
   .dprog i { display: block; height: 100%; background: var(--success); border-radius: 0; transition: width .3s; }
-  .db { padding: 2px 14px 11px; font-size: var(--t-meta); }
-  .ditem { display: flex; gap: 7px; padding: 2px 0; color: var(--muted); min-width: 0; }
+  .db { padding: var(--space-2) var(--space-14) var(--space-11); font-size: var(--t-meta); }
+  .ditem { display: flex; gap: var(--space-7); padding: var(--space-2) 0; color: var(--muted); min-width: 0; }
   .ditem.cur { color: var(--text); }
   .ditem.cur .dst { color: var(--working); }
   .ditem.done .dtxt { text-decoration: line-through; }
@@ -347,40 +352,40 @@
   .dst { flex: 0 0 auto; }
   .dtxt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dtxt.mono { font-family: var(--mono); font-size: var(--t-micro); }
-  .dfile { display: flex; align-items: center; gap: 7px; padding: 2px 0; font-family: var(--mono); font-size: var(--t-micro); min-width: 0; }
+  .dfile { display: flex; align-items: center; gap: var(--space-7); padding: var(--space-2) 0; font-family: var(--mono); font-size: var(--t-micro); min-width: 0; }
   .dpath { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .dpm { margin-left: auto; flex: 0 0 auto; font-size: var(--t-micro); color: var(--muted); }
   .dmore {
-    display: block; margin-top: 5px; background: none; border: none; padding: 0;
+    display: block; margin-top: var(--space-5); background: none; border: none; padding: 0;
     font: inherit; font-family: var(--mono); font-size: var(--t-micro); color: var(--accent-d); cursor: pointer;
   }
   .dmore:hover { text-decoration: underline; }
-  .dpills { display: flex; flex-wrap: wrap; gap: 5px; }
+  .dpills { display: flex; flex-wrap: wrap; gap: var(--space-5); }
   .dpill {
-    display: inline-flex; align-items: center; gap: 4px; text-decoration: none;
+    display: inline-flex; align-items: center; gap: var(--space-4); text-decoration: none;
     font-family: var(--mono); font-size: var(--t-micro); font-weight: 600; color: var(--muted);
-    background: transparent; border: 1px solid var(--border2); border-radius: 0; padding: 2px 7px;
+    background: transparent; border: 1px solid var(--border2); border-radius: 0; padding: var(--space-2) var(--space-7);
   }
   .dpill.pr { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
   .dpill.pr.merged { color: var(--background); background: color-mix(in srgb, var(--background) 12%, transparent); }
   .dpill.pr.closed { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
   .dpill:hover { filter: brightness(1.1); }
   /* the legacy components mounted on expand get a bounded, scrollable area */
-  .ghnav { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px; padding: 8px 40px 8px 10px; background: var(--bg2); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
-  .ghback, .ghtab { flex: none; display: inline-flex; align-items: center; gap: 4px; border: none; background: none; color: var(--muted); font: inherit; font-size: var(--t-meta); font-weight: 600; padding: 3px 8px; border-radius: 7px; cursor: pointer; }
+  .ghnav { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--space-4); padding: var(--space-8) var(--space-40) var(--space-8) var(--space-10); background: var(--bg2); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
+  .ghback, .ghtab { flex: none; display: inline-flex; align-items: center; gap: var(--space-4); border: none; background: none; color: var(--muted); font: inherit; font-size: var(--t-meta); font-weight: 600; padding: var(--space-3) var(--space-8); border-radius: var(--radius-7); cursor: pointer; }
   .ghback:hover, .ghtab:hover { color: var(--text); background: var(--bg3); }
   .ghtab.on { color: var(--text); background: var(--bg3); }
-  .dfull { max-height: 46vh; overflow-y: auto; padding: 0 8px 8px; }
+  .dfull { max-height: 46vh; overflow-y: auto; padding: 0 var(--space-8) var(--space-8); }
 
   .dacts {
     position: sticky; bottom: 0; z-index: 2; margin-top: auto; flex: none;
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 10px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-6); padding: var(--space-10);
     background: var(--bg2); border-top: 1px solid var(--border);
   }
   .dacts-snooze { position: relative; display: grid; }
   .dact {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-    min-width: 0; min-height: 52px; padding: 8px 4px; border: 1px solid var(--border2); border-radius: 8px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4);
+    min-width: 0; min-height: 52px; padding: var(--space-8) var(--space-4); border: 1px solid var(--border2); border-radius: var(--radius-8);
     background: var(--bg); color: var(--muted); font: 600 var(--t-micro) var(--font); cursor: pointer;
     transition: background .12s, color .12s, border-color .12s;
   }
@@ -391,11 +396,11 @@
   .dact:disabled { opacity: .45; cursor: default; }
   .dmenu {
     position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 5;
-    min-width: 170px; padding: 4px; display: flex; flex-direction: column;
-    background: var(--bg2); border: 1px solid var(--border2); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25);
+    min-width: 170px; padding: var(--space-4); display: flex; flex-direction: column;
+    background: var(--bg2); border: 1px solid var(--border2); border-radius: var(--radius-8); box-shadow: 0 8px 24px rgba(0, 0, 0, .25);
   }
   .dmi {
-    display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: none; border-radius: 6px;
+    display: flex; align-items: center; gap: var(--space-6); padding: var(--space-6) var(--space-8); border: none; border-radius: var(--radius-6);
     background: none; color: var(--text); font: inherit; font-size: var(--t-meta); text-align: left; cursor: pointer;
   }
   .dmi:hover { background: var(--hover); }

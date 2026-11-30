@@ -57,10 +57,10 @@
 <style>
   /* carte inline : ne casse pas le flux d'un paragraphe si le lien est au milieu d'une phrase. */
   .session-card {
-    display: inline-flex; align-items: center; gap: 8px;
+    display: inline-flex; align-items: center; gap: var(--space-8);
     max-width: 100%; vertical-align: middle;
-    margin: 1px 2px; padding: 4px 10px 4px 8px;
-    background: var(--bg2); border: 1px solid var(--border); border-radius: 10px;
+    margin: 1px var(--space-2); padding: var(--space-4) var(--space-10) var(--space-4) var(--space-8);
+    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-10);
     text-decoration: none; color: var(--text); line-height: 1.25;
   }
   .session-card:hover { background: var(--bg3); border-color: var(--accent-soft, var(--border)); }
@@ -73,7 +73,7 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 28ch;
   }
   .sc-sub {
-    display: inline-flex; gap: 4px; align-items: baseline;
+    display: inline-flex; gap: var(--space-4); align-items: baseline;
     font-size: var(--t-micro); color: var(--muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 34ch;
   }
@@ -89,14 +89,14 @@
 
   /* variante pleine largeur : liste verticale (sous-onglet Sub-sessions) au lieu de la puce inline.
      La carte grandit pour remplir la ligne ; titre/sous-titre libérés de la contrainte inline. */
-  .session-card.block { display: flex; margin: 0; padding: 8px 12px; vertical-align: initial; }
+  .session-card.block { display: flex; margin: 0; padding: var(--space-8) var(--space-12); vertical-align: initial; }
   .session-card.block .sc-body { display: flex; flex: 1; }
   .session-card.block .sc-title,
   .session-card.block .sc-sub { max-width: none; }
   /* repli pleine largeur (session non résolue) : coquille de carte cohérente avec le reste. */
   .session-link.block {
-    display: flex; align-items: center; padding: 8px 12px;
-    background: var(--bg2); border: 1px solid var(--border); border-radius: 10px;
+    display: flex; align-items: center; padding: var(--space-8) var(--space-12);
+    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-10);
     text-decoration: none; color: var(--text); line-height: 1.25;
   }
   .session-link.block:hover { background: var(--bg3); }

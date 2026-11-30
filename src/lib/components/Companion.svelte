@@ -109,7 +109,7 @@
     position: absolute; top: -6px; right: -6px;
     width: 18px; height: 18px; padding: 0;
     display: flex; align-items: center; justify-content: center;
-    border: 1px solid var(--border2); border-radius: 50%;
+    border: 1px solid var(--border2); border-radius: var(--radius-round);
     background: var(--bg2); color: var(--muted); cursor: pointer;
     box-shadow: var(--shadow-sm);
     opacity: 0; transition: opacity .12s;
