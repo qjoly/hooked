@@ -158,13 +158,16 @@ function manifestError(m, folder) {
 // code only. Strings and comments are skipped, so a tool description quoting `require("x")` (the
 // Luau example of show_panel) is not taken for an import.
 const SPEC_AT = /^(?:from|import|require)\s*\(?\s*(['"])/;
+// After these words a `/` opens a regex, not a division (`return /'/.test(x)`).
+const REGEX_AFTER_WORD = /(?:^|[^\w$.])(?:return|typeof|case|in|of|void|await|yield|delete|throw|new|else|do|instanceof)$/;
 function importSpecs(src) {
   const out = [];
   for (let i = 0; i < src.length; ) {
     const c = src[i];
     if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); if (i < 0) break; continue; }
     if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i + 2); if (i < 0) break; i += 2; continue; }
-    if (c === '/' && /[(,=:[!&|?{};+\-*%<>~^]$|^$/.test(src.slice(0, i).trimEnd().slice(-1))) {
+    const before = c === '/' ? src.slice(0, i).trimEnd() : '';
+    if (c === '/' && (/[(,=:[!&|?{};+\-*%<>~^]$|^$/.test(before.slice(-1)) || REGEX_AFTER_WORD.test(before))) {
       // A regex literal (a quote in it must not open a string).
       for (i++; i < src.length && src[i] !== '/' && src[i] !== '\n'; i++) {
         if (src[i] === '\\') i++;

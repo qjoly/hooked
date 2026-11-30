@@ -75,7 +75,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   folder. The page imports only `svelte`, `svelte/*`, `@hooked/ext/ui` and files of the folder.
   Everything from the core comes through `ctx` (`server/ext/context.js`) on the server, through
   `@hooked/ext/ui` (`src/lib/ext/ui.js`) in the page, through `h` in `tools.cjs`. A folder that breaks
-  a rule is rejected with its error, never loaded.
+  a rule is rejected with its error, never loaded. This check guards the contract against an
+  accidental import; it is not isolation: server code has `node:*`, so it can read and run anything.
 - **`api`** is the version of this contract. An extension whose `api` differs from hooked's
   `EXTENSION_API` is rejected. Adding to the contract keeps the number; renaming, removing or
   changing a signature bumps it and fixes the bundled extensions in the same PR.

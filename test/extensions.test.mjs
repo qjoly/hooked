@@ -187,6 +187,8 @@ describe('what the registry refuses', () => {
     ['bad-when', { 'extension.json': manifest('bad-when', { toolsWhen: 'a b' }) }, 'toolsWhen must name a setting'],
     ['bad-tags', { 'extension.json': manifest('bad-tags', { contributes: { tags: ['Not A Tag'] } }) }, 'tags must be a list of tag names'],
     ['hidden-import', { 'extension.json': manifest('hidden-import'), 'server/index.js': "const r = /^[\"']/; import x from '#server/agent.js';" }, 'import not allowed (#server/agent.js)'],
+    ['return-regex', { 'extension.json': manifest('return-regex'), 'server/index.js': "function f(x) { return /'/.test(x); }\nimport y from '#server/agent.js';" }, 'import not allowed (#server/agent.js)'],
+    ['typeof-regex', { 'extension.json': manifest('typeof-regex'), 'server/index.js': "const t = typeof /\"/;\nimport y from '#server/agent.js';" }, 'import not allowed (#server/agent.js)'],
   ])('%s', async (id, files, error) => {
     place(id, files);
     expect(await ext.reloadExtension(id)).toEqual({ id, state: 'rejected' });
