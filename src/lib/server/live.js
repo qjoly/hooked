@@ -2,7 +2,7 @@
 // clients SSE, partagés par toutes les requêtes /api/stream. Reprend la logique de
 // l'ancien server.js (fs.watch HOOKED_DIR + PROJECTS_DIR récursif, débounce, heartbeat).
 import fs from 'node:fs';
-import { HOOKED_DIR, PROJECTS_DIR, USER_THEME_FILE, onShutdown } from './core.js';
+import { HOOKED_DIR, PROJECTS_DIR, USER_THEME_FILE, onShutdown, onPrApprovalChange } from './core.js';
 
 const encoder = new TextEncoder();
 const TICK = encoder.encode('data: tick\n\n');
@@ -36,6 +36,13 @@ function ensureStarted() {
   setInterval(broadcast, 4000).unref();
   // Polled rather than fs.watch: it follows a symlinked theme.css and survives atomic saves.
   fs.watchFile(USER_THEME_FILE, { interval: 1000, persistent: false }, onUserTheme);
+  // Pull request approvals: the desktop app opens or closes its PR window on the event, the
+  // web reads the session's card again on the tick.
+  state.offPr?.();
+  state.offPr = onPrApprovalChange((a, closed) => {
+    broadcastEvent('prApproval', { prApproval: closed ? { id: a.id, session: a.session, closed: true } : a });
+    pushSoon();
+  });
   // Ces watchers sont les DEUX handles qui retenaient le processus après un Ctrl+C : adapter-node
   // ferme le listener HTTP mais ne sort jamais, donc un handle non libéré fait vivre le processus
   // pour toujours. Ils sont unref() (comme le heartbeat juste au-dessus) et fermés à l'arrêt.

@@ -20,6 +20,7 @@
   import ChatBubble from './ChatBubble.svelte';
   import Question from './Question.svelte';
   import Plan from './Plan.svelte';
+  import PrApproval from './PrApproval.svelte';
   import Composer from './Composer.svelte';
   import Review from './Review.svelte';
   import Dock from './Dock.svelte';
@@ -278,7 +279,7 @@
     try { if (text) localStorage.setItem(fuKey(id), text); } catch (_) {}
   }
   const followup = $derived(
-    (s && s.followupSuggestion && !s.pendingQuestion && !s.pendingPlan) ? s.followupSuggestion : null,
+    (s && s.followupSuggestion && !s.pendingQuestion && !s.pendingPlan && !s.pendingPr) ? s.followupSuggestion : null,
   );
   const showFollowup = $derived(followup && followup !== dismissedFollowup && !queued.length);
 
@@ -472,7 +473,7 @@
     untrack(() => {
       const sess = data.sessions.find((x) => x.id === id);
       if (!sess || !s) return;
-      const cardShown = !!s.pendingQuestion || !!s.pendingPlan;
+      const cardShown = !!s.pendingQuestion || !!s.pendingPlan || !!s.pendingPr;
       const cardWanted = sess.hasQuestion || sess.hasPlan;
       const qChanged = (cardWanted && !cardShown) || (!cardWanted && cardShown);
       const activityChanged = sess.lastActivity && sess.lastActivity !== lastActivity;
@@ -1037,6 +1038,7 @@
       </div>
       {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
       {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
+      {#if s.pendingPr}<PrApproval pr={s.pendingPr} provider={s.provider || 'claude'} />{/if}
       {#if s.stuck}
         <div class="stuck" role="status">
           <Icon name="warning" size={15} />

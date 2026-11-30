@@ -75,25 +75,27 @@ describe('MCP show tools gate', () => {
   });
 });
 
-describe('MCP pr-gate instructions', () => {
-  const instructions = (env) => {
+describe('MCP PR approval gate', () => {
+  const call = (method, env) => {
     const out = execFileSync('node', ['mcp/server.cjs'], {
-      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n',
+      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} }) + '\n',
       env: { ...process.env, ...env },
     }).toString();
-    return JSON.parse(out.split('\n')[0]).result.instructions;
+    return JSON.parse(out.split('\n')[0]).result;
   };
-  it('asks for the pr-gate approval only with HOOKED_PR_GATE', () => {
-    expect(instructions({ HOOKED_PR_GATE: '/opt/hooked/bin/pr-gate' })).toContain('/opt/hooked/bin/pr-gate --input');
-    expect(instructions({ HOOKED_PR_GATE: '' })).not.toContain('pr-gate');
+  it('asks for the approval and offers request_pr_approval only with HOOKED_PR_GATE', () => {
+    expect(call('initialize', { HOOKED_PR_GATE: '1' }).instructions).toContain('request_pr_approval');
+    expect(call('initialize', { HOOKED_PR_GATE: '' }).instructions).not.toContain('request_pr_approval');
+    expect(call('tools/list', { HOOKED_PR_GATE: '1' }).tools.map((t) => t.name)).toContain('request_pr_approval');
+    expect(call('tools/list', { HOOKED_PR_GATE: '' }).tools.map((t) => t.name)).not.toContain('request_pr_approval');
   });
   // The pi package reads the instructions through require(), not the MCP handshake.
-  it('exports the pr-gate instructions for the pi package', () => {
+  it('exports the gate instructions for the pi package', () => {
     const read = (gate) => execFileSync('node', ['-e', "process.stdout.write(require('./mcp/server.cjs').SERVER_INSTRUCTIONS)"], {
       input: '',
       env: { ...process.env, HOOKED_PR_GATE: gate },
     }).toString();
-    expect(read('/opt/hooked/bin/pr-gate')).toContain('/opt/hooked/bin/pr-gate --input');
-    expect(read('')).not.toContain('pr-gate');
+    expect(read('1')).toContain('request_pr_approval');
+    expect(read('')).not.toContain('request_pr_approval');
   });
 });

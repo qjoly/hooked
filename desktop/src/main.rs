@@ -25,6 +25,7 @@ mod organize;
 mod pages;
 mod panel;
 mod perf;
+mod prwin;
 mod querywin;
 mod quick;
 mod remote;
@@ -266,6 +267,7 @@ fn main() {
     let _ = HANDLE.set(app.handle());
     tray::init_notifications();
     let quick = quick::app();
+    let prwin = prwin::app();
     rune::run_windows(move |_| {
         let windows: Vec<rune::AnyWindowSpec> = vec![
             rune::WindowSpec::from_app("main", app).into(),
@@ -274,6 +276,7 @@ fn main() {
                     rune::WindowOptions::launcher_panel().macos(|n| n.corner_radius(14.0)),
                 )
                 .into(),
+            rune::WindowSpec::from_app("pr-approval", prwin).into(),
         ];
         windows
     });

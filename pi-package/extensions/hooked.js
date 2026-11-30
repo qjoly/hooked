@@ -176,7 +176,7 @@ export default function hooked(pi) {
   if (mcp && Array.isArray(mcp.TOOLS)) registerHookedTools(pi, mcp.TOOLS, mcp.resultFrom);
 
   // hooked's instructions (fenced bash blocks get a Run button…): one constant section. The
-  // server's full set, so the pr-gate rule (HOOKED_PR_GATE) reaches pi sessions too.
+  // server's full set, so the PR approval rule (HOOKED_PR_GATE) reaches pi sessions too.
   const instructions = mcp && (mcp.SERVER_INSTRUCTIONS || mcp.INSTRUCTIONS);
   if (instructions) {
     pi.on('before_agent_start', (event) => {
