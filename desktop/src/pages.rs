@@ -778,6 +778,7 @@ impl Hooked {
             Page::Incidents => self.inc.lists[self.inc.scope].loaded_at = None,
             Page::Skills => self.pages.skills = None,
             Page::Settings => self.pages.settings_stale = true,
+            Page::Extensions => self.load_extensions(),
             _ => {}
         }
     }

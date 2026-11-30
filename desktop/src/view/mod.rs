@@ -95,6 +95,7 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
         Page::Skills => pages::skills(s, &k),
         Page::Settings => settings::view(s, &k),
         Page::Prompts => pages::prompts(s, &k),
+        Page::Extensions => pages::extensions(s, &k),
     };
     let mut body = row().key("body").w_full().grow(1.0).min_h(0.0);
     body = if s.focus {
@@ -420,6 +421,19 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
                 .on_press(|s: &mut Hooked| s.cycle_theme())
                 .build(k)
                 .key("tb-theme"),
+        )
+        .child(
+            IconButton::new(&icons::PLUG)
+                .variant(if s.page == Page::Extensions {
+                    IconButtonVariant::Neutral
+                } else {
+                    IconButtonVariant::GhostMuted
+                })
+                .label("Extensions")
+                .help("Extensions: switch them on or off")
+                .on_press(|s: &mut Hooked| s.go(Page::Extensions))
+                .build(k)
+                .key("tb-extensions"),
         )
         .child(
             IconButton::new(&icons::GEAR)

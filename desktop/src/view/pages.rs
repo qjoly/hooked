@@ -2663,3 +2663,70 @@ fn flow_detail(s: &Hooked, k: &Kit, run: &Value) -> El {
     }
     c.child(section_title(k, "Log")).child(log)
 }
+
+const TILE_MIN: f32 = 240.0;
+const TILE_MAX: f32 = 360.0;
+
+/// Every extension the service lists, as a tile with its switch (as the launcher's Extensions tab),
+/// then what it could not load. Their settings stay in Settings → Extensions.
+pub fn extensions(s: &Hooked, k: &Kit) -> El {
+    let note = |msg: String, color: Color| text(msg).font(k.ty.text_xsmall).color(color).wrap().max_lines(2);
+    let mut tiles = row().key("ext-tiles").w_full().gap(10.0).flex_wrap();
+    for e in &s.ext.list {
+        let (id, on) = (crate::extensions::intern(&e.id), e.enabled);
+        let mut head = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(text(e.label.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate().grow(1.0).min_w(0.0));
+        if !e.errors.is_empty() {
+            head = head.child(pill(k, "error", k.c.danger.fg, k.c.danger.bg));
+        }
+        let head = head.child(
+            Switch::new(on)
+                .hide_label()
+                .label(format!("{} on", e.label))
+                .on_toggle(move |s: &mut Hooked| s.set_extension_enabled(id, !on))
+                .build(k)
+                .key(format!("ext-switch-{id}")),
+        );
+        let mut tile = col()
+            .key(format!("ext-{id}"))
+            .min_w(TILE_MIN)
+            .grow(1.0)
+            .max_w(TILE_MAX)
+            .padding(14.0)
+            .gap(6.0)
+            .radius(k.radius.md)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_weak)
+            .child(head);
+        if !e.description.is_empty() {
+            tile = tile.child(note(e.description.clone(), k.c.text_muted));
+        }
+        if on && !e.active && e.errors.is_empty() {
+            tile = tile.child(note("On, but not available on this machine.".into(), k.c.warning.fg));
+        }
+        for x in &e.errors {
+            tile = tile.child(note(x.as_str().map_or_else(|| x.to_string(), str::to_string), k.c.danger.fg));
+        }
+        tiles = tiles.child(tile.child(text(e.provenance()).font(k.ty.text_xsmall).color(k.c.text_faint).truncate()));
+    }
+    let named = |v: &Value, what: &str| format!("{} · {}", v["id"].as_str().unwrap_or("?"), v[what].as_str().unwrap_or(""));
+    let mut body = col().w_full().padding(24.0).gap(12.0);
+    if s.ext.list.is_empty() {
+        body = body.child(text("No extension.").font(k.ty.text_small).color(k.c.text_faint));
+    }
+    body = body
+        .child(tiles)
+        .children(s.ext.rejected.iter().map(|r| note(format!("Not loaded: {}", named(r, "error")), k.c.danger.fg)))
+        .children(s.ext.pending.iter().map(|p| note(named(p, "state"), k.c.text_muted)));
+    let actions = Button::new("Settings")
+        .icon(&icons::GEAR)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .help("Extension settings: Settings → Extensions")
+        .on_press(|s: &mut Hooked| s.go(Page::Settings))
+        .build(k);
+    page(k, "extensions", "Extensions", actions, scroll("extensions-scroll", body))
+}

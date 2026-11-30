@@ -60,6 +60,8 @@ pub enum Page {
     Skills,
     Prompts,
     Settings,
+    /// Every extension as a tile with its switch, opened from the top bar.
+    Extensions,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -890,6 +892,7 @@ impl Hooked {
             s.page = match args.get(i + 1).map(String::as_str) {
                 Some("deck") => Page::Deck,
                 Some("settings") => Page::Settings,
+                Some("extensions") => Page::Extensions,
                 Some(other) => s.ext_page_for(other).unwrap_or(s.page),
                 None => s.page,
             };
