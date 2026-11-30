@@ -82,3 +82,24 @@ describe('MCP show tools and instructions (extensions show-work, pr-gate)', () =
     expect(rpc('initialize', {}).instructions).not.toContain('pr-gate');
   });
 });
+
+describe('MCP server started by hand (no HOOKED_EXTENSION_TOOLS)', () => {
+  const list = (settings) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsw-mcp-'));
+    fs.mkdirSync(path.join(dir, 'extensions'));
+    if (settings) fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(settings));
+    const env = { ...process.env, HOOKED_DATA_DIR: dir, HOOKED_EXTENSIONS_DIR: path.join(dir, 'extensions') };
+    delete env.HOOKED_EXTENSION_TOOLS;
+    const out = execFileSync('node', ['mcp/server.cjs'], { input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) + '\n', env }).toString();
+    return JSON.parse(out.split('\n')[0]).result.tools.map((t) => t.name);
+  };
+  it('applies the switches and toolsWhen of settings.json', () => {
+    expect(list({ showWork: false })).not.toContain('show_image');
+    expect(list({ showWork: true })).toContain('show_image');
+    expect(list({ extensions: { stats: false } })).not.toContain('get_stats');
+    expect(list({})).toContain('get_stats');
+  });
+  it('filters nothing without a readable settings.json', () => {
+    expect(list(null)).toContain('show_image');
+  });
+});

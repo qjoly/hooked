@@ -364,13 +364,32 @@ function coreToolNames() {
 
 // Tools of the extensions switched on, after the core ones. hooked lists their files, in
 // order, in HOOKED_EXTENSION_TOOLS when it spawns this server for a session; a server started without
-// it (registered by hand) offers every one found on disk. A tool whose name is already taken, by the
+// it (registered by hand) offers the ones found on disk that settings.json switches on. A tool whose name is already taken, by the
 // core or by an earlier extension, is skipped: it would shadow that tool.
+function hookedDataDir() {
+  return process.env.HOOKED_DATA_DIR || path.join(require('node:os').homedir(), '.claude', 'hooked');
+}
+
+// Without hooked's list, the switches and `toolsWhen` of settings.json still apply. An unreadable
+// file filters nothing.
+function switchedOnOnDisk(files) {
+  let s;
+  try { s = JSON.parse(fs.readFileSync(path.join(hookedDataDir(), 'settings.json'), 'utf8')); } catch (_) { return files; }
+  const sw = { ...(s.modules || {}), ...(s.extensions || {}) };
+  return files.filter((file) => {
+    let m;
+    try { m = JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'extension.json'), 'utf8')); } catch (_) { return true; }
+    const id = m.id || path.basename(path.dirname(file));
+    if ((sw[id] ?? m.default ?? true) === false) return false;
+    if (m.toolsWhen && String(m.toolsWhen).split('.').reduce((o, k) => (o == null ? o : o[k]), s) !== true) return false;
+    return true;
+  });
+}
+
 function extensionTools(list = process.env.HOOKED_EXTENSION_TOOLS) {
   const files = list != null
     ? parseToolFiles(list)
-    : toolFilesOnDisk(path.join(__dirname, '..'), process.env.HOOKED_EXTENSIONS_DIR
-      || path.join(process.env.HOOKED_DATA_DIR || path.join(require('node:os').homedir(), '.claude', 'hooked'), 'extensions'));
+    : switchedOnOnDisk(toolFilesOnDisk(path.join(__dirname, '..'), process.env.HOOKED_EXTENSIONS_DIR || path.join(hookedDataDir(), 'extensions')));
   const taken = coreToolNames();
   const out = [];
   for (const file of files) {
