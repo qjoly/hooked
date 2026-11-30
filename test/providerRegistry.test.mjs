@@ -101,4 +101,19 @@ describe('provider registry', () => {
     expect(conv.map((m) => m.text)).toEqual(['hello', 'squawk: hello', 'again', 'squawk: again']);
     await call(agent.killSession, info.sessionId);
   }, 60_000);
+
+  it('keeps the bash mode of the composer off the model on another engine', async () => {
+    const info = await call(agent.launchSession, { cwd: CWD, prompt: 'hello', provider: 'parrot' });
+    const ran = await call(agent.deliverReply, info.sessionId, '!echo toto');
+    expect(ran.localCommand).toMatchObject({ command: 'echo toto', code: 0, output: 'ran echo toto' });
+    // The Run button: hooked runs the command itself and the output is the prompt.
+    const run = await new Promise((resolve, reject) => agent.deliverReply(info.sessionId, '!printf hi', (e, r) => (e ? reject(e) : resolve(r)), { respond: true }));
+    expect(run.localCommand).toMatchObject({ command: 'printf hi', code: 0, output: 'hi' });
+    const s = sessions.findSessionAny(info.sessionId);
+    const texts = reg.engineForSession(s).conversation(s).map((m) => m.text);
+    expect(texts).toContain('ran: echo toto');
+    expect(texts.some((t) => t.startsWith('```console exit=0') && t.includes('$ printf hi\nhi'))).toBe(true);
+    expect(texts.some((t) => t.includes('!echo'))).toBe(false);
+    await call(agent.killSession, info.sessionId);
+  }, 60_000);
 });

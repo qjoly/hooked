@@ -3,11 +3,11 @@ use std::hash::{Hash, Hasher};
 use rune::{Color, Cursor, El, Key, ScrollSpec, col, el, memo, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem,
-    Spinner, TextInput,
+    Placement, Spinner, TextInput,
 };
 
 use super::{Shadows, dot, glyph, pill, state_color};
-use crate::api::{Detail, Message, Part, PendingPlan, PendingQuestion, Tool};
+use crate::api::{Detail, Message, Part, PendingPlan, PendingQuestion, Session, Tool};
 use crate::app::{Hooked, Lens, Popup};
 use crate::knobs::{get, knobs};
 use crate::{fmt, icons};
@@ -43,7 +43,7 @@ pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(text(msg).font(k.ty.body).color(k.c.text_faint));
     };
     let body = match s.lens {
-        Lens::Converse => converse(s, d, k),
+        Lens::Converse => converse(s, d, k, layer),
         Lens::Review => super::lenses::review(s, d, k),
         // MCP scopes are read from the disk of the machine the session runs on.
         Lens::Mcp if d.session.remote.is_some() => col().w_full().h_full().center().child(
@@ -141,6 +141,12 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("sess-name"),
         )
         .children(x.remote.iter().map(|r| super::remote_badge(k, r).key("remote-badge")))
+        .children(
+            x.profile
+                .iter()
+                .filter(|_| x.remote.is_none())
+                .map(|p| super::profile_badge(k, p).key("profile-badge")),
+        )
         .child(
             row()
                 .key("state-badge")
@@ -264,9 +270,9 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
             })
             .label("Split view")
             .help(if !s.splits.is_empty() {
-                "Close the split (⌘⇧S)"
+                crate::fmt::keys("Close the split (⌘⇧S)")
             } else {
-                "Split with the most recent session (⌘⇧S)"
+                crate::fmt::keys("Split with the most recent session (⌘⇧S)")
             })
             .expanded(!s.splits.is_empty())
             .on_press(|s: &mut Hooked| s.toggle_split())
@@ -301,9 +307,9 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
             })
             .label("Focus mode")
             .help(if s.focus {
-                "Exit focus mode (⌘⇧F or Esc)"
+                crate::fmt::keys("Exit focus mode (⌘⇧F or Esc)")
             } else {
-                "Focus mode: the conversation alone (⌘⇧F)"
+                crate::fmt::keys("Focus mode: the conversation alone (⌘⇧F)")
             })
             .expanded(s.focus)
             .on_press(|s: &mut Hooked| s.focus = !s.focus)
@@ -377,86 +383,11 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
     // Claude Code takes its model / effort / mode lists from /api/provider-options.
     let pid = x.provider.clone().unwrap_or_else(|| "claude".into());
     let pinfo = s.providers.info(&pid);
-    let popts = s.opts_for(&pid).clone();
     if x.live {
         let is_pi = !pinfo.is_claude();
-        let current = x.model.clone().unwrap_or_default();
-        let models: Vec<_> = if is_pi {
-            // The provider's catalogue, minus the ones hidden in Settings.
-            s.visible_provider_models(&pid)
-                .into_iter()
-                .map(|m| {
-                    let alias = m["alias"].as_str().or(m["name"].as_str()).unwrap_or("").to_string();
-                    let label = fmt::model_choice_label(m["label"].as_str(), &alias);
-                    MenuItem::new(label)
-                        .checked(current == alias)
-                        .on_select(move |s: &mut Hooked| {
-                            let effort = s.detail.as_ref().and_then(|d| d.session.effort.clone());
-                            s.set_model(Some(alias.clone()), effort, false);
-                        })
-                })
-                .collect()
-        } else {
-            s.visible_models()
-            .into_iter()
-            .into_iter()
-            .map(|(id, label)| {
-                MenuItem::new(label)
-                    .checked(current.contains(id.trim_start_matches("claude-")))
-                    .on_select(move |s: &mut Hooked| {
-                        let effort = s.detail.as_ref().and_then(|d| d.session.effort.clone());
-                        let force = s
-                            .held_switch
-                            .as_ref()
-                            .is_some_and(|(m, _)| m.as_deref() == Some(id.as_str()));
-                        s.held_switch = None;
-                        s.set_model(Some(id.clone()), effort, force);
-                    })
-            })
-            .collect()
-        };
+        let current = s.model_of(x);
         let effort_now = x.effort.clone().unwrap_or_default();
-        let efforts: Vec<_> = if is_pi {
-            // thinking levels of the current model (or the provider's list). The catalogue has
-            // `provider/id` refs while the session reports a bare id: match either.
-            let list = popts["models"].as_array().cloned().unwrap_or_default();
-            let m = list.iter().find(|m| {
-                let a = m["alias"].as_str().or(m["name"].as_str()).unwrap_or("");
-                a == current || a.split_once('/').is_some_and(|(_, b)| b == current)
-            });
-            let levels = m
-                .map(|m| m["thinking"].clone())
-                .unwrap_or_else(|| popts["thinkingLevels"].clone());
-            let arr: Vec<serde_json::Value> = match &levels {
-                serde_json::Value::Array(a) => a.clone(),
-                serde_json::Value::String(x) => x
-                    .split(',')
-                    .map(|v| serde_json::Value::String(v.trim().to_string()))
-                    .collect(),
-                _ => popts["thinkingLevels"].as_array().cloned().unwrap_or_default(),
-            };
-            arr.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .map(|e| {
-                    MenuItem::new(e.clone())
-                        .checked(effort_now == e)
-                        .on_select(move |s: &mut Hooked| s.set_model(None, Some(e.clone()), false))
-                })
-                .map(rune_kit::MenuEntry::item)
-                .collect()
-        } else {
-            s.caps
-            .efforts
-            .iter()
-            .map(|e| {
-                let e = e.clone();
-                MenuItem::new(e.clone())
-                    .checked(effort_now == e)
-                    .on_select(move |s: &mut Hooked| s.set_model(None, Some(e.clone()), false))
-            })
-            .map(rune_kit::MenuEntry::item)
-            .collect()
-        };
+        let on_server = on_server(s, x);
         if s.menu_shows("modelEffort") {
             m = m
                 .group_label(format!("Model · {}", fmt::short_model(&current)))
@@ -464,49 +395,29 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                     MenuItem::new("Model")
                         .badge(fmt::short_model(&current))
                         .submenu(
-                            models.into_iter().map(rune_kit::MenuEntry::item).collect(),
+                            model_items(s, x).into_iter().map(rune_kit::MenuEntry::item).collect(),
                             s.popup == Some(Popup::Model),
                         )
                         .on_select(|s: &mut Hooked| s.popup = Some(Popup::Model)),
-                )
-                .item(
+                );
+            // A server has no effort levels to list.
+            if !on_server {
+                m = m.item(
                     MenuItem::new("Effort")
                         .badge(effort_now.clone())
-                        .submenu(efforts, s.popup == Some(Popup::Effort))
+                        .submenu(
+                            effort_items(s, x).into_iter().map(rune_kit::MenuEntry::item).collect(),
+                            s.popup == Some(Popup::Effort),
+                        )
                         .on_select(|s: &mut Hooked| s.popup = Some(Popup::Effort)),
-                )
-                .separator();
+                );
+            }
+            m = m.separator();
         }
         if s.menu_shows("permissionMode") && pinfo.can("modes") {
             m = m.group_label("Permission mode");
-            if is_pi {
-                // The provider's modes (hooked permission-mode keys the server maps onto the
-                // agent's own); "plan" only when the provider has a plan mode.
-                for mv in popts["modes"].as_array().cloned().unwrap_or_default() {
-                    // set_mode takes a &'static str: map the dynamic id onto the known keys.
-                    let id: &'static str = match mv["id"].as_str().unwrap_or("default") {
-                        "acceptEdits" => "acceptEdits",
-                        "auto" => "auto",
-                        "plan" => "plan",
-                        "bypassPermissions" => "bypassPermissions",
-                        _ => "default",
-                    };
-                    let label = mv["label"].as_str().unwrap_or(id).to_string();
-                    let on = mode == id;
-                    m = m.item(
-                        MenuItem::new(label)
-                            .checked(on)
-                            .on_select(move |s: &mut Hooked| s.set_mode(id)),
-                    );
-                }
-            } else {
-                for md in fmt::LIVE_MODES {
-                    m = m.item(
-                        MenuItem::new(fmt::mode_label(md))
-                            .checked(mode == md)
-                            .on_select(move |s: &mut Hooked| s.set_mode(md)),
-                    );
-                }
+            for i in mode_items(s, x, &mode) {
+                m = m.item(i);
             }
         }
         if pinfo.can("autoApprove") {
@@ -532,6 +443,16 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         _ => format!("cd {}", x.project.clone().unwrap_or_default()),
     };
     let link = format!("{}/session/{}", crate::api::base_of(&x.id), x.id);
+    let m = if s.can_move(&x.id) {
+        m.item(
+            MenuItem::new("Move to account…")
+                .icon(&icons::LINK)
+                .description("Resume it on another account or server, keeping its conversation")
+                .on_select(|s: &mut Hooked| s.open_move()),
+        )
+    } else {
+        m
+    };
     let m = m.item(
         MenuItem::new("Copy as Markdown")
             .icon(&icons::COPY)
@@ -655,6 +576,137 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
     .build(k, layer)
 }
 
+/// The model, effort and permission-mode choices of a live session, shared by the ⋯ menu and the
+/// strip under the composer.
+/// A session on a server picks among that server's models, and has no effort levels.
+fn on_server(s: &Hooked, x: &Session) -> bool {
+    let is_claude = s.providers.info(x.provider.as_deref().unwrap_or("claude")).is_claude();
+    is_claude && s.is_server(session_profile(x).as_deref())
+}
+
+fn session_profile(x: &Session) -> Option<String> {
+    x.profile.as_ref().filter(|_| x.remote.is_none()).map(|p| p.id.clone())
+}
+
+fn model_items(s: &Hooked, x: &Session) -> Vec<MenuItem> {
+    let pid = x.provider.clone().unwrap_or_else(|| "claude".into());
+    let current = s.model_of(x);
+    if !s.providers.info(&pid).is_claude() {
+        // The provider's catalogue, minus the ones hidden in Settings.
+        return s
+            .visible_provider_models(&pid)
+            .into_iter()
+            .map(|m| {
+                let alias = m["alias"].as_str().or(m["name"].as_str()).unwrap_or("").to_string();
+                let label = fmt::model_choice_label(m["label"].as_str(), &alias);
+                MenuItem::new(label)
+                    .checked(current == alias)
+                    .on_select(move |s: &mut Hooked| {
+                        let effort = s.detail.as_ref().and_then(|d| d.session.effort.clone());
+                        s.set_model(Some(alias.clone()), effort, false);
+                    })
+            })
+            .collect();
+    }
+    let on_server = on_server(s, x);
+    s.models_for(session_profile(x).as_deref())
+        .into_iter()
+        .map(|(id, label)| {
+            MenuItem::new(label)
+                .checked(if on_server {
+                    current == id
+                } else {
+                    current.contains(id.trim_start_matches("claude-"))
+                })
+                .on_select(move |s: &mut Hooked| {
+                    let effort = s.detail.as_ref().and_then(|d| d.session.effort.clone());
+                    let force = s
+                        .held_switch
+                        .as_ref()
+                        .is_some_and(|(m, _)| m.as_deref() == Some(id.as_str()));
+                    s.held_switch = None;
+                    s.set_model(Some(id.clone()), effort, force);
+                })
+        })
+        .collect()
+}
+
+fn effort_items(s: &Hooked, x: &Session) -> Vec<MenuItem> {
+    let pid = x.provider.clone().unwrap_or_else(|| "claude".into());
+    let current = s.model_of(x);
+    let effort_now = x.effort.clone().unwrap_or_default();
+    let item = |e: String| {
+        MenuItem::new(e.clone())
+            .checked(effort_now == e)
+            .on_select(move |s: &mut Hooked| s.set_model(None, Some(e.clone()), false))
+    };
+    if s.providers.info(&pid).is_claude() {
+        if on_server(s, x) {
+            return Vec::new();
+        }
+        return s.caps.efforts.iter().cloned().map(item).collect();
+    }
+    // thinking levels of the current model (or the provider's list). The catalogue has
+    // `provider/id` refs while the session reports a bare id: match either.
+    let popts = s.opts_for(&pid);
+    let list = popts["models"].as_array().cloned().unwrap_or_default();
+    let m = list.iter().find(|m| {
+        let a = m["alias"].as_str().or(m["name"].as_str()).unwrap_or("");
+        a == current || a.split_once('/').is_some_and(|(_, b)| b == current)
+    });
+    let levels = m
+        .map(|m| m["thinking"].clone())
+        .unwrap_or_else(|| popts["thinkingLevels"].clone());
+    let arr: Vec<serde_json::Value> = match &levels {
+        serde_json::Value::Array(a) => a.clone(),
+        serde_json::Value::String(x) => x
+            .split(',')
+            .map(|v| serde_json::Value::String(v.trim().to_string()))
+            .collect(),
+        _ => popts["thinkingLevels"].as_array().cloned().unwrap_or_default(),
+    };
+    arr.iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .map(item)
+        .collect()
+}
+
+fn mode_items(s: &Hooked, x: &Session, mode: &str) -> Vec<MenuItem> {
+    let pid = x.provider.clone().unwrap_or_else(|| "claude".into());
+    if s.providers.info(&pid).is_claude() {
+        return fmt::LIVE_MODES
+            .iter()
+            .map(|&md| {
+                MenuItem::new(fmt::mode_label(md))
+                    .checked(mode == md)
+                    .on_select(move |s: &mut Hooked| s.set_mode(md))
+            })
+            .collect();
+    }
+    // The provider's modes (hooked permission-mode keys the server maps onto the agent's own);
+    // "plan" only when the provider has a plan mode.
+    s.opts_for(&pid)["modes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mv| {
+            // set_mode takes a &'static str: map the dynamic id onto the known keys.
+            let id: &'static str = match mv["id"].as_str().unwrap_or("default") {
+                "acceptEdits" => "acceptEdits",
+                "auto" => "auto",
+                "plan" => "plan",
+                "bypassPermissions" => "bypassPermissions",
+                _ => "default",
+            };
+            let label = mv["label"].as_str().unwrap_or(id).to_string();
+            MenuItem::new(label)
+                .checked(mode == id)
+                .on_select(move |s: &mut Hooked| s.set_mode(id))
+        })
+        .collect()
+}
+
 fn lenses(s: &Hooked, d: &Detail, k: &Kit) -> El {
     let tab = |key: &'static str,
                i: &'static rune::Icon,
@@ -753,7 +805,7 @@ pub(super) fn hash_of(v: impl Hash) -> u64 {
     h.finish()
 }
 
-fn converse(s: &Hooked, d: &Detail, k: &Kit) -> El {
+fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
     let agent_owned = fmt::agent_label(d.session.provider.as_deref());
     let agent = agent_owned.as_str();
     let n = d.messages.len();
@@ -900,7 +952,7 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit) -> El {
         out = out.child(plan(s, p, k));
     }
     if d.session.live {
-        out = out.child(composer(s, d, k, busy));
+        out = out.child(composer(s, d, k, busy, layer));
     } else {
         if s.ac.is_some() {
             out = out.child(row().w_full().px(20.0).child(autocomplete(s, k)));
@@ -2804,7 +2856,43 @@ fn send_button(s: &Hooked, k: &Kit) -> El {
         .key("composer-send")
 }
 
-fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool) -> El {
+/// A value shown under the composer that opens the menu of its alternatives; plain text when
+/// there is nothing to choose from.
+fn hint_menu(
+    s: &Hooked,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    popup: Popup,
+    label: String,
+    help: &'static str,
+    items: Vec<MenuItem>,
+) -> El {
+    let key = format!("{popup:?}");
+    if items.is_empty() {
+        return text(label).font(k.ty.text_xsmall).color(k.c.text_faint);
+    }
+    let open = s.popup == Some(popup);
+    let trigger = Button::new(label)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .help(help)
+        .expanded(open)
+        .on_press(move |s: &mut Hooked| s.popup = if open { None } else { Some(popup) })
+        .build(k)
+        .key(key.clone());
+    let mut m = Menu::new(format!("{key}-menu"))
+        .trigger(trigger)
+        .open(open)
+        .placement(Placement::TopStart)
+        .min_width(180.0)
+        .on_close(|s: &mut Hooked| s.popup = None);
+    for i in items {
+        m = m.item(i);
+    }
+    m.build(k, layer)
+}
+
+fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) -> El {
     let mut c = col()
         .key("composer")
         .w_full()
@@ -2877,32 +2965,58 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool) -> El {
         );
     }
     bar = bar.child(send_button(s, k));
+    let x = &d.session;
     let mode = d
         .permission_mode
         .clone()
         .unwrap_or_else(|| "default".into());
-    let model = d
-        .session
-        .model
-        .clone()
-        .map(|m| fmt::short_model(&m))
-        .unwrap_or_default();
-    let effort = d.session.effort.clone().unwrap_or_default();
+    let effort = x.effort.clone().unwrap_or_default();
+    let pid = x.provider.clone().unwrap_or_else(|| "claude".into());
+    let modes = if s.menu_shows("permissionMode") && s.providers.info(&pid).can("modes") {
+        mode_items(s, x, &mode)
+    } else {
+        Vec::new()
+    };
+    let (models, efforts) = if s.menu_shows("modelEffort") {
+        (model_items(s, x), effort_items(s, x))
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let hint = row()
         .key("composer-hint")
         .w_full()
-        .gap(10.0)
+        .gap(4.0)
         .center_y()
-        .child(
-            text(format!("Mode: {}", fmt::mode_label(&mode)))
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_faint),
-        )
-        .child(
-            text(format!("{model} · {effort}"))
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_faint),
-        )
+        .child(hint_menu(
+            s,
+            k,
+            layer,
+            Popup::HintMode,
+            format!("Mode: {}", fmt::mode_label(&mode)),
+            "Change the permission mode",
+            modes,
+        ))
+        .child(hint_menu(
+            s,
+            k,
+            layer,
+            Popup::HintModel,
+            fmt::short_model(&s.model_of(x)),
+            "Change the model",
+            models,
+        ))
+        .children((!on_server(s, x)).then(|| text("·").font(k.ty.text_xsmall).color(k.c.text_faint)))
+        .children((!on_server(s, x)).then(|| {
+            hint_menu(
+                s,
+                k,
+                layer,
+                Popup::HintEffort,
+                effort,
+                "Change the effort",
+                efforts,
+            )
+        }))
         .child(el().grow(1.0))
         .child(
             text("Enter to send · Shift+Enter new line")
