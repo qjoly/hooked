@@ -186,12 +186,12 @@
   /* La hauteur vient du layout (le panneau bas est redimensionnable au drag) ; xterm remplit. */
   .term-wrap {
     position: relative; flex: 1 1 auto; min-height: 0; min-width: 0;
-    padding: 6px 8px; background: var(--code-bg); overflow: hidden;
+    padding: var(--space-6) var(--space-8); background: var(--code-bg); overflow: hidden;
   }
   .term-host { width: 100%; height: 100%; }
   .term-closed {
     position: absolute; inset: auto 8px 6px auto;
     font-family: var(--mono); font-size: var(--t-micro); color: var(--muted);
-    background: var(--bg3); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px;
+    background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius-4); padding: var(--space-2) var(--space-6);
   }
 </style>

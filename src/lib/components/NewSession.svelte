@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { data, ui, settings, updateSettings, groupName } from '#lib/state.svelte.js';
+  import { data, ui, settings, updateSettings, groupName, account } from '#lib/state.svelte.js';
   import { getDefaults, pickFolder, getUsage, getWorktreeBases, getProviderOptions, getProfiles, getHubNodes, getProviders, getSettings } from '#lib/api.js';
   import { launchMachines, launchedSession } from '#lib/remote.js';
   import Composer from './Composer.svelte';
@@ -85,15 +85,23 @@
   // Agent provider (any provider of the settings, cf. #lib/providers.js): starts on the settings'
   // default provider, and is pinned to the only one when a single provider is enabled (the picker
   // is hidden then).
-  let provider = $state(untrack(() => effectiveProvider(data.providers, settings.defaultProvider || 'claude')));
-  const showProviderPicker = $derived(multiProvider(provs));
-  const providerIds = $derived(enabledProviderIds(provs, provList));
+  // Claude-engine providers are offered only when Claude can run somewhere: the main account is
+  // signed in (or not known yet), or a profile has an account of its own or is a server (LM Studio).
+  // Another machine's account is its own business: its providers are offered as it reports them.
+  let profiles = $state([]);
+  const claudeUsable = $derived(!!machine || account.loggedIn !== false || profiles.some((p) => p.hasAccount || isCompatible(p)));
+  const launchable = $derived(claudeUsable ? provs : Object.fromEntries(
+    Object.entries(provs || {}).map(([id, on]) => [id, !!on && providerEngine(id, provList) !== 'claude']),
+  ));
+  let provider = $state(untrack(() => effectiveProvider(launchable, settings.defaultProvider || 'claude')));
+  const showProviderPicker = $derived(multiProvider(launchable));
+  const providerIds = $derived(enabledProviderIds(launchable, provList));
   // Until a provider is picked by hand, the form follows the settings' default provider: the
   // settings can arrive after the form opens (a page load on /new), and until then the default
   // reads 'claude'. Once picked, the choice only moves when that provider gets switched off.
   let pickedProvider = false;
   $effect(() => {
-    const p = provs;
+    const p = launchable;
     const wanted = cfg.defaultProvider;
     untrack(() => {
       if (!pickedProvider || !p[provider]) provider = effectiveProvider(p, wanted || provider);
@@ -124,7 +132,6 @@
 
   // Connection profiles (profiles.json): where the session sends its requests. The picker only
   // shows when there is a choice, i.e. beyond the implicit default profile.
-  let profiles = $state([]);
   let profileId = $state('');
   $effect(() => {
     const n = machine;
@@ -205,12 +212,13 @@
       const preset = page.url.searchParams.get('project');
       if (preset && !projs.some(([c]) => c === preset)) { customCwd = preset; selected = '__custom'; }
       else if (preset) selected = preset;
-      else selected = projs.length ? projs[0][0] : '__custom';
+      else selected = projs.length ? projs[0][0] : '__default';
     }
-    if (selected !== '__custom' && !hits.some(([c]) => c === selected)) selected = hits.length ? hits[0][0] : '__custom';
+    if (selected !== '__custom' && selected !== '__default' && !hits.some(([c]) => c === selected)) selected = hits.length ? hits[0][0] : '__default';
   });
 
-  const cwd = $derived(selected === '__custom' ? customCwd.trim() : selected);
+  // '' = no folder: the server runs the session in the default folder (cf. workspaceDir).
+  const cwd = $derived(selected === '__custom' ? customCwd.trim() : selected === '__default' ? '' : selected);
 
   // Non-Claude provider: its options (models of its catalog, thinking / effort levels, modes)
   // come from /api/provider-options, and model / effort / mode are re-seeded on a switch.
@@ -356,6 +364,12 @@
         <label class="lf-label">Project</label>
         <input type="search" class="lf-input" placeholder="Search a project…" bind:value={search} />
         <div class="lf-picklist" role="listbox" aria-label="Projects">
+          <div class="lf-pick" class:sel={selected === '__default'} tabindex="0" role="option" aria-selected={selected === '__default'}
+               onclick={() => (selected = '__default')}
+               onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selected = '__default'; } }}>
+            <span class="lf-chip" style="background:var(--accent-soft)"><Icon name="folder" size={15} color="var(--accent)" /></span>
+            <span class="lf-pick-main"><span class="pn">Default folder</span><span class="pp">{claudeDefaults?.workspace || 'set in Settings → Default folder'}</span></span>
+          </div>
           {#if hits.length}
             {#each hits as [c, name, fav]}
               {@const [hc, hbg] = hue(c)}
@@ -371,7 +385,7 @@
               </div>
             {/each}
           {:else}
-            <div class="lf-empty">No project — use "Other folder…"</div>
+            <div class="lf-empty">No project yet: use the default folder, or "Other folder…"</div>
           {/if}
           <div class="lf-pick custom" class:sel={selected === '__custom'} tabindex="0" role="option" aria-selected={selected === '__custom'}
                onclick={chooseFolder}
@@ -469,6 +483,6 @@
 
 <style>
   /* Machine selector (multi-machine hub), same pills as the provider picker. */
-  .ns-machines { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 4px 10px; }
-  .ns-machines-lbl { display: inline-flex; align-items: center; gap: 4px; font-size: var(--t-ui); color: var(--muted); margin-right: 2px; }
+  .ns-machines { display: flex; align-items: center; gap: var(--space-6); flex-wrap: wrap; margin: 0 var(--space-4) var(--space-10); }
+  .ns-machines-lbl { display: inline-flex; align-items: center; gap: var(--space-4); font-size: var(--t-ui); color: var(--muted); margin-right: var(--space-2); }
 </style>

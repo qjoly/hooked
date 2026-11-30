@@ -15,7 +15,7 @@
 <style>
   /* The font is set here, not inherited: beside the source, the block sits inside the mono diff. */
   .mdd-block {
-    display: grid; grid-template-columns: 22px minmax(0, 1fr); padding: 3px 24px 3px 0;
+    display: grid; grid-template-columns: 22px minmax(0, 1fr); padding: var(--space-3) var(--space-24) var(--space-3) 0;
     font-family: var(--font); font-size: var(--t-body); line-height: 1.6; color: var(--text);
   }
   .mdd-sign { text-align: center; user-select: none; font-family: var(--mono); font-weight: 700; }

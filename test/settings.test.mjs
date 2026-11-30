@@ -32,6 +32,22 @@ describe('quickLaunchProject', () => {
     expect(writeSettings({ quickLaunchProject: 'relative/dir' }).quickLaunchProject).toBe('');
     expect(writeSettings({ quickLaunchProject: 42 }).quickLaunchProject).toBe('');
   });
+
+  it('keeps the system prompt addition trimmed, bounded, and empty by default', () => {
+    expect(readSettings().systemPromptAppend).toBe('');
+    expect(writeSettings({ systemPromptAppend: '  Answer in French.\n' }).systemPromptAppend).toBe('Answer in French.');
+    expect(writeSettings({ systemPromptAppend: 'x'.repeat(30_000) }).systemPromptAppend).toHaveLength(20_000);
+    expect(writeSettings({ systemPromptAppend: 42 }).systemPromptAppend).toBe('');
+  });
+
+  it('resolves the default folder: setting, then HOOKED_WORKSPACE_DIR, then ~/hooked-workspace', async () => {
+    const { workspaceDir } = await import('../server/settings.js');
+    expect(workspaceDir({ quickLaunchProject: '/srv/proj' })).toBe('/srv/proj');
+    process.env.HOOKED_WORKSPACE_DIR = '/home/hooked/work';
+    expect(workspaceDir({ quickLaunchProject: '' })).toBe('/home/hooked/work');
+    delete process.env.HOOKED_WORKSPACE_DIR;
+    expect(workspaceDir({ quickLaunchProject: '' })).toBe(path.join(os.homedir(), 'hooked-workspace'));
+  });
 });
 
 describe('remoteControlProjects', () => {

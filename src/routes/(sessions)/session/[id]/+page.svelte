@@ -172,36 +172,36 @@
   .group-body > :global(*) { flex: 1 1 auto; min-height: 0; }
   .incog-hidden {
     flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 10px; color: var(--muted); font-size: var(--t-body); background: var(--panel);
+    gap: var(--space-10); color: var(--muted); font-size: var(--t-body); background: var(--panel);
   }
   .incog-hidden button {
     border: 1px solid var(--border); background: var(--bg2); color: var(--text);
-    border-radius: 8px; padding: 6px 12px; font-size: var(--t-ui); cursor: pointer;
+    border-radius: var(--radius-8); padding: var(--space-6) var(--space-12); font-size: var(--t-ui); cursor: pointer;
   }
   .split-grid { display: flex; height: 100%; min-height: 0; min-width: 0; }
   .split-col { display: flex; min-width: 0; flex: 1 1 0; }
   .split-col-inner { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1 1 auto; }
   .split-cell {
     display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1 1 0;
-    border: 1px solid transparent; border-radius: 2px; overflow: hidden;
+    border: 1px solid transparent; border-radius: var(--radius-2); overflow: hidden;
   }
   .split-cell.focused { box-shadow: inset 0 2px 0 var(--accent); }
 
   /* pane toolbar */
   .pane-bar {
-    flex: 0 0 auto; display: flex; align-items: center; gap: 4px; padding: 4px 6px;
+    flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-6);
     background: var(--bg2); border-bottom: 1px solid var(--border); min-width: 0;
   }
   .pane-pick {
     flex: 0 1 auto; min-width: 0; max-width: 60%; font: inherit; font-size: var(--t-meta); font-weight: 600;
-    background: var(--input); border: 1px solid var(--border); border-radius: 7px; padding: 3px 7px; color: var(--text);
+    background: var(--input); border: 1px solid var(--border); border-radius: var(--radius-7); padding: var(--space-3) var(--space-7); color: var(--text);
   }
   .pane-pick:focus { outline: none; border-color: var(--accent); }
   .pane-bar-sp { flex: 1 1 auto; }
   .pane-btn {
     flex: 0 0 auto; width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
     border: 1px solid var(--border2); background: transparent; color: var(--muted);
-    border-radius: 6px; cursor: pointer; font-size: var(--t-meta); line-height: 1;
+    border-radius: var(--radius-6); cursor: pointer; font-size: var(--t-meta); line-height: 1;
   }
   .pane-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); border-color: var(--accent); }
   .pane-btn:disabled { opacity: .35; cursor: default; }

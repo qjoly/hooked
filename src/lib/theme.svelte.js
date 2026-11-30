@@ -33,3 +33,13 @@ if (typeof document !== 'undefined') {
 export function themeType() {
   return current;
 }
+
+/** Swaps in a fresh copy of the user's theme.css, keeping the old one until the new one loads. */
+export function reloadUserTheme() {
+  const old = document.getElementById('user-theme');
+  if (!old) return;
+  const next = old.cloneNode();
+  next.href = `/api/theme.css?v=${Date.now()}`;
+  next.onload = next.onerror = () => old.remove();
+  old.after(next);
+}

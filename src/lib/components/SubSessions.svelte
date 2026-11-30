@@ -24,8 +24,8 @@
 {/if}
 
 <style>
-  .subsessions { display: flex; flex-direction: column; gap: 6px; padding: 6px 2px; }
-  .ss-row { display: flex; align-items: center; gap: 10px; }
+  .subsessions { display: flex; flex-direction: column; gap: var(--space-6); padding: var(--space-6) var(--space-2); }
+  .ss-row { display: flex; align-items: center; gap: var(--space-10); }
   /* la carte (ou le repli) remplit la ligne, en laissant la place au badge de source à droite. */
   .ss-row :global(.session-card),
   .ss-row :global(.session-link) { flex: 1; min-width: 0; }

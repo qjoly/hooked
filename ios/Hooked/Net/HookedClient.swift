@@ -87,7 +87,29 @@ extension HookedClient {
 
     func defaults() async throws -> Defaults {
         let j = try await get("api/defaults")
-        return Defaults(model: j["model"].text, effort: j["effort"].text, mode: j["mode"].text)
+        return Defaults(model: j["model"].text, effort: j["effort"].text, mode: j["mode"].text, workspace: j["workspace"].text)
+    }
+
+    /// The enabled providers, in the server's order.
+    func providers() async throws -> [Provider] {
+        let j = try await get("api/sessions")
+        let on = j["providers"].object ?? [:]
+        return j["providerList"].array.compactMap { p in
+            guard let id = p["id"].text, on[id]?.bool == true else { return nil }
+            return Provider(id: id, label: p["label"].text ?? id, engine: p["engine"].text ?? id)
+        }
+    }
+
+    func providerOptions(_ id: String) async throws -> ProviderOptions {
+        ProviderOptions(try await get("api/provider-options", query: ["provider": id], timeout: 30))
+    }
+
+    /// Whether Claude can run on this server: its main account is signed in, or a profile has an
+    /// account of its own or is a server (LM Studio…). Unknown counts as yes.
+    func claudeUsable() async -> Bool {
+        guard let a = try? await get("api/account"), case .bool(false) = a["loggedIn"] else { return true }
+        let profiles = (try? await get("api/profiles"))?["profiles"].array ?? []
+        return profiles.contains { $0["hasAccount"].bool || $0["kind"].text == "compatible" }
     }
 
     func reply(_ id: String, text: String) async throws {
@@ -127,8 +149,10 @@ extension HookedClient {
         _ = try await post("api/auto-approve", ["id": JSON(id), "on": JSON(on)])
     }
 
-    func launch(cwd: String, prompt: String, model: String?, effort: String?, mode: String?) async throws -> String {
-        let r = try await post("api/launch", ["cwd": JSON(cwd), "prompt": JSON(prompt), "model": JSON(model), "effort": JSON(effort), "permissionMode": JSON(mode)], timeout: 60)
+    /// `cwd` nil runs in the server's default folder; `provider` nil uses its default provider.
+    func launch(cwd: String?, prompt: String, model: String?, effort: String?, mode: String?, provider: String? = nil) async throws -> String {
+        let r = try await post("api/launch", ["cwd": JSON(cwd), "prompt": JSON(prompt), "model": JSON(model), "effort": JSON(effort),
+                                              "permissionMode": JSON(mode), "provider": JSON(provider)], timeout: 60)
         guard let id = r["sessionId"].text else { throw HookedError.server(200, "The server did not return a session id") }
         return id
     }

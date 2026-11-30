@@ -17,8 +17,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bash ca-certificates curl git gnupg jq less openssh-client procps ripgrep tini unzip \
   && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli.gpg \
   && echo "deb [signed-by=/usr/share/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
-  && apt-get update && apt-get install -y --no-install-recommends gh \
+  && curl -fsSL https://mise.jdx.dev/gpg-key.pub | gpg --dearmor -o /usr/share/keyrings/mise.gpg \
+  && echo "deb [signed-by=/usr/share/keyrings/mise.gpg] https://mise.jdx.dev/deb stable main" > /etc/apt/sources.list.d/mise.list \
+  && apt-get update && apt-get install -y --no-install-recommends gh mise \
   && rm -rf /var/lib/apt/lists/*
+
+# mise's tools live in HOME (the volume) and survive restarts; its shims go on the PATH of login
+# shells, which is the environment hooked gives its sessions (loginEnv), so a project's mise.toml
+# just works.
+RUN printf '%s\n' 'export PATH="$HOME/.local/share/mise/shims:$PATH"' > /etc/profile.d/mise.sh
+
+# kubectl, for sessions given Kubernetes access (chart: serviceAccount.automountToken), e.g. to
+# drive sandboxes. Verified against its published checksum.
+ARG KUBECTL_VERSION=v1.36.4
+RUN arch="$(dpkg --print-architecture)" \
+  && curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" \
+  && echo "$(curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl.sha256")  /usr/local/bin/kubectl" | sha256sum -c - \
+  && chmod +x /usr/local/bin/kubectl && kubectl version --client
 
 # pi, for pi-based providers (Mistral…); signed in from the Accounts panel.
 ARG PI_VERSION=1.6.1
@@ -48,7 +63,8 @@ ENV HOME=/home/hooked \
     HOOKED_PORT=4123 \
     BODY_SIZE_LIMIT=21M \
     NODE_ENV=production \
-    HOOKED_MODE=prod
+    HOOKED_MODE=prod \
+    HOOKED_WORKSPACE_DIR=/home/hooked/work
 RUN mkdir -p /home/hooked && chown node:node /home/hooked
 USER node
 EXPOSE 4123

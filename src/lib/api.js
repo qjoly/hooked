@@ -342,10 +342,17 @@ export function connectSessionStream(id, onSnap) {
   return () => es.close();
 }
 
+// Where the user's theme.css lives, and whether it exists yet.
+export const getUserTheme = () => fetch('/api/theme.css', { cache: 'no-store' }).then((r) => ({
+  file: decodeURIComponent(r.headers.get('x-theme-file') || ''),
+  exists: r.headers.get('x-theme-exists') === '1',
+}));
+
 // Flux SSE : appelle onTick() à chaque « tick » poussé par le serveur.
-export function connectSSE({ onTick, onOpen, onError, onShowQuery }) {
+export function connectSSE({ onTick, onOpen, onError, onShowQuery, onUserTheme }) {
   const es = new EventSource('/api/stream');
   es.addEventListener('showQuery', (e) => { try { onShowQuery?.(JSON.parse(e.data)); } catch (_) {} });
+  es.addEventListener('userTheme', () => onUserTheme?.());
   es.onopen = () => onOpen && onOpen();
   es.onerror = () => onError && onError();
   es.onmessage = () => onTick && onTick();

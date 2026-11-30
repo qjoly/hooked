@@ -750,7 +750,7 @@
   /* draggable old|new divider — sits on the boundary between the left cell and the right
      gutter, i.e. after the 46px gutter plus the old side's share of the remaining width. */
   .dv-split-grip {
-    position: absolute; top: 0; bottom: 0; width: 9px; margin-left: -4px; z-index: 4;
+    position: absolute; top: 0; bottom: 0; width: 9px; margin-left: calc(-1 * var(--space-4)); z-index: 4;
     left: calc(46px + (100% - 92px) * var(--dv-k, .5)); cursor: col-resize; background: none;
   }
   .dv-split-grip:hover, .dv-split-grip:focus-visible { background: var(--accent); opacity: .5; outline: none; }
@@ -760,13 +760,13 @@
   .dv.dv-mod .dv-code { cursor: pointer; }
 
   .dv-no {
-    text-align: right; padding: 0 8px; color: var(--code-dim); user-select: none;
+    text-align: right; padding: 0 var(--space-8); color: var(--code-dim); user-select: none;
     font-size: var(--t-micro); background: rgba(255,255,255,.02); white-space: nowrap;
   }
   .dv-sign { text-align: center; user-select: none; color: var(--code-dim); }
   /* long lines wrap (no horizontal scroll); in split, left/right share the grid row so their
      heights stay aligned even when wrapped. min-width:0 lets the 1fr tracks actually shrink. */
-  .dv-code { padding: 0 10px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; min-width: 0; }
+  .dv-code { padding: 0 var(--space-10) 0 var(--space-4); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; min-width: 0; }
   .dv.unified .dv-code { min-width: 0; }
   .dv-cell .dv-code { flex: 1 1 auto; }
 
@@ -788,8 +788,8 @@
 
   /* inline-comment gutter "+" */
   .dv-plus {
-    flex: 0 0 auto; width: 16px; height: 16px; margin: 1px 2px 0 2px; align-self: flex-start;
-    border: none; border-radius: 4px; background: var(--accent); color: #fff;
+    flex: 0 0 auto; width: 16px; height: 16px; margin: 1px var(--space-2) 0 var(--space-2); align-self: flex-start;
+    border: none; border-radius: var(--radius-4); background: var(--accent); color: #fff;
     font-size: var(--t-meta); line-height: 1; cursor: pointer; padding: 0; opacity: 0; transition: opacity .1s;
   }
   .dv.unified .dv-plus { align-self: center; margin: 0; }
@@ -820,31 +820,31 @@
   .dv-blame-sep { opacity: .55; }
   .dv-blame-rev { opacity: .7; }
 
-  .dv-gap { display: flex; align-items: center; gap: 10px; padding: 2px 12px 2px 4px; background: rgba(var(--accent-rgb), .05); }
+  .dv-gap { display: flex; align-items: center; gap: var(--space-10); padding: var(--space-2) var(--space-12) var(--space-2) var(--space-4); background: rgba(var(--accent-rgb), .05); }
   .dv-gap-line { flex: 1; height: 1px; background: var(--border); }
-  .dv-gap-btns { flex: 0 0 auto; display: flex; gap: 2px; }
+  .dv-gap-btns { flex: 0 0 auto; display: flex; gap: var(--space-2); }
   .dv-gap-btn {
     display: flex; align-items: center; justify-content: center; gap: 0;
-    background: none; border: none; border-radius: 4px; padding: 2px 5px;
+    background: none; border: none; border-radius: var(--radius-4); padding: var(--space-2) var(--space-5);
     color: var(--accent); cursor: pointer; line-height: 1;
   }
   .dv-gap-btn:hover { background: var(--accent); color: #fff; }
   .dv-gap-txt {
-    background: none; border: none; padding: 1px 6px; border-radius: 4px;
+    background: none; border: none; padding: 1px var(--space-6); border-radius: var(--radius-4);
     color: var(--code-mute); font-family: inherit; font-size: var(--t-micro); cursor: pointer;
   }
   .dv-gap-txt:hover { color: var(--accent); background: rgba(var(--accent-rgb), .12); }
 
   /* carte de définition « peek », insérée sous la ligne cliquée — même gouttière que les
      commentaires, pour qu'un bloc inséré dans le flux du diff se lise toujours pareil */
-  .dv-def { background: rgba(255,255,255,.02); padding: 4px 12px 4px 52px; font-family: var(--font); }
+  .dv-def { background: rgba(255,255,255,.02); padding: var(--space-4) var(--space-12) var(--space-4) var(--space-52); font-family: var(--font); }
 
   /* comments */
-  .dv-comments { background: rgba(255,255,255,.02); padding: 4px 12px 4px 52px; font-family: var(--font); }
+  .dv-comments { background: rgba(255,255,255,.02); padding: var(--space-4) var(--space-12) var(--space-4) var(--space-52); font-family: var(--font); }
   .dv-thread {
-    margin: 4px 0; padding: 8px 10px;
+    margin: var(--space-4) 0; padding: var(--space-8) var(--space-10);
     background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border2));
-    border-radius: 10px; display: flex; flex-direction: column; gap: 6px;
+    border-radius: var(--radius-10); display: flex; flex-direction: column; gap: var(--space-6);
   }
   /* landing mark of a jump from the comment list — the scroll alone leaves you hunting for
      which card you were sent to. Only background/shadow animate: touching border-color would
@@ -854,9 +854,9 @@
     0%, 55% { background: rgba(var(--accent-rgb), .13); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .25); }
     100% { background: var(--surface); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0); }
   }
-  .dv-thread-head { display: flex; align-items: center; gap: 8px; }
+  .dv-thread-head { display: flex; align-items: center; gap: var(--space-8); }
   .dv-thread-fold {
-    flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px;
+    flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--space-8);
     background: none; border: none; padding: 0; margin: 0; cursor: pointer; color: var(--muted);
     font: inherit; text-align: left;
   }
@@ -864,17 +864,17 @@
   .dv-bubble-anchor { font-family: var(--mono); font-size: var(--t-micro); font-weight: 700; color: var(--accent-d); }
   .dv-thread-badge {
     font-family: var(--mono); font-size: var(--t-micro); font-weight: 700; text-transform: uppercase;
-    padding: 1px 7px; border-radius: 999px; display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px var(--space-7); border-radius: var(--radius-pill); display: inline-flex; align-items: center; gap: var(--space-3);
   }
   .dv-thread-badge.pending { background: rgba(var(--accent-rgb), .14); color: var(--accent-d); }
   .dv-thread-badge.outdated { background: color-mix(in srgb, var(--warning, #c98a1b) 16%, transparent); color: var(--warning, #c98a1b); }
-  .dv-thread-actions { margin-left: auto; display: flex; gap: 6px; }
+  .dv-thread-actions { margin-left: auto; display: flex; gap: var(--space-6); }
   .dv-tbtn {
-    background: none; border: none; padding: 0 2px; cursor: pointer;
+    background: none; border: none; padding: 0 var(--space-2); cursor: pointer;
     font-family: var(--mono); font-size: var(--t-micro); color: var(--muted);
   }
   .dv-tbtn:hover { color: var(--text); }
-  .dv-msg { display: flex; gap: 8px; align-items: baseline; }
+  .dv-msg { display: flex; gap: var(--space-8); align-items: baseline; }
   .dv-msg-who { flex: 0 0 52px; font-family: var(--mono); font-size: var(--t-micro); font-weight: 700; color: var(--muted); text-align: right; }
   .dv-msg.claude .dv-msg-who { color: var(--accent-d); }
   /* No `white-space: pre-wrap` here: the text is rendered markdown (breaks:true already turns
@@ -884,49 +884,49 @@
   .dv-msg-text :global(a) { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
   .dv-msg-text :global(a:hover) { color: var(--accent-d); }
   .dv-msg-text :global(code) { font-family: var(--mono); font-size: var(--t-meta); }
-  .dv-msg-text :global(:not(pre) > code) { background: var(--code-inline); padding: 1px 5px; border-radius: 5px; }
-  .dv-msg-text :global(blockquote) { margin: 6px 0; padding: 2px 0 2px 12px; border-left: 3px solid rgba(var(--ink-rgb),.38); color: var(--muted); }
-  .dv-msg-text :global(table) { border-collapse: collapse; margin: 8px 0; font-size: var(--t-meta); max-width: 100%; }
-  .dv-msg-text :global(th), .dv-msg-text :global(td) { border: 1px solid rgba(var(--ink-rgb),.28); padding: 4px 9px; text-align: left; vertical-align: top; }
+  .dv-msg-text :global(:not(pre) > code) { background: var(--code-inline); padding: 1px var(--space-5); border-radius: var(--radius-5); }
+  .dv-msg-text :global(blockquote) { margin: var(--space-6) 0; padding: var(--space-2) 0 var(--space-2) var(--space-12); border-left: 3px solid rgba(var(--ink-rgb),.38); color: var(--muted); }
+  .dv-msg-text :global(table) { border-collapse: collapse; margin: var(--space-8) 0; font-size: var(--t-meta); max-width: 100%; }
+  .dv-msg-text :global(th), .dv-msg-text :global(td) { border: 1px solid rgba(var(--ink-rgb),.28); padding: var(--space-4) var(--space-9); text-align: left; vertical-align: top; }
   .dv-msg-text :global(th) { background: rgba(var(--ink-rgb),.12); font-weight: 700; }
   .dv-reply-open {
-    align-self: flex-start; margin-left: 60px; background: none; border: none; padding: 0;
+    align-self: flex-start; margin-left: var(--space-60); background: none; border: none; padding: 0;
     color: var(--muted); font-size: var(--t-meta); cursor: pointer; font-family: var(--font);
   }
   .dv-reply-open:hover { color: var(--accent-d); }
   .dv-thread-snip {
-    margin: 0 0 0 60px; padding: 6px 9px; border-radius: 8px; overflow-x: auto;
+    margin: 0 0 0 var(--space-60); padding: var(--space-6) var(--space-9); border-radius: var(--radius-8); overflow-x: auto;
     background: var(--code-bg); border: 1px solid var(--border2);
     font-family: var(--mono); font-size: var(--t-micro); line-height: 1.5; color: var(--code-soft);
   }
-  .dv-outdated { border-bottom: 1px solid var(--border); background: rgba(255,255,255,.015); padding-bottom: 2px; }
+  .dv-outdated { border-bottom: 1px solid var(--border); background: rgba(255,255,255,.015); padding-bottom: var(--space-2); }
   .dv-outdated-head {
-    display: flex; align-items: center; gap: 6px; padding: 6px 12px 2px;
+    display: flex; align-items: center; gap: var(--space-6); padding: var(--space-6) var(--space-12) var(--space-2);
     font-family: var(--mono); font-size: var(--t-micro); font-weight: 700; color: var(--warning, #c98a1b);
   }
   .dv-thread-folded {
-    display: flex; align-items: center; gap: 6px; width: 100%; margin: 4px 0; padding: 5px 10px;
+    display: flex; align-items: center; gap: var(--space-6); width: 100%; margin: var(--space-4) 0; padding: var(--space-5) var(--space-10);
     background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border2));
-    border-radius: 10px; cursor: pointer; text-align: left;
+    border-radius: var(--radius-10); cursor: pointer; text-align: left;
     font-family: var(--mono); font-size: var(--t-micro); color: var(--muted);
   }
   .dv-thread-folded:hover { border-color: var(--border); color: var(--text); }
   .dv-thread-peek { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font); font-size: var(--t-meta); opacity: .8; }
   .dv-editor {
-    margin: 4px 0; padding: 8px; background: var(--surface); border: 1px solid var(--accent); border-radius: 10px;
-    display: flex; flex-direction: column; gap: 6px;
+    margin: var(--space-4) 0; padding: var(--space-8); background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-10);
+    display: flex; flex-direction: column; gap: var(--space-6);
   }
   .dv-editor-lbl { font-family: var(--mono); font-size: var(--t-micro); font-weight: 700; color: var(--muted); }
   .dv-editor textarea {
     width: 100%; box-sizing: border-box; resize: vertical; min-height: 46px;
     background: var(--bg2, var(--surface)); color: var(--text); border: 1px solid var(--border2);
-    border-radius: 8px; font-family: var(--mono); font-size: var(--t-meta); line-height: 1.5; padding: 7px 9px;
+    border-radius: var(--radius-8); font-family: var(--mono); font-size: var(--t-meta); line-height: 1.5; padding: var(--space-7) var(--space-9);
   }
   .dv-editor textarea:focus { outline: none; border-color: var(--accent); }
-  .dv-editor-bar { display: flex; gap: 6px; justify-content: flex-end; }
+  .dv-editor-bar { display: flex; gap: var(--space-6); justify-content: flex-end; }
   .dv-btn {
     border: 1px solid var(--border2); background: transparent; color: var(--muted);
-    border-radius: 8px; padding: 4px 12px; font-size: var(--t-meta); font-weight: 700; cursor: pointer; font-family: var(--mono);
+    border-radius: var(--radius-8); padding: var(--space-4) var(--space-12); font-size: var(--t-meta); font-weight: 700; cursor: pointer; font-family: var(--mono);
   }
   .dv-btn.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
   .dv-btn:hover { filter: brightness(1.08); }
