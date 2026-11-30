@@ -28,6 +28,7 @@ import { checkoutDir } from './checkout.js';
 import { onSessionArchived } from './sessionMeta.js';
 import { EXTENSION_API, buildContext } from './ext/context.js';
 import { subscribeExtension, unsubscribeExtension, emitExtensionEvent } from './extensionEvents.js';
+import { registerAgentExtension, unregisterAgentExtension } from './agentExtensions.js';
 import { SHARED_RUNTIME, compileExtensionPage, extensionPageFile } from './extensionPages.js';
 import { EXTENSION_ID, extensionOn } from '../src/lib/extensions.js';
 import { NAV_KEYS } from '../src/lib/nav.js';
@@ -42,6 +43,8 @@ const SETTING_TYPES = ['bool', 'number', 'string', 'select', 'list'];
 const MENU_WHEN = ['any', 'driven', 'live'];
 // The session lenses of the core: an extension lens takes neither their key nor their key binding.
 const CORE_LENSES = { chat: '1', review: '3', mcp: '4' };
+// The key of an extension's entry among the core's agent extensions (server/agentExtensions.js).
+const AGENT_PREFIX = 'extension:';
 const SKIPPED_ENTRIES = new Set(['test', 'node_modules', '.origin.json']);
 
 // Pinned on globalThis: Vite re-executes this file after a change in `npm run live`, and the
@@ -393,6 +396,10 @@ function activate(entry) {
   entry.running = true;
   guard(entry, 'start', () => entry.lifecycle.start?.(entry.ctx));
   subscribeExtension(entry.id, entry.lifecycle.on);
+  // SDK plugins of driven Claude sessions, decided at each launch like the tools.
+  if (typeof entry.lifecycle.plugins === 'function') {
+    registerAgentExtension(AGENT_PREFIX + entry.id, { plugins: () => guard(entry, 'plugins', () => entry.lifecycle.plugins(entry.ctx)) || [] });
+  }
   // Started after the boot's resume of driven sessions: its afterResume runs now.
   if (REG.resumed) guard(entry, 'afterResume', () => entry.lifecycle.afterResume?.(entry.ctx));
 }
@@ -412,6 +419,7 @@ function deactivate(entry) {
   if (!entry.running) return;
   entry.running = false;
   unsubscribeExtension(entry.id);
+  unregisterAgentExtension(AGENT_PREFIX + entry.id);
   guard(entry, 'stop', () => entry.lifecycle.stop?.());
 }
 

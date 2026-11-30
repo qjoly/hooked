@@ -6,14 +6,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { HOOKED_DIR } from '#server/config.js';
-import { parseSkillMd } from '#server/skills.js';
+import { parseSkillMd } from '../lib/skillMd.js';
 import { NAME_RE, renderSkillMd } from '../lib/learning.js';
 
 export const PLUGIN_NAME = 'hooked-learned';
+
+// hooked's data folder, from ctx (set by the lifecycle's start).
+let hookedDir = null;
+export function useLibraryDir(dir) { hookedDir = dir; }
 const MAX_REVIEWS = 200;
 
-export const libDir = () => process.env.HOOKED_LEARNED_DIR || path.join(HOOKED_DIR, 'learned');
+export const libDir = () => process.env.HOOKED_LEARNED_DIR || path.join(hookedDir, 'learned');
 const skillsDir = () => path.join(libDir(), 'skills');
 const archiveDir = () => path.join(libDir(), '.archive');
 const stateFile = () => path.join(libDir(), 'state.json');

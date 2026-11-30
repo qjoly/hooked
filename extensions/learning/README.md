@@ -3,17 +3,17 @@
 Driven Claude sessions review themselves and keep what they learned as skills, in a library of
 hooked's own. Modelled on Hermes Agent's background review. Off by default (`"default": false`),
 switched in Settings → Extensions. It used to hide behind the `learning` feature flag: a flag left
-on carries over to the extension's switch (`learningFromFlag` in `server/settings.js`). Legacy:
-compiled into the build, web page only (the desktop app shows it as a web page).
+on carries over to the extension's switch (`learningFromFlag` in `server/settings.js`). Web page
+only (the desktop app shows it as a web page).
 
 - **The library is a local plugin** (`~/.claude/hooked/learned`, `HOOKED_LEARNED_DIR`), passed to the
-  SDK as `plugins` by `sdkOptions()` through `server/agentExtensions.js`. Only hooked's sessions load
+  SDK through the lifecycle's `plugins(ctx)`. Only hooked's sessions load
   it, as `hooked-learned:<name>`. `~/.claude/skills`, installed plugins and project skills are never
   written. Applies to sessions launched or resumed while the extension is on.
 - **When**: every `TURN_INTERVAL` turns or `TOOL_INTERVAL` tool-calling steps of a session
-  (`lib/learning.js`), counted in memory. Not after hooked's `/compact`, an error, an ephemeral
+  (`lib/learning.js`), counted in memory from the `turn:end` event. Not after hooked's `/compact`, an error, an ephemeral
   session, or while a question is pending. "Review" on the page runs one now, with an optional focus.
-- **How**: `sideFork()` (`server/agent.js`) resumes the session as a non-persisted fork with the same
+- **How**: `ctx.sideFork()` resumes the session as a non-persisted fork with the same
   options, so the review reads the cached prefix. It is one turn: the existing skills' text is in the
   prompt (up to `MAX_INLINE_SKILLS`) and every tool is refused by a `PreToolUse` hook, never removed
   (that would change the prefix). Each extra turn would re-read the whole conversation: on a long

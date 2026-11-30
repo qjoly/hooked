@@ -225,3 +225,22 @@ describe('cache pruning', () => {
     expect(fs.existsSync(extensionPageFile(e.pageModule.slice('/_ext/'.length)))).toBe(true);
   }, 60000);
 });
+
+describe('SDK plugins (lifecycle plugins)', () => {
+  it('adds the plugins of an active extension to driven sessions, and drops them once it is off', async () => {
+    const { extensionPlugins } = await import('../server/agentExtensions.js');
+    place('plugged', {
+      'extension.json': { id: 'plugged', label: 'Plugged', api: 1 },
+      'server/index.js': "export default { plugins: (ctx) => [{ type: 'local', path: ctx.hookedDir + '/plugged-lib' }] };",
+    });
+    await ext.reloadExtension('plugged');
+    const mine = () => extensionPlugins().filter((p) => p.path.endsWith('/plugged-lib'));
+    expect(mine()).toEqual([{ type: 'local', path: path.join(process.env.HOOKED_DATA_DIR, 'plugged-lib') }]);
+    writeSettings({ extensions: { plugged: false } });
+    ext.applyExtensionSettings();
+    expect(mine()).toEqual([]);
+    writeSettings({ extensions: { plugged: true } });
+    ext.applyExtensionSettings();
+    expect(mine()).toHaveLength(1);
+  }, 60000);
+});

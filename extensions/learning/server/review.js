@@ -1,16 +1,19 @@
 /*
  * The review loop: counts each driven Claude session's turns and tool iterations, and once enough
- * went by, asks a side fork of the session (cf. sideFork) what it learned. The fork answers in
+ * went by, asks a side fork of the session (cf. ctx.sideFork) what it learned. The fork answers in
  * JSON; hooked validates and writes. The existing skills are in the prompt and every tool is refused,
  * so the review is one turn: each extra turn would re-read the whole conversation.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { sideFork, agentSession, liveSessionIds } from '#server/agent.js';
 import { reviewDue, reviewPrompt, parseReviewAnswer } from '../lib/learning.js';
 import { ensureLibrary, listLearned, applyActions, addReview } from './library.js';
 
 const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (_) { return ''; } };
+// The core's facade (server/ext/context.js): sideFork, agentSession, liveSessionIds. Set by start.
+let ctx = null;
+export function useReviewContext(c) { ctx = c; }
+
 const COUNTERS = (globalThis[Symbol.for('hooked.learning.counters')] ??= new Map());
 
 function counter(id) {
@@ -19,8 +22,9 @@ function counter(id) {
   return c;
 }
 
-export function onTurnEnd({ id, engine, toolIters, waiting, isError, ephemeral, closing }) {
-  if (!id || engine !== 'claude' || isError || ephemeral || closing) return;
+// The `turn:end` event (docs/extensions.md); hooked's own /compact is not a turn of the session.
+export function onTurnEnd({ sessionId: id, engine, toolIters, waiting, isError, ephemeral, closing, compact }) {
+  if (!id || engine !== 'claude' || isError || ephemeral || closing || compact) return;
   const c = counter(id);
   c.turns += 1;
   c.toolIters += toolIters || 0;
@@ -29,7 +33,7 @@ export function onTurnEnd({ id, engine, toolIters, waiting, isError, ephemeral, 
 }
 
 export async function runReview(id, { trigger = 'manual', focus = '' } = {}) {
-  const st = agentSession(id);
+  const st = ctx.agentSession(id);
   if (!st || st.engine !== 'claude') throw Object.assign(new Error('not a live Claude session driven by hooked'), { code: 400 });
   const c = counter(id);
   if (c.running) throw Object.assign(new Error('a review of this session is already running'), { code: 409 });
@@ -43,7 +47,7 @@ export async function runReview(id, { trigger = 'manual', focus = '' } = {}) {
     const skills = listed.map((s) => ({ ...s, raw: readText(s.path) }));
     const prompt = reviewPrompt({ skills, locked, dir, focus: String(focus || '').trim() });
     // Two turns at most: the answer, plus room for one refused tool call before it.
-    const res = await sideFork(id, { prompt, allowTool: () => false, maxTurns: 2 });
+    const res = await ctx.sideFork(id, { prompt, allowTool: () => false, maxTurns: 2 });
     const parsed = parseReviewAnswer(res.text, { existing: skills.map((s) => s.name), locked });
     const applied = applyActions(parsed.actions, { session: id, review: reviewId });
     const r = { ...base, endedAt: new Date().toISOString(), costUsd: res.costUsd, turns: res.turns, applied, rejected: parsed.rejected, error: res.isError ? 'the review turn failed' : parsed.error };
@@ -63,12 +67,12 @@ export async function runReview(id, { trigger = 'manual', focus = '' } = {}) {
 
 // Live Claude sessions with their counters, for the page.
 export function liveCounters() {
-  return liveSessionIds()
-    .filter((id) => agentSession(id)?.engine === 'claude')
-    .map((id) => ({ id, cwd: agentSession(id).cwd, ...counter(id) }));
+  return ctx.liveSessionIds()
+    .filter((id) => ctx.agentSession(id)?.engine === 'claude')
+    .map((id) => ({ id, cwd: ctx.agentSession(id).cwd, ...counter(id) }));
 }
 
 export function forgetEnded() {
-  const alive = new Set(liveSessionIds());
+  const alive = new Set(ctx.liveSessionIds());
   for (const id of COUNTERS.keys()) if (!alive.has(id) && !COUNTERS.get(id).running) COUNTERS.delete(id);
 }

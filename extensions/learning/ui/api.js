@@ -1,4 +1,4 @@
-import { jget, jpost } from '#lib/api.js';
+import { jget, jpost } from '@hooked/ext/ui';
 
 export const getLearning = () => jget('/api/learning');
 export const getLearnedSkill = (name) => jget('/api/learning?name=' + encodeURIComponent(name));

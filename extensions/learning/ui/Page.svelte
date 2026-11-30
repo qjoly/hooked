@@ -1,9 +1,7 @@
 <script>
   import { getLearning, getLearnedSkill, learningOp } from './api.js';
-  import { data, sessionTitle } from '#lib/state.svelte.js';
-  import { ago } from '#lib/format.js';
+  import { data, sessionTitle, ago, Icon } from '@hooked/ext/ui';
   import { TURN_INTERVAL, TOOL_INTERVAL } from '../lib/learning.js';
-  import Icon from '#lib/components/Icon.svelte';
 
   let lib = $state(null);
   let error = $state('');

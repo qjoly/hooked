@@ -76,17 +76,19 @@ describe('facades (EXTENSION_API ' + 1 + ')', () => {
   it('ctx', () => {
     expect(EXTENSION_API).toBe(1);
     expect(Object.keys(buildContext({ id: 'x', service: false, settings: () => ({}) })).sort()).toEqual([
-      'DIGEST_PROMPT_PREFIX', 'LAUNCH_PERMISSION_MODES', 'accountLimit', 'agentAlive', 'agentBusy', 'agentLastProse',
-      'agentPendingAsk', 'agentTranscriptPath', 'api', 'attachWorktreeSession', 'autoNameBranch', 'broadcast',
-      'buildConversation', 'buildStats', 'createWorktree', 'currentUtilization', 'dataDir', 'deliverReply',
-      'engineForSession', 'engineOf', 'err400', 'extensionActive', 'fail', 'findGitConfig', 'findSessionAny', 'ghGraphql', 'ghRest',
-      'ghViewMany', 'headChecks', 'home', 'hookedDir', 'hookedSettings', 'id', 'interruptSession', 'isInsidePath',
-      'isValidModelArg', 'json', 'killSession', 'launchSession', 'liveSessionCwds', 'log', 'loginEnv', 'modelJson',
-      'objFromBraces', 'ok', 'openWindow', 'parseItemUrl', 'piAgentDir', 'projectsDir', 'readJson',
-      'readSessionMeta', 'readTags', 'readWorktreeRegistry', 'removeWorktree', 'renameGroup', 'reservedTags',
-      'resolveClaudeBin', 'resultEnvelope', 'runClaude', 'runPiHeadless', 'scanAllSessions', 'service',
-      'sessionIdForLaunchKey', 'sessionTranscriptPath', 'setSessionMeta', 'setTags', 'settings',
-      'sweepStaleTmpPacks', 'toPromise', 'worktreeOf', 'writeHookedSettings',
+      'DIGEST_PROMPT_PREFIX', 'LAUNCH_PERMISSION_MODES', 'accountLimit', 'agentAlive', 'agentBusy',
+      'agentLastProse', 'agentPendingAsk', 'agentSession', 'agentTranscriptPath', 'api',
+      'attachWorktreeSession', 'autoNameBranch', 'broadcast', 'buildConversation', 'buildStats',
+      'createWorktree', 'currentUtilization', 'dataDir', 'deliverReply', 'engineForSession', 'engineOf',
+      'err400', 'extensionActive', 'fail', 'findGitConfig', 'findSessionAny', 'ghGraphql', 'ghRest',
+      'ghViewMany', 'headChecks', 'home', 'hookedDir', 'hookedSettings', 'id', 'interruptSession',
+      'isInsidePath', 'isValidModelArg', 'json', 'killSession', 'launchSession', 'liveSessionCwds',
+      'liveSessionIds', 'log', 'loginEnv', 'modelJson', 'objFromBraces', 'ok', 'openWindow', 'parseItemUrl',
+      'piAgentDir', 'projectsDir', 'readJson', 'readSessionMeta', 'readTags', 'readWorktreeRegistry',
+      'removeWorktree', 'renameGroup', 'reservedTags', 'resolveClaudeBin', 'resultEnvelope', 'runClaude',
+      'runPiHeadless', 'scanAllSessions', 'service', 'sessionIdForLaunchKey', 'sessionTranscriptPath',
+      'setSessionMeta', 'setTags', 'settings', 'sideFork', 'sweepStaleTmpPacks', 'toPromise', 'worktreeOf',
+      'writeHookedSettings',
     ]);
   });
 

@@ -738,7 +738,10 @@ async function readLoop(st) {
       }
       if (msg.type === 'result') {
         refreshAgentStatus(st, true);
-        emitExtensionEvent('turn:end', { sessionId: st.id, project: st.cwd || null, usage: msg.usage || null });
+        emitExtensionEvent('turn:end', {
+          sessionId: st.id, project: st.cwd || null, usage: msg.usage || null, engine: st.engine, toolIters: st.turnToolIters,
+          waiting: !!st.pendingAsk, isError: !!msg.is_error, ephemeral: !!st.ephemeral, closing: !!st.closeAfterTurn, compact: !!ownCompact,
+        });
         if (!ownCompact) {
           emitTurnEnd({
             id: st.id, cwd: st.cwd, engine: st.engine, toolIters: st.turnToolIters, waiting: !!st.pendingAsk,
@@ -1034,7 +1037,10 @@ function launchSession(opts, cb) {
   // that called archive_this_session closes now.
   st.onTurnEnd = () => {
     if (st.id) {
-      emitExtensionEvent('turn:end', { sessionId: st.id, project: st.cwd || null, usage: null });
+      emitExtensionEvent('turn:end', {
+        sessionId: st.id, project: st.cwd || null, usage: null, engine: st.engine, toolIters: 0,
+        waiting: !!st.pendingAsk, isError: false, ephemeral: !!st.ephemeral, closing: !!st.closeAfterTurn, compact: false,
+      });
       emitTurnEnd({
         id: st.id, cwd: st.cwd, engine: st.engine, toolIters: 0, waiting: !!st.pendingAsk,
         text: st.lastProse, isError: false, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,

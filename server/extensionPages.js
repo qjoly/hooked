@@ -30,7 +30,7 @@ const UI_EXPORTS = [
   'jget', 'jpost', 'data', 'settings', 'extensionSettings', 'providerListAll', 'providerEngine',
   'effectiveProvider', 'knownProjects', 'fmtSpan', 'ago', 'flash', 'Icon', 'ModelEffort',
   'pickFolder', 'updateSettings', 'fmtCost', 'fmtTokens', 'fmtDuration', 'shortModel', 'lotColor',
-  'prLabel', 'issueLabel', 'copyText', 'Markdown', 'BarChart', 'liveTick', 'FloatingWindow', 'themeType', 'tagColor', 'goto', 'page', 'GhDetail',
+  'prLabel', 'issueLabel', 'copyText', 'Markdown', 'BarChart', 'liveTick', 'FloatingWindow', 'themeType', 'tagColor', 'goto', 'page', 'GhDetail', 'sessionTitle',
 ];
 const SHARED_RUNTIME = [...SVELTE_SHARED, '@hooked/ext/ui'];
 const COMPILE_TIMEOUT_MS = 60_000;

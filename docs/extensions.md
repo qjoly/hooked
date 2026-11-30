@@ -61,7 +61,7 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
                      window: {}, toolChip: [...], codeBlock: [...], tags: [...] }
   README.md          rules and traps of the extension
   server/index.js    export default { start(ctx), stop(), applySettings(values), available(), on: { … },
-                     afterResume(ctx), instructions(settings), suggestTags(sessionId) }
+                     afterResume(ctx), instructions(settings), suggestTags(sessionId), plugins(ctx) }
   api.js             export default (ctx) => ({ '<rest>': { GET?, POST?, … } })   → /api/<id>/<rest>
   ui/Page.svelte     the web page, compiled at runtime (props: { rest })
   ui/Settings.svelte its settings section, compiled at runtime (contributes.settingsSection)
@@ -91,6 +91,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   child processes are the extension's job. A hot update runs the new version right after.
 - **Core events** (`on`): `session:start`, `turn:end`, `session:end`, `session:archived`,
   `settings:changed`. Called later, never awaited, with ids only; a listener that throws only logs.
+  `turn:end` carries `{ sessionId, project, usage, engine, toolIters, waiting, isError, ephemeral,
+  closing, compact }` (`compact`: hooked's own `/compact`, not a turn of the user's).
   Session events cover sessions driven by hooked. On a non-Claude engine, `session:end` comes from a
   kill or restart by hooked, not from the agent exiting on its own.
 - **`claudeAccount: true`**: the extension is about the Claude account (Memory, the 5-hour window,
@@ -138,6 +140,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 - **`afterResume(ctx)`** (lifecycle): runs once the boot resumed the driven sessions (or, in a bare
   `npm run live`, once the extensions loaded), and at the start of an extension switched on later:
   where work that needs the sessions back is adopted (Flows' runs).
+- **`plugins(ctx)`** (lifecycle → `[{ type: 'local', path }]`): Claude Code plugins every driven
+  Claude session loads, decided at its launch like the tools (Learning's library).
 - **Tags** (`contributes.tags`): status tags the extension owns (GitHub's `pr-approved`…); tag
   suggestions leave them out (`ctx.reservedTags()`, with the core's `incognito`).
 - **`suggestTags(sessionId)`** (lifecycle): the core's Suggest (`POST /api/tags { suggest }`) asks
@@ -164,7 +168,8 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   (`settings`, `hookedSettings`, `writeHookedSettings`, `LAUNCH_PERMISSION_MODES`,
   `isValidModelArg`); sessions (`launchSession`, `killSession`, `deliverReply`,
   `interruptSession`, `agentAlive`, `agentBusy`, `agentPendingAsk`, `agentLastProse`,
-  `liveSessionCwds`, `sessionIdForLaunchKey`, `findSessionAny`, `scanAllSessions`,
+  `liveSessionCwds`, `liveSessionIds`, `agentSession` (`{ engine, cwd }` or null), `sideFork`,
+  `extensionActive`, `sessionIdForLaunchKey`, `findSessionAny`, `scanAllSessions`,
   `sessionTranscriptPath`, `agentTranscriptPath`, `buildConversation`, `engineOf`,
   `engineForSession`); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,
   `setSessionMeta`, `renameGroup`); worktrees and git (`createWorktree`, `attachWorktreeSession`,
@@ -174,7 +179,7 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   `loginEnv`, `runClaude`, `runPiHeadless`, `resultEnvelope`, `modelJson`, `objFromBraces`); usage
   (`currentUtilization`, `accountLimit`, `buildStats`, `DIGEST_PROMPT_PREFIX`); HTTP and events
   (`json`, `ok`, `fail`, `err400`, `readJson`, `toPromise`, `broadcast`, `openWindow`); `log`.
-- `@hooked/ext/ui`: `jget`, `jpost`, `pickFolder`, `goto`, `page`; `data` (filtered), `settings`,
+- `@hooked/ext/ui`: `jget`, `jpost`, `pickFolder`, `goto`, `page`; `data` (filtered), `sessionTitle`, `settings`,
   `updateSettings`, `extensionSettings`, `liveTick()` (read it in an effect to refetch on live
   events); `providerListAll`, `providerEngine`, `effectiveProvider`, `knownProjects`; `fmtSpan`,
   `ago`, `tagColor`, `fmtCost`, `fmtTokens`, `fmtDuration`, `shortModel`, `lotColor`, `prLabel`,
