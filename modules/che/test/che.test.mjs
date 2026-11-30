@@ -59,7 +59,7 @@ describe('the DevWorkspace', () => {
     const c = dw.spec.template.components[0].container;
     expect(c.image).toBe('img:1');
     const env = Object.fromEntries(c.env.map((e) => [e.name, e.value]));
-    expect(env).toMatchObject({ HOOKED_HUB_URL: cfg.hubUrl, HOOKED_NODE_ID: 'che-deadbeef', HOOKED_HUB_ENROLL_CODE: 'ABCD-EFGH', HOOKED_HUB_ALLOW: 'launch', HOOKED_HUB_CLUSTER_HTTP: '1', HOME: '/projects/.home' });
+    expect(env).toMatchObject({ HOOKED_HUB_URL: cfg.hubUrl, HOOKED_NODE_ID: 'che-deadbeef', HOOKED_HUB_ENROLL_CODE: 'ABCD-EFGH', HOOKED_HUB_ALLOW: 'launch', HOOKED_HUB_CLUSTER_HTTP: '1', HOME: '/projects/.home', HOOKED_WORKSPACE_DIR: '/projects/b' });
     expect(JSON.stringify(dw)).not.toMatch(/hkn_/);
     expect(selectorFor('abc123')).toBe('app.kubernetes.io/managed-by=hooked,hooked.dev/hub=abc123');
   });
@@ -182,7 +182,7 @@ describe('the controller', () => {
 
     h.join(w.nodeId);
     await h.c.tick();
-    expect(h.launches).toEqual([{ id: w.nodeId, body: { cwd: '/projects/b', prompt: 'fix it' } }]);
+    expect(h.launches).toEqual([{ id: w.nodeId, body: { prompt: 'fix it' } }]);
     let rec = h.c.list()[0];
     expect(rec).toMatchObject({ phase: 'running', sessionId: 'sess-1', nodeStatus: 'online' });
     expect(h.c._load()[0].prompt).toBeUndefined();

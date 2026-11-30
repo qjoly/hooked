@@ -1,9 +1,11 @@
 #!/bin/bash
 # Container entrypoint: prepares HOME (a persistent volume) and starts hooked.
 set -e
+# Where hooked is installed: /app in the image (scripts/sim runs this script from a checkout).
+APP="${HOOKED_APP_DIR:-/app}"
 mkdir -p "$HOME/.claude" "${HOOKED_WORKSPACE_DIR:-$HOME/work}"
 # Hooks every Claude Code event into hooked (idempotent, keeps the user's own settings).
-node /app/install.cjs >/dev/null
+node "$APP/install.cjs" >/dev/null
 # Sessions commit from here: without an identity every `git commit` fails.
 if [ -n "$GIT_AUTHOR_NAME" ] && ! git config --global user.name >/dev/null; then
   git config --global user.name "$GIT_AUTHOR_NAME"
@@ -20,8 +22,8 @@ fi
 if [ -n "$HOOKED_HUB_ENROLL_CODE" ] && [ -n "$HOOKED_HUB_URL" ]; then
   hub_dir="${HOOKED_DATA_DIR:-$HOME/.claude/hooked}"
   if [ ! -s "$hub_dir/hub.json" ]; then
-    node --input-type=module -e '
-      import { runJoin } from "/app/modules/node/lib/enroll.js";
+    APP="$APP" node --input-type=module -e '
+      const { runJoin } = await import(process.env.APP + "/modules/node/lib/enroll.js");
       const e = process.env;
       const argv = [e.HOOKED_HUB_URL, "--code", e.HOOKED_HUB_ENROLL_CODE, "--name", e.HOOKED_NODE_ID, "--drive"];
       if (e.HOOKED_NODE_LABEL) argv.push("--label", e.HOOKED_NODE_LABEL);
@@ -30,5 +32,5 @@ if [ -n "$HOOKED_HUB_ENROLL_CODE" ] && [ -n "$HOOKED_HUB_URL" ]; then
     ' || echo "[hooked] could not join the hub at $HOOKED_HUB_URL: the workspace runs standalone" >&2
   fi
 fi
-cd /app
+cd "$APP"
 exec node build

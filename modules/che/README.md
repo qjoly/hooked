@@ -29,7 +29,8 @@ from an agent (`che_start_session`).
    land on the projects volume (`HOME=/projects/.home`), the flags `multiMachine` and
    `multiMachineDrive` on. hooked opens the tunnel: the pod needs no Service or Route.
 4. **Launch**: as soon as the machine is online, the hub calls its `POST /api/launch` with the
-   prompt (`cwd /projects/<project>`). The prompt is dropped from the record once launched.
+   prompt and no `cwd`: the workspace runs it in its default folder, the clone
+   (`HOOKED_WORKSPACE_DIR=/projects/<project>`). The prompt is dropped from the record once launched.
 5. **End of life**: no activity on the machine's sessions for `idleMinutes` (a `working` or
    `background` session counts as activity) → `onIdle: 'stop'` sets `spec.started: false` (the
    volume keeps the transcripts; restarting it from the Che dashboard brings the machine back), or

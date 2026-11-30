@@ -55,7 +55,8 @@ const tools = [
       required: ['id'],
       additionalProperties: false,
     },
-    run: (a) => httpRequest('DELETE', '/api/che/workspaces?id=' + encodeURIComponent(a.id)),
+    // A JSON body, even empty: SvelteKit refuses a body-less DELETE without Origin as a cross-site form.
+    run: (a) => httpRequest('DELETE', '/api/che/workspaces?id=' + encodeURIComponent(a.id), { id: a.id }),
   },
 ];
 

@@ -381,6 +381,29 @@ if [ -n "${usage_local_url:-}" ]; then set -- --local-url "$usage_local_url"; fi
 exec node scripts/hub-leave.mjs "$@"
 '''
 
+# Simulated fleet (scripts/sim): a hub, a tunnel node, a direct node and a fake Kubernetes API for
+# Che workspaces, all on this machine with throwaway data ($HOOKED_SIM_DIR, default /tmp/hooked-sim).
+# Guide: docs/testing-multi-machine.md.
+[tasks.sim-up]
+description = "Start a simulated multi-machine fleet (hub, laptop, server, fake Che) on ports 4301-4310"
+run = "node scripts/sim/fleet.mjs up"
+
+[tasks.sim-status]
+description = "Show the simulated fleet: processes, machines, workspaces"
+run = "node scripts/sim/fleet.mjs status"
+
+[tasks.sim-check]
+description = "Run the automated V1/V2/V3 scenarios against the simulated fleet (pass v1, v2 or v3 to narrow)"
+run = "node scripts/sim/check.mjs"
+
+[tasks.sim-tour]
+description = "Capture the multi-machine screens of the simulated hub in Chrome (--show for a visible window)"
+run = "node scripts/sim/tour.mjs"
+
+[tasks.sim-down]
+description = "Stop the simulated fleet (--clean also deletes its data)"
+run = "node scripts/sim/fleet.mjs down"
+
 [tasks.screenshots]
 description = "Regenerate docs/screenshots from a throwaway instance fed with fictional data (needs Google Chrome)"
 run = "node scripts/screenshots.mjs"

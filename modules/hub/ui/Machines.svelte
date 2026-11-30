@@ -289,6 +289,7 @@
   .name { font-weight: 600; font-size: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { color: var(--muted); font-size: var(--t-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .id { font-family: var(--mono); }
+  .meta a { color: var(--accent); text-decoration: none; }
   .sessions { flex: none; color: var(--muted); font-size: var(--t-meta); font-variant-numeric: tabular-nums; }
   .badge { flex: none; font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .03em; padding: var(--space-2) var(--space-7); border-radius: var(--radius-6); background: var(--bg3); color: var(--muted); }
   .badge.st-online { color: var(--success); }

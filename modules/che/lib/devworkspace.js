@@ -98,7 +98,9 @@ function buildDevWorkspace(ws, cfg) {
     // volume: it survives a stop and start of the workspace with per-workspace storage.
     { name: 'HOME', value: '/projects/.home' },
     { name: 'HOST', value: '127.0.0.1' },
-    { name: 'HOOKED_WORKDIR', value: '/projects' },
+    // The folder a launch without `cwd` runs in (server/settings.js: workspaceDir): the clone. The
+    // hub launches the session there without naming a path of the workspace's filesystem.
+    { name: 'HOOKED_WORKSPACE_DIR', value: `/projects/${ws.project}` },
     { name: 'HOOKED_HUB_URL', value: cfg.hubUrl },
     { name: 'HOOKED_NODE_ID', value: ws.nodeId },
     { name: 'HOOKED_NODE_LABEL', value: ws.label || defaultLabel(ws) },

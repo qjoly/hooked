@@ -491,5 +491,6 @@
 <style>
   /* Machine selector (multi-machine hub), same pills as the provider picker. */
   .ns-machines { display: flex; align-items: center; gap: var(--space-6); flex-wrap: wrap; margin: 0 var(--space-4) var(--space-10); }
+  a.ns-prov-btn { text-decoration: none; display: inline-flex; align-items: center; gap: var(--space-4); }
   .ns-machines-lbl { display: inline-flex; align-items: center; gap: var(--space-4); font-size: var(--t-ui); color: var(--muted); margin-right: var(--space-2); }
 </style>

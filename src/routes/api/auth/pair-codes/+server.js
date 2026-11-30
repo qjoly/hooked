@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import { authMode, canManageCredentials, clientAddressOf } from '#server/auth.js';
 import { createPairCode, listPairCodes, cancelPairCode, pairingLink } from '#server/pairing.js';
 import { fail, readJson } from '#lib/server/respond.js';
+import { publicOrigin } from '#lib/server/origin.js';
 
 // Pairing codes (server/pairing.js), managed like device tokens: the signed-in owner, or with auth
 // off a loopback caller.
@@ -9,14 +10,6 @@ const allowed = (event) => canManageCredentials({ mode: authMode(), principal: e
 const denied = () => fail(403, 'pairing a device needs the signed-in owner (or, with auth off, a request from this machine)');
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
-// The origin the browser used to reach us, through a reverse proxy if any.
-function publicOrigin(event) {
-  const h = event.request.headers;
-  const first = (v) => String(v || '').split(',')[0].trim();
-  const proto = first(h.get('x-forwarded-proto')) || event.url.protocol.replace(/:$/, '');
-  const host = first(h.get('x-forwarded-host')) || h.get('host') || event.url.host;
-  return `${proto}://${host}`;
-}
 
 export function GET(event) {
   if (!allowed(event)) return denied();

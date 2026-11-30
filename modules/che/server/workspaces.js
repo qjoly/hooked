@@ -24,7 +24,8 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { validateRequest, buildDevWorkspace, workspacePhase, selectorFor, defaultLabel, API_VERSION, LABEL_WORKSPACE } from '../lib/devworkspace.js';
 
-const TICK_MS = 30_000;
+// HOOKED_CHE_TICK_MS: a faster loop for scripts/sim (never below a second).
+const TICK_MS = Math.max(1000, Number(process.env.HOOKED_CHE_TICK_MS) || 30_000);
 const BUSY_STATES = new Set(['working', 'background']);
 const DW_GROUP = API_VERSION; // workspace.devfile.io/v1alpha2
 
@@ -175,7 +176,8 @@ function createController(deps) {
 
   async function launch(w) {
     update(w.id, { phase: 'launching', message: 'launching the session' });
-    const body = { cwd: `/projects/${w.project}`, prompt: w.prompt };
+    // No cwd: the workspace runs it in its clone (HOOKED_WORKSPACE_DIR, lib/devworkspace.js).
+    const body = { prompt: w.prompt };
     if (w.model) body.model = w.model;
     if (w.provider) body.provider = w.provider;
     if (w.mode) body.permissionMode = w.mode;

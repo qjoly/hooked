@@ -8,6 +8,7 @@ import { flagOn } from '#lib/featureFlags.js';
 import { readSettings } from '#server/settings.js';
 import { sessionIdForLaunchKey } from '#server/agent.js';
 import { fail, readJson } from '#lib/server/respond.js';
+import { publicOrigin } from '#lib/server/origin.js';
 import { authMode, canManageCredentials, clientAddressOf, rateKeyOf } from '#server/auth.js';
 import { listNodes } from './server/hub.js';
 import { tunnelRoutes, addNode, revokeNode, validNodeId, transportFor, crossNodeGranted, setCrossNode } from './server/nodes.js';
@@ -22,14 +23,6 @@ const NO_STORE = { 'Cache-Control': 'no-store' };
 const owner = (event) => canManageCredentials({ mode: authMode(), principal: event.locals?.principal, clientAddress: clientAddressOf(event) });
 const notOwner = () => fail(403, 'managing machines needs the signed-in owner (or, with auth off, a request from this machine)');
 
-// The origin the browser used to reach us, through a reverse proxy if any.
-function publicOrigin(event) {
-  const h = event.request.headers;
-  const first = (v) => String(v || '').split(',')[0].trim();
-  const proto = first(h.get('x-forwarded-proto')) || event.url.protocol.replace(/:$/, '');
-  const host = first(h.get('x-forwarded-host')) || h.get('host') || event.url.host;
-  return `${proto}://${host}`;
-}
 
 // GET /api/hub/nodes: the machines this hub knows. With multiMachineDrive on, each carries its
 // cross-node grant (`crossNode`), and a node holding that grant may list them too (its agent tools:
