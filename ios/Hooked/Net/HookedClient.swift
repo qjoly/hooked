@@ -80,7 +80,10 @@ extension HookedClient {
     }
 
     func detail(_ id: String) async throws -> SessionDetail {
-        SessionDetail(try await get("api/session", query: ["id": id], timeout: 30))
+        let j = try await get("api/session", query: ["id": id], timeout: 30)
+        // An unreadable answer must not look like an empty session.
+        guard j["id"].string != nil else { throw HookedError.server(200, "The server's answer for this session could not be read.") }
+        return SessionDetail(j)
     }
 
     func capabilities() async throws -> Capabilities { Capabilities(try await get("api/capabilities")) }
