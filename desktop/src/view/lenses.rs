@@ -1718,7 +1718,11 @@ fn mcp_row(s: &Hooked, x: &McpServer, k: &Kit) -> El {
         } else {
             actions = actions.child(
                 Button::new(if armed { "Delete?" } else { "Remove" })
-                    .variant(if armed { ButtonVariant::Danger } else { ButtonVariant::GhostFaint })
+                    .variant(if armed {
+                        ButtonVariant::Danger
+                    } else {
+                        ButtonVariant::GhostFaint
+                    })
                     .control_size(ControlSize::Small)
                     .help("Remove this server (click twice)")
                     .on_press(move |s: &mut Hooked| s.mcp_remove_server(n6.clone()))
@@ -1825,7 +1829,12 @@ fn mcp_editor(s: &Hooked, k: &Kit) -> Option<El> {
     c = c.child(
         row()
             .w_full()
-            .child(text(title).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
+            .child(
+                text(title)
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base)
+                    .grow(1.0),
+            )
             .child(
                 Button::new("Close")
                     .variant(ButtonVariant::GhostMuted)
@@ -1842,7 +1851,9 @@ fn mcp_editor(s: &Hooked, k: &Kit) -> Option<El> {
                 TextInput::new(&ed.name)
                     .placeholder("server-name")
                     .width(Some(220.0))
-                    .on_edit(|s: &mut Hooked| &mut s.lens_data.mcp_editor.as_mut().expect("editor").name)
+                    .on_edit(|s: &mut Hooked| {
+                        &mut s.lens_data.mcp_editor.as_mut().expect("editor").name
+                    })
                     .build(k)
                     .key("mcp-editor-name"),
             )
@@ -1883,7 +1894,11 @@ fn mcp_editor(s: &Hooked, k: &Kit) -> Option<El> {
             .key("mcp-editor-json"),
     );
     if let Some(e) = &ed.error {
-        c = c.child(text(e.clone()).font(k.ty.text_xsmall).color(k.c.danger.icon));
+        c = c.child(
+            text(e.clone())
+                .font(k.ty.text_xsmall)
+                .color(k.c.danger.icon),
+        );
     }
     c = c.child(
         row()
@@ -2321,7 +2336,9 @@ fn annotation(s: &Hooked, a: &Annotation, k: &Kit) -> El {
             )
             .child(
                 TextArea::new(edit)
-                    .placeholder(crate::fmt::keys("Leave a comment… (⌘Enter saves, Esc cancels)"))
+                    .placeholder(crate::fmt::keys(
+                        "Leave a comment… (⌘Enter saves, Esc cancels)",
+                    ))
                     .width(None)
                     .auto_grow(2, 10)
                     .on_edit(|s: &mut Hooked| &mut s.lens_data.draft.as_mut().expect("draft").1)
@@ -2609,9 +2626,13 @@ fn annotation(s: &Hooked, a: &Annotation, k: &Kit) -> El {
                 .w_full()
                 .gap(2.0)
                 .child(
-                    text(if claude { agent.clone() } else { "You".to_string() })
-                        .font(k.ty.text_xsmall_medium)
-                        .color(k.c.text_faint),
+                    text(if claude {
+                        agent.clone()
+                    } else {
+                        "You".to_string()
+                    })
+                    .font(k.ty.text_xsmall_medium)
+                    .color(k.c.text_faint),
                 )
                 .child(super::md(m["text"].as_str().unwrap_or("").to_string()).build(k)),
         );

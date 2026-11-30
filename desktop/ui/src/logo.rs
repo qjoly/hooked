@@ -57,7 +57,8 @@ pub fn render(cache: &ImageCache, counts: [usize; 6]) -> [Image; 2] {
 
 /// The top bar's logo, from what [`render`] made.
 pub fn mark(images: &[Image; 2], dark: bool) -> El {
-    el().size(SIZE, SIZE).pixels(images[usize::from(dark)].pixels())
+    el().size(SIZE, SIZE)
+        .pixels(images[usize::from(dark)].pixels())
 }
 
 #[cfg(test)]

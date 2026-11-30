@@ -337,6 +337,13 @@ pub struct Hooked {
     pub new_mode: String,
     /// Launch provider (any enabled provider id) — new-session screen.
     pub new_provider: String,
+    /// The hub machine a new session is launched on (`crate::hub`), `None` for the service.
+    pub new_machine: Option<String>,
+    /// Favorite projects of each hub machine, fetched when it is first picked.
+    pub machine_favs: HashMap<String, Vec<String>>,
+    /// The hub refused a reply to this session: driving another machine is off. (session id,
+    /// the hub's message), shown over the composer until a send goes through.
+    pub read_only: Option<(String, String)>,
     /// Providers of this hooked (enabled flags + descriptors), refreshed with the session list.
     pub providers: api::Providers,
     /// /api/provider-options payload per provider (models / thinking / modes), loaded once per
@@ -502,9 +509,12 @@ impl Hooked {
         crate::prlog::set_enabled(prefs.get("prWindowLog").unwrap_or(false));
         let incognito = prefs.get("incognito").unwrap_or(false);
         let usage_view = api::UsageView::from_key(prefs.get::<String>("usageView").as_deref());
-        // The address of the service, before anything below talks to it.
+        // The address and token of the service, before anything below talks to it.
         let server_url: String = prefs.get("serverUrl").unwrap_or_default();
+        let server_token: Option<String> = prefs.get("serverToken");
+        crate::server::set_token(server_token.as_deref());
         api::set_server(api::normalize_server(&server_url));
+        crate::server::protect(prefs.path());
         let remote_on: bool = prefs.get("remoteInstances").unwrap_or(false);
         let remotes: Vec<crate::remote::Instance> = prefs.get("remotes").unwrap_or_default();
         crate::remote::configure(remote_on, &remotes);
@@ -668,6 +678,9 @@ impl Hooked {
             new_effort: None,
             new_mode: "default".into(),
             new_provider: "claude".into(),
+            new_machine: None,
+            machine_favs: HashMap::new(),
+            read_only: None,
             providers: api::Providers::default(),
             prov_opts: HashMap::new(),
             provider_usage: Vec::new(),
@@ -686,6 +699,8 @@ impl Hooked {
             lens_data: crate::lenses::LensData::default(),
             pages: crate::pages::PageData {
                 server_url: TextEdit::new(server_url),
+                server_token: TextEdit::new(server_token.unwrap_or_default()).secure(),
+                remote_token: TextEdit::new("").secure(),
                 ..Default::default()
             },
             ext: crate::extensions::ExtState::default(),
@@ -736,7 +751,11 @@ impl Hooked {
         }
         if let Ok(v) = api::get("/api/settings") {
             s.apply_settings(v);
-            let default_page = s.setting("defaultPage").as_str().unwrap_or("deck").to_string();
+            let default_page = s
+                .setting("defaultPage")
+                .as_str()
+                .unwrap_or("deck")
+                .to_string();
             s.page = match default_page.as_str() {
                 "sessions" => Page::Session,
                 "deck" => Page::Deck,
@@ -823,14 +842,13 @@ impl Hooked {
                 Lens::Mcp => {
                     s.lens_data.mcp_cwd = Some(cwd.clone());
                     s.lens_data.mcp_provider = api::mcp_param(d.session.provider.as_deref());
-                    s.lens_data.mcp =
-                        api::mcp_list(
-                            &cwd,
-                            true,
-                            s.lens_data.mcp_provider.as_deref(),
-                            s.lens_data.mcp_profile.as_deref(),
-                        )
-                        .unwrap_or_default();
+                    s.lens_data.mcp = api::mcp_list(
+                        &cwd,
+                        true,
+                        s.lens_data.mcp_provider.as_deref(),
+                        s.lens_data.mcp_profile.as_deref(),
+                    )
+                    .unwrap_or_default();
                 }
                 Lens::Review => {
                     s.ensure_lens();
@@ -969,8 +987,10 @@ impl Hooked {
                 None => s.page,
             };
             // `--ext-path edit/<id>`: a sub-view of an extension page, for headless snaps.
-            if let (Page::Ext(id), Some(j)) = (s.page, args.iter().position(|a| a == "--ext-path")) {
-                s.ext.views.entry(id.to_string()).or_default().path = args.get(j + 1).cloned().unwrap_or_default();
+            if let (Page::Ext(id), Some(j)) = (s.page, args.iter().position(|a| a == "--ext-path"))
+            {
+                s.ext.views.entry(id.to_string()).or_default().path =
+                    args.get(j + 1).cloned().unwrap_or_default();
             }
             s.preload_page();
         }
@@ -992,7 +1012,12 @@ impl Hooked {
             if let (Some(q), Some(id)) = (ac_query(&t), s.selected.clone()) {
                 let (path, start, files) = match q {
                     AcQuery::Command(q) => (
-                        format!("/api/commands?id={}&q={}{}", api::enc(&id), api::enc(&q), Self::ac_provider_suffix(&s, &id)),
+                        format!(
+                            "/api/commands?id={}&q={}{}",
+                            api::enc(&id),
+                            api::enc(&q),
+                            Self::ac_provider_suffix(&s, &id)
+                        ),
                         0,
                         false,
                     ),
@@ -1199,10 +1224,14 @@ impl Hooked {
 
     pub fn save_pref<T: serde::Serialize>(&mut self, key: &str, v: &T) {
         let _ = self.prefs.set(key, v);
+        // The file holds the server's and the remote instances' tokens, and each save replaces
+        // it with a file of the default mode.
+        crate::server::protect(self.prefs.path());
     }
 
-    /// Applies the address typed in Settings → This app → Server (empty: back to this machine's
-    /// port 4123), and has everything that was read from the old service read again.
+    /// Applies the address and token typed in Settings → This app → Server (empty address: back
+    /// to this machine's port 4123), and has everything that was read from the old service read
+    /// again.
     pub fn apply_server(&mut self) {
         let typed = self.pages.server_url.text.trim().to_string();
         let url = if typed.is_empty() {
@@ -1214,10 +1243,28 @@ impl Hooked {
             };
             Some(u)
         };
-        // The field shows what is in force, so a bare `box` reads `http://box:4123` afterwards.
+        let token = crate::server::clean_token(Some(&self.pages.server_token.text));
+        self.switch_server(url, token);
+    }
+
+    /// Talks to `url` (`None`: this machine's port 4123) with `token` from now on: saved in the
+    /// prefs, and everything read from the old service read again. Also what a pairing link does.
+    pub fn switch_server(&mut self, url: Option<String>, token: Option<String>) {
+        // The fields show what is in force, so a bare `box` reads `http://box:4123` afterwards.
         self.pages.server_url = TextEdit::new(url.clone().unwrap_or_default());
+        self.pages.server_token = TextEdit::new(token.clone().unwrap_or_default()).secure();
         self.save_pref("serverUrl", &url.clone().unwrap_or_default());
+        match &token {
+            Some(t) => self.save_pref("serverToken", t),
+            None => {
+                let _ = self.prefs.remove("serverToken");
+            }
+        }
+        crate::server::protect(self.prefs.path());
+        // The token first: the new address bumps the epoch the streams reconnect on.
+        crate::server::set_token(token.as_deref());
         api::set_server(url);
+        crate::hub::reset();
         self.reset_update();
         self.connected = false;
         self.tray_dirty = true;
@@ -1368,18 +1415,17 @@ impl Hooked {
         );
     }
 
-    
-/// `&provider=<id>` for the « / » completion when no session is selected (New session screen)
-/// and the picked provider is not Claude — the server would fall back on claude otherwise.
-fn ac_provider_suffix(s: &Hooked, id: &str) -> String {
-    if id.is_empty() && s.new_provider != "claude" && s.providers.is_enabled(&s.new_provider) {
-        format!("&provider={}", api::enc(&s.new_provider))
-    } else {
-        String::new()
+    /// `&provider=<id>` for the « / » completion when no session is selected (New session screen)
+    /// and the picked provider is not Claude — the server would fall back on claude otherwise.
+    fn ac_provider_suffix(s: &Hooked, id: &str) -> String {
+        if id.is_empty() && s.new_provider != "claude" && s.providers.is_enabled(&s.new_provider) {
+            format!("&provider={}", api::enc(&s.new_provider))
+        } else {
+            String::new()
+        }
     }
-}
 
-pub fn composer_changed(&mut self) {
+    pub fn composer_changed(&mut self) {
         let (caret, end) = self.composer.range();
         let query = (caret == end)
             .then(|| ac_query(&self.composer.text[..caret]))
@@ -1392,7 +1438,12 @@ pub fn composer_changed(&mut self) {
         let req = self.ac_req;
         let (path, start) = match &query {
             AcQuery::Command(q) => (
-                format!("/api/commands?id={}&q={}{}", api::enc(&id), api::enc(q), Self::ac_provider_suffix(self, &id)),
+                format!(
+                    "/api/commands?id={}&q={}{}",
+                    api::enc(&id),
+                    api::enc(q),
+                    Self::ac_provider_suffix(self, &id)
+                ),
                 0,
             ),
             AcQuery::File(q, at) => (
@@ -1616,11 +1667,11 @@ pub fn composer_changed(&mut self) {
     pub fn is_archived(&self, s: &Session) -> bool {
         !self.is_pinned(&s.id)
             && (self.meta.get(&s.id).is_some_and(|m| m.archived)
-            || fmt::finished_and_cold(
-                &s.state,
-                s.last_seen_ts.as_deref().or(s.last_activity.as_deref()),
-                self.now,
-            ))
+                || fmt::finished_and_cold(
+                    &s.state,
+                    s.last_seen_ts.as_deref().or(s.last_activity.as_deref()),
+                    self.now,
+                ))
     }
 
     pub fn waiting(&self) -> Vec<&Session> {
@@ -1877,6 +1928,20 @@ pub fn composer_changed(&mut self) {
         self.new_search = TextEdit::new("");
         self.new_prompt = TextEdit::new("");
         self.new_prompt.focused = true;
+        // The machine picked last time, while it is still online on the hub.
+        let machines = self.launch_machines();
+        if self.new_machine.is_some() && !machines.iter().any(|m| m.node == self.new_machine) {
+            self.new_machine = None;
+        }
+        // A project of another machine than the one picked would launch in a missing folder.
+        if self.new_machine.is_some()
+            && !self
+                .launch_projects()
+                .iter()
+                .any(|(p, _)| *p == self.new_project.text)
+        {
+            self.new_project = TextEdit::new("");
+        }
     }
 
     pub fn show_earlier(&mut self) {
@@ -1984,7 +2049,11 @@ pub fn composer_changed(&mut self) {
         } else {
             self.working_since = None;
         }
-        if self.detail.as_ref().is_none_or(|x| x.session.id != d.session.id) {
+        if self
+            .detail
+            .as_ref()
+            .is_none_or(|x| x.session.id != d.session.id)
+        {
             self.prune_media(&d);
         }
         self.want_media(&d, false);
@@ -2007,7 +2076,10 @@ pub fn composer_changed(&mut self) {
 
     fn prune_media(&mut self, d: &Detail) {
         let shots = self.shots_wanted();
-        let mut keep: HashSet<String> = api::media_refs(d, shots).into_iter().map(|(p, _)| p).collect();
+        let mut keep: HashSet<String> = api::media_refs(d, shots)
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
         for p in &self.splits {
             if let Some(sd) = p.detail.as_ref() {
                 keep.extend(api::media_refs(sd, shots).into_iter().map(|(p, _)| p));
@@ -2085,7 +2157,9 @@ pub fn composer_changed(&mut self) {
             let alive = || gen_ref.load(Ordering::SeqCst) == generation;
             while alive() {
                 let path = api::session_stream_path(&id);
-                let _ = api::follow(&path, |payload| on_session_event(&h, &gen_ref, generation, payload));
+                let _ = api::follow(&path, |payload| {
+                    on_session_event(&h, &gen_ref, generation, payload)
+                });
                 if !alive() {
                     return;
                 }
@@ -2277,6 +2351,8 @@ pub fn composer_changed(&mut self) {
             self.queued.push(text.clone());
         }
         self.wake(&id);
+        let sid = id.clone();
+        let sent = text.clone();
         self.spawn(
             move || {
                 if live {
@@ -2287,11 +2363,32 @@ pub fn composer_changed(&mut self) {
             },
             move |s, r, _| {
                 s.sending = false;
-                if let Err(e) = r {
-                    if queued {
-                        s.queued.pop();
+                match r {
+                    // The hub's machines are read-only until multiMachineDrive: said over the
+                    // composer, and the text goes back in it to send once driving is on.
+                    Err(e) if crate::server::is_read_only(&e) => {
+                        if queued {
+                            s.queued.pop();
+                        }
+                        let text = sent;
+                        if s.selected.as_deref() == Some(sid.as_str())
+                            && s.composer.text.trim().is_empty()
+                        {
+                            s.composer = TextEdit::new(text);
+                        }
+                        s.read_only = Some((sid, e));
                     }
-                    s.flash(format!("✗ Send failed: {e}"), true);
+                    Err(e) => {
+                        if queued {
+                            s.queued.pop();
+                        }
+                        s.flash(format!("✗ Send failed: {e}"), true);
+                    }
+                    Ok(()) => {
+                        if s.read_only.as_ref().is_some_and(|(id, _)| *id == sid) {
+                            s.read_only = None;
+                        }
+                    }
                 }
                 s.refresh_detail();
             },
@@ -2318,18 +2415,20 @@ pub fn composer_changed(&mut self) {
         });
         let bytes: std::sync::Arc<[u8]> = bytes.into();
         let upload = bytes.clone();
-        // The image has to land on the machine whose Claude will read it. A new session is
-        // always local (it is launched with a local cwd), so there is no remote to target.
-        let remote = if self.page == Page::Session {
-            self.detail
+        // The image has to land on the machine whose Claude will read it: the session's, or for
+        // a new session the machine picked for it (a hub's machine, else this service).
+        let (remote, node) = if self.page == Page::Session {
+            let remote = self
+                .detail
                 .as_ref()
                 .filter(|d| d.session.remote.is_some())
-                .map(|d| d.session.id.clone())
+                .map(|d| d.session.id.clone());
+            (remote, None)
         } else {
-            None
+            (None, self.new_machine.clone())
         };
         self.spawn(
-            move || api::upload_image(mime, &upload, remote.as_deref()),
+            move || api::upload_image(mime, &upload, remote.as_deref(), node.as_deref()),
             move |s, r, _| {
                 // Seed the media cache from the bytes in hand, keyed by the server path: the
                 // composer chip gets its thumbnail and the sent message its picture at once.
@@ -2379,7 +2478,11 @@ pub fn composer_changed(&mut self) {
 
     /// The open side quests of the session shown, newest last, at most 3.
     pub fn side_quests(&self) -> Vec<(String, api::SideQuest)> {
-        let Some(d) = self.detail.as_ref().filter(|_| self.extension_on("side-quests")) else {
+        let Some(d) = self
+            .detail
+            .as_ref()
+            .filter(|_| self.extension_on("side-quests"))
+        else {
             return Vec::new();
         };
         let open: Vec<_> = d
@@ -2406,12 +2509,16 @@ pub fn composer_changed(&mut self) {
     }
 
     pub fn dismiss_side_quest(&mut self, key: String) {
-        let Some(id) = self.detail.as_ref().map(|d| d.session.id.clone()) else { return };
+        let Some(id) = self.detail.as_ref().map(|d| d.session.id.clone()) else {
+            return;
+        };
         self.mark_side_quest(id, key, "dismissed".into());
     }
 
     pub fn start_side_quest(&mut self, key: String, q: api::SideQuest) {
-        let Some(d) = self.detail.as_ref() else { return };
+        let Some(d) = self.detail.as_ref() else {
+            return;
+        };
         if self.sending {
             return;
         }
@@ -2422,6 +2529,8 @@ pub fn composer_changed(&mut self) {
             .or_else(|| d.session.project.clone())
             .unwrap_or_default();
         let provider = d.session.provider.clone();
+        // A hub machine's session: the side quest runs on that machine, where its folder is.
+        let node = d.session.node.clone().filter(|n| !n.is_empty());
         let mode = self
             .setting("defaultMode")
             .as_str()
@@ -2445,7 +2554,7 @@ pub fn composer_changed(&mut self) {
                     profile: None,
                     group_with: Some(parent),
                     folder: None,
-                })
+                }, node.as_deref())
             },
             move |s, r, _| {
                 s.sending = false;
@@ -2955,23 +3064,28 @@ pub fn composer_changed(&mut self) {
         // The main account is named: left out, the service would pick the default account instead.
         let profile = profile.or_else(|| info.is_claude().then(|| "default".to_string()));
         let folder = self.new_folder.clone();
+        // A hub's machine, picked in the New session view; `None` launches on the service.
+        let node = self.new_machine.clone();
         self.sending = true;
         self.spawn(
             move || {
-                api::launch(&api::Launch {
-                    cwd,
-                    prompt,
-                    model,
-                    effort,
-                    permission_mode: mode,
-                    incognito,
-                    worktree,
-                    ephemeral,
-                    provider,
-                    profile,
-                    group_with: None,
-                    folder,
-                })
+                api::launch(
+                    &api::Launch {
+                        cwd,
+                        prompt,
+                        model,
+                        effort,
+                        permission_mode: mode,
+                        incognito,
+                        worktree,
+                        ephemeral,
+                        provider,
+                        profile,
+                        group_with: None,
+                        folder,
+                    },
+                    node.as_deref(),
+                )
             },
             |s, r, _| {
                 s.sending = false;
@@ -2980,6 +3094,9 @@ pub fn composer_changed(&mut self) {
                         s.flash("✓ Session launched", false);
                         s.refresh_sessions();
                         s.open_session(&id);
+                    }
+                    Err(e) if crate::server::is_read_only(&e) => {
+                        s.flash(format!("✗ Launch: {e} (Feature flags of the hub)"), true)
                     }
                     Err(e) => s.flash(format!("✗ Launch: {e}"), true),
                 }
@@ -3015,16 +3132,21 @@ pub fn composer_changed(&mut self) {
 
     /// Loads the launch options of `provider` in the background, once.
     pub fn ensure_opts(&mut self, provider: &str) {
-        if provider.is_empty() || self.prov_opts.contains_key(provider) || self.providers.info(provider).is_claude() {
+        if provider.is_empty()
+            || self.prov_opts.contains_key(provider)
+            || self.providers.info(provider).is_claude()
+        {
             return;
         }
-        self.prov_opts.insert(provider.to_string(), serde_json::Value::Null);
+        self.prov_opts
+            .insert(provider.to_string(), serde_json::Value::Null);
         let id = provider.to_string();
         let id2 = id.clone();
         self.spawn(
             move || api::provider_options(&id),
             move |s, r, _| {
-                s.prov_opts.insert(id2, r.unwrap_or(serde_json::Value::Null));
+                s.prov_opts
+                    .insert(id2, r.unwrap_or(serde_json::Value::Null));
             },
         );
     }
@@ -3036,7 +3158,11 @@ pub fn composer_changed(&mut self) {
     /// (callers pick alias / label / thinking).
     pub fn visible_provider_models(&self, provider: &str) -> Vec<serde_json::Value> {
         let info = self.providers.info(provider);
-        let mut hidden = if info.engine() == "pi" { self.hidden_setting("hiddenPiModels") } else { Vec::new() };
+        let mut hidden = if info.engine() == "pi" {
+            self.hidden_setting("hiddenPiModels")
+        } else {
+            Vec::new()
+        };
         hidden.extend(info.hidden_models.clone().unwrap_or_default());
         self.opts_for(provider)["models"]
             .as_array()
@@ -3053,7 +3179,10 @@ pub fn composer_changed(&mut self) {
 
     /// Provider filter cycle: all → each enabled provider → all. No-op with a single provider.
     pub fn cycle_provider_filter(&mut self) {
-        self.provider_filter = next_provider_filter(self.provider_filter.as_deref(), &self.providers.enabled_ids());
+        self.provider_filter = next_provider_filter(
+            self.provider_filter.as_deref(),
+            &self.providers.enabled_ids(),
+        );
     }
 
     /// Whether `page` can be shown: a page that belongs to an extension needs that extension on,
@@ -3230,25 +3359,27 @@ pub fn composer_changed(&mut self) {
 
     /// Projects offered by New session: favourites first, then by last activity, worktrees
     /// folded into their main checkout when asked to.
+    /// The projects of the machine picked in the New session view (the service's own, or a hub
+    /// machine's: its favorites fetched from `/n/<node>/api/settings`).
     pub fn launch_projects(&self) -> Vec<(String, bool)> {
-        let favs: Vec<String> = self
-            .setting("favoriteProjects")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect();
-        let mut out: Vec<(String, bool)> = favs.iter().map(|f| (f.clone(), true)).collect();
-        let mut recent: Vec<&Session> = self.sessions.iter().collect();
-        recent.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
-        for x in recent {
-            let main = x.worktree_of.clone().filter(|_| self.collapse_worktrees);
-            let Some(p) = main.or_else(|| x.project.clone()) else { continue };
-            if !out.iter().any(|(q, _)| *q == p) {
-                out.push((p, false));
-            }
-        }
-        out
+        let node = self.new_machine.as_deref();
+        let favs: Vec<String> = match node {
+            None => self
+                .setting("favoriteProjects")
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect(),
+            Some(n) => self.machine_favs.get(n).cloned().unwrap_or_default(),
+        };
+        crate::hub::machine_projects(node, &favs, &self.sessions, self.collapse_worktrees)
+    }
+
+    /// The machine picker of the New session view: empty unless the service is a hub with a
+    /// machine online. A machine that went offline since it was picked falls back to Local.
+    pub fn launch_machines(&self) -> Vec<crate::hub::Machine> {
+        crate::hub::machines(crate::hub::is_hub(), &crate::hub::nodes())
     }
 
     pub fn pick_folder(&mut self) {
@@ -3284,7 +3415,9 @@ pub fn composer_changed(&mut self) {
 
 /// A worktree can only be cut from a repository: elsewhere the launch would fail.
 pub fn in_git_repo(dir: &str) -> bool {
-    std::path::Path::new(dir).ancestors().any(|p| p.join(".git").exists())
+    std::path::Path::new(dir)
+        .ancestors()
+        .any(|p| p.join(".git").exists())
 }
 
 pub enum LinkTarget {
@@ -3448,7 +3581,12 @@ const LIST_MIN_GAP: Duration = Duration::from_secs(1);
 
 /// What one event of a session's stream does; false once the stream should close (another
 /// session was opened, or this one ended).
-fn on_session_event(h: &AppHandle<Hooked>, gen_ref: &Arc<AtomicU64>, generation: u64, payload: &str) -> bool {
+fn on_session_event(
+    h: &AppHandle<Hooked>,
+    gen_ref: &Arc<AtomicU64>,
+    generation: u64,
+    payload: &str,
+) -> bool {
     if gen_ref.load(Ordering::SeqCst) != generation {
         return false;
     }
@@ -3489,9 +3627,11 @@ fn follow_session_web(id: String, h: AppHandle<Hooked>, gen_ref: Arc<AtomicU64>,
         url,
         move |payload| on_session_event(&h2, &gen2, generation, payload),
         move |_| {
-            let _ = rune::task::spawn_after("hooked-session-stream", Duration::from_secs(2), move || {
-                follow_session_web(id, h, gen_ref, generation)
-            });
+            let _ = rune::task::spawn_after(
+                "hooked-session-stream",
+                Duration::from_secs(2),
+                move || follow_session_web(id, h, gen_ref, generation),
+            );
         },
     );
 }
@@ -3562,6 +3702,10 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
         let tick = tick.clone();
         crate::app::spawn_named("hooked-remotes", move || crate::remote::run(tick));
     }
+    {
+        let tick = tick.clone();
+        crate::app::spawn_named("hooked-hub", move || crate::hub::run(tick));
+    }
     crate::app::spawn_named("hooked-events", move || {
         loop {
             // The stream is tied to the address it was opened on: once Settings changes it, the
@@ -3574,7 +3718,9 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
                 h.update(move |s, _| s.caps = caps);
             }
             crate::prwin::sync();
-            let r = api::follow("/api/stream", |payload| on_stream_event(&h, &tick, epoch, payload));
+            let r = api::follow("/api/stream", |payload| {
+                on_stream_event(&h, &tick, epoch, payload)
+            });
             if r.is_err() {
                 h.update(|s, _| {
                     s.connected = false;

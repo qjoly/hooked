@@ -35,6 +35,11 @@ ingress:
           pathType: Prefix
   tls: []
 
+# Proxies whose X-Forwarded-For hooked believes when counting failed logins and pairing attempts
+# per client (comma list of addresses or CIDR ranges). Empty: the cluster's private ranges while
+# the ingress is enabled (the peer is then always the ingress pod), loopback only otherwise.
+trustedProxies: ""
+
 # Identity for the commits sessions make.
 git:
   name: ""
@@ -105,6 +110,23 @@ serviceAccount:
   # Sessions get no Kubernetes API access unless you grant it.
   automountToken: false
   annotations: {}
+
+# Eclipse Che workspaces (the hub extension, its Eclipse Che setting): hooked creates a
+# DevWorkspace per session in `namespace`, and the workspace joins this hooked as a machine. Needs
+# the DevWorkspace Operator (Eclipse Che or Red Hat OpenShift Dev Spaces) in the cluster. Enabling
+# it mounts the ServiceAccount token into the pod and grants it DevWorkspaces in that namespace:
+# sessions running in this pod can read that token too. Keep that namespace the hub's alone: whoever
+# can read DevWorkspaces there can read a workspace's one-time enrolment code (extensions/hub/CHE.md).
+che:
+  enabled: false
+  # Where DevWorkspaces are created (the RBAC is limited to it). Default: the release namespace.
+  namespace: ""
+  # How workspaces reach this hooked. Default: http://<service>.<release namespace>.svc:<port>.
+  hubUrl: ""
+  # The workspace image: hooked, Claude Code and pi. Default: this chart's image.
+  image: ""
+  maxWorkspaces: 5
+  idleMinutes: 60
 
 # Lets a shutdown save the snapshot of driven sessions, resumed on the next start.
 terminationGracePeriodSeconds: 30

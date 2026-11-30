@@ -63,7 +63,11 @@ pub(super) fn extension_off(s: &Hooked, k: &Kit, page: Page) -> El {
         .h_full()
         .center()
         .gap(6.0)
-        .child(text(format!("{label} is off")).font(k.ty.body_medium).color(k.c.text_base))
+        .child(
+            text(format!("{label} is off"))
+                .font(k.ty.body_medium)
+                .color(k.c.text_base),
+        )
         .child(
             text("Turn it on in Settings → Extensions.")
                 .font(k.ty.text_small)
@@ -1100,17 +1104,19 @@ pub fn github(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         };
         watch_row = watch_row.child(
             Button::new(label)
-            .icon(if on { &icons::BELL } else { &icons::BELL_OFF })
-            .variant(if on {
-                ButtonVariant::Outline
-            } else {
-                ButtonVariant::GhostMuted
-            })
-            .control_size(ControlSize::Small)
-            .help(format!("A native notification for each new pull request in {repo}"))
-            .on_press(move |s: &mut Hooked| s.toggle_gh_watch(r2.clone()))
-            .build(k)
-            .key(format!("gh-watch-{repo}")),
+                .icon(if on { &icons::BELL } else { &icons::BELL_OFF })
+                .variant(if on {
+                    ButtonVariant::Outline
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+                .control_size(ControlSize::Small)
+                .help(format!(
+                    "A native notification for each new pull request in {repo}"
+                ))
+                .on_press(move |s: &mut Hooked| s.toggle_gh_watch(r2.clone()))
+                .build(k)
+                .key(format!("gh-watch-{repo}")),
         );
     }
     if key == "repo" && !pd.gh_repos.is_empty() {
@@ -1122,7 +1128,11 @@ pub fn github(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         match pd.gh_repo_prs.get(r).map(|v| v["error"].as_str()) {
             None => repo_loading = true,
             Some(Some(e)) => {
-                let who = if several { format!("{r}: ") } else { String::new() };
+                let who = if several {
+                    format!("{r}: ")
+                } else {
+                    String::new()
+                };
                 repo_errors.push(format!("GitHub: {who}{e}"));
             }
             Some(None) => {}
@@ -1306,12 +1316,14 @@ fn gh_row_menu(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
     if is_pr {
         let (u1, u2, u3) = (url.clone(), url.clone(), url.clone());
         m = m
-            .item(MenuItem::new("Review in session").icon(&icons::EYE).on_select(
-                move |s: &mut Hooked| {
-                    s.pages.gh_menu = None;
-                    s.review_pr_in_session(u1.clone());
-                },
-            ))
+            .item(
+                MenuItem::new("Review in session")
+                    .icon(&icons::EYE)
+                    .on_select(move |s: &mut Hooked| {
+                        s.pages.gh_menu = None;
+                        s.review_pr_in_session(u1.clone());
+                    }),
+            )
             .item(
                 MenuItem::new(if approved { "Approved" } else { "Approve" })
                     .icon(&icons::CIRCLE_CHECK)
@@ -1773,7 +1785,9 @@ pub fn flows(s: &Hooked, k: &Kit) -> El {
     );
     for t in v["templates"].as_array().into_iter().flatten() {
         let id = t["id"].as_str().unwrap_or("").to_string();
-        let on = tpl_open.as_ref().is_some_and(|o| o.as_deref() == Some(id.as_str()));
+        let on = tpl_open
+            .as_ref()
+            .is_some_and(|o| o.as_deref() == Some(id.as_str()));
         let chain = t["stages"]
             .as_array()
             .into_iter()
@@ -1801,10 +1815,22 @@ pub fn flows(s: &Hooked, k: &Kit) -> El {
                     .gap(4.0)
                     .radius(k.radius.md)
                     .fill(if on { k.c.layer_02 } else { k.c.layer_01 })
-                    .border(1.0, if on { k.c.border_focus } else { k.c.border_weak })
+                    .border(
+                        1.0,
+                        if on {
+                            k.c.border_focus
+                        } else {
+                            k.c.border_weak
+                        },
+                    )
                     .cursor(Cursor::Pointer)
                     .child(head)
-                    .child(text(chain).font(k.ty.text_xsmall).color(k.c.text_faint).wrap()),
+                    .child(
+                        text(chain)
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.text_faint)
+                            .wrap(),
+                    ),
             )
             .on_press(move |s: &mut Hooked| s.edit_flow_template(Some(tid.clone()))),
         );
@@ -2033,23 +2059,28 @@ fn pipeline(s: &Hooked, k: &Kit, stages: &[Value], states: Option<&Value>) -> El
                         .gap(6.0)
                         .center_y()
                         .child(glyph(tone_icon(t), 14.0, tone_color(k, t)))
-                        .child(
-                            text(name)
-                                .font(k.ty.text_small_medium)
-                                .color(k.c.text_base),
-                        ),
+                        .child(text(name).font(k.ty.text_small_medium).color(k.c.text_base)),
                 )
-                .child(text(label.to_string()).font(k.ty.text_xsmall).color(tone_color(k, t)))
-                .child(text(meta.join(" · ")).font(k.ty.text_xsmall).color(k.c.text_faint));
+                .child(
+                    text(label.to_string())
+                        .font(k.ty.text_xsmall)
+                        .color(tone_color(k, t)),
+                )
+                .child(
+                    text(meta.join(" · "))
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_faint),
+                );
             cc = cc.child(if states.is_some() {
                 let k2 = key.clone();
-                k.interactive(card.cursor(Cursor::Pointer)).on_press(move |s: &mut Hooked| {
-                    s.pages.flow_stage = if s.pages.flow_stage.as_deref() == Some(k2.as_str()) {
-                        None
-                    } else {
-                        Some(k2.clone())
-                    };
-                })
+                k.interactive(card.cursor(Cursor::Pointer))
+                    .on_press(move |s: &mut Hooked| {
+                        s.pages.flow_stage = if s.pages.flow_stage.as_deref() == Some(k2.as_str()) {
+                            None
+                        } else {
+                            Some(k2.clone())
+                        };
+                    })
             } else {
                 card
             });
@@ -2073,7 +2104,11 @@ fn chips(k: &Kit, key: String, items: Vec<(String, bool, Box<dyn Fn(&mut Hooked)
     for (i, (label, on, f)) in items.into_iter().enumerate() {
         r = r.child(
             Button::new(label)
-                .variant(if on { ButtonVariant::Contrast } else { ButtonVariant::Outline })
+                .variant(if on {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Outline
+                })
                 .control_size(ControlSize::Small)
                 .on_press(move |s: &mut Hooked| f(s))
                 .build(k)
@@ -2083,8 +2118,17 @@ fn chips(k: &Kit, key: String, items: Vec<(String, bool, Box<dyn Fn(&mut Hooked)
     r
 }
 
-fn pick(k: &Kit, key: String, label: &str, opts: &[&str], cur: &str, on: impl Fn(&mut Hooked, usize) + Clone + 'static) -> El {
-    let idx = opts.iter().position(|o| *o == cur || (cur.is_empty() && *o == "inherit"));
+fn pick(
+    k: &Kit,
+    key: String,
+    label: &str,
+    opts: &[&str],
+    cur: &str,
+    on: impl Fn(&mut Hooked, usize) + Clone + 'static,
+) -> El {
+    let idx = opts
+        .iter()
+        .position(|o| *o == cur || (cur.is_empty() && *o == "inherit"));
     field(
         k,
         label,
@@ -2109,7 +2153,9 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
 
     let mut acts = row().gap(8.0).center_y();
     if f.id.is_some() {
-        acts = acts.child(small_btn(k, "Duplicate", "flow-tpl-dup".into(), |s| s.duplicate_flow_template()));
+        acts = acts.child(small_btn(k, "Duplicate", "flow-tpl-dup".into(), |s| {
+            s.duplicate_flow_template()
+        }));
     }
     // The stage cards make a long page: Save sits up here too, next to the title.
     acts = acts.child(
@@ -2121,8 +2167,14 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
             .key("flow-tpl-save-top"),
     );
     if let Some(id) = f.id.as_deref().filter(|_| !f.built_in) {
-        let label = if id == "feature" { "Restore built-in" } else { "Delete" };
-        acts = acts.child(small_btn(k, label, "flow-tpl-del".into(), |s| s.delete_flow_template()));
+        let label = if id == "feature" {
+            "Restore built-in"
+        } else {
+            "Delete"
+        };
+        acts = acts.child(small_btn(k, label, "flow-tpl-del".into(), |s| {
+            s.delete_flow_template()
+        }));
     }
 
     let mut c = col()
@@ -2137,9 +2189,13 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
                 .gap(10.0)
                 .center_y()
                 .child(
-                    text(if f.id.is_some() { "Edit template" } else { "New template" })
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base),
+                    text(if f.id.is_some() {
+                        "Edit template"
+                    } else {
+                        "New template"
+                    })
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base),
                 )
                 .child(el().grow(1.0))
                 .child(acts),
@@ -2167,7 +2223,9 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
                         "MAX LOOPS",
                         TextInput::new(&f.max_loops)
                             .width(None)
-                            .on_edit(|s: &mut Hooked| &mut s.pages.flow_tpl.as_mut().unwrap().max_loops)
+                            .on_edit(|s: &mut Hooked| {
+                                &mut s.pages.flow_tpl.as_mut().unwrap().max_loops
+                            })
                             .build(k)
                             .key("flow-tpl-loops"),
                     )
@@ -2195,7 +2253,12 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
         )
         .child(pipeline(s, k, &stages, None));
     if let Some(e) = f.error.as_ref() {
-        c = c.child(text(e.clone()).font(k.ty.text_small_medium).color(k.c.danger.fg).wrap());
+        c = c.child(
+            text(e.clone())
+                .font(k.ty.text_small_medium)
+                .color(k.c.danger.fg)
+                .wrap(),
+        );
     }
 
     for (i, st) in f.stages.iter().enumerate() {
@@ -2206,7 +2269,14 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
             .filter(|o| o.uid != uid)
             .map(|o| {
                 let n = o.name.text.trim();
-                (o.uid, if n.is_empty() { o.key.text.clone() } else { n.to_string() })
+                (
+                    o.uid,
+                    if n.is_empty() {
+                        o.key.text.clone()
+                    } else {
+                        n.to_string()
+                    },
+                )
             })
             .collect();
         let after = chips(
@@ -2228,13 +2298,24 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
             .gap(10.0)
             .radius(k.radius.lg)
             .fill(k.c.layer_01)
-            .border(1.0, if st.decider { k.c.info.border } else { k.c.border_weak })
+            .border(
+                1.0,
+                if st.decider {
+                    k.c.info.border
+                } else {
+                    k.c.border_weak
+                },
+            )
             .child(
                 row()
                     .w_full()
                     .gap(10.0)
                     .center_y()
-                    .child(text(format!("{}", i + 1)).font(k.ty.text_small_medium).color(k.c.text_faint))
+                    .child(
+                        text(format!("{}", i + 1))
+                            .font(k.ty.text_small_medium)
+                            .color(k.c.text_faint),
+                    )
                     .child(
                         field(
                             k,
@@ -2277,9 +2358,15 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
                     .w_full()
                     .gap(8.0)
                     .center_y()
-                    .child(text("Runs after").font(k.ty.text_xsmall_medium).color(k.c.text_muted))
+                    .child(
+                        text("Runs after")
+                            .font(k.ty.text_xsmall_medium)
+                            .color(k.c.text_muted),
+                    )
                     .child(if others.is_empty() {
-                        text("nothing (first stage)").font(k.ty.text_xsmall).color(k.c.text_faint)
+                        text("nothing (first stage)")
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.text_faint)
                     } else {
                         after
                     }),
@@ -2300,15 +2387,30 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
                     .w_full()
                     .gap(12.0)
                     .flex_wrap()
-                    .child(pick(k, format!("flow-tpl-model-{uid}"), "MODEL", &FLOW_MODELS, &st.model, move |s, i| {
-                        s.tpl_stage(uid).model = FLOW_MODELS[i].to_string()
-                    }))
-                    .child(pick(k, format!("flow-tpl-effort-{uid}"), "EFFORT", &FLOW_EFFORTS, &st.effort, move |s, i| {
-                        s.tpl_stage(uid).effort = FLOW_EFFORTS[i].to_string()
-                    }))
-                    .child(pick(k, format!("flow-tpl-mode-{uid}"), "MODE", &FLOW_MODES, &st.mode, move |s, i| {
-                        s.tpl_stage(uid).mode = FLOW_MODES[i].to_string()
-                    })),
+                    .child(pick(
+                        k,
+                        format!("flow-tpl-model-{uid}"),
+                        "MODEL",
+                        &FLOW_MODELS,
+                        &st.model,
+                        move |s, i| s.tpl_stage(uid).model = FLOW_MODELS[i].to_string(),
+                    ))
+                    .child(pick(
+                        k,
+                        format!("flow-tpl-effort-{uid}"),
+                        "EFFORT",
+                        &FLOW_EFFORTS,
+                        &st.effort,
+                        move |s, i| s.tpl_stage(uid).effort = FLOW_EFFORTS[i].to_string(),
+                    ))
+                    .child(pick(
+                        k,
+                        format!("flow-tpl-mode-{uid}"),
+                        "MODE",
+                        &FLOW_MODES,
+                        &st.mode,
+                        move |s, i| s.tpl_stage(uid).mode = FLOW_MODES[i].to_string(),
+                    )),
             )
             .child(
                 row()
@@ -2337,7 +2439,11 @@ fn flow_tpl_editor(s: &Hooked, k: &Kit) -> El {
                     .w_full()
                     .gap(8.0)
                     .center_y()
-                    .child(text("Loops back to").font(k.ty.text_xsmall_medium).color(k.c.text_accent))
+                    .child(
+                        text("Loops back to")
+                            .font(k.ty.text_xsmall_medium)
+                            .color(k.c.text_accent),
+                    )
                     .child(chips(
                         k,
                         format!("flow-tpl-loop-{uid}"),
@@ -2692,15 +2798,24 @@ const TILE_MAX: f32 = 360.0;
 /// Every extension the service lists, as a tile with its switch (as the launcher's Extensions tab),
 /// then what it could not load. Their settings stay in Settings → Extensions.
 pub fn extensions(s: &Hooked, k: &Kit) -> El {
-    let note = |msg: String, color: Color| text(msg).font(k.ty.text_xsmall).color(color).wrap().max_lines(2);
+    let note = |msg: String, color: Color| {
+        text(msg)
+            .font(k.ty.text_xsmall)
+            .color(color)
+            .wrap()
+            .max_lines(2)
+    };
     let mut tiles = row().key("ext-tiles").w_full().gap(10.0).flex_wrap();
     for e in &s.ext.list {
         let (id, on) = (crate::extensions::intern(&e.id), e.enabled);
-        let mut head = row()
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            .child(text(e.label.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate().grow(1.0).min_w(0.0));
+        let mut head = row().w_full().gap(8.0).center_y().child(
+            text(e.label.clone())
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
         if !e.errors.is_empty() {
             head = head.child(pill(k, "error", k.c.danger.fg, k.c.danger.bg));
         }
@@ -2727,22 +2842,55 @@ pub fn extensions(s: &Hooked, k: &Kit) -> El {
             tile = tile.child(note(e.description.clone(), k.c.text_muted));
         }
         if on && !e.active && e.errors.is_empty() {
-            tile = tile.child(note("On, but not available on this machine.".into(), k.c.warning.fg));
+            tile = tile.child(note(
+                "On, but not available on this machine.".into(),
+                k.c.warning.fg,
+            ));
         }
         for x in &e.errors {
-            tile = tile.child(note(x.as_str().map_or_else(|| x.to_string(), str::to_string), k.c.danger.fg));
+            tile = tile.child(note(
+                x.as_str().map_or_else(|| x.to_string(), str::to_string),
+                k.c.danger.fg,
+            ));
         }
-        tiles = tiles.child(tile.child(text(e.provenance()).font(k.ty.text_xsmall).color(k.c.text_faint).truncate()));
+        tiles = tiles.child(
+            tile.child(
+                text(e.provenance())
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_faint)
+                    .truncate(),
+            ),
+        );
     }
-    let named = |v: &Value, what: &str| format!("{} · {}", v["id"].as_str().unwrap_or("?"), v[what].as_str().unwrap_or(""));
+    let named = |v: &Value, what: &str| {
+        format!(
+            "{} · {}",
+            v["id"].as_str().unwrap_or("?"),
+            v[what].as_str().unwrap_or("")
+        )
+    };
     let mut body = col().w_full().padding(24.0).gap(12.0);
     if s.ext.list.is_empty() {
-        body = body.child(text("No extension.").font(k.ty.text_small).color(k.c.text_faint));
+        body = body.child(
+            text("No extension.")
+                .font(k.ty.text_small)
+                .color(k.c.text_faint),
+        );
     }
     body = body
         .child(tiles)
-        .children(s.ext.rejected.iter().map(|r| note(format!("Not loaded: {}", named(r, "error")), k.c.danger.fg)))
-        .children(s.ext.pending.iter().map(|p| note(named(p, "state"), k.c.text_muted)));
+        .children(
+            s.ext
+                .rejected
+                .iter()
+                .map(|r| note(format!("Not loaded: {}", named(r, "error")), k.c.danger.fg)),
+        )
+        .children(
+            s.ext
+                .pending
+                .iter()
+                .map(|p| note(named(p, "state"), k.c.text_muted)),
+        );
     let actions = Button::new("Settings")
         .icon(&icons::GEAR)
         .variant(ButtonVariant::GhostMuted)
@@ -2750,5 +2898,11 @@ pub fn extensions(s: &Hooked, k: &Kit) -> El {
         .help("Extension settings: Settings → Extensions")
         .on_press(|s: &mut Hooked| s.go(Page::Settings))
         .build(k);
-    page(k, "extensions", "Extensions", actions, scroll("extensions-scroll", body))
+    page(
+        k,
+        "extensions",
+        "Extensions",
+        actions,
+        scroll("extensions-scroll", body),
+    )
 }

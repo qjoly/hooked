@@ -9,7 +9,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Base64
 
 // hooked's shells (server/terminal.js): real PTYs in the hooked process, tagged with a session but
@@ -80,7 +79,7 @@ fun sseBytes(line: String): ByteArray? {
  */
 fun HookedClient.terminalStream(id: String): Flow<TermStreamEvent> = channelFlow {
     while (isActive) {
-        val c = URL(url("api/terminal/stream", mapOf("id" to id))).openConnection() as HttpURLConnection
+        val c = open(url("api/terminal/stream", mapOf("id" to id)))
         c.connectTimeout = 10_000
         // Three missed 15 s heartbeats mean a dead connection.
         c.readTimeout = 45_000

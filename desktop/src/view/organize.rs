@@ -857,35 +857,33 @@ fn account(s: &Hooked, k: &Kit, a: &crate::account::AccountWin) -> El {
             body = body.child(server_card(k, a, p));
         }
     }
-    body = body
-        .child(super::section_title(k, "ADD"))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    TextInput::new(&a.new_name)
-                        .placeholder("A Claude account: name it, then sign it in")
-                        .width(None)
-                        .on_edit(|s: &mut H| match s.picker.as_mut() {
-                            Some(Picker::Account(a)) => &mut a.new_name,
-                            _ => unreachable!("account closed while editing"),
-                        })
-                        .on_submit(|s: &mut H, _| s.account_add())
-                        .build(k)
-                        .grow(1.0)
-                        .key("acc-new-name"),
-                )
-                .child(
-                    Button::new("Add account")
-                        .variant(ButtonVariant::Outline)
-                        .disabled(a.busy || a.login.is_some() || a.new_name.text.trim().is_empty())
-                        .on_press(|s: &mut H| s.account_add())
-                        .build(k)
-                        .key("acc-add"),
-                ),
-        );
+    body = body.child(super::section_title(k, "ADD")).child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                TextInput::new(&a.new_name)
+                    .placeholder("A Claude account: name it, then sign it in")
+                    .width(None)
+                    .on_edit(|s: &mut H| match s.picker.as_mut() {
+                        Some(Picker::Account(a)) => &mut a.new_name,
+                        _ => unreachable!("account closed while editing"),
+                    })
+                    .on_submit(|s: &mut H, _| s.account_add())
+                    .build(k)
+                    .grow(1.0)
+                    .key("acc-new-name"),
+            )
+            .child(
+                Button::new("Add account")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(a.busy || a.login.is_some() || a.new_name.text.trim().is_empty())
+                    .on_press(|s: &mut H| s.account_add())
+                    .build(k)
+                    .key("acc-add"),
+            ),
+    );
     body = match a.server.as_ref() {
         Some(f) => body.child(server_form(k, f)),
         None => body.child(
@@ -902,13 +900,17 @@ fn account(s: &Hooked, k: &Kit, a: &crate::account::AccountWin) -> El {
         .key("acc-scroll")
         .w_full()
         .max_h(560.0)
-        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
         .child(body);
     modal(k, "account-modal", "Accounts", scroll)
 }
 
 fn plan_of(info: &serde_json::Value) -> Option<String> {
-    let t = info["subscriptionType"].as_str().filter(|t| !t.is_empty())?;
+    let t = info["subscriptionType"]
+        .as_str()
+        .filter(|t| !t.is_empty())?;
     let mut c = t.chars();
     Some(c.next()?.to_uppercase().chain(c).collect())
 }
@@ -926,10 +928,11 @@ fn account_card(
     let key = c.key.clone();
     let signing = a.login_key.as_deref() == Some(key.as_str()) && a.login.is_some();
 
-    let mut title = row()
-        .gap(6.0)
-        .center_y()
-        .child(text(c.label.clone()).font(k.ty.ui_medium).color(k.c.text_base));
+    let mut title = row().gap(6.0).center_y().child(
+        text(c.label.clone())
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base),
+    );
     if is_default {
         title = title.child(
             text("Default")
@@ -939,7 +942,11 @@ fn account_card(
         );
     }
     if let Some(plan) = plan_of(&info) {
-        title = title.child(text(plan).font(k.ty.text_xsmall_medium).color(k.c.text_faint));
+        title = title.child(
+            text(plan)
+                .font(k.ty.text_xsmall_medium)
+                .color(k.c.text_faint),
+        );
     }
     let mut who = col().gap(2.0).child(title);
     if logged_in {
@@ -957,7 +964,11 @@ fn account_card(
             );
         }
     } else if signed_out {
-        who = who.child(text("Not signed in").font(k.ty.text_small).color(k.c.warning.fg));
+        who = who.child(
+            text("Not signed in")
+                .font(k.ty.text_small)
+                .color(k.c.warning.fg),
+        );
     }
     if c.key.is_empty() {
         who = who.child(
@@ -968,13 +979,23 @@ fn account_card(
     }
 
     let mut card = col()
-        .key(format!("acc-{}", if key.is_empty() { "main" } else { &key }))
+        .key(format!(
+            "acc-{}",
+            if key.is_empty() { "main" } else { &key }
+        ))
         .w_full()
         .gap(8.0)
         .padding(12.0)
         .radius(k.radius.lg)
         .fill(k.c.layer_01)
-        .border(1.0, if is_default { k.c.border_base } else { k.c.border_weak })
+        .border(
+            1.0,
+            if is_default {
+                k.c.border_base
+            } else {
+                k.c.border_weak
+            },
+        )
         .child(who);
 
     // Actions: the same ones as the web account menu, as buttons.
@@ -984,7 +1005,10 @@ fn account_card(
             .disabled(a.busy)
             .on_press(move |s: &mut H| f(s))
             .build(k)
-            .key(format!("acc-{id}-{}", if key.is_empty() { "main" } else { &key }))
+            .key(format!(
+                "acc-{id}-{}",
+                if key.is_empty() { "main" } else { &key }
+            ))
     };
     let mut acts = row().gap(6.0).flex_wrap();
     if signed_out && !signing {
@@ -1052,7 +1076,12 @@ fn account_card(
     card = card.child(acts);
 
     if let Some((_, e)) = a.card_error.as_ref().filter(|(ek, _)| *ek == key) {
-        card = card.child(text(e.clone()).font(k.ty.text_small).color(k.c.danger.fg).wrap());
+        card = card.child(
+            text(e.clone())
+                .font(k.ty.text_small)
+                .color(k.c.danger.fg)
+                .wrap(),
+        );
     }
     if let Some((kind, _)) = a.confirm.as_ref().filter(|(_, ck)| *ck == key) {
         let (msg, go): (String, Box<dyn Fn(&mut H)>) = if *kind == "logout" {
@@ -1068,11 +1097,23 @@ fn account_card(
         } else {
             let kk = key.clone();
             (
-                format!("Remove “{}”? It is signed out and leaves this list. Its folder stays on disk.", c.label),
+                format!(
+                    "Remove “{}”? It is signed out and leaves this list. Its folder stays on disk.",
+                    c.label
+                ),
                 Box::new(move |s| s.account_remove(&kk)),
             )
         };
-        card = card.child(confirm_row(k, msg, if *kind == "logout" { "Sign out" } else { "Remove" }, go));
+        card = card.child(confirm_row(
+            k,
+            msg,
+            if *kind == "logout" {
+                "Sign out"
+            } else {
+                "Remove"
+            },
+            go,
+        ));
     }
     if signing {
         card = card.child(login_flow(k, a));
@@ -1152,13 +1193,21 @@ fn server_card(k: &Kit, a: &crate::account::AccountWin, p: &crate::profiles::Pro
                 }),
         );
     if let Some((_, e)) = a.card_error.as_ref().filter(|(ek, _)| *ek == id) {
-        card = card.child(text(e.clone()).font(k.ty.text_small).color(k.c.danger.fg).wrap());
+        card = card.child(
+            text(e.clone())
+                .font(k.ty.text_small)
+                .color(k.c.danger.fg)
+                .wrap(),
+        );
     }
     if a.confirm.as_ref().is_some_and(|(_, ck)| *ck == id) {
         let kk = id.clone();
         card = card.child(confirm_row(
             k,
-            format!("Remove “{}”? Sessions that ran on it can no longer be resumed there.", p.name()),
+            format!(
+                "Remove “{}”? Sessions that ran on it can no longer be resumed there.",
+                p.name()
+            ),
             "Remove",
             Box::new(move |s| s.account_remove(&kk)),
         ));
@@ -1170,7 +1219,11 @@ fn server_form(k: &Kit, f: &crate::account::ServerForm) -> El {
     use super::settings::{chip, chips};
     use crate::account::Probe;
     use crate::app::Hooked as H;
-    let field = |edit: &rune::TextEdit, hint: &str, key: &'static str, secure: bool, pick: fn(&mut crate::account::ServerForm) -> &mut rune::TextEdit| {
+    let field = |edit: &rune::TextEdit,
+                 hint: &str,
+                 key: &'static str,
+                 secure: bool,
+                 pick: fn(&mut crate::account::ServerForm) -> &mut rune::TextEdit| {
         let mut t = TextInput::new(edit)
             .placeholder(hint)
             .width(None)
@@ -1195,15 +1248,37 @@ fn server_form(k: &Kit, f: &crate::account::ServerForm) -> El {
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_base)
         .child(super::section_title(k, "NEW SERVER"))
-        .child(field(&f.name, "Name (LM Studio)", "srv-name", false, |f| &mut f.name))
-        .child(field(&f.url, "Address (http://127.0.0.1:1234)", "srv-url", false, |f| &mut f.url))
-        .child(field(&f.token, "Token (optional)", "srv-token", true, |f| &mut f.token))
-        .child(field(&f.ctx, "Context window the server loads models at (optional)", "srv-ctx", false, |f| &mut f.ctx))
+        .child(field(&f.name, "Name (LM Studio)", "srv-name", false, |f| {
+            &mut f.name
+        }))
+        .child(field(
+            &f.url,
+            "Address (http://127.0.0.1:1234)",
+            "srv-url",
+            false,
+            |f| &mut f.url,
+        ))
+        .child(field(
+            &f.token,
+            "Token (optional)",
+            "srv-token",
+            true,
+            |f| &mut f.token,
+        ))
+        .child(field(
+            &f.ctx,
+            "Context window the server loads models at (optional)",
+            "srv-ctx",
+            false,
+            |f| &mut f.ctx,
+        ))
         .child(
             row().child(
                 Button::new("Test the address")
                     .variant(ButtonVariant::Outline)
-                    .disabled(f.url.text.trim().is_empty() || matches!(f.probe, Some(Probe::Loading)))
+                    .disabled(
+                        f.url.text.trim().is_empty() || matches!(f.probe, Some(Probe::Loading)),
+                    )
                     .on_press(|s: &mut H| s.server_test())
                     .build(k)
                     .key("srv-test"),
@@ -1211,11 +1286,20 @@ fn server_form(k: &Kit, f: &crate::account::ServerForm) -> El {
         );
     match &f.probe {
         Some(Probe::Loading) => {
-            c = c.child(text("Asking the server…").font(k.ty.text_small).color(k.c.text_faint));
+            c = c.child(
+                text("Asking the server…")
+                    .font(k.ty.text_small)
+                    .color(k.c.text_faint),
+            );
         }
         Some(Probe::Done { models, error }) => {
             if let Some(e) = error {
-                c = c.child(text(e.clone()).font(k.ty.text_small).color(k.c.danger.fg).wrap());
+                c = c.child(
+                    text(e.clone())
+                        .font(k.ty.text_small)
+                        .color(k.c.danger.fg)
+                        .wrap(),
+                );
             }
             if !models.is_empty() {
                 c = c
@@ -1229,14 +1313,20 @@ fn server_form(k: &Kit, f: &crate::account::ServerForm) -> El {
                             .iter()
                             .map(|m| {
                                 let id = m.id.clone();
-                                chip(k, format!("srv-m-{id}"), m.label.clone(), f.kept.contains(&id), move |s| {
-                                    if let Some(Picker::Account(a)) = s.picker.as_mut()
-                                        && let Some(f) = a.server.as_mut()
-                                        && !f.kept.remove(&id)
-                                    {
-                                        f.kept.insert(id.clone());
-                                    }
-                                })
+                                chip(
+                                    k,
+                                    format!("srv-m-{id}"),
+                                    m.label.clone(),
+                                    f.kept.contains(&id),
+                                    move |s| {
+                                        if let Some(Picker::Account(a)) = s.picker.as_mut()
+                                            && let Some(f) = a.server.as_mut()
+                                            && !f.kept.remove(&id)
+                                        {
+                                            f.kept.insert(id.clone());
+                                        }
+                                    },
+                                )
                             })
                             .collect(),
                     ));
@@ -1262,7 +1352,9 @@ fn server_form(k: &Kit, f: &crate::account::ServerForm) -> El {
             .child(
                 Button::new("Add server")
                     .variant(ButtonVariant::Contrast)
-                    .disabled(f.saving || f.name.text.trim().is_empty() || f.url.text.trim().is_empty())
+                    .disabled(
+                        f.saving || f.name.text.trim().is_empty() || f.url.text.trim().is_empty(),
+                    )
                     .on_press(|s: &mut H| s.server_add())
                     .build(k)
                     .key("srv-add"),
@@ -1273,7 +1365,9 @@ fn server_form(k: &Kit, f: &crate::account::ServerForm) -> El {
 /// The sign-in in flight, inside the card it is on.
 fn login_flow(k: &Kit, a: &crate::account::AccountWin) -> El {
     use crate::app::Hooked as H;
-    let Some(l) = a.login.as_ref() else { return el() };
+    let Some(l) = a.login.as_ref() else {
+        return el();
+    };
     let mut flow = col().w_full().gap(8.0);
     if l["starting"] == true {
         flow = flow.child(
@@ -1345,7 +1439,11 @@ fn login_flow(k: &Kit, a: &crate::account::AccountWin) -> El {
             );
         }
     } else {
-        flow = flow.child(text("Starting…").font(k.ty.text_small).color(k.c.text_faint));
+        flow = flow.child(
+            text("Starting…")
+                .font(k.ty.text_small)
+                .color(k.c.text_faint),
+        );
     }
     if l["done"] != true {
         flow = flow.child(
@@ -1405,7 +1503,9 @@ fn move_modal(s: &Hooked, k: &Kit, w: &crate::profiles::MoveWin) -> El {
                             p.name()
                         };
                         let on = w.target.as_deref() == Some(p.id.as_str());
-                        chip(k, format!("mv-{id}"), label, on, move |s: &mut H| s.move_pick(&id))
+                        chip(k, format!("mv-{id}"), label, on, move |s: &mut H| {
+                            s.move_pick(&id)
+                        })
                     })
                     .collect(),
             ),
@@ -1472,7 +1572,12 @@ fn move_modal(s: &Hooked, k: &Kit, w: &crate::profiles::MoveWin) -> El {
         );
     }
     if let Some(e) = w.error.as_ref() {
-        body = body.child(text(e.clone()).font(k.ty.text_small).color(k.c.danger.fg).wrap());
+        body = body.child(
+            text(e.clone())
+                .font(k.ty.text_small)
+                .color(k.c.danger.fg)
+                .wrap(),
+        );
     }
     body = body.child(
         row()

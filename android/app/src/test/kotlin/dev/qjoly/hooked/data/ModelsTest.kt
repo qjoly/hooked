@@ -20,6 +20,12 @@ class ModelsTest {
         assertEquals(1794517033207L, s.lastActivity)
         assertEquals(5 * 60_000L, s.cache!!.ttlMs)
         assertEquals("m", s.motherId)
+        assertNull(s.machineLabel)
+    }
+
+    @Test fun `a hub machine's session carries its badge`() {
+        assertEquals("Mac mini", Session.of(json("""{"id":"a","node":"mini","nodeLabel":"Mac mini"}""")).machineLabel)
+        assertEquals("mini", Session.of(json("""{"id":"a","node":"mini"}""")).machineLabel)
     }
 
     @Test fun `message parts and their fallback`() {

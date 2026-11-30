@@ -98,18 +98,21 @@ pub fn normalize_server(raw: &str) -> Option<String> {
 pub struct Reply {
     pub status: u16,
     pub body: String,
+    /// The `X-Hooked-Auth` header of a refusal (`crate::server::auth_refusal`).
+    pub auth: Option<String>,
 }
 
-/// GET `url`, or POST `body` as JSON to it.
+/// GET `url`, or POST `body` as JSON to it, with `Authorization: <bearer>` when given.
 #[cfg(not(target_arch = "wasm32"))]
-fn send(url: &str, body: Option<Value>, timeout: Duration) -> Result<Reply, String> {
+fn send(url: &str, body: Option<Value>, timeout: Duration, bearer: Option<&str>) -> Result<Reply, String> {
     let a: Agent = config().timeout_global(Some(timeout)).build().into();
     let resp = match body {
-        Some(b) => a.post(url).send_json(b),
-        None => a.get(url).call(),
+        Some(b) => with_bearer(a.post(url), bearer).send_json(b),
+        None => with_bearer(a.get(url), bearer).call(),
     }
     .map_err(|e| e.to_string())?;
     let status = resp.status().as_u16();
+    let auth = auth_header(&resp);
     // ureq caps a body it reads at 10 MB, and a long conversation or a CI log can be larger.
     let body = resp
         .into_body()
@@ -117,13 +120,39 @@ fn send(url: &str, body: Option<Value>, timeout: Duration) -> Result<Reply, Stri
         .limit(u64::MAX)
         .read_to_string()
         .map_err(|e| e.to_string())?;
-    Ok(Reply { status, body })
+    Ok(Reply { status, body, auth })
 }
 
-/// The browser has its own timeouts.
+/// The browser has its own timeouts, and signs in with its cookie: no bearer token.
 #[cfg(target_arch = "wasm32")]
-fn send(url: &str, body: Option<Value>, _timeout: Duration) -> Result<Reply, String> {
+fn send(url: &str, body: Option<Value>, _timeout: Duration, _bearer: Option<&str>) -> Result<Reply, String> {
     crate::web::request(url, body.map(|b| b.to_string()).as_deref())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn with_bearer<B>(r: ureq::RequestBuilder<B>, bearer: Option<&str>) -> ureq::RequestBuilder<B> {
+    match bearer {
+        Some(v) => r.header("Authorization", v),
+        None => r,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn auth_header(resp: &Response<Body>) -> Option<String> {
+    resp.headers()
+        .get("x-hooked-auth")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reply_auth(r: &Reply) -> Option<&str> {
+    r.auth.as_deref()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn reply_auth(_r: &Reply) -> Option<&str> {
+    None
 }
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -156,30 +185,121 @@ pub fn enc(s: &str) -> String {
     out
 }
 
-/// The URL a request goes to: the local service, unless it names a session of a remote hooked
-/// instance (`crate::remote`, off by default), which is then asked directly. The second value
-/// is that instance's base URL.
-fn target(path: &str, body: Option<&Value>) -> Result<(String, Option<String>), String> {
+/// Where a request goes and with which credential.
+struct Target {
+    url: String,
+    /// The base URL of the remote instance it goes to, `None` for the configured service.
+    remote: Option<String>,
+    token: Option<String>,
+}
+
+impl Target {
+    fn local(path: &str) -> Target {
+        Target { url: format!("{}{path}", base()), remote: None, token: crate::server::token() }
+    }
+
+    /// One given service, whatever the path names: the configured one, or a remote instance.
+    fn at(base_url: &str, path: &str) -> Target {
+        if base_url == base() {
+            return Target::local(path);
+        }
+        Target {
+            url: format!("{base_url}{path}"),
+            remote: Some(base_url.to_string()),
+            token: crate::remote::token_for(base_url),
+        }
+    }
+
+    /// The `Authorization` value for this service, when it has a token.
+    fn bearer(&self) -> Option<String> {
+        crate::server::bearer(self.token.as_deref())
+    }
+
+    /// Adds `Authorization: Bearer <token>` when this service has a token.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn authed<B>(&self, r: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        with_bearer(r, self.bearer().as_deref())
+    }
+
+    /// The message of a refusal for want of a token, given a response's status and
+    /// `X-Hooked-Auth` header; noted for the configured service so the connection dot and the
+    /// Deck can say why.
+    fn refusal(&self, status: u16, header: Option<&str>) -> Option<String> {
+        let name = self
+            .remote
+            .as_deref()
+            .map(|b| crate::remote::name_of(b).unwrap_or_else(|| b.to_string()));
+        let why = crate::server::auth_refusal(status, header, name.as_deref());
+        if self.remote.is_none() {
+            crate::server::note_auth(why.is_some());
+        }
+        why
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn auth_refusal(&self, resp: &Response<Body>) -> Option<String> {
+        self.refusal(resp.status().as_u16(), auth_header(resp).as_deref())
+    }
+
+    /// GET this target, or POST `body` as JSON to it.
+    fn send(&self, body: Option<Value>, timeout: Duration) -> Result<Reply, String> {
+        send(&self.url, body, timeout, self.bearer().as_deref())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn get(&self, a: &Agent) -> Result<Response<Body>, String> {
+        self.authed(a.get(&self.url)).call().map_err(|e| e.to_string())
+    }
+
+    fn read(&self, r: Result<Reply, String>) -> Result<Value, String> {
+        let resp = r?;
+        if let Some(why) = self.refusal(resp.status, reply_auth(&resp)) {
+            return Err(why);
+        }
+        read(Ok(resp))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn success(&self, r: Result<Response<Body>, String>) -> Result<Response<Body>, String> {
+        let resp = r?;
+        if let Some(why) = self.auth_refusal(&resp) {
+            return Err(why);
+        }
+        success(Ok(resp))
+    }
+}
+
+/// The URL a request goes to: the configured service, unless it names a session of a remote
+/// hooked instance (`crate::remote`, off by default), which is then asked directly. A session
+/// of a hub's machine goes to the hub, which routes it.
+fn target(path: &str, body: Option<&Value>) -> Result<Target, String> {
     match crate::remote::route(path, body) {
-        crate::remote::Route::Local => Ok((format!("{}{path}", base()), None)),
-        crate::remote::Route::Remote(b) => Ok((format!("{b}{path}"), Some(b))),
+        crate::remote::Route::Local => Ok(Target::local(path)),
+        crate::remote::Route::Remote(b) => Ok(Target::at(&b, path)),
         crate::remote::Route::Refused(why) => Err(why),
     }
 }
 
-/// The base URL of the service a session runs on, for links that open it in a browser.
+/// The machine a session runs on: a remote instance's, a hub machine's, `None` for a local one.
+pub fn machine_of(session: &str) -> Option<crate::remote::Instance> {
+    crate::remote::instance_of(session).or_else(|| crate::hub::instance_of(session))
+}
+
+/// The base URL of the service a session runs on, for links that open it in a browser. A hub
+/// machine's session is opened on the hub.
 pub fn base_of(session: &str) -> String {
     crate::remote::instance_of(session).map_or_else(base, |i| i.url)
 }
 
 pub fn get(path: &str) -> Result<Value, String> {
-    let (url, _) = target(path, None)?;
-    read(send(&url, None, TIMEOUT))
+    let t = target(path, None)?;
+    t.read(t.send(None, TIMEOUT))
 }
 
 /// A read from one given service, whatever the path names: how a remote instance is polled.
 pub fn get_from(base: &str, path: &str) -> Result<Value, String> {
-    read(send(&format!("{base}{path}"), None, Duration::from_secs(8)))
+    let t = Target::at(base, path);
+    t.read(t.send(None, Duration::from_secs(8)))
 }
 
 /// What the service says the latest pre-release build is (`GET /api/updates`, docs/updates.md).
@@ -222,7 +342,7 @@ pub fn download(url: &str, dest: &std::path::Path) -> Result<String, String> {
 
 #[cfg(target_arch = "wasm32")]
 pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
-    let (url, _) = target(path, None)?;
+    let url = target(path, None)?.url;
     match crate::web::bytes(&url)? {
         (code @ 400.., _) => Err(format!("HTTP {code}")),
         (_, bytes) => Ok(bytes),
@@ -231,8 +351,8 @@ pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
-    let (url, _) = target(path, None)?;
-    let resp = success(agent().get(&url).call())?;
+    let t = target(path, None)?;
+    let resp = t.success(t.get(&agent()))?;
     let mut out = Vec::new();
     resp.into_body()
         .into_reader()
@@ -243,14 +363,18 @@ pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
 
 /// The JSON body whatever the status, for endpoints that explain a refusal in it.
 pub fn post_any(path: &str, body: Value) -> Result<Value, String> {
-    let (url, _) = target(path, Some(&body))?;
-    json(&send(&url, Some(body), TIMEOUT)?)
+    let t = target(path, Some(&body))?;
+    let resp = t.send(Some(body), TIMEOUT)?;
+    if let Some(why) = t.refusal(resp.status, reply_auth(&resp)) {
+        return Err(why);
+    }
+    json(&resp)
 }
 
 pub fn post(path: &str, body: Value) -> Result<Value, String> {
-    let (url, remote) = target(path, Some(&body))?;
-    let r = read(send(&url, Some(body), TIMEOUT));
-    if let (Some(base), Ok(v)) = (&remote, &r) {
+    let t = target(path, Some(&body))?;
+    let r = t.read(t.send(Some(body), TIMEOUT));
+    if let (Some(base), Ok(v)) = (&t.remote, &r) {
         crate::remote::store_answer(base, path, v);
     }
     r
@@ -299,7 +423,7 @@ fn json(resp: &Reply) -> Result<Value, String> {
 /// `crate::web::follow`, which can't block like [`follow`].
 #[cfg(target_arch = "wasm32")]
 pub fn stream_url(path: &str) -> Result<String, String> {
-    target(path, None).map(|(url, _)| url)
+    target(path, None).map(|t| t.url)
 }
 
 /// Only the terminal still calls this blocking form on the web, and no terminal opens there
@@ -315,8 +439,13 @@ pub fn follow(path: &str, mut on_data: impl FnMut(&str) -> bool) -> Result<(), S
         .timeout_per_read(Some(Duration::from_secs(45)))
         .build()
         .into();
-    let (url, _) = target(path, None)?;
-    let resp = success(a.get(&url).header("Accept", "text/event-stream").call())?;
+    let t = target(path, None)?;
+    let resp = t.success(
+        t.authed(a.get(&t.url))
+            .header("Accept", "text/event-stream")
+            .call()
+            .map_err(|e| e.to_string()),
+    )?;
     for line in BufReader::new(resp.into_body().into_reader()).lines() {
         let line = line.map_err(|e| e.to_string())?;
         if let Some(d) = line.strip_prefix("data:")
@@ -396,8 +525,13 @@ pub struct Session {
     pub provider: Option<String>,
     /// The connection profile (account or server) the session runs on; none on the main account.
     pub profile: Option<crate::profiles::ProfileRef>,
-    /// The remote hooked instance the session runs on (`crate::remote`), `None` for a local
-    /// one. Set by this app when it lists an instance, never read from the wire.
+    /// The machine of a hub the session runs on (`crate::hub`), as the hub stamps it; `None`
+    /// for one of the hub's own, or on a hooked that is no hub.
+    pub node: Option<String>,
+    pub node_label: Option<String>,
+    /// The remote hooked instance the session runs on (`crate::remote`), or the hub machine
+    /// (`crate::hub`, `node` set), `None` for a local one. Set by this app when it lists the
+    /// sessions, never read from the wire.
     #[serde(skip)]
     pub remote: Option<crate::remote::Instance>,
 }
@@ -653,14 +787,19 @@ pub fn sessions_full() -> Result<(Vec<Session>, Providers), String> {
     if let Ok(mut g) = PROVIDER_LIST.write() {
         *g = providers.list.clone();
     }
-    Ok((
-        crate::remote::merge_sessions(p.sessions.into_iter().filter(|s| !s.id.is_empty()).collect()),
-        providers,
-    ))
+    let list = p.sessions.into_iter().filter(|s| !s.id.is_empty()).collect();
+    Ok((local_merged(list), providers))
 }
 
 pub fn sessions() -> Result<Vec<Session>, String> {
-    Ok(crate::remote::merge_sessions(session_list(get("/api/sessions")?)?))
+    Ok(local_merged(session_list(get("/api/sessions")?)?))
+}
+
+/// The configured service's list, its hub machines' sessions stamped, then the remote
+/// instances' sessions.
+fn local_merged(mut list: Vec<Session>) -> Vec<Session> {
+    crate::hub::stamp(&mut list, &base());
+    crate::remote::merge_sessions(list)
 }
 
 /// What one remote instance lists.
@@ -1128,7 +1267,7 @@ pub struct Detail {
 pub fn detail(id: &str) -> Result<Detail, String> {
     let mut d: Detail = decode(get(&format!("/api/session?id={}", enc(id)))?)?;
     // Answered by the instance the session runs on, which does not know it is remote to us.
-    d.session.remote = crate::remote::instance_of(id);
+    d.session.remote = machine_of(id);
     Ok(d)
 }
 
@@ -1348,10 +1487,10 @@ pub fn run_command(id: &str, command: &str, on_output: impl FnMut(&str)) -> Resu
         .build()
         .into();
     let body = json!({ "id": id, "command": command });
-    let (url, _) = target("/api/run-command", Some(&body))?;
-    let resp = a.post(&url).send_json(body).map_err(|e| e.to_string())?;
+    let t = target("/api/run-command", Some(&body))?;
+    let resp = t.authed(a.post(&t.url)).send_json(body).map_err(|e| e.to_string())?;
     if resp.status().as_u16() >= 400 {
-        return read(send_failed(resp));
+        return t.read(send_failed(resp));
     }
     let lines = BufReader::new(resp.into_body().into_reader()).lines();
     command_result(lines.map(|l| l.map_err(|e| e.to_string())), on_output)
@@ -1360,8 +1499,9 @@ pub fn run_command(id: &str, command: &str, on_output: impl FnMut(&str)) -> Resu
 #[cfg(not(target_arch = "wasm32"))]
 fn send_failed(resp: Response<Body>) -> Result<Reply, String> {
     let status = resp.status().as_u16();
+    let auth = auth_header(&resp);
     let body = resp.into_body().read_to_string().unwrap_or_default();
-    Ok(Reply { status, body })
+    Ok(Reply { status, body, auth })
 }
 
 /// The web build gets the output in one piece, once the command is over: a synchronous request
@@ -1369,10 +1509,10 @@ fn send_failed(resp: Response<Body>) -> Result<Reply, String> {
 #[cfg(target_arch = "wasm32")]
 pub fn run_command(id: &str, command: &str, on_output: impl FnMut(&str)) -> Result<Value, String> {
     let body = json!({ "id": id, "command": command });
-    let (url, _) = target("/api/run-command", Some(&body))?;
-    let resp = send(&url, Some(body), Duration::from_secs(150))?;
+    let t = target("/api/run-command", Some(&body))?;
+    let resp = t.send(Some(body), Duration::from_secs(150))?;
     if resp.status >= 400 {
-        return read(Ok(resp));
+        return t.read(Ok(resp));
     }
     let lines = resp.body.lines().map(|l| Ok(l.to_string()));
     command_result(lines, on_output)
@@ -1514,9 +1654,10 @@ pub fn set_side_quest(id: &str, key: &str, state: &str) -> Result<(), String> {
     .map(|_| ())
 }
 
-pub fn launch(req: &Launch) -> Result<String, String> {
+/// `node`: the hub machine to launch on (`/n/<node>/api/launch`), `None` for the service itself.
+pub fn launch(req: &Launch, node: Option<&str>) -> Result<String, String> {
     let v = post(
-        "/api/launch",
+        &crate::hub::on_machine(node, "/api/launch"),
         serde_json::to_value(req).map_err(|e| e.to_string())?,
     )?;
     v["sessionId"]
@@ -1556,14 +1697,20 @@ pub fn gh_view(url: &str) -> Result<Value, String> {
 
 /// `remote_session`: the session the image is for, when it runs on a remote hooked instance.
 /// The endpoint carries no session of its own, so this is what sends the upload over there.
-pub fn upload_image(mime: &str, bytes: &[u8], remote_session: Option<&str>) -> Result<String, String> {
+/// `node`: the hub machine a new session is about to be launched on, which must hold the image.
+pub fn upload_image(
+    mime: &str,
+    bytes: &[u8],
+    remote_session: Option<&str>,
+    node: Option<&str>,
+) -> Result<String, String> {
     use base64::Engine;
     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
     let mut body = json!({ "dataUrl": format!("data:{mime};base64,{data}") });
     if let Some(id) = remote_session {
         body["id"] = json!(id);
     }
-    let v = post("/api/upload-image", body)?;
+    let v = post(&crate::hub::on_machine(node, "/api/upload-image"), body)?;
     v["path"]
         .as_str()
         .map(str::to_string)
@@ -1819,6 +1966,64 @@ pub fn trace_tool(id: &str, tool: &str) -> Result<(String, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A one-request HTTP server on a free local port: answers `response`, hands back the request
+    /// head it got.
+    fn serve_once(response: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && sock.read(&mut byte).unwrap_or(0) == 1 {
+                head.push(byte[0]);
+            }
+            let _ = sock.write_all(response.as_bytes());
+            let _ = tx.send(String::from_utf8_lossy(&head).to_lowercase());
+        });
+        (url, rx)
+    }
+
+    const OK: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+    const REFUSED: &str = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nX-Hooked-Auth: tokens\r\nContent-Length: 46\r\nConnection: close\r\n\r\n{\"ok\":false,\"error\":\"authentication required\"}";
+
+    #[test]
+    fn every_request_carries_the_token_when_there_is_one() {
+        let (url, head) = serve_once(OK);
+        let t = Target { url: format!("{url}/api/sessions"), remote: Some(url.clone()), token: Some("hkd_test_fixture".into()) };
+        assert_eq!(t.read(t.send(None, TIMEOUT)).unwrap(), json!({ "ok": true }));
+        assert!(head.recv().unwrap().contains("\r\nauthorization: bearer hkd_test_fixture\r\n"));
+
+        let (url, head) = serve_once(OK);
+        let t = Target { url: format!("{url}/api/reply"), remote: Some(url.clone()), token: Some("hkd_p".into()) };
+        assert!(t.read(t.send(Some(json!({})), TIMEOUT)).is_ok());
+        assert!(head.recv().unwrap().contains("authorization: bearer hkd_p"));
+
+        // none without a token
+        let (url, head) = serve_once(OK);
+        let t = Target { url: format!("{url}/api/sessions"), remote: Some(url.clone()), token: None };
+        assert!(t.read(t.send(None, TIMEOUT)).is_ok());
+        assert!(!head.recv().unwrap().contains("authorization"));
+    }
+
+    #[test]
+    fn a_401_asking_for_a_token_says_where_to_set_it() {
+        let (url, _head) = serve_once(REFUSED);
+        let t = Target { url: format!("{url}/api/sessions"), remote: Some(url.clone()), token: None };
+        let e = t.read(t.send(None, TIMEOUT)).unwrap_err();
+        assert!(e.contains("requires a token"), "{e}");
+        assert!(e.contains("Remote instances"), "{e}");
+    }
+
+    #[test]
+    fn hub_sessions_carry_their_machine_from_the_wire() {
+        let s: Session = decode(json!({ "id": "a", "node": "laptop", "nodeLabel": "My laptop", "state": "idle" })).unwrap();
+        assert_eq!((s.node.as_deref(), s.node_label.as_deref()), (Some("laptop"), Some("My laptop")));
+        assert_eq!(s.remote, None);
+    }
 
     #[test]
     fn plan_answers_use_the_services_names() {

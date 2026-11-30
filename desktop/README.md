@@ -2,8 +2,19 @@
 
 The dashboard as a native app, built with [Rune](https://github.com/anomalyco/rune), a GPU-rendered
 Rust UI framework, with no webview and no Svelte build behind it. It ships its own UI and talks to
-the hooked service on `localhost:4123` (`HOOKED_URL` overrides it) through the same HTTP API and
-event streams the web dashboard, the iOS app and the Android app use.
+the hooked service on `localhost:4123` through the same HTTP API and event streams the web
+dashboard, the iOS app and the Android app use. Settings → This app → Server changes the address
+and holds a device token (`hkd_…`, from that hooked's Settings → Access) for a hooked with access
+control on; every request and event stream then carries `Authorization: Bearer <token>`, and a 401
+marked `X-Hooked-Auth` reads "this hooked requires a token". A pairing link
+(`hooked://connect?host=…&port=…&https=1&token=…`) typed there, or "Paste link" from the
+clipboard, sets both. A link can carry a one-time pairing code instead of the token
+(`hooked://connect?host=…&port=…&code=ABCD-EFGH`, from that hooked's Settings → Access, single use,
+15 minutes): the app trades it at `POST /api/auth/pair` for a device token named after this machine
+and stores that token as if it had been typed. An unknown, expired or used code, too many attempts
+(429) or a hooked too old to know codes (404: update it, or paste a token) each say so, and the
+server setting is left as it was. `HOOKED_URL` overrides the address. The token is kept in the app's prefs file, chmod 0600 on unix, not in the keychain yet
+(`src/server.rs`).
 
 ```sh
 mise run desktop-dev   # run from source with live editing
@@ -167,8 +178,18 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   instance that owns it, so the conversation, the live stream, replies, questions, plans, tags,
   archive and Review work as they do locally. What belongs to a machine stays local and is not
   offered for a remote session: a new session, the shell panel, the MCP lens, open in editor. A
-  group cannot span two instances. hooked has no authentication, so only add an instance
-  reached over a trusted network. Full-text search, Stats and Digest stay local.
+  group cannot span two instances. An instance can be given a device token (optional, masked);
+  without one, only add an instance reached over a trusted network. Full-text search, Stats and
+  Digest stay local.
+- **Hub** (`src/hub.rs`): when the configured hooked is a multi-machine hub (`GET /api/hub/nodes`
+  answers 200), the sessions it lists with `node` / `nodeLabel` get the remote badge, wash and
+  `repo @ machine` label, and lose the machine-bound actions, as remote instances' do; they are
+  sent to the hub like local ones (it routes them), never through `src/remote.rs`. A remote
+  instance that is also one of the hub's machines (one of its session ids is in the hub's list)
+  is skipped, and Settings says so. The New session view gets a machine picker (Local + the online
+  machines): a machine's favorites come from `/n/<node>/api/settings`, its recent folders from its
+  sessions, and the launch (and a pasted image) goes to `/n/<node>/api/…`. A reply the hub refuses
+  as "read-only until multiMachineDrive" is shown over the composer, the text put back in it.
 
 ## Not done yet
 

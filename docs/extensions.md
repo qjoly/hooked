@@ -33,6 +33,8 @@ one needs no rebuild and no restart, so no driven session is cut.
 | Side quests | `extensions/side-quests` | full contract | `suggest_session`: an off-task finding offered as a session to start, above the composer (off by default) |
 | Learning | `extensions/learning` | full contract | Driven sessions review themselves into a skill library of hooked's own (off by default) |
 | Hide tests | `extensions/hide-tests` | full contract | A Hide tests button in the Review lens's file list |
+| Machines | `extensions/hub` | full contract | A hub for other hooked instances: their sessions in the list, the Machines page, enrolment; Eclipse Che workspaces as machines (off by default) |
+| Node | `extensions/node` | full contract | Lets a hub reach this machine: `/api/node/info`, the tunnel to the hub (`hub.json`), no page (off by default) |
 
 Everything else is the core: see "What stays in the core" below. Each extension's README holds its
 own rules and traps.
@@ -68,6 +70,7 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   server/index.js    export default { start(ctx), stop(), applySettings(values), available(), on: { … },
                      afterResume(ctx), instructions(settings), suggestTags(sessionId), plugins(ctx) }
   api.js             export default (ctx) => ({ '<rest>': { GET?, POST?, … } })   → /api/<id>/<rest>
+                     a key ending in `/*` is a prefix route: handler(request, ctx, { path })
   ui/Page.svelte     the web page, compiled at runtime (props: { rest })
   ui/Settings.svelte its settings section, compiled at runtime (contributes.settingsSection)
   ui/Lens.svelte     a session lens (contributes.lens; props: { id, session, version, active })
@@ -257,7 +260,14 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   (`resultEnvelope`, `modelJson`, `objFromBraces`); kept for api 1 extensions, not for new code:
   `resolveClaudeBin`, `loginEnv`, `runClaude`, `runPiHeadless`, `piAgentDir`; usage
   (`currentUtilization`, `accountLimit`, `buildStats`, `DIGEST_PROMPT_PREFIX`); HTTP and events
-  (`json`, `ok`, `fail`, `err400`, `readJson`, `toPromise`, `broadcast`, `openWindow`); `log`.
+  (`json`, `ok`, `fail`, `err400`, `readJson`, `toPromise`, `broadcast`, `openWindow`); `log`;
+  this hooked (`port`, `hookedVersion`); the caller of a route as the core's guard authenticated it
+  (`principalOf`, `requestAddress`, `requestRateKey`, `isOwner`, `publicOrigin`); authentication
+  (`authMode`, `registerTokenVerifier`, `unregisterTokenVerifier`, `internalToken`); other machines'
+  sessions (`registerSessionSource`, `unregisterSessionSource`, `listSessionSources`,
+  `notifySourceTick`) and the relay policy (`DROP_REQUEST_HEADERS`, `DROP_RESPONSE_HEADERS`,
+  `MACHINE_PRIVATE_PATH`, `forwardRequestHeaders`, `relayResponse`); one-time codes and attempt
+  limits (`createCodeStore`, `createAttemptLimiter`).
 - `@hooked/ext/ui`: `jget`, `jpost`, `pickFolder`, `goto`, `page`; `data` (filtered), `sessionTitle`, `settings`,
   `updateSettings`, `extensionSettings`, `liveTick()` (read it in an effect to refetch on live
   events); `providerListAll`, `providerInfo`, `can`, `providerEngine`, `effectiveProvider`, `knownProjects`; `fmtSpan`,
@@ -275,6 +285,8 @@ Not every feature can be switched off, and some cannot move yet. The reasons:
 |---|---|
 | Sessions and their driving, providers and engines, list and conversation, Review, the dock, worktree creation, search, the MCP lens, tags, groups, incognito, trash, fork, accounts and usage gauges, auto-compact | the product itself (spec of the extensions) |
 | Settings and the extension registry | the infrastructure (the keys of an extension come from its `settings.json`) |
+| Authentication and access (`server/auth.js`, pairing codes, the guard in `src/hooks.server.js`) | it decides who reaches every route, extensions' included; an extension that is off must not open or close the door |
+| Other machines' sessions: the session sources, the routing of a request naming one, `/n/<node>/api/…` (`server/sessionSources.js`, `remoteRoute.js`, `machineProxy.js`) | they sit in the core's request path (the session list, every per-session route); the hub extension fills them through `ctx` |
 | Terminal (the drawer, `!!cmd`) | its PTY layer also runs the composer's `!!cmd` (an interactive command in the conversation, core), it needs `node-pty`, a native npm module an extension may not import, and the drawer is not a lens |
 | Git sync of hooked's own checkout, Claude Code updates | they update hooked and its CLI; switching them off by mistake blocks updates |
 | The rendering of past tool calls (show_* media cards, PR links…) | the conversation is core: a transcript keeps its cards whatever is switched |

@@ -2176,6 +2176,8 @@ code.path { color: var(--muted); font-size: var(--t-micro); word-break: break-al
   box-shadow: var(--shadow); padding: var(--space-6);
 }
 .ns-pop-proj { width: 360px; }
+.ns-pop-machine { min-width: 220px; }
+a.ns-pop-row { color: inherit; text-decoration: none; }
 .ns-pop-model { min-width: 260px; display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-10); }
 .ns-pop-model .me-inline { flex-direction: column; align-items: stretch; gap: var(--space-6); }
 .ns-pop-model .me-pill select, .ns-pop-model .me-pill input { flex: 1 1 auto; min-width: 0; }

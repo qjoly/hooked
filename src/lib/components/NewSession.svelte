@@ -3,7 +3,9 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { data, ui, settings, updateSettings, groupName, account, openModal } from '#lib/state.svelte.js';
-  import { getDefaults, getUsage, getWorktreeBases, getProviderOptions, getProfiles } from '#lib/api.js';
+  import { getDefaults, getUsage, getWorktreeBases, getProviderOptions, getProfiles, getHubNodes, getProviders, getSettings } from '#lib/api.js';
+  import { launchMachines, launchedSession } from '#lib/remote.js';
+  import { extensions } from '#lib/extensions.svelte.js';
   import Composer from './Composer.svelte';
   import ModelEffort from './ModelEffort.svelte';
   import Icon from '#lib/components/Icon.svelte';
@@ -13,7 +15,47 @@
   import { multiProvider, effectiveProvider, enabledProviderIds, providerInfo, hiddenModelsFor, can } from '#lib/providers.js';
   import { isCompatible } from '#lib/profiles.js';
 
-  const projs = $derived(knownProjects(data.sessions, settings.favoriteProjects || []));
+  // Machine (multi-machine hub): where the session is launched. The picker only shows once the hub
+  // has a machine (GET /api/hub/nodes answers 404 while the hub extension is off). Another machine's
+  // projects are those of its sessions in the merged list plus its favourites, and its pickers
+  // (providers, models, profiles, defaults) come from its own API (/n/<node>/api/…); the launch is
+  // POST /n/<node>/api/launch, which that machine may refuse (its hub.json allow.launch).
+  let hubNodes = $state([]);
+  onMount(async () => { try { hubNodes = (await getHubNodes()).nodes || []; } catch (_) {} });
+  const machines = $derived(launchMachines(hubNodes));
+  // Che workspaces (the hub extension, featureFlags.cheWorkspaces): a session in a fresh workspace
+  // is created on the Machines page (repo, branch, prompt), offered here as one more target.
+  const cheOn = $derived(!!extensions.list.find((e) => e.id === 'hub')?.active && settings.featureFlags?.cheWorkspaces === true);
+  let machine = $state(untrack(() => page.url.searchParams.get('node') || null));
+  const machineLabel = $derived(machines.find((m) => m.id === machine)?.label || 'This machine');
+  // The chosen machine's settings and providers; this machine's come from the shared state.
+  let mcfg = $state(null);
+  $effect(() => {
+    const n = machine;
+    untrack(() => { mcfg = null; });
+    if (!n) return;
+    let alive = true;
+    Promise.all([getSettings(n).catch(() => ({})), getProviders(n).catch(() => null)]).then(([st, pr]) => {
+      if (alive) mcfg = { settings: st || {}, providers: pr?.enabled || { claude: true }, providerList: pr?.providers || [] };
+    });
+    return () => { alive = false; };
+  });
+  const cfg = $derived(machine ? (mcfg?.settings || {}) : settings);
+  const provs = $derived(machine ? (mcfg?.providers || { claude: true }) : data.providers);
+  const provList = $derived(machine ? (mcfg?.providerList || []) : data.providerList);
+  // The sessions of the chosen machine (its projects, live counts and branches).
+  const machineSessions = $derived(data.sessions.filter((s) => (s.node || null) === machine));
+  function pickMachine(id) {
+    pop = null;
+    if (id === machine) return;
+    machine = id;
+    // Another machine: its projects, profiles and defaults. Re-derive everything from them.
+    selected = null; search = ''; customCwd = ''; projectTouched = false;
+    picked = false; seededFor = null; pickedProvider = false; profileTouched = false; profileId = '';
+    worktree = false;
+  }
+
+  const projs = $derived(knownProjects(machineSessions, cfg.favoriteProjects || []));
 
   // Pastille duotone du picker : teinte déterministe par chemin, pour qu'un projet garde sa
   // couleur d'une visite à l'autre. Jetons uniquement (fonds soft via les triplets --*-rgb),
@@ -33,6 +75,7 @@
 
   // Épingle/désépingle un projet (maj optimiste du miroir réactif puis persistance côté serveur).
   function toggleFavorite(cwd) {
+    if (machine) return; // another machine's favourites are its own settings
     const cur = settings.favoriteProjects || [];
     const next = cur.includes(cwd) ? cur.filter((p) => p !== cwd) : [...cur, cwd];
     settings.favoriteProjects = next;
@@ -52,35 +95,37 @@
   // is hidden then).
   // A provider on the Claude account (`account`) is offered only when it can run somewhere: the
   // account is signed in (or not known yet), or, for one with connection profiles, a profile has an
-  // account of its own or is a server (LM Studio).
+  // account of its own or is a server (LM Studio). Another machine's account is its own business:
+  // its providers are offered as it reports them.
   let profiles = $state([]);
   const profileUsable = $derived(profiles.some((p) => p.hasAccount || isCompatible(p)));
-  const launchable = $derived(Object.fromEntries(Object.entries(data.providers || {}).map(([id, on]) => [id,
-    !!on && (account.loggedIn !== false || !can(id, 'account', data.providerList) || (profileUsable && can(id, 'profiles', data.providerList)))])));
+  const launchable = $derived(Object.fromEntries(Object.entries(provs || {}).map(([id, on]) => [id,
+    !!on && (!!machine || account.loggedIn !== false || !can(id, 'account', provList) || (profileUsable && can(id, 'profiles', provList)))])));
   let provider = $state(untrack(() => effectiveProvider(launchable, settings.defaultProvider, data.providerList)));
   const showProviderPicker = $derived(multiProvider(launchable));
-  const providerIds = $derived(enabledProviderIds(launchable, data.providerList));
+  const providerIds = $derived(enabledProviderIds(launchable, provList));
   // Until a provider is picked by hand, the form follows the settings' default provider: the
   // settings can arrive after the form opens (a page load on /new). Once picked, the choice only
   // moves when that provider gets switched off.
   let pickedProvider = false;
   $effect(() => {
     const p = launchable;
-    const wanted = settings.defaultProvider;
+    const wanted = cfg.defaultProvider, list = provList;
     untrack(() => {
-      if (!pickedProvider || !p[provider]) provider = effectiveProvider(p, wanted || provider, data.providerList);
+      if (!pickedProvider || !p[provider]) provider = effectiveProvider(p, wanted || provider, list);
     });
   });
-  const pinfo = $derived(providerInfo(provider, data.providerList));
+  const pinfo = $derived(providerInfo(provider, provList));
   // Connection profiles only for a provider that has them.
-  const hasProfiles = $derived(can(provider, 'profiles', data.providerList));
+  const hasProfiles = $derived(can(provider, 'profiles', provList));
   // Every provider's pickers come from /api/provider-options (models, effort levels, modes).
   let opts = $state(null);
   let optsFor = $state(null);
   $effect(() => {
-    const p = provider;
+    const p = provider, n = machine;
     let alive = true;
-    getProviderOptions(p).then((o) => { if (alive) { opts = o; optsFor = p; } }).catch(() => {});
+    untrack(() => { optsFor = null; });
+    getProviderOptions(p, false, n).then((o) => { if (alive) { opts = o; optsFor = p; } }).catch(() => {});
     return () => { alive = false; };
   });
   let worktree = $state(false);
@@ -91,19 +136,31 @@
 
   // The default folder (Settings → Default folder), shown in the project picker.
   let claudeDefaults = $state(null);
-  onMount(async () => { try { claudeDefaults = await getDefaults(); } catch (_) {} });
+  $effect(() => {
+    const n = machine;
+    let alive = true;
+    untrack(() => { claudeDefaults = null; });
+    getDefaults(n).then((d) => { if (alive) claudeDefaults = d; }).catch(() => {});
+    return () => { alive = false; };
+  });
 
   // Connection profiles (profiles.json): where the session sends its requests. The picker only
   // shows when there is a choice, i.e. beyond the implicit default profile.
   let profileId = $state('');
-  onMount(async () => { try { profiles = (await getProfiles()).profiles || []; } catch (_) {} });
+  $effect(() => {
+    const n = machine;
+    let alive = true;
+    untrack(() => { profiles = []; });
+    getProfiles(n).then((r) => { if (alive) profiles = r.profiles || []; }).catch(() => {});
+    return () => { alive = false; };
+  });
   // The account chosen as the default (account menu → "Use for new sessions") starts selected, until
   // the user picks one themselves. It has to still exist and have an account of its own: a removed
   // one falls back to the main account. Reactive because the settings can arrive after this page
   // mounts, on a direct load.
   let profileTouched = false;
   $effect(() => {
-    const d = settings.defaultProfile, list = profiles; // tracked before the guard (Svelte 5 trap)
+    const d = cfg.defaultProfile, list = profiles; // tracked before the guard (Svelte 5 trap)
     if (profileTouched || !list.length) return;
     untrack(() => { profileId = d && list.some((p) => p.id === d && p.hasAccount) ? d : ''; });
   });
@@ -126,15 +183,15 @@
   // and a server with no account (LM Studio…) has none.
   $effect(() => {
     ui.tick; // dependency: re-fetch on every live tick — the quota can free up (weekly reset)
-    const pid = profileId;
+    const pid = profileId, n = machine;
     let alive = true;
-    getUsage(pid || undefined).then((u) => { if (alive) fableQuota = u?.account?.fable ?? null; }).catch(() => {});
+    getUsage(pid || undefined, n).then((u) => { if (alive) fableQuota = u?.account?.fable ?? null; }).catch(() => {});
     return () => { alive = false; };
   });
-  const rateLimited = $derived(can(provider, 'rateLimits', data.providerList));
+  const rateLimited = $derived(can(provider, 'rateLimits', provList));
   // The configured default BEFORE the fallback: the one the warning names. hooked's Settings → New
   // session for a provider that takes them, else its own `defaultModel`, else its options' choice.
-  const sd = $derived(pinfo.settingsDefaults ? { model: settings.defaultModel, effort: settings.defaultEffort, mode: settings.defaultMode } : {});
+  const sd = $derived(pinfo.settingsDefaults ? { model: cfg.defaultModel, effort: cfg.defaultEffort, mode: cfg.defaultMode } : {});
   const wantedModel = $derived(sd.model || pinfo.defaultModel || opts?.activeModel || '');
   const fableFallback = $derived(rateLimited && isFableModel(wantedModel) && isQuotaExhausted(fableQuota));
 
@@ -158,7 +215,7 @@
       if (seededFor !== p) { seededFor = p; picked = false; }
       if (!picked && !comp) {
         // The default never lands on a hidden model when a visible one exists.
-        const visible = filterModelOpts(ids.map((id) => [id, id]), hiddenModelsFor(p, settings, data.providerList)).map(([id]) => id);
+        const visible = filterModelOpts(ids.map((id) => [id, id]), hiddenModelsFor(p, cfg, provList)).map(([id]) => id);
         let next = want || visible[0] || ids[0] || '';
         if (visible.length && !visible.includes(next) && ids.includes(next)) next = visible[0];
         model = rl ? defaultModelForQuota(next, q) : next;
@@ -199,7 +256,7 @@
   // come from the session list already in memory: no extra request.
   const projStats = $derived.by(() => {
     const m = new Map();
-    for (const s of data.sessions) {
+    for (const s of machineSessions) {
       if (!s.project) continue;
       const key = s.worktreeOf || s.project;
       const e = m.get(key) || { live: 0, branch: '', at: '' };
@@ -266,11 +323,11 @@
   const cwd = $derived(selected === '__custom' ? customCwd.trim() : selected === '__default' ? '' : selected);
 
   $effect(() => {
-    const dir = cwd, on = worktree;
+    const dir = cwd, on = worktree, n = machine;
     untrack(() => { bases = null; wtBase = ''; });
     if (!on || !dir || !dir.startsWith('/')) return;
     let stale = false;
-    getWorktreeBases(dir)
+    getWorktreeBases(dir, n)
       .then((b) => { if (!stale) bases = b; })
       .catch(() => { if (!stale) bases = { error: 'not a git repository' }; });
     return () => { stale = true; };
@@ -294,22 +351,22 @@
     projectTouched = true;
     selected = '__custom';
     pop = null;
+    // The folder browser lists this machine's folders: another machine's folder is typed in.
+    if (machine) return;
     openModal('folderPicker', { start: customCwd.trim() || claudeDefaults?.workspace || '', title: 'Select a project folder', onPick: (dir) => { customCwd = dir; } });
   }
 
   // après lancement : on guette l'apparition de la session neuve (cwd + activité postérieure)
   // pour l'ouvrir directement, comme dans une vraie interface de chat.
-  let launchAt = 0;
-  let launchCwd = null;
+  // On another machine the session shows up once the hub's list has it (it carries `node`).
+  let launched = null;
   let watching = $state(false);
-  function onLaunched(dir) { launchAt = Date.now(); launchCwd = dir; watching = true; }
+  function onLaunched(dir, sessionId = null) { launched = { since: Date.now(), cwd: dir, node: machine, id: sessionId }; watching = true; }
   $effect(() => {
     if (!watching) return;
     ui.tick;
     untrack(() => {
-      const fresh = data.sessions
-        .filter((s) => s.project === launchCwd && s.lastActivity && Date.parse(s.lastActivity) >= launchAt - 2000)
-        .sort((a, b) => String(b.lastActivity).localeCompare(String(a.lastActivity)))[0];
+      const fresh = launchedSession(data.sessions, launched);
       if (fresh) { watching = false; goto('/session/' + encodeURIComponent(fresh.id)); }
     });
   });
@@ -330,14 +387,41 @@
     {@render folderChip(c)}
     <span class="ns-pop-main"><span class="pn">{name}</span><span class="pp">{c}</span></span>
     {#if n}<span class="ns-live" title="{n} running session{n > 1 ? 's' : ''}"><span class="ns-live-dot"></span>{n} live</span>{/if}
-    <button class="lf-star" class:on={fav} aria-pressed={fav}
+    {#if !machine}<button class="lf-star" class:on={fav} aria-pressed={fav}
             title={fav ? 'Unpin (remove from favorites)' : 'Pin (add to favorites)'}
             aria-label={fav ? 'Unpin' : 'Pin'}
-            onclick={(e) => { e.stopPropagation(); toggleFavorite(c); }}><Icon name="star" size={14} /></button>
+            onclick={(e) => { e.stopPropagation(); toggleFavorite(c); }}><Icon name="star" size={14} /></button>{/if}
   </div>
 {/snippet}
 
 {#snippet toolbar()}
+  <!-- Machine (multi-machine hub) -->
+  {#if machines.length || cheOn}
+    <span class="ns-popwrap">
+      <button type="button" class="ns-chip" data-pop="machine" aria-haspopup="listbox" aria-expanded={pop === 'machine'}
+              title="Machine the session runs on" onclick={() => togglePop('machine')}>
+        <Icon name="monitor" size={14} /><span class="ns-chip-txt">{machineLabel}</span><Icon name="chevron-down" size={13} class="ns-caret" />
+      </button>
+      {#if pop === 'machine'}
+        <div class="ns-pop ns-pop-machine" role="listbox" aria-label="Machine">
+          {#each machines as m (m.id ?? '')}
+            <div class="ns-pop-row" class:sel={machine === m.id} role="option" aria-selected={machine === m.id} tabindex="0"
+                 title={m.id ? `Launch on the machine ${m.label}` : 'Launch on this machine'}
+                 onclick={() => pickMachine(m.id)}
+                 onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickMachine(m.id); } }}>
+              <span class="ns-pop-main"><span class="pn">{m.label}</span></span>
+            </div>
+          {/each}
+          {#if cheOn}
+            <div class="ns-pop-sep"></div>
+            <a class="ns-pop-row muted" href="/machines/workspaces?new=1" title="Launch in a fresh Eclipse Che workspace (repository, branch, prompt)">
+              <Icon name="package" size={13} /><span class="ns-pop-main"><span class="pn">Che workspace…</span></span>
+            </a>
+          {/if}
+        </div>
+      {/if}
+    </span>
+  {/if}
   <!-- Project -->
   <span class="ns-popwrap">
     <button type="button" class="ns-chip ns-chip-proj" data-pop="project" aria-haspopup="listbox" aria-expanded={pop === 'project'}
@@ -387,7 +471,7 @@
       <span class="ns-prov-dot"></span><span class="ns-chip-txt">{pinfo.label}</span><Icon name="chevron-down" size={13} class="ns-caret" />
       <select class="ns-chip-sel" aria-label="Agent provider" value={provider}
               onchange={(e) => { pickedProvider = true; provider = e.currentTarget.value; }}>
-        {#each providerIds as pid (pid)}<option value={pid}>{providerInfo(pid, data.providerList).label}</option>{/each}
+        {#each providerIds as pid (pid)}<option value={pid}>{providerInfo(pid, provList).label}</option>{/each}
       </select>
     </label>
   {/if}
@@ -407,7 +491,7 @@
             </select>
           </label>
         {/if}
-        <ModelEffort compact {provider} profile={hasProfiles ? profileId : ''} bind:model bind:effort onchange={() => (picked = true)} />
+        <ModelEffort compact {provider} node={machine} profile={hasProfiles ? profileId : ''} bind:model bind:effort onchange={() => (picked = true)} />
         {#if optsFor !== provider}<div class="ns-pi-loading">loading {pinfo.label} options…</div>{/if}
         {#if optsFor === provider && opts?.error}<div class="ns-wt-err"><Icon name="warning" size={13} /> {opts.error}</div>{/if}
       </div>
@@ -425,13 +509,13 @@
   {/if}
 
   <!-- Toggles -->
-  {#if can(provider, 'worktree', data.providerList)}
+  {#if can(provider, 'worktree', provList)}
     <button type="button" class="ns-chip ns-toggle" class:on={worktree} aria-pressed={worktree}
             title="Create a git worktree on a new branch and launch the session in it" onclick={() => (worktree = !worktree)}>
       <Icon name="git-branch" size={14} /><span class="ns-chip-txt">worktree</span>
     </button>
   {/if}
-  {#if can(provider, 'ephemeral', data.providerList)}
+  {#if can(provider, 'ephemeral', provList)}
     <button type="button" class="ns-chip ns-toggle" class:on={ephemeral} aria-pressed={ephemeral}
             title="{pinfo.label} archives the session once the task is done, when it is confident nothing is left to check" onclick={() => (ephemeral = !ephemeral)}>
       <Icon name="archive" size={14} /><span class="ns-chip-txt">ephemeral</span>
@@ -444,10 +528,10 @@
     <div class="ns-sub-row">
       <Icon name="folder-open" size={14} />
       <input class="lf-input ns-custom" placeholder="/path/to/the/project" bind:value={customCwd} spellcheck="false" aria-label="Project folder" />
-      <button class="ns-browse" onclick={chooseFolder} title="Browse the folders of the machine that runs hooked">Browse…</button>
+      {#if !machine}<button class="ns-browse" onclick={chooseFolder} title="Browse the folders of the machine that runs hooked">Browse…</button>{/if}
     </div>
   {/if}
-  {#if worktree && can(provider, 'worktree', data.providerList)}
+  {#if worktree && can(provider, 'worktree', provList)}
     <div class="ns-sub-row">
       <Icon name="git-branch" size={14} />
       <label class="ns-wt-field">from
@@ -456,7 +540,7 @@
       </label>
       <label class="ns-wt-field">branch
         <input class="lf-input" bind:value={wtBranch} spellcheck="false"
-               placeholder={settings.worktrees?.autoName === false ? 'hooked/<random hex>' : 'named from the prompt'} />
+               placeholder={cfg.worktrees?.autoName === false ? 'hooked/<random hex>' : 'named from the prompt'} />
       </label>
       <datalist id="ns-wt-bases">{#each bases?.branches || [] as b (b)}<option value={b}></option>{/each}</datalist>
       {#if bases?.error}<span class="ns-wt-err"><Icon name="warning" size={13} /> {bases.error}</span>{/if}
@@ -476,7 +560,7 @@
       <div class="ns-group"><Icon name="sessions" size={14} /> Joins the group <b>{groupName(groupWith)}</b></div>
     {/if}
 
-    <Composer bind:this={composer} newSession project={cwd} profile={hasProfiles ? profileId || 'default' : ''} {model} effort={compatible ? '' : effort} {mode} {provider} worktree={worktreeSpec} {ephemeral} {onLaunched} {groupWith} folder={folder?.id} {toolbar} {below} />
+    <Composer bind:this={composer} newSession node={machine} project={cwd} profile={hasProfiles ? profileId || 'default' : ''} {model} effort={compatible ? '' : effort} {mode} {provider} worktree={worktreeSpec} {ephemeral} {onLaunched} {groupWith} folder={folder?.id} {toolbar} {below} />
 
     <div class="ns-target">
       {#if projPath}<span class="mono" title={projPath}>{projPath}</span>{/if}

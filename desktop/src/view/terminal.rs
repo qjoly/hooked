@@ -9,7 +9,11 @@ use crate::terminal::Term;
 
 /// The terminal's search chord as a label in the Mac notation (see `terminal::app_chord`): off macOS
 /// search carries Shift, since plain Ctrl+F is the shell's.
-const FIND: &str = if cfg!(target_os = "macos") { "⌘F" } else { "⌘⇧F" };
+const FIND: &str = if cfg!(target_os = "macos") {
+    "⌘F"
+} else {
+    "⌘⇧F"
+};
 
 /// The line's text and spans with `marks` (column range, ink) recoloured; marks win over the
 /// cells' own colours, and pad the line with spaces when they reach past its end.
@@ -534,9 +538,11 @@ pub fn panel(s: &Hooked, k: &Kit) -> El {
                 .gap(6.0)
                 .center_y()
                 .child(
-                    text(crate::fmt::keys(&format!("{FIND} searches · ⌘-click opens links · ⌘V pastes")))
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_faint),
+                    text(crate::fmt::keys(&format!(
+                        "{FIND} searches · ⌘-click opens links · ⌘V pastes"
+                    )))
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_faint),
                 )
                 .child(
                     IconButton::new(&icons::SEARCH)

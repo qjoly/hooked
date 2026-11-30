@@ -385,7 +385,10 @@ impl Hooked {
         }
         // Checked before the service starts a shell that nothing here could show.
         if cfg!(target_arch = "wasm32") {
-            self.flash("✗ No terminal in the web build: Ghostty is a native library", true);
+            self.flash(
+                "✗ No terminal in the web build: Ghostty is a native library",
+                true,
+            );
             return;
         }
         self.term.busy = true;
@@ -1079,7 +1082,16 @@ impl Hooked {
                         t["id"].as_str() == Some(id.as_str()) && t["exited"].as_bool() != Some(true)
                     });
                     match live
-                        .then(|| attach(s.handle.clone(), id.clone(), false, (100, PTY_ROWS), cell, true))
+                        .then(|| {
+                            attach(
+                                s.handle.clone(),
+                                id.clone(),
+                                false,
+                                (100, PTY_ROWS),
+                                cell,
+                                true,
+                            )
+                        })
                         .flatten()
                     {
                         Some(t) => s.ptys.terms.push(t),

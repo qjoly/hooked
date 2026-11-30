@@ -27,7 +27,10 @@ pub fn origin() -> String {
 
 fn js_error(e: JsValue) -> String {
     e.as_string()
-        .or_else(|| e.dyn_ref::<js_sys::Error>().map(|e| String::from(e.message())))
+        .or_else(|| {
+            e.dyn_ref::<js_sys::Error>()
+                .map(|e| String::from(e.message()))
+        })
         .unwrap_or_else(|| format!("{e:?}"))
 }
 
@@ -50,7 +53,10 @@ pub fn request(url: &str, body: Option<&str>) -> Result<Reply, String> {
         let text = rune::task::wait(&resp.text().map_err(js_error)?)
             .ok_or("could not wait")?
             .map_err(js_error)?;
-        return Ok(Reply { status: resp.status(), body: text.as_string().unwrap_or_default() });
+        return Ok(Reply {
+            status: resp.status(),
+            body: text.as_string().unwrap_or_default(),
+        });
     }
     let xhr = blocking_xhr(url, body)?;
     Ok(Reply {
@@ -72,7 +78,8 @@ pub fn bytes(url: &str) -> Result<(u16, Vec<u8>), String> {
     // as one UTF-16 unit instead.
     let xhr = XmlHttpRequest::new().map_err(js_error)?;
     xhr.open_with_async("GET", url, false).map_err(js_error)?;
-    xhr.override_mime_type("text/plain; charset=x-user-defined").map_err(js_error)?;
+    xhr.override_mime_type("text/plain; charset=x-user-defined")
+        .map_err(js_error)?;
     xhr.send().map_err(js_error)?;
     let text = xhr.response_text().map_err(js_error)?.unwrap_or_default();
     let bytes = text.encode_utf16().map(|u| u as u8).collect();
@@ -93,7 +100,8 @@ fn blocking_xhr(url: &str, body: Option<&str>) -> Result<XmlHttpRequest, String>
     xhr.open_with_async(if body.is_some() { "POST" } else { "GET" }, url, false)
         .map_err(js_error)?;
     if body.is_some() {
-        xhr.set_request_header("Content-Type", "application/json").map_err(js_error)?;
+        xhr.set_request_header("Content-Type", "application/json")
+            .map_err(js_error)?;
     }
     xhr.send_with_opt_str(body).map_err(js_error)?;
     Ok(xhr)
@@ -135,7 +143,11 @@ async fn read_stream(url: &str, mut on_data: impl FnMut(&str) -> bool) -> Result
     let mut pending = Vec::new();
     loop {
         let chunk = JsFuture::from(reader.read()).await.map_err(js_error)?;
-        if Reflect::get(&chunk, &"done".into()).ok().and_then(|d| d.as_bool()) == Some(true) {
+        if Reflect::get(&chunk, &"done".into())
+            .ok()
+            .and_then(|d| d.as_bool())
+            == Some(true)
+        {
             return Err("stream closed".into());
         }
         let value = Reflect::get(&chunk, &"value".into()).map_err(js_error)?;
@@ -155,7 +167,11 @@ async fn read_stream(url: &str, mut on_data: impl FnMut(&str) -> bool) -> Result
 
 /// Runs `step` every `period` until it returns false: the web's stand-in for a thread that
 /// sleeps in a loop, which would hold the page.
-pub fn every(name: &'static str, period: std::time::Duration, mut step: impl FnMut() -> bool + Send + 'static) {
+pub fn every(
+    name: &'static str,
+    period: std::time::Duration,
+    mut step: impl FnMut() -> bool + Send + 'static,
+) {
     let _ = rune::task::spawn_after(name, period, move || {
         if step() {
             every(name, period, step);

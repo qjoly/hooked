@@ -137,7 +137,13 @@ pub struct TplForm {
 
 pub const FLOW_MODELS: [&str; 4] = ["inherit", "opus", "sonnet", "haiku"];
 pub const FLOW_EFFORTS: [&str; 6] = ["inherit", "low", "medium", "high", "xhigh", "max"];
-pub const FLOW_MODES: [&str; 5] = ["default", "acceptEdits", "auto", "plan", "bypassPermissions"];
+pub const FLOW_MODES: [&str; 5] = [
+    "default",
+    "acceptEdits",
+    "auto",
+    "plan",
+    "bypassPermissions",
+];
 
 impl TplForm {
     pub fn from(t: Option<&Value>) -> TplForm {
@@ -145,7 +151,11 @@ impl TplForm {
         let list: Vec<Value> = t
             .and_then(|t| t["stages"].as_array().cloned())
             .unwrap_or_else(|| vec![json!({ "key": "work", "name": "Work", "after": [] })]);
-        let uid_of = |key: &str| list.iter().position(|x| x["key"].as_str() == Some(key)).map(|i| i as u32);
+        let uid_of = |key: &str| {
+            list.iter()
+                .position(|x| x["key"].as_str() == Some(key))
+                .map(|i| i as u32)
+        };
         let stages = list
             .iter()
             .enumerate()
@@ -165,7 +175,10 @@ impl TplForm {
                 writes: v["writes"] == true,
                 model: st(v, "model"),
                 effort: st(v, "effort"),
-                mode: v["permissionMode"].as_str().unwrap_or("default").to_string(),
+                mode: v["permissionMode"]
+                    .as_str()
+                    .unwrap_or("default")
+                    .to_string(),
             })
             .collect::<Vec<_>>();
         TplForm {
@@ -173,7 +186,11 @@ impl TplForm {
             built_in: t.is_some_and(|t| t["builtIn"] == true),
             name: TextEdit::new(t.map_or("New flow".into(), |t| st(t, "name"))),
             description: TextEdit::new(t.map_or(String::new(), |t| st(t, "description"))),
-            max_loops: TextEdit::new(t.and_then(|t| t["maxLoops"].as_i64()).unwrap_or(3).to_string()),
+            max_loops: TextEdit::new(
+                t.and_then(|t| t["maxLoops"].as_i64())
+                    .unwrap_or(3)
+                    .to_string(),
+            ),
             worktree: t.is_none_or(|t| t["worktree"] != false),
             next_uid: stages.len() as u32,
             stages,
@@ -194,7 +211,13 @@ impl TplForm {
             .stages
             .iter()
             .map(|x| {
-                let opt = |v: &str| if v.is_empty() || v == "inherit" { Value::Null } else { json!(v) };
+                let opt = |v: &str| {
+                    if v.is_empty() || v == "inherit" {
+                        Value::Null
+                    } else {
+                        json!(v)
+                    }
+                };
                 json!({
                     "key": x.key.text.trim().to_lowercase(),
                     "name": x.name.text.trim(),
@@ -295,8 +318,13 @@ pub struct PageData {
     /// Settings → Remote instances: the two fields of the add form.
     pub remote_name: TextEdit,
     pub remote_url: TextEdit,
-    /// Settings → This app → Server: the address of the hooked service, as typed.
+    /// Its token, masked.
+    pub remote_token: TextEdit,
+    /// Settings → This app → Server: the address of the hooked service as typed, its token
+    /// (masked, `crate::server`), and a pairing link.
     pub server_url: TextEdit,
+    pub server_token: TextEdit,
+    pub server_link: TextEdit,
     pub wt_location: Option<TextEdit>,
     pub wt_names: Option<TextEdit>,
     pub wt_cleanup: Option<Value>,
@@ -313,7 +341,11 @@ type Extras = (Option<Value>, Option<Value>, Option<Value>, Option<Value>);
 
 fn settings_extras([warmup, rc, cleanup, pull]: [bool; 4]) -> Extras {
     let get = |on: bool, path: &str| on.then(|| api::get(path).ok()).flatten();
-    let last = |on: bool, path: &str| get(on, path).map(|v| v["last"].clone()).filter(|v| v.is_object());
+    let last = |on: bool, path: &str| {
+        get(on, path)
+            .map(|v| v["last"].clone())
+            .filter(|v| v.is_object())
+    };
     (
         get(warmup, "/api/warmup"),
         get(rc, "/api/remote-control"),
@@ -645,7 +677,8 @@ impl Hooked {
                 Ok(_) => {
                     s.flash("✓ Pull request closed", false);
                     for key in ["mine", "review"] {
-                        if let Some(l) = s.pages.github.as_mut().and_then(|g| g[key].as_array_mut()) {
+                        if let Some(l) = s.pages.github.as_mut().and_then(|g| g[key].as_array_mut())
+                        {
                             l.retain(|p| p["url"].as_str() != Some(url.as_str()));
                         }
                     }
@@ -999,7 +1032,11 @@ impl Hooked {
         let note = self.pages.flow_note.text.trim().to_string();
         self.flow_op(
             json!({ "op": "rerun", "id": id, "stage": stage, "loop": looped, "note": note }),
-            if looped { "Looping again" } else { "Re-running" },
+            if looped {
+                "Looping again"
+            } else {
+                "Re-running"
+            },
         );
     }
 
@@ -1146,7 +1183,10 @@ impl Hooked {
             return;
         };
         self.pages.flow_tpl = None;
-        self.flow_op(json!({ "op": "deleteTemplate", "id": id }), "Template deleted");
+        self.flow_op(
+            json!({ "op": "deleteTemplate", "id": id }),
+            "Template deleted",
+        );
     }
 
     /// Settings are a shallow merge server-side, so a nested object is sent whole.
@@ -1161,8 +1201,12 @@ impl Hooked {
             .filter_map(|p| Some(format!("{}-{}", p.get(0)?.as_str()?, p.get(1)?.as_str()?)))
             .collect();
         self.pages.hours = Some(TextEdit::new(hours.join(", ")));
-        self.pages.wt_location = Some(TextEdit::new(v["worktrees"]["location"].as_str().unwrap_or("")));
-        self.pages.wt_names = Some(TextEdit::new(v["worktrees"]["nameInstructions"].as_str().unwrap_or("")));
+        self.pages.wt_location = Some(TextEdit::new(
+            v["worktrees"]["location"].as_str().unwrap_or(""),
+        ));
+        self.pages.wt_names = Some(TextEdit::new(
+            v["worktrees"]["nameInstructions"].as_str().unwrap_or(""),
+        ));
         self.pages.settings = Some(v);
     }
 
@@ -1181,14 +1225,21 @@ impl Hooked {
     /// Which settings sections that belong to an extension are on: (5-hour window, remote control,
     /// worktree cleanup, auto-pull), so an off one costs no request.
     pub(crate) fn settings_extras_on(&self) -> [bool; 4] {
-        ["warmup", "remote-control", "worktree-cleanup", "auto-pull"].map(|id| self.extension_on(id))
+        ["warmup", "remote-control", "worktree-cleanup", "auto-pull"]
+            .map(|id| self.extension_on(id))
     }
 
     pub fn load_settings_extras(&mut self) {
         self.load_extension_settings();
         let on = self.settings_extras_on();
         self.spawn(
-            move || (api::get("/api/claude").ok(), api::get("/api/git").ok(), settings_extras(on)),
+            move || {
+                (
+                    api::get("/api/claude").ok(),
+                    api::get("/api/git").ok(),
+                    settings_extras(on),
+                )
+            },
             |s, (c, g, (w, r, cleanup, pull)), _| {
                 s.pages.claude = c;
                 s.pages.git = g;
@@ -1256,7 +1307,9 @@ impl Hooked {
     }
 
     pub fn feature(&self, flag: &str) -> bool {
-        self.setting("featureFlags")[flag].as_bool().unwrap_or(false)
+        self.setting("featureFlags")[flag]
+            .as_bool()
+            .unwrap_or(false)
     }
 
     pub fn toggle_in_list(&mut self, key: &str, item: &str) {
@@ -1330,7 +1383,10 @@ impl Hooked {
             "location" => &self.pages.wt_location,
             _ => &self.pages.wt_names,
         };
-        let text = edit.as_ref().map(|e| e.text.trim().to_string()).unwrap_or_default();
+        let text = edit
+            .as_ref()
+            .map(|e| e.text.trim().to_string())
+            .unwrap_or_default();
         self.save_nested("worktrees", field, json!(text));
         self.flash("✓ Saved", false);
     }
@@ -1344,7 +1400,10 @@ impl Hooked {
                 match r {
                     Ok(v) => {
                         let n = v["removed"].as_array().map_or(0, Vec::len);
-                        s.flash(format!("✓ {n} worktree{} removed", if n == 1 { "" } else { "s" }), false);
+                        s.flash(
+                            format!("✓ {n} worktree{} removed", if n == 1 { "" } else { "s" }),
+                            false,
+                        );
                         s.pages.wt_cleanup = Some(v);
                     }
                     Err(e) => s.flash(format!("✗ Cleanup: {e}"), true),
@@ -1361,8 +1420,13 @@ impl Hooked {
                 s.pages.busy = None;
                 match r {
                     Ok(v) => {
-                        let n = v["checkouts"].as_array().map_or(0, |l| l.iter().filter(|c| c["result"] == "pulled").count());
-                        s.flash(format!("✓ {n} checkout{} pulled", if n == 1 { "" } else { "s" }), false);
+                        let n = v["checkouts"]
+                            .as_array()
+                            .map_or(0, |l| l.iter().filter(|c| c["result"] == "pulled").count());
+                        s.flash(
+                            format!("✓ {n} checkout{} pulled", if n == 1 { "" } else { "s" }),
+                            false,
+                        );
                         s.pages.wt_pull = Some(v);
                     }
                     Err(e) => s.flash(format!("✗ Pull: {e}"), true),
@@ -1495,9 +1559,18 @@ mod gh_tests {
     #[test]
     fn merges_the_prs_of_every_picked_repo_newest_first() {
         let mut loaded = std::collections::HashMap::new();
-        loaded.insert("o/a".to_string(), json!({ "prs": [{ "url": "a1", "updatedAt": "2026-01-01" }] }));
-        loaded.insert("o/b".to_string(), json!({ "prs": [{ "url": "b1", "updatedAt": "2026-02-01" }] }));
-        loaded.insert("o/c".to_string(), json!({ "prs": [{ "url": "c1", "updatedAt": "2026-03-01" }] }));
+        loaded.insert(
+            "o/a".to_string(),
+            json!({ "prs": [{ "url": "a1", "updatedAt": "2026-01-01" }] }),
+        );
+        loaded.insert(
+            "o/b".to_string(),
+            json!({ "prs": [{ "url": "b1", "updatedAt": "2026-02-01" }] }),
+        );
+        loaded.insert(
+            "o/c".to_string(),
+            json!({ "prs": [{ "url": "c1", "updatedAt": "2026-03-01" }] }),
+        );
         loaded.insert("o/err".to_string(), json!({ "error": "boom" }));
         let picked = ["o/a", "o/b", "o/err", "o/missing"].map(String::from);
         let urls: Vec<_> = gh_merge_repo_prs(&picked, &loaded)

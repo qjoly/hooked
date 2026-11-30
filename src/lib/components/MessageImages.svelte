@@ -1,7 +1,12 @@
 <script>
   import Lightbox from './Lightbox.svelte';
   import Icon from './Icon.svelte';
-  import { imageUrl, uploadUrl } from '#lib/api.js';
+  import { imageUrl as localImageUrl, uploadUrl as localUploadUrl } from '#lib/api.js';
+  import { useMachine } from '#lib/machineContext.js';
+  // Another machine's session: its images and files are on that machine's disk.
+  const machineOf = useMachine();
+  const imageUrl = (p) => localImageUrl(p, machineOf());
+  const uploadUrl = (p) => localUploadUrl(p, machineOf());
 
   // `images` : absolute paths of images attached to the message (extracted by splitMessageImages).
   // Rendered as thumbnails; clicking one opens a full-size lightbox (Esc or click closes).

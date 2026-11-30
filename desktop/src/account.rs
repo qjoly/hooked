@@ -112,8 +112,16 @@ pub fn limits_of(usage: &Value) -> Option<String> {
     if a["fiveHour"].is_null() && a["sevenDay"].is_null() {
         return None;
     }
-    let f = |x: &Value| x["pct"].as_f64().map_or("—".to_string(), |p| format!("{p:.0}%"));
-    Some(format!("5h {} · 7d {}", f(&a["fiveHour"]), f(&a["sevenDay"])))
+    let f = |x: &Value| {
+        x["pct"]
+            .as_f64()
+            .map_or("—".to_string(), |p| format!("{p:.0}%"))
+    };
+    Some(format!(
+        "5h {} · 7d {}",
+        f(&a["fiveHour"]),
+        f(&a["sevenDay"])
+    ))
 }
 
 impl Hooked {
@@ -201,7 +209,12 @@ impl Hooked {
         let had = self.account().and_then(|a| a.login.take());
         if let Some(id) = had.and_then(|l| l["id"].as_str().map(str::to_string)) {
             self.spawn(
-                move || api::post("/api/account", json!({ "action": "login-cancel", "id": id })),
+                move || {
+                    api::post(
+                        "/api/account",
+                        json!({ "action": "login-cancel", "id": id }),
+                    )
+                },
                 |_, _, _| {},
             );
         }
@@ -247,7 +260,12 @@ impl Hooked {
             .and_then(|l| l["id"].as_str().map(str::to_string));
         if let Some(id) = id {
             self.spawn(
-                move || api::post("/api/account", json!({ "action": "login-cancel", "id": id })),
+                move || {
+                    api::post(
+                        "/api/account",
+                        json!({ "action": "login-cancel", "id": id }),
+                    )
+                },
                 |_, _, _| {},
             );
         }
@@ -365,13 +383,18 @@ impl Hooked {
         let Some(f) = self.account().and_then(|a| a.server.as_mut()) else {
             return;
         };
-        let (url, token) = (f.url.text.trim().to_string(), f.token.text.trim().to_string());
+        let (url, token) = (
+            f.url.text.trim().to_string(),
+            f.token.text.trim().to_string(),
+        );
         if url.is_empty() {
             return;
         }
         f.probe = Some(Probe::Loading);
         self.spawn(
-            move || profiles::action(json!({ "action": "probe-server", "url": url, "token": token })),
+            move || {
+                profiles::action(json!({ "action": "probe-server", "url": url, "token": token }))
+            },
             |s, r, _| {
                 let Some(f) = s.account().and_then(|a| a.server.as_mut()) else {
                     return;
@@ -428,7 +451,10 @@ impl Hooked {
                 let Some(a) = s.account() else { return };
                 match r {
                     Ok(v) => {
-                        let name = v["profile"]["label"].as_str().unwrap_or("The server").to_string();
+                        let name = v["profile"]["label"]
+                            .as_str()
+                            .unwrap_or("The server")
+                            .to_string();
                         a.notice = Some(format!("Added “{name}”. Pick it in New session."));
                         a.server = None;
                         s.profiles_changed();
@@ -478,7 +504,10 @@ mod tests {
 
     #[test]
     fn a_server_has_no_limits_to_show() {
-        assert_eq!(limits_of(&json!({ "profile": "lm-studio", "account": null })), None);
+        assert_eq!(
+            limits_of(&json!({ "profile": "lm-studio", "account": null })),
+            None
+        );
         assert_eq!(limits_of(&json!({})), None);
     }
 }

@@ -286,6 +286,22 @@ struct StatePill: View {
     }
 }
 
+/// The machine a hub session runs on (`nodeLabel`), as the web's and desktop's machine badge.
+struct MachineBadge: View {
+    let label: String
+
+    var body: some View {
+        Label(label, systemImage: "desktopcomputer")
+            .font(.system(size: 11, weight: .semibold))
+            .lineLimit(1)
+            .foregroundStyle(Theme.link)
+            .padding(.vertical, 2)
+            .padding(.horizontal, 7)
+            .background(Theme.crema, in: Capsule())
+            .accessibilityLabel("On \(label)")
+    }
+}
+
 struct CardBackground: ViewModifier {
     var radius: CGFloat = 16
     func body(content: Content) -> some View {

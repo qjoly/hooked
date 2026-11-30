@@ -35,6 +35,7 @@ import { scanSessions } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
 import { readSettings, workspaceDir } from './settings.js';
 import { sessionToolFiles, sessionInstructions, extensionsBooting, extensionsReady } from './extensions.js';
+import { internalToken } from './auth.js';
 import { getProvider, getEngine, driverFor, engineForSession, providerLaunchError, defaultProviderId, capabilitiesOf } from './providers.js';
 import { refreshAgentStatus } from './agent-status.js';
 import { extensionPlugins, emitTurnEnd, emitInterrupt, extensionCommand } from './agentExtensions.js';
@@ -488,7 +489,10 @@ const MCP_SERVER_CANDIDATES = [
 function hookedMcpServer(launchKey) {
   const server = MCP_SERVER_CANDIDATES.find((p) => { const st = statSafe(p); return st && st.isFile(); });
   if (!server) return null;
-  const env = { HOOKED_PORT: String(PORT) };
+  // HOOKED_TOKEN: the proxy's bearer credential (server/auth.js). Handed over whatever the auth
+  // setting, so switching auth on does not cut the tools of the sessions already running. The
+  // token lives in memory only and dies with this process, like the sessions that carry it.
+  const env = { HOOKED_PORT: String(PORT), HOOKED_TOKEN: internalToken() };
   if (launchKey) env.HOOKED_LAUNCH_KEY = launchKey;
   const settings = readSettings();
   if (settings.sessionSchedules !== false) env.HOOKED_SESSION_SCHEDULES = '1';

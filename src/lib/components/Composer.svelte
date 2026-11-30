@@ -15,7 +15,9 @@
   // null). La carte vit ICI, dans le socle, et non dans la conversation : elle propose ce qu'on
   // pourrait envoyer, donc elle est solidaire de la saisie et ne défile pas avec le transcript.
   // Seul le masquage remonte (`onFollowupDismiss`), parce qu'il est persisté par session.
-  let { id, project = null, lastPrompt = '',
+  // `node`: the machine of the session (multi-machine hub), or where a new session is launched;
+  // null for this one. An attached file is uploaded to that machine's disk.
+  let { id, project = null, lastPrompt = '', node = null,
         onSent = null, newSession = false, model = '', effort = '', mode = 'default', profile = '', provider = null, worktree = false, ephemeral = false, onLaunched = null, groupWith = null, folder = null,
         followup = null, onFollowupDismiss = null, above = null, toolbar = null, below = null } = $props();
   // `toolbar` (snippet): renders the composer as one card, text area on top and a bar of chips
@@ -132,7 +134,7 @@
     imgUploading++;
     try {
       const { dataUrl } = await prepareImage(file);
-      const res = await uploadImage(dataUrl).catch((err) => ({ ok: false, data: { error: err.message } }));
+      const res = await uploadImage(dataUrl, node).catch((err) => ({ ok: false, data: { error: err.message } }));
       if (res.ok) {
         images = [...images, { path: res.data.path, url: dataUrl, name: res.data.name }];
         queueMicrotask(() => ta && ta.focus());
@@ -160,7 +162,7 @@
     aborts.set(key, ctl);
     files = [...files, { key, name: file.name || 'file', size: file.size, progress: 0, path: null }];
     const patch = (p) => { files = files.map((f) => (f.key === key ? { ...f, ...p } : f)); };
-    const res = await uploadFile(file, { signal: ctl.signal, onProgress: (progress) => patch({ progress }) });
+    const res = await uploadFile(file, { node, signal: ctl.signal, onProgress: (progress) => patch({ progress }) });
     aborts.delete(key);
     if (res.ok) {
       patch({ path: res.data.path, size: res.data.size });
@@ -228,7 +230,7 @@
     acStart = start; // index du « @ »
     const myReq = ++acReq;
     try {
-      const d = await getFiles(id, q, newSession ? project : null);
+      const d = await getFiles(id, q, newSession ? project : null, newSession ? node : null);
       if (myReq !== acReq || ta.selectionStart !== pos) return; // réponse périmée
       acItems = (d.files || []).slice(0, 30).map((f) => ({ insert: '@' + f + ' ', label: baseName(f), sub: f, badge: '' }));
       acSel = acItems.length ? 0 : -1;
@@ -238,7 +240,7 @@
     acStart = 0; // index du « / » (début de message)
     const myReq = ++acReq;
     try {
-      const d = await getCommands(id, q, newSession ? project : null, provider);
+      const d = await getCommands(id, q, newSession ? project : null, provider, newSession ? node : null);
       if (myReq !== acReq || ta.selectionStart !== pos) return; // réponse périmée
       acItems = (d.commands || []).map((c) => ({
         insert: '/' + c.name + ' ', label: '/' + c.name, sub: c.description || '',
@@ -380,7 +382,7 @@
     busy = true;
     status = { text: newSession ? 'launching…' : 'sending…', cls: '' };
     const res = newSession
-      ? await launch({ cwd: project, prompt: full, profile: profile || undefined, model, effort, provider, worktree, ephemeral, permissionMode: mode, groupWith: groupWith || undefined, folder: folder || undefined, incognito: ui.incognito || undefined }).catch((e) => ({ ok: false, data: { error: e.message } }))
+      ? await launch({ cwd: project, prompt: full, profile: profile || undefined, model, effort, provider, worktree, ephemeral, permissionMode: mode, groupWith: groupWith || undefined, folder: folder || undefined, incognito: ui.incognito || undefined }, node).catch((e) => ({ ok: false, data: { error: e.message } }))
       : await reply(id, full).catch((e) => ({ ok: false, data: { error: e.message } }));
     if (res.ok) {
       if (!newSession) wakeSession(id);
@@ -410,7 +412,7 @@
       }
       // file d'attente + scroll auto : on signale au parent le message tout juste envoyé.
       if (!newSession && onSent) onSent(full);
-      if (newSession && onLaunched) onLaunched(res.data.cwd || project);
+      if (newSession && onLaunched) onLaunched(res.data.cwd || project, res.data.sessionId || null);
       const short = (res.data.sessionId || '').slice(0, 8);
       status = { text: newSession ? ('✓ session launched' + (short ? ' (' + short + ')' : '') + (res.data.worktree ? ' · ' + res.data.worktree.branch : '')) : '✓ sent', cls: 'ok' };
       setTimeout(() => { status = { text: '', cls: '' }; }, 3000);

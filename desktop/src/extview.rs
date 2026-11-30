@@ -10,7 +10,9 @@
 use std::collections::HashMap;
 
 use rune::{Color, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Switch, TextArea, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Switch, TextArea, TextInput,
+};
 use serde_json::{Map, Value, json};
 
 use crate::api::{self, enc};
@@ -31,7 +33,11 @@ fn all<'a>(v: &'a Value, key: &str) -> &'a [Value] {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    Post { rest: String, body: Value, confirm: Option<String> },
+    Post {
+        rest: String,
+        body: Value,
+        confirm: Option<String>,
+    },
     View(String),
     OpenSession(String),
     OpenUrl(String),
@@ -43,7 +49,11 @@ impl Action {
     pub fn from(a: &Value) -> Action {
         let owned = |k: &str| a[k].as_str().map(str::to_string);
         if let Some(rest) = owned("post") {
-            return Action::Post { rest, body: a["body"].clone(), confirm: owned("confirm") };
+            return Action::Post {
+                rest,
+                body: a["body"].clone(),
+                confirm: owned("confirm"),
+            };
         }
         if let Some(path) = owned("view") {
             return Action::View(path);
@@ -70,14 +80,27 @@ impl Outcome {
         let s = |k: &str| v[k].as_str().map(str::to_string);
         let errors = v["errors"]
             .as_object()
-            .map(|o| o.iter().filter_map(|(k, m)| Some((k.clone(), m.as_str()?.to_string()))).collect())
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, m)| Some((k.clone(), m.as_str()?.to_string())))
+                    .collect()
+            })
             .unwrap_or_default();
-        Outcome { flash: s("flash"), error: s("error"), errors, view: s("view") }
+        Outcome {
+            flash: s("flash"),
+            error: s("error"),
+            errors,
+            view: s("view"),
+        }
     }
 }
 
 pub fn parse_view(v: Value) -> Result<Value, String> {
-    if v["type"].is_string() { Ok(v) } else { Err("invalid view: the root has no type".into()) }
+    if v["type"].is_string() {
+        Ok(v)
+    } else {
+        Err("invalid view: the root has no type".into())
+    }
 }
 
 /// What a `post` sends: the action's body, plus the form's values when it submits one.
@@ -130,7 +153,11 @@ impl FieldValue {
 
     fn json(&self, kind: &str) -> Value {
         match (self, kind) {
-            (FieldValue::Text(t), "number") => t.text.trim().parse::<f64>().map_or(Value::Null, |n| json!(n)),
+            (FieldValue::Text(t), "number") => t
+                .text
+                .trim()
+                .parse::<f64>()
+                .map_or(Value::Null, |n| json!(n)),
             (FieldValue::Text(t), _) => json!(t.text),
             (FieldValue::Bool(b), _) => json!(b),
             (FieldValue::Choice(c), _) => json!(c),
@@ -148,7 +175,10 @@ pub struct Preview {
 
 impl Preview {
     fn read(&mut self, v: &Value) {
-        self.lines = all(v, "lines").iter().filter_map(|l| l.as_str().map(str::to_string)).collect();
+        self.lines = all(v, "lines")
+            .iter()
+            .filter_map(|l| l.as_str().map(str::to_string))
+            .collect();
         self.tone = st(v, "tone").to_string();
     }
 }
@@ -172,7 +202,9 @@ impl ExtView {
     /// Seeds the inputs from a fresh tree, keeping what the user already typed.
     fn adopt(&mut self, tree: Value) {
         for f in fields(&tree) {
-            self.values.entry(st(f, "key").to_string()).or_insert_with(|| FieldValue::from(f));
+            self.values
+                .entry(st(f, "key").to_string())
+                .or_insert_with(|| FieldValue::from(f));
         }
         self.tree = Some(tree);
     }
@@ -200,7 +232,12 @@ impl ExtView {
     }
 
     fn post_payload(&self, body: &Value, form: Option<&str>) -> Value {
-        post_body(body, self.tree.as_ref().and_then(|t| Some(self.form_values(find_form(t, form?)?))))
+        post_body(
+            body,
+            self.tree
+                .as_ref()
+                .and_then(|t| Some(self.form_values(find_form(t, form?)?))),
+        )
     }
 
     fn text_of(&self, key: &str) -> String {
@@ -212,8 +249,12 @@ impl ExtView {
 
     /// The fields that ask the server for a preview: (field key, API route).
     fn previewed(&self) -> Vec<(String, String)> {
-        let Some(tree) = &self.tree else { return Vec::new() };
-        fields(tree).filter_map(|f| Some((st(f, "key").to_string(), f["preview"].as_str()?.to_string()))).collect()
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        fields(tree)
+            .filter_map(|f| Some((st(f, "key").to_string(), f["preview"].as_str()?.to_string())))
+            .collect()
     }
 
     fn refresh_ms(&self) -> Option<i64> {
@@ -222,7 +263,12 @@ impl ExtView {
 }
 
 fn preview_url(id: &str, rest: &str, key: &str, asked: &str, path: &str) -> String {
-    format!("/api/{id}/{rest}?{}={}&path={}", enc(key), enc(asked), enc(path))
+    format!(
+        "/api/{id}/{rest}?{}={}&path={}",
+        enc(key),
+        enc(asked),
+        enc(path)
+    )
 }
 
 impl Hooked {
@@ -233,7 +279,13 @@ impl Hooked {
     }
 
     pub fn ext_open(&mut self, id: &str, path: &str) {
-        self.ext.views.insert(id.to_string(), ExtView { path: path.to_string(), ..Default::default() });
+        self.ext.views.insert(
+            id.to_string(),
+            ExtView {
+                path: path.to_string(),
+                ..Default::default()
+            },
+        );
         self.ext_load(id);
     }
 
@@ -267,7 +319,14 @@ impl Hooked {
         );
     }
 
-    pub fn ext_act(&mut self, id: &str, action: Action, form: Option<String>, confirmed: bool, tx: &mut Tx) {
+    pub fn ext_act(
+        &mut self,
+        id: &str,
+        action: Action,
+        form: Option<String>,
+        confirmed: bool,
+        tx: &mut Tx,
+    ) {
         match action {
             Action::View(path) => self.ext_open(id, &path),
             Action::OpenSession(sid) => self.open_session(&sid),
@@ -291,14 +350,22 @@ impl Hooked {
                 self.spawn(
                     move || api::post_any(&url, payload),
                     move |s, r, _| {
-                        let out = r.as_ref().map_or_else(|e| Outcome { error: Some(e.clone()), ..Default::default() }, Outcome::from);
+                        let out = r.as_ref().map_or_else(
+                            |e| Outcome {
+                                error: Some(e.clone()),
+                                ..Default::default()
+                            },
+                            Outcome::from,
+                        );
                         if let Some(e) = &out.error {
                             s.flash(format!("✗ {e}"), true);
                         } else if let Some(f) = &out.flash {
                             s.flash(format!("✓ {f}"), false);
                         }
                         // The user may have moved to another view of this page meanwhile.
-                        let Some(v) = s.ext.views.get_mut(&id).filter(|v| v.path == path) else { return };
+                        let Some(v) = s.ext.views.get_mut(&id).filter(|v| v.path == path) else {
+                            return;
+                        };
                         v.field_errors = out.errors.clone();
                         match out.view {
                             Some(path) if out.errors.is_empty() => s.ext_open(&id, &path),
@@ -314,9 +381,15 @@ impl Hooked {
     /// user stops typing.
     pub fn poll_ext(&mut self, now: i64) -> bool {
         self.poll_extension_list(now);
-        let Page::Ext(id) = self.page else { return false };
-        let Some(v) = self.ext.views.get_mut(id) else { return false };
-        if v.refresh_ms().is_some_and(|r| !v.loading && now - v.loaded_at >= r) {
+        let Page::Ext(id) = self.page else {
+            return false;
+        };
+        let Some(v) = self.ext.views.get_mut(id) else {
+            return false;
+        };
+        if v.refresh_ms()
+            .is_some_and(|r| !v.loading && now - v.loaded_at >= r)
+        {
             self.ext_load(id);
             return false;
         }
@@ -335,13 +408,22 @@ impl Hooked {
             }
             p.asked = current.clone();
             p.changed_at = 0;
-            due.push((preview_url(id, &rest, &key, &current, &v.path), key, current));
+            due.push((
+                preview_url(id, &rest, &key, &current, &v.path),
+                key,
+                current,
+            ));
         }
         for (url, key, current) in due {
             self.spawn(
                 move || api::get(&url),
                 move |s, r, _| {
-                    if let Some(p) = s.ext.views.get_mut(id).and_then(|v| v.previews.get_mut(&key)).filter(|p| p.asked == current)
+                    if let Some(p) = s
+                        .ext
+                        .views
+                        .get_mut(id)
+                        .and_then(|v| v.previews.get_mut(&key))
+                        .filter(|p| p.asked == current)
                         && let Ok(v) = r
                     {
                         p.read(&v);
@@ -376,19 +458,48 @@ struct Ctx<'a> {
 pub fn page(s: &Hooked, k: &Kit, id: &'static str) -> El {
     let info = s.ext_info(id);
     let label = info.map_or(id, |e| e.label.as_str());
-    let body = col().key(format!("ext-{id}")).w_full().max_w(1000.0).self_center().padding(24.0).gap(12.0);
+    let body = col()
+        .key(format!("ext-{id}"))
+        .w_full()
+        .max_w(1000.0)
+        .self_center()
+        .padding(24.0)
+        .gap(12.0);
     let body = match s.ext.views.get(id) {
-        _ if info.is_some_and(|e| e.view_route().is_none()) => body.child(web_only(k, label, info.and_then(|e| e.page_key()).unwrap_or(id))),
+        _ if info.is_some_and(|e| e.view_route().is_none()) => body.child(web_only(
+            k,
+            label,
+            info.and_then(|e| e.page_key()).unwrap_or(id),
+        )),
         Some(v) if v.tree.is_some() => {
             let cx = Ctx { k, id, view: v };
-            let confirm = v.confirm.as_ref().map(|(msg, action, form)| confirm_bar(k, id, msg, action.clone(), form.clone()));
-            let stale = v.error.as_ref().map(|e| small(k, format!("{label}: {e}"), k.c.danger.fg));
-            body.children(stale).children(confirm).child(node(&cx, v.tree.as_ref().unwrap(), "r".into()))
+            let confirm = v
+                .confirm
+                .as_ref()
+                .map(|(msg, action, form)| confirm_bar(k, id, msg, action.clone(), form.clone()));
+            let stale = v
+                .error
+                .as_ref()
+                .map(|e| small(k, format!("{label}: {e}"), k.c.danger.fg));
+            body.children(stale).children(confirm).child(node(
+                &cx,
+                v.tree.as_ref().unwrap(),
+                "r".into(),
+            ))
         }
-        Some(ExtView { error: Some(e), .. }) => body.child(small(k, format!("{label}: {e}"), k.c.danger.fg)),
+        Some(ExtView { error: Some(e), .. }) => {
+            body.child(small(k, format!("{label}: {e}"), k.c.danger.fg))
+        }
         _ => body.child(small(k, "Loading…", k.c.text_muted)),
     };
-    col().key(format!("ext-{id}-scroll")).w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(body)
+    col()
+        .key(format!("ext-{id}-scroll"))
+        .w_full()
+        .h_full()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body)
 }
 
 /// An extension with a web page and no desktop view: the page opens in the browser.
@@ -396,7 +507,11 @@ fn web_only(k: &Kit, label: &str, key: &str) -> El {
     let url = format!("{}/{key}", api::base());
     col()
         .gap(10.0)
-        .child(small(k, format!("{label} has no desktop page yet."), k.c.text_muted))
+        .child(small(
+            k,
+            format!("{label} has no desktop page yet."),
+            k.c.text_muted,
+        ))
         .child(
             Button::new("Open in the browser")
                 .control_size(ControlSize::Small)
@@ -409,15 +524,20 @@ fn web_only(k: &Kit, label: &str, key: &str) -> El {
 }
 
 fn confirm_bar(k: &Kit, id: &'static str, msg: &str, action: Action, form: Option<String>) -> El {
-    let cancel = Button::new("Cancel").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).on_press(move |s: &mut Hooked| {
-        if let Some(v) = s.ext.views.get_mut(id) {
-            v.confirm = None;
-        }
-    });
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .on_press(move |s: &mut Hooked| {
+            if let Some(v) = s.ext.views.get_mut(id) {
+                v.confirm = None;
+            }
+        });
     let ok = Button::new("Confirm")
         .variant(ButtonVariant::Danger)
         .control_size(ControlSize::Small)
-        .on_press_tx(move |s: &mut Hooked, tx| s.ext_act(id, action.clone(), form.clone(), true, tx));
+        .on_press_tx(move |s: &mut Hooked, tx| {
+            s.ext_act(id, action.clone(), form.clone(), true, tx)
+        });
     row()
         .key(format!("ext-{id}-confirm"))
         .w_full()
@@ -433,28 +553,49 @@ fn confirm_bar(k: &Kit, id: &'static str, msg: &str, action: Action, form: Optio
 }
 
 fn children(cx: &Ctx, n: &Value, base: El, key: &str) -> El {
-    all(n, "children").iter().enumerate().fold(base, |c, (i, ch)| c.child(node(cx, ch, format!("{key}.{i}"))))
+    all(n, "children")
+        .iter()
+        .enumerate()
+        .fold(base, |c, (i, ch)| {
+            c.child(node(cx, ch, format!("{key}.{i}")))
+        })
 }
 
 fn actions<'a>(cx: &'a Ctx, n: &'a Value, key: &'a str) -> impl Iterator<Item = El> + 'a {
-    all(n, "actions").iter().enumerate().map(move |(i, b)| button(cx, b, None, format!("{key}.a{i}")))
+    all(n, "actions")
+        .iter()
+        .enumerate()
+        .map(move |(i, b)| button(cx, b, None, format!("{key}.a{i}")))
 }
 
 fn node(cx: &Ctx, n: &Value, key: String) -> El {
     let k = cx.k;
     match st(n, "type") {
         "column" => children(cx, n, col().key(key.clone()).w_full().gap(12.0), &key),
-        "row" => children(cx, n, row().key(key.clone()).w_full().gap(8.0).center_y(), &key),
+        "row" => children(
+            cx,
+            n,
+            row().key(key.clone()).w_full().gap(8.0).center_y(),
+            &key,
+        ),
         "section" => row()
             .key(key.clone())
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(text(st(n, "title").to_string()).font(k.ty.ui_medium).color(k.c.text_base))
+            .child(
+                text(st(n, "title").to_string())
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base),
+            )
             .child(el().grow(1.0))
             .children(actions(cx, n, &key)),
         "text" => text(st(n, "value").to_string())
-            .font(if n["mono"] == true { k.ty.mono } else { k.ty.text_small })
+            .font(if n["mono"] == true {
+                k.ty.mono
+            } else {
+                k.ty.text_small
+            })
             .color(tone_color(k, st(n, "tone")))
             .wrap()
             .key(key),
@@ -462,7 +603,9 @@ fn node(cx: &Ctx, n: &Value, key: String) -> El {
         "empty" => small(k, st(n, "text"), k.c.text_muted).key(key),
         "list" => all(n, "items")
             .iter()
-            .fold(col().key(key.clone()).w_full().gap(10.0), |c, it| c.child(item(cx, it, format!("{key}.{}", st(it, "key"))))),
+            .fold(col().key(key.clone()).w_full().gap(10.0), |c, it| {
+                c.child(item(cx, it, format!("{key}.{}", st(it, "key"))))
+            }),
         "form" => form(cx, n, key),
         "button" => button(cx, n, None, key),
         _ => small(k, NEWER_APP, k.c.warning.fg).key(key),
@@ -480,7 +623,15 @@ fn badge(k: &Kit, b: &Value) -> El {
         .center_y()
         .radius(10.0)
         .fill(k.c.layer_02)
-        .child(text(st(b, "label").to_string()).font(if b["mono"] == true { k.ty.mono } else { k.ty.text_xsmall_medium }).color(tone_color(k, tone)))
+        .child(
+            text(st(b, "label").to_string())
+                .font(if b["mono"] == true {
+                    k.ty.mono
+                } else {
+                    k.ty.text_xsmall_medium
+                })
+                .color(tone_color(k, tone)),
+        )
 }
 
 fn item(cx: &Ctx, it: &Value, key: String) -> El {
@@ -489,12 +640,24 @@ fn item(cx: &Ctx, it: &Value, key: String) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(text(st(it, "title").to_string()).font(k.ty.ui_medium).color(k.c.text_base).shrink())
+        .child(
+            text(st(it, "title").to_string())
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .shrink(),
+        )
         .children(all(it, "badges").iter().map(|b| badge(k, b)))
         .child(el().grow(1.0))
         .children(actions(cx, it, &key));
-    let sub = Some(st(it, "subtitle")).filter(|t| !t.is_empty()).map(|t| text(t.to_string()).font(k.ty.text_xsmall).color(k.c.text_faint).wrap());
-    let body = Some(st(it, "text")).filter(|t| !t.is_empty()).map(|t| small(k, t, k.c.text_muted));
+    let sub = Some(st(it, "subtitle")).filter(|t| !t.is_empty()).map(|t| {
+        text(t.to_string())
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint)
+            .wrap()
+    });
+    let body = Some(st(it, "text"))
+        .filter(|t| !t.is_empty())
+        .map(|t| small(k, t, k.c.text_muted));
     col()
         .key(key)
         .w_full()
@@ -515,16 +678,29 @@ fn button(cx: &Ctx, b: &Value, form: Option<&str>, key: String) -> El {
         "danger" => ButtonVariant::Danger,
         _ => ButtonVariant::Outline,
     };
-    let mut btn = Button::new(st(b, "label").to_string()).variant(variant).control_size(ControlSize::Small);
+    let mut btn = Button::new(st(b, "label").to_string())
+        .variant(variant)
+        .control_size(ControlSize::Small);
     if let Some(i) = b["icon"].as_str() {
         btn = btn.icon(icon_named(i));
     }
-    btn.on_press_tx(move |s: &mut Hooked, tx| s.ext_act(id, action.clone(), form.clone(), false, tx)).build(cx.k).key(key)
+    btn.on_press_tx(move |s: &mut Hooked, tx| {
+        s.ext_act(id, action.clone(), form.clone(), false, tx)
+    })
+    .build(cx.k)
+    .key(key)
 }
 
 fn form(cx: &Ctx, f: &Value, key: String) -> El {
     let k = cx.k;
-    let submit = f.get("submit").filter(|b| b.is_object()).map(|b| row().w_full().child(el().grow(1.0)).child(button(cx, b, Some(st(f, "id")), format!("{key}.submit"))));
+    let submit = f.get("submit").filter(|b| b.is_object()).map(|b| {
+        row().w_full().child(el().grow(1.0)).child(button(
+            cx,
+            b,
+            Some(st(f, "id")),
+            format!("{key}.submit"),
+        ))
+    });
     col()
         .key(key.clone())
         .w_full()
@@ -533,14 +709,21 @@ fn form(cx: &Ctx, f: &Value, key: String) -> El {
         .radius(k.radius.lg)
         .fill(k.c.surface_raised)
         .border(1.0, k.c.info.border)
-        .children(all(f, "fields").iter().map(|fld| field(cx, fld, format!("{key}.{}", st(fld, "key")))))
+        .children(
+            all(f, "fields")
+                .iter()
+                .map(|fld| field(cx, fld, format!("{key}.{}", st(fld, "key")))),
+        )
         .children(submit)
 }
 
 fn text_slot<'a>(s: &'a mut Hooked, id: &str, key: &str) -> &'a mut TextEdit {
     let v = s.ext.views.entry(id.to_string()).or_default();
     v.field_errors.remove(key);
-    let slot = v.values.entry(key.to_string()).or_insert_with(|| FieldValue::Text(TextEdit::new(String::new())));
+    let slot = v
+        .values
+        .entry(key.to_string())
+        .or_insert_with(|| FieldValue::Text(TextEdit::new(String::new())));
     if !matches!(slot, FieldValue::Text(_)) {
         *slot = FieldValue::Text(TextEdit::new(String::new()));
     }
@@ -557,7 +740,12 @@ fn field(cx: &Ctx, f: &Value, key: String) -> El {
         ("bool", Some(FieldValue::Bool(on))) => Switch::new(*on)
             .label(label.clone())
             .on_toggle(move |s: &mut Hooked| {
-                if let Some(FieldValue::Bool(b)) = s.ext.views.get_mut(id).and_then(|v| v.values.get_mut(&fkey)) {
+                if let Some(FieldValue::Bool(b)) = s
+                    .ext
+                    .views
+                    .get_mut(id)
+                    .and_then(|v| v.values.get_mut(&fkey))
+                {
                     *b = !*b;
                 }
             })
@@ -570,24 +758,51 @@ fn field(cx: &Ctx, f: &Value, key: String) -> El {
                 .label(label.clone())
                 .fit()
                 .on_pick(move |s: &mut Hooked, i, _| {
-                    if let Some(FieldValue::Choice(c)) = s.ext.views.get_mut(id).and_then(|v| v.values.get_mut(&fkey)) {
+                    if let Some(FieldValue::Choice(c)) = s
+                        .ext
+                        .views
+                        .get_mut(id)
+                        .and_then(|v| v.values.get_mut(&fkey))
+                    {
                         *c = values[i].clone();
                     }
                 })
                 .build(k)
         }
-        ("textarea", Some(FieldValue::Text(t))) => TextArea::new(t).width(None).auto_grow(3, 12).on_edit(move |s: &mut Hooked| text_slot(s, id, &fkey)).build(k),
-        ("text" | "number", Some(FieldValue::Text(t))) => TextInput::new(t).width(None).on_edit(move |s: &mut Hooked| text_slot(s, id, &fkey)).build(k),
+        ("textarea", Some(FieldValue::Text(t))) => TextArea::new(t)
+            .width(None)
+            .auto_grow(3, 12)
+            .on_edit(move |s: &mut Hooked| text_slot(s, id, &fkey))
+            .build(k),
+        ("text" | "number", Some(FieldValue::Text(t))) => TextInput::new(t)
+            .width(None)
+            .on_edit(move |s: &mut Hooked| text_slot(s, id, &fkey))
+            .build(k),
         _ => text(NEWER_APP).font(k.ty.text_xsmall).color(k.c.warning.fg),
     };
     let fkey = st(f, "key");
-    let note = cx.view.field_errors.get(fkey).map(|e| (e.clone(), "error")).or_else(|| {
-        let p = cx.view.previews.get(fkey).filter(|p| !p.lines.is_empty())?;
-        Some((p.lines.join("\n"), p.tone.as_str()))
-    });
+    let note = cx
+        .view
+        .field_errors
+        .get(fkey)
+        .map(|e| (e.clone(), "error"))
+        .or_else(|| {
+            let p = cx.view.previews.get(fkey).filter(|p| !p.lines.is_empty())?;
+            Some((p.lines.join("\n"), p.tone.as_str()))
+        });
     let note = match note {
-        Some((lines, tone)) => Some(text(lines).font(k.ty.text_xsmall).color(tone_color(k, tone)).wrap()),
-        None => Some(st(f, "hint")).filter(|h| !h.is_empty()).map(|h| text(h.to_string()).font(k.ty.text_xsmall).color(k.c.text_faint).wrap()),
+        Some((lines, tone)) => Some(
+            text(lines)
+                .font(k.ty.text_xsmall)
+                .color(tone_color(k, tone))
+                .wrap(),
+        ),
+        None => Some(st(f, "hint")).filter(|h| !h.is_empty()).map(|h| {
+            text(h.to_string())
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_faint)
+                .wrap()
+        }),
     };
     col()
         .key(key)
@@ -603,7 +818,10 @@ mod tests {
     use super::*;
 
     fn fixture(name: &str) -> Value {
-        let path = format!("{}/tests/fixtures/extview/{name}.json", env!("CARGO_MANIFEST_DIR"));
+        let path = format!(
+            "{}/tests/fixtures/extview/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
     }
 
@@ -615,13 +833,31 @@ mod tests {
         let tree = v.tree.as_ref().unwrap();
         let section = &tree["children"][0];
         assert_eq!(st(section, "title"), "Cron");
-        assert_eq!(Action::from(&section["actions"][0]["action"]), Action::View("edit".into()));
+        assert_eq!(
+            Action::from(&section["actions"][0]["action"]),
+            Action::View("edit".into())
+        );
         let item = &tree["children"][1]["items"][0];
-        assert_eq!(item["badges"][0], json!({ "label": "0 9 * * 1-5", "tone": "muted", "mono": true }));
-        let kinds: Vec<Action> = all(item, "actions").iter().map(|b| Action::from(&b["action"])).collect();
-        assert_eq!(kinds[0], Action::Post { rest: "view".into(), body: json!({ "op": "run", "id": "abc" }), confirm: None });
+        assert_eq!(
+            item["badges"][0],
+            json!({ "label": "0 9 * * 1-5", "tone": "muted", "mono": true })
+        );
+        let kinds: Vec<Action> = all(item, "actions")
+            .iter()
+            .map(|b| Action::from(&b["action"]))
+            .collect();
+        assert_eq!(
+            kinds[0],
+            Action::Post {
+                rest: "view".into(),
+                body: json!({ "op": "run", "id": "abc" }),
+                confirm: None
+            }
+        );
         assert_eq!(kinds[2], Action::View("edit/abc".into()));
-        assert!(matches!(kinds.last(), Some(Action::Post { confirm: Some(c), .. }) if c == "Delete \"Standup\"?"));
+        assert!(
+            matches!(kinds.last(), Some(Action::Post { confirm: Some(c), .. }) if c == "Delete \"Standup\"?")
+        );
     }
 
     #[test]
@@ -640,8 +876,19 @@ mod tests {
         let mut view = ExtView::default();
         view.adopt(tree.clone());
         let k = crate::theme::kit(false);
-        node(&Ctx { k: &k, id: "x", view: &view }, &tree, "r".into());
-        assert_eq!(Action::from(&tree["children"][3]["children"][2]["action"]), Action::OpenUrl("https://example.com".into()));
+        node(
+            &Ctx {
+                k: &k,
+                id: "x",
+                view: &view,
+            },
+            &tree,
+            "r".into(),
+        );
+        assert_eq!(
+            Action::from(&tree["children"][3]["children"][2]["action"]),
+            Action::OpenUrl("https://example.com".into())
+        );
         assert!(parse_view(json!({ "children": [] })).is_err());
     }
 
@@ -657,14 +904,25 @@ mod tests {
             *b = false;
         }
         let form = find_form(&tree, "task").unwrap();
-        let body = post_body(&json!({ "op": "save", "id": "abc" }), Some(v.form_values(form)));
-        assert_eq!(body, json!({ "op": "save", "id": "abc", "form": {
+        let body = post_body(
+            &json!({ "op": "save", "id": "abc" }),
+            Some(v.form_values(form)),
+        );
+        assert_eq!(
+            body,
+            json!({ "op": "save", "id": "abc", "form": {
             "name": "Standup", "schedule": "*/5 * * * *", "cwd": "/tmp/p", "prompt": "Summarize", "enabled": false, "max": 3.0, "mode": "auto"
-        } }));
-        assert_eq!(v.previewed(), vec![("schedule".to_string(), "preview".to_string())]);
+        } })
+        );
+        assert_eq!(
+            v.previewed(),
+            vec![("schedule".to_string(), "preview".to_string())]
+        );
         // A refresh keeps what the user typed.
         v.adopt(tree);
-        assert!(matches!(v.values.get("schedule"), Some(FieldValue::Text(t)) if t.text == "*/5 * * * *"));
+        assert!(
+            matches!(v.values.get("schedule"), Some(FieldValue::Text(t)) if t.text == "*/5 * * * *")
+        );
     }
 
     #[test]
@@ -672,16 +930,28 @@ mod tests {
         let tree = parse_view(fixture("cron-edit")).unwrap();
         let mut v = ExtView::default();
         v.adopt(tree);
-        let submit = Action::Post { rest: "view".into(), body: json!({ "op": "save" }), confirm: Some("Sure?".into()) };
+        let submit = Action::Post {
+            rest: "view".into(),
+            body: json!({ "op": "save" }),
+            confirm: Some("Sure?".into()),
+        };
         v.confirm = Some(("Sure?".into(), submit, Some("task".into())));
-        let (_, Action::Post { body, .. }, form) = v.confirm.clone().unwrap() else { panic!() };
-        assert_eq!(v.post_payload(&body, form.as_deref())["form"]["name"], "Standup");
+        let (_, Action::Post { body, .. }, form) = v.confirm.clone().unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            v.post_payload(&body, form.as_deref())["form"]["name"],
+            "Standup"
+        );
         assert_eq!(v.post_payload(&body, None), json!({ "op": "save" }));
     }
 
     #[test]
     fn a_refresh_of_zero_or_less_means_none() {
-        let mut v = ExtView { tree: Some(json!({ "refresh": 0 })), ..Default::default() };
+        let mut v = ExtView {
+            tree: Some(json!({ "refresh": 0 })),
+            ..Default::default()
+        };
         assert_eq!(v.refresh_ms(), None);
         v.tree = Some(json!({ "refresh": -3 }));
         assert_eq!(v.refresh_ms(), None);
@@ -691,10 +961,23 @@ mod tests {
     fn reads_what_a_post_answered() {
         assert_eq!(
             Outcome::from(&json!({ "errors": { "schedule": "invalid schedule: bad" } })),
-            Outcome { errors: [("schedule".to_string(), "invalid schedule: bad".to_string())].into(), ..Default::default() }
+            Outcome {
+                errors: [("schedule".to_string(), "invalid schedule: bad".to_string())].into(),
+                ..Default::default()
+            }
         );
-        assert_eq!(Outcome::from(&json!({ "flash": "Saved", "view": "" })), Outcome { flash: Some("Saved".into()), view: Some(String::new()), ..Default::default() });
-        assert_eq!(Action::from(&json!({ "open": { "session": "s1" } })), Action::OpenSession("s1".into()));
+        assert_eq!(
+            Outcome::from(&json!({ "flash": "Saved", "view": "" })),
+            Outcome {
+                flash: Some("Saved".into()),
+                view: Some(String::new()),
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            Action::from(&json!({ "open": { "session": "s1" } })),
+            Action::OpenSession("s1".into())
+        );
         assert_eq!(Action::from(&json!({})), Action::Invalid);
     }
 }

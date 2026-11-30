@@ -58,12 +58,20 @@ class MainActivity : ComponentActivity() {
         else WatchService.sync(this)
     }
 
-    /** A notification opens its session, a pairing link switches server, the launcher shortcut starts a session. */
+    /**
+     * A notification opens its session, a pairing link switches server (with its token, or the one
+     * its one-time code is exchanged for), the launcher shortcut starts a session.
+     */
     private fun handle(intent: Intent?) {
         intent ?: return
         intent.getStringExtra(Notify.EXTRA_SESSION)?.let(app::open)
         if (intent.action == ACTION_NEW_SESSION) app.openNew()
-        val link = intent.dataString?.let(ServerConfig::fromLink) ?: return
-        lifecycleScope.launch { app.pair(link)?.let { app.message = "Pairing with ${link.base} failed: $it" } }
+        val link = intent.dataString?.let(ServerConfig::parseLink) ?: return
+        lifecycleScope.launch {
+            when (val err = app.pairLink(link)) {
+                null -> app.say("✓ Connected to ${link.config.base}")
+                else -> app.message = "Pairing with ${link.config.base} failed: $err"
+            }
+        }
     }
 }

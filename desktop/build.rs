@@ -38,8 +38,7 @@ fn main() {
     // A new commit moves the branch's ref, not HEAD itself: both are watched.
     for path in [
         git(&["rev-parse", "--git-path", "HEAD"]),
-        git(&["symbolic-ref", "-q", "HEAD"])
-            .and_then(|r| git(&["rev-parse", "--git-path", &r])),
+        git(&["symbolic-ref", "-q", "HEAD"]).and_then(|r| git(&["rev-parse", "--git-path", &r])),
     ]
     .into_iter()
     .flatten()

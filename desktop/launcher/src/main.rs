@@ -86,7 +86,11 @@ pub struct Run {
 }
 
 fn plan(order: [Step; 6], app: bool) -> Vec<(Step, Status)> {
-    order.into_iter().chain(app.then_some(Step::UpdateApp)).map(|s| (s, Status::Pending)).collect()
+    order
+        .into_iter()
+        .chain(app.then_some(Step::UpdateApp))
+        .map(|s| (s, Status::Pending))
+        .collect()
 }
 
 impl Run {
@@ -97,11 +101,19 @@ impl Run {
     /// The desktop app step is not planned: it joins only for a Rust desktop page, which the fetch
     /// tells.
     fn extension(kind: Kind, name: String, control: Arc<Control>) -> Self {
-        let steps = flow::extension_order(kind == Kind::Uninstall).into_iter().map(|s| (s, Status::Pending)).collect();
+        let steps = flow::extension_order(kind == Kind::Uninstall)
+            .into_iter()
+            .map(|s| (s, Status::Pending))
+            .collect();
         Self::with_steps(kind, name, steps, control)
     }
 
-    fn with_steps(kind: Kind, name: String, steps: Vec<(Step, Status)>, control: Arc<Control>) -> Self {
+    fn with_steps(
+        kind: Kind,
+        name: String,
+        steps: Vec<(Step, Status)>,
+        control: Arc<Control>,
+    ) -> Self {
         Run {
             kind,
             name,
@@ -118,7 +130,12 @@ impl Run {
     }
 
     pub fn finished(&self) -> bool {
-        self.switched || self.cancelled || self.failure.as_ref().is_some_and(|f| f.rollback != Rollback::Running)
+        self.switched
+            || self.cancelled
+            || self
+                .failure
+                .as_ref()
+                .is_some_and(|f| f.rollback != Rollback::Running)
     }
 
     /// The service runs the branch, while the desktop app may still be updating.
@@ -154,11 +171,26 @@ impl Run {
                 }
             }
             Event::Busy(n) => self.busy = Some(n),
-            Event::Failed { step, error, log, rollback } => {
+            Event::Failed {
+                step,
+                error,
+                log,
+                rollback,
+            } => {
                 self.set(step, Status::Failed);
                 self.busy = None;
-                let rollback = if rollback { Rollback::Running } else { Rollback::NotNeeded };
-                self.failure = Some(Failure { step, error, log, rollback, undo_log: String::new() });
+                let rollback = if rollback {
+                    Rollback::Running
+                } else {
+                    Rollback::NotNeeded
+                };
+                self.failure = Some(Failure {
+                    step,
+                    error,
+                    log,
+                    rollback,
+                    undo_log: String::new(),
+                });
             }
             Event::Undone(result, undo_log) => {
                 if let Some(f) = self.failure.as_mut() {
@@ -314,8 +346,17 @@ impl State {
 
     /// Fetches the source recorded at install time again; the confirmation shows the new commit.
     pub fn update_extension(&mut self, ext: &Ext) {
-        let Some(source) = ext.from.clone() else { return };
-        self.start_extension(Kind::Update, ext.id.clone(), ExtChange::Install { source, id: Some(ext.id.clone()) });
+        let Some(source) = ext.from.clone() else {
+            return;
+        };
+        self.start_extension(
+            Kind::Update,
+            ext.id.clone(),
+            ExtChange::Install {
+                source,
+                id: Some(ext.id.clone()),
+            },
+        );
     }
 
     pub fn uninstall(&mut self, id: String) {
@@ -323,7 +364,9 @@ impl State {
     }
 
     pub fn installed(&self, id: &str) -> bool {
-        self.exts.iter().any(|e| e.id == id && e.source == "installed")
+        self.exts
+            .iter()
+            .any(|e| e.id == id && e.source == "installed")
     }
 
     fn start_extension(&mut self, kind: Kind, name: String, change: ExtChange) {
@@ -337,7 +380,15 @@ impl State {
         background(move || {
             let root = extensions::installed_root();
             let report = |ev| update(move |s: &mut State| s.apply(ev));
-            runner::apply_extension(&repo, &root, &change, app, &control, &extensions::Http, &report);
+            runner::apply_extension(
+                &repo,
+                &root,
+                &change,
+                app,
+                &control,
+                &extensions::Http,
+                &report,
+            );
         });
     }
 
@@ -351,7 +402,9 @@ impl State {
         self.run = Some(Run::new(branch.clone(), app, control.clone()));
         let repo = self.repo.clone();
         background(move || {
-            runner::switch(&repo, &branch, app, &control, &|ev| update(move |s| s.apply(ev)));
+            runner::switch(&repo, &branch, app, &control, &|ev| {
+                update(move |s| s.apply(ev))
+            });
         });
     }
 
@@ -376,7 +429,9 @@ fn background(work: impl FnOnce() + Send + 'static) {
     if cfg!(test) {
         return;
     }
-    let _ = std::thread::Builder::new().name("launcher-task".into()).spawn(work);
+    let _ = std::thread::Builder::new()
+        .name("launcher-task".into())
+        .spawn(work);
 }
 
 fn update(f: impl FnOnce(&mut State) + Send + 'static) {
@@ -433,7 +488,9 @@ fn main() {
         families: widgets::FAMILIES,
         ..AppSpec::new("hooked launcher", (640.0, 600.0), State::new, view::view)
     };
-    let app = rune::App::new(spec).standard_menus().chrome(widgets::chrome());
+    let app = rune::App::new(spec)
+        .standard_menus()
+        .chrome(widgets::chrome());
     let _ = HANDLE.set(app.handle());
     app.run();
 }
@@ -457,11 +514,17 @@ mod tests {
         assert!(run.verified());
         run.apply(Event::Start(Step::UpdateApp));
         assert!(!run.finished());
-        run.apply(Event::AppFailed { error: "cargo failed".into(), log: "error[E0308]".into() });
+        run.apply(Event::AppFailed {
+            error: "cargo failed".into(),
+            log: "error[E0308]".into(),
+        });
         run.apply(Event::Switched);
         assert!(run.finished());
         assert!(run.failure.is_none());
-        assert_eq!(run.app_failure.as_ref().map(|f| f.error.as_str()), Some("cargo failed"));
+        assert_eq!(
+            run.app_failure.as_ref().map(|f| f.error.as_str()),
+            Some("cargo failed")
+        );
         assert_eq!(run.status(Step::UpdateApp), Some(Status::Failed));
     }
 
@@ -479,14 +542,17 @@ mod tests {
     fn switch_in(repo: &std::path::Path) -> Run {
         let control = Arc::new(Control::default());
         let run = std::cell::RefCell::new(Run::new("feat/x".into(), false, control.clone()));
-        runner::switch(repo, "feat/x", false, &control, &|ev| run.borrow_mut().apply(ev));
+        runner::switch(repo, "feat/x", false, &control, &|ev| {
+            run.borrow_mut().apply(ev)
+        });
         run.into_inner()
     }
 
     #[test]
     fn a_failure_before_any_change_finishes_the_run_with_nothing_rolled_back() {
         // Not a git checkout: reading where the checkout stands fails before the first step.
-        let dir = std::env::temp_dir().join(format!("hooked-launcher-no-repo-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hooked-launcher-no-repo-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let run = switch_in(&dir);
         let _ = std::fs::remove_dir_all(&dir);
@@ -500,12 +566,20 @@ mod tests {
     #[test]
     fn a_failed_fetch_finishes_the_run_with_nothing_rolled_back() {
         // A checkout with one commit and no `origin`: the fetch fails, before any change.
-        let dir = std::env::temp_dir().join(format!("hooked-launcher-no-origin-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hooked-launcher-no-origin-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let git = |args: &[&str]| {
             let ok = std::process::Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
                 .args(args)
                 .current_dir(&dir)
                 .output()
@@ -530,12 +604,23 @@ mod tests {
         run.apply(Event::Start(Step::Fetch));
         run.apply(Event::Done(Step::Fetch));
         run.apply(Event::Start(Step::Checkout));
-        run.apply(Event::Failed { step: Step::Checkout, error: "conflict".into(), log: String::new(), rollback: true });
+        run.apply(Event::Failed {
+            step: Step::Checkout,
+            error: "conflict".into(),
+            log: String::new(),
+            rollback: true,
+        });
         assert!(!run.finished());
-        assert_eq!(run.failure.as_ref().map(|f| &f.rollback), Some(&Rollback::Running));
+        assert_eq!(
+            run.failure.as_ref().map(|f| &f.rollback),
+            Some(&Rollback::Running)
+        );
         run.apply(Event::Undone(Ok(()), "git checkout main\n".into()));
         assert!(run.finished());
-        assert_eq!(run.failure.as_ref().map(|f| &f.rollback), Some(&Rollback::Done(Ok(()))));
+        assert_eq!(
+            run.failure.as_ref().map(|f| &f.rollback),
+            Some(&Rollback::Done(Ok(())))
+        );
     }
 
     /// Drives an extension install with the events `runner::apply_extension` reports.
@@ -550,16 +635,23 @@ mod tests {
             }
         }
         let control = Arc::new(Control::default());
-        let run = std::cell::RefCell::new(Run::extension(Kind::Install, "hello".into(), control.clone()));
+        let run = std::cell::RefCell::new(Run::extension(
+            Kind::Install,
+            "hello".into(),
+            control.clone(),
+        ));
         let change = ExtChange::Install { id: None, source };
-        runner::apply_extension(repo, root, &change, false, &control, &NoService, &|ev| run.borrow_mut().apply(ev));
+        runner::apply_extension(repo, root, &change, false, &control, &NoService, &|ev| {
+            run.borrow_mut().apply(ev)
+        });
         run.into_inner()
     }
 
     #[test]
     fn an_extension_fetch_that_fails_says_nothing_was_changed() {
         // The source repository does not exist: the clone fails before anything is staged.
-        let base = std::env::temp_dir().join(format!("hooked-launcher-ext-fetch-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("hooked-launcher-ext-fetch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let root = base.join("extensions");
         std::fs::create_dir_all(&root).unwrap();
@@ -580,17 +672,35 @@ mod tests {
     fn a_failure_with_nothing_to_undo_finishes_at_once() {
         let mut run = run_with_app();
         run.apply(Event::Start(Step::Fetch));
-        run.apply(Event::Failed { step: Step::Fetch, error: "offline".into(), log: String::new(), rollback: false });
+        run.apply(Event::Failed {
+            step: Step::Fetch,
+            error: "offline".into(),
+            log: String::new(),
+            rollback: false,
+        });
         assert!(run.finished());
-        assert_eq!(run.failure.as_ref().map(|f| &f.rollback), Some(&Rollback::NotNeeded));
+        assert_eq!(
+            run.failure.as_ref().map(|f| &f.rollback),
+            Some(&Rollback::NotNeeded)
+        );
     }
 
     #[test]
     fn an_extension_run_takes_its_name_at_the_confirmation_and_ends_when_declined() {
-        let mut run = Run::extension(Kind::Install, "https://x/h.git".into(), Arc::new(Control::default()));
+        let mut run = Run::extension(
+            Kind::Install,
+            "https://x/h.git".into(),
+            Arc::new(Control::default()),
+        );
         run.apply(Event::Done(Step::Fetch));
-        run.apply(Event::Confirm { id: "hello".into(), text: "Source: x@abc".into() });
-        assert_eq!((run.name.as_str(), run.confirm.as_deref()), ("hello", Some("Source: x@abc")));
+        run.apply(Event::Confirm {
+            id: "hello".into(),
+            text: "Source: x@abc".into(),
+        });
+        assert_eq!(
+            (run.name.as_str(), run.confirm.as_deref()),
+            ("hello", Some("Source: x@abc"))
+        );
         assert!(!run.finished());
         run.apply(Event::Cancelled);
         assert!(run.finished() && run.confirm.is_none());
@@ -601,7 +711,10 @@ mod tests {
     fn the_app_step_joins_an_extension_run_when_it_starts() {
         let mut run = Run::extension(Kind::Update, "hello".into(), Arc::new(Control::default()));
         assert_eq!(run.status(Step::UpdateApp), None);
-        run.apply(Event::Confirm { id: "hello".into(), text: String::new() });
+        run.apply(Event::Confirm {
+            id: "hello".into(),
+            text: String::new(),
+        });
         run.apply(Event::Start(Step::Place));
         assert!(run.confirm.is_none());
         run.apply(Event::Start(Step::UpdateApp));
@@ -610,7 +723,11 @@ mod tests {
 
     #[test]
     fn an_uninstall_run_has_no_fetch() {
-        let run = Run::extension(Kind::Uninstall, "hello".into(), Arc::new(Control::default()));
+        let run = Run::extension(
+            Kind::Uninstall,
+            "hello".into(),
+            Arc::new(Control::default()),
+        );
         assert_eq!(run.status(Step::Fetch), None);
         assert_eq!(run.steps.len(), 3);
     }

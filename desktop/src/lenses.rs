@@ -2970,7 +2970,10 @@ impl Hooked {
                             .map(|o| {
                                 serde_json::to_string_pretty(&Value::Object(
                                     o.iter()
-                                        .filter(|(k, _)| !["ok", "target", "scopeLabel", "authable"].contains(&k.as_str()))
+                                        .filter(|(k, _)| {
+                                            !["ok", "target", "scopeLabel", "authable"]
+                                                .contains(&k.as_str())
+                                        })
                                         .map(|(k, v)| (k.clone(), v.clone()))
                                         .collect(),
                                 ))
@@ -3000,7 +3003,11 @@ impl Hooked {
                 let (json, scope) = match srv {
                     Some(x) => (
                         serde_json::to_string_pretty(&x.pi_config_json()).unwrap_or_default(),
-                        if x.scope.as_deref() == Some("user") { 1 } else { 0 },
+                        if x.scope.as_deref() == Some("user") {
+                            1
+                        } else {
+                            0
+                        },
                     ),
                     None => (String::new(), 0),
                 };
@@ -3126,7 +3133,11 @@ impl Hooked {
             },
             move |s, r, _| {
                 s.lens_data.mcp_notice = Some(match r {
-                    Ok(v) if v["ok"] == true => format!("Removed {} ({}).", v["name"], v["file"].as_str().unwrap_or("mcp.json")),
+                    Ok(v) if v["ok"] == true => format!(
+                        "Removed {} ({}).",
+                        v["name"],
+                        v["file"].as_str().unwrap_or("mcp.json")
+                    ),
                     Ok(v) => v["error"].as_str().unwrap_or("Remove failed").to_string(),
                     Err(e) => format!("Remove failed: {e}"),
                 });
@@ -3152,12 +3163,18 @@ impl Hooked {
                     Ok(v) if v["ok"] == true => {
                         let n = v["migrated"].as_array().map(|a| a.len()).unwrap_or(0);
                         if n > 0 {
-                            format!("Migrated {n} server(s) to {}.", v["file"].as_str().unwrap_or("mcp.json"))
+                            format!(
+                                "Migrated {n} server(s) to {}.",
+                                v["file"].as_str().unwrap_or("mcp.json")
+                            )
                         } else {
                             "Nothing to migrate.".to_string()
                         }
                     }
-                    Ok(v) => v["error"].as_str().unwrap_or("Migration failed").to_string(),
+                    Ok(v) => v["error"]
+                        .as_str()
+                        .unwrap_or("Migration failed")
+                        .to_string(),
                     Err(e) => format!("Migration failed: {e}"),
                 });
                 s.load_mcp(false);
@@ -3191,7 +3208,11 @@ impl Hooked {
             },
             move |s, r, _| {
                 s.lens_data.mcp_notice = Some(match r {
-                    Ok(v) if v["ok"] == true => format!("{} {}.", v["name"], if disable { "disabled" } else { "enabled" }),
+                    Ok(v) if v["ok"] == true => format!(
+                        "{} {}.",
+                        v["name"],
+                        if disable { "disabled" } else { "enabled" }
+                    ),
                     Ok(v) => v["error"].as_str().unwrap_or("Toggle failed").to_string(),
                     Err(e) => format!("Toggle failed: {e}"),
                 });

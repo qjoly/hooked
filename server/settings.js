@@ -33,9 +33,18 @@ const STATUS_BAR_KEYS = [
 // who has not switched it on. Each key is a boolean, false when missing.
 const FEATURE_FLAGS = [
   'dockActions', // session actions (group, tags, pin, incognito, snooze, archive) at the bottom of the context panel
+  'multiMachineDrive', // drive the sessions of another machine from the hub (the hub and node extensions, server/remoteRoute.js)
+  'accessControl', // authentication: Settings → Access, /login, /api/auth/*, the exposure warning (cf. server/auth.js)
 ];
 
+// Authentication of the HTTP API (cf. server/auth.js): 'off' = none (the historical behaviour),
+// 'tokens' = every /api/* request needs a bearer token, 'login' = browser password + cookie, bearer
+// tokens accepted too.
+const AUTH_MODES = ['off', 'tokens', 'login'];
+
 const DEFAULTS = {
+  // Who may use the API (server/auth.js). 'off' by default: nothing changes until switched on.
+  auth: 'off',
   // Locale (BCP-47) used by the composer's voice dictation (Web Speech API). E.g. fr-FR, en-US.
   speechLang: 'fr-FR',
   // Voice dictation on/off (composer mic button, Web Speech API). Default true: a settings.json
@@ -132,11 +141,23 @@ function learningFromFlag(o) {
   return o.modules?.learning === true ? { learning: false } : {};
 }
 
+// The hub and node extensions used to hide behind the `multiMachine` feature flag (modules `hub`
+// and `node`, on once the flag was unless switched off). They are now extensions that are off by
+// default: until their own switch is set, that state carries over.
+// Without the flag, a `modules.hub` / `modules.node` left true (a mirror of the module defaults)
+// turns nothing on, as for Learning: the machine never became a hub or a node without the flag.
+function multiMachineFromFlag(o) {
+  if (o.featureFlags?.multiMachine !== true) {
+    return Object.fromEntries(['hub', 'node'].filter((id) => o.modules?.[id] === true).map((id) => [id, false]));
+  }
+  return { hub: o.modules?.hub !== false, node: o.modules?.node !== false };
+}
+
 // The core's keys of an arbitrary object (file or client payload), safe and complete.
 function sanitizeCore(raw) {
   const o = raw && typeof raw === 'object' ? raw : {};
   // Settings written before extensions existed only have `modules`.
-  const extensions = sanitizeExtensions({ ...o.modules, ...learningFromFlag(o), ...o.extensions });
+  const extensions = sanitizeExtensions({ ...o.modules, ...learningFromFlag(o), ...multiMachineFromFlag(o), ...o.extensions });
   // statusBar : objet key→boolean ; toute clé absente vaut true (forward-compatible).
   const rawSb = o.statusBar && typeof o.statusBar === 'object' ? o.statusBar : {};
   const statusBar = Object.fromEntries(STATUS_BAR_KEYS.map((k) => [k, rawSb[k] !== false]));
@@ -204,6 +225,7 @@ function sanitizeCore(raw) {
   const rawFf = o.featureFlags && typeof o.featureFlags === 'object' ? o.featureFlags : {};
   const featureFlags = Object.fromEntries(FEATURE_FLAGS.map((k) => [k, rawFf[k] === true]));
   return {
+    auth: AUTH_MODES.includes(o.auth) ? o.auth : 'off',
     autoGitSync: !!o.autoGitSync,
     gitAutoRestartOnLock: !!o.gitAutoRestartOnLock,
     // Défaut à true : une config antérieure à cette clé ne doit pas la forcer à false.
@@ -427,6 +449,6 @@ function extensionSettingSpec(id) {
 }
 
 export {
-  SETTINGS_FILE, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings, workspaceDir,
+  SETTINGS_FILE, AUTH_MODES, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings, workspaceDir,
   registerExtensionSettings, unregisterExtensionSettings, onSettingsWritten, ownSettings, writeOwnSettings, extensionSettingSpec, defaultNavTabs,
 };

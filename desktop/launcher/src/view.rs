@@ -4,7 +4,9 @@ use hooked_ui::widgets::{
 };
 use hooked_ui::{icons, logo, theme};
 use rune::{Cursor, Cx, El, ScrollSpec, TextEdit, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, StateColors, Switch, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Kit, SegmentedControl, StateColors, Switch, TextInput,
+};
 
 use crate::branches::{self, Row};
 use crate::extensions::Ext;
@@ -37,16 +39,25 @@ fn header(s: &State, k: &Kit, inset: f32) -> El {
         Some(images) => logo::mark(images, k.dark),
         None => glyph(&icons::CIRCLE_DOT, 16.0, k.c.text_base),
     };
-    let mut bar = topbar(k, inset)
-        .child(mark)
-        .child(text("hooked launcher").font(k.ty.ui_medium).color(k.c.text_base).single_line());
+    let mut bar = topbar(k, inset).child(mark).child(
+        text("hooked launcher")
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base)
+            .single_line(),
+    );
     if s.run.is_none() {
         let at = if s.tab == Tab::Extensions { 1 } else { 0 };
         bar = bar.child(
             SegmentedControl::new(&["Branches", "Extensions"], Some(at))
                 .label("View")
                 .fit()
-                .on_pick(|s: &mut State, i, _| s.tab = if i == 1 { Tab::Extensions } else { Tab::Branches })
+                .on_pick(|s: &mut State, i, _| {
+                    s.tab = if i == 1 {
+                        Tab::Extensions
+                    } else {
+                        Tab::Branches
+                    }
+                })
                 .build(k)
                 .key("tabs"),
         );
@@ -67,7 +78,11 @@ fn header(s: &State, k: &Kit, inset: f32) -> El {
     }
     // Unknown until the first poll answers: no dot rather than a red one.
     if let Some(up) = s.reachable {
-        let help = if up { "The hooked service answers" } else { "The hooked service is unreachable" };
+        let help = if up {
+            "The hooked service answers"
+        } else {
+            "The hooked service is unreachable"
+        };
         bar = bar.child(connection_dot(k, up, help));
     }
     bar
@@ -114,10 +129,19 @@ fn list(s: &State, k: &Kit) -> El {
         out = out.child(callout(k, &k.c.danger, e.clone()));
     }
     if let Some(e) = &s.stale {
-        out = out.child(callout(k, &k.c.warning, format!("Fetch failed, showing the last known branches: {e}")));
+        out = out.child(callout(
+            k,
+            &k.c.warning,
+            format!("Fetch failed, showing the last known branches: {e}"),
+        ));
     }
     if s.rows.is_empty() && s.loading {
-        out = out.child(text("Loading branches…").font(k.ty.text_small).color(k.c.text_muted).px(10.0));
+        out = out.child(
+            text("Loading branches…")
+                .font(k.ty.text_small)
+                .color(k.c.text_muted)
+                .px(10.0),
+        );
     }
     let q = &s.branch_query.text;
     let shown: Vec<&Row> = s.rows.iter().filter(|r| shows_branch(q, r)).collect();
@@ -128,8 +152,17 @@ fn list(s: &State, k: &Kit) -> El {
     for r in shown {
         out = out.child(branch_row(r, now, k));
     }
-    let field = search_field(k, &s.branch_query, "Search branches…", "branch-query", |s| &mut s.branch_query);
-    searchable(field, page("branches", out.padding(12.0), Vec::new(), PageEnd::Top, k))
+    let field = search_field(
+        k,
+        &s.branch_query,
+        "Search branches…",
+        "branch-query",
+        |s| &mut s.branch_query,
+    );
+    searchable(
+        field,
+        page("branches", out.padding(12.0), Vec::new(), PageEnd::Top, k),
+    )
 }
 
 /// What a branch row shows: its name, and its last commit's subject and author.
@@ -143,7 +176,13 @@ fn shows_extension(q: &str, e: &Ext) -> bool {
 }
 
 /// The desktop app's search field (its Memory and Skills pages), full width over the tab's content.
-fn search_field(k: &Kit, edit: &TextEdit, placeholder: &str, key: &str, field: fn(&mut State) -> &mut TextEdit) -> El {
+fn search_field(
+    k: &Kit,
+    edit: &TextEdit,
+    placeholder: &str,
+    key: &str,
+    field: fn(&mut State) -> &mut TextEdit,
+) -> El {
     TextInput::new(edit)
         .placeholder(placeholder)
         .width(None)
@@ -174,7 +213,11 @@ fn no_match(k: &Kit, what: &str, q: &str) -> El {
 fn extensions(s: &State, k: &Kit) -> El {
     let mut out = col().w_full().gap(8.0);
     if !s.exts_live && !s.exts.is_empty() {
-        out = out.child(callout(k, &k.c.warning, "The service is unreachable: read from disk, switches disabled."));
+        out = out.child(callout(
+            k,
+            &k.c.warning,
+            "The service is unreachable: read from disk, switches disabled.",
+        ));
     }
     if let Some(e) = &s.ext_error {
         out = out.child(callout(k, &k.c.danger, e.clone()));
@@ -182,14 +225,33 @@ fn extensions(s: &State, k: &Kit) -> El {
     let q = &s.ext_query.text;
     let shown: Vec<&Ext> = s.exts.iter().filter(|e| shows_extension(q, e)).collect();
     if s.exts.is_empty() {
-        out = out.child(text("No extension.").font(k.ty.text_small).color(k.c.text_muted).px(10.0));
+        out = out.child(
+            text("No extension.")
+                .font(k.ty.text_small)
+                .color(k.c.text_muted)
+                .px(10.0),
+        );
     } else if shown.is_empty() {
         out = out.child(no_match(k, "extension", q));
     }
     // Tiles that wrap: as many per line as the window holds, each growing up to TILE_MAX.
-    let tiles = shown.into_iter().fold(row().key("ext-tiles").w_full().gap(8.0).flex_wrap(), |r, e| r.child(extension_tile(s, e, k)));
-    let field = search_field(k, &s.ext_query, "Search extensions…", "ext-query", |s| &mut s.ext_query);
-    searchable(field, page("extensions", out.child(tiles).padding(12.0), Vec::new(), PageEnd::Top, k))
+    let tiles = shown.into_iter().fold(
+        row().key("ext-tiles").w_full().gap(8.0).flex_wrap(),
+        |r, e| r.child(extension_tile(s, e, k)),
+    );
+    let field = search_field(k, &s.ext_query, "Search extensions…", "ext-query", |s| {
+        &mut s.ext_query
+    });
+    searchable(
+        field,
+        page(
+            "extensions",
+            out.child(tiles).padding(12.0),
+            Vec::new(),
+            PageEnd::Top,
+            k,
+        ),
+    )
 }
 
 /// Where a page's scroll stays when its content grows.
@@ -214,7 +276,9 @@ fn page(key: &str, content: El, actions: Vec<El>, end: PageEnd, k: &Kit) -> El {
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: end == PageEnd::Bottom })
+        .scroll(ScrollSpec {
+            stick_bottom: end == PageEnd::Bottom,
+        })
         .child(content.w_full());
     if end == PageEnd::Top {
         viewport = viewport.scroll_anchor();
@@ -247,10 +311,18 @@ fn extension_tile(s: &State, e: &Ext, k: &Kit) -> El {
     let switch = Switch::new(on)
         .label(format!("{} on", e.label))
         .hide_label()
-        .disabled(!s.exts_live || s.ext_busy.is_some() || e.errors.iter().any(|x| x.starts_with("rejected")))
+        .disabled(
+            !s.exts_live
+                || s.ext_busy.is_some()
+                || e.errors.iter().any(|x| x.starts_with("rejected")),
+        )
         .on_toggle(move |s: &mut State| s.set_extension(id.clone(), !on))
         .build(k);
-    let mut head = row().w_full().gap(8.0).center_y().child(list_row_title(k, e.label.clone()));
+    let mut head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(list_row_title(k, e.label.clone()));
     if !e.errors.is_empty() {
         head = head.child(pill(k, "error", k.c.danger.fg, k.c.danger.bg));
     }
@@ -267,10 +339,22 @@ fn extension_tile(s: &State, e: &Ext, k: &Kit) -> El {
         .border(1.0, k.c.border_weak)
         .child(head);
     if !e.description.is_empty() {
-        tile = tile.child(text(e.description.clone()).font(k.ty.text_xsmall).color(k.c.text_muted).wrap().max_lines(2));
+        tile = tile.child(
+            text(e.description.clone())
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .max_lines(2),
+        );
     }
     if let Some(err) = e.errors.first() {
-        tile = tile.child(text(err.clone()).font(k.ty.text_xsmall).color(k.c.danger.fg).wrap().max_lines(2));
+        tile = tile.child(
+            text(err.clone())
+                .font(k.ty.text_xsmall)
+                .color(k.c.danger.fg)
+                .wrap()
+                .max_lines(2),
+        );
     }
     tile = tile.child(list_row_subtitle(k, e.origin()));
     if e.source == "installed" {
@@ -283,7 +367,11 @@ fn extension_tile(s: &State, e: &Ext, k: &Kit) -> El {
                     Button::new("Update")
                         .control_size(ControlSize::Small)
                         .disabled(e.from.is_none())
-                        .help(if e.from.is_none() { "No .origin.json: installed by hand" } else { "Fetch its source again" })
+                        .help(if e.from.is_none() {
+                            "No .origin.json: installed by hand"
+                        } else {
+                            "Fetch its source again"
+                        })
                         .on_press(move |s: &mut State| s.update_extension(&update))
                         .build(k)
                         .key("update"),
@@ -312,8 +400,18 @@ fn branch_row(r: &Row, now: i64, k: &Kit) -> El {
     if r.update {
         resting = resting.child(pill(k, "update available", k.c.warning.fg, k.c.warning.bg));
     }
-    resting = resting.child(text(branches::ago(now, b.time)).font(k.ty.text_xsmall).color(k.c.text_faint).single_line());
-    let title = row().w_full().gap(8.0).center_y().child(list_row_title(k, b.name.clone())).child(resting);
+    resting = resting.child(
+        text(branches::ago(now, b.time))
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint)
+            .single_line(),
+    );
+    let title = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(list_row_title(k, b.name.clone()))
+        .child(resting);
     let branch = b.name.clone();
     let switch = Button::new("Build and switch")
         .control_size(ControlSize::Small)
@@ -324,7 +422,10 @@ fn branch_row(r: &Row, now: i64, k: &Kit) -> El {
         .key(format!("branch-{}", b.name))
         .label(b.name.clone())
         .cursor(Cursor::Default)
-        .child(list_row_lines(title, list_row_subtitle(k, format!("{} · {}", b.subject, b.author))))
+        .child(list_row_lines(
+            title,
+            list_row_subtitle(k, format!("{} · {}", b.subject, b.author)),
+        ))
         .child(
             row()
                 .center_y()
@@ -348,9 +449,16 @@ fn run_panel(run: &Run, k: &Kit) -> El {
         .padding(20.0)
         .gap(14.0)
         .child(
-            col().gap(4.0).child(section_title(k, heading(run.kind))).child(
-                text(run.name.clone()).font(k.ty.body_medium).color(k.c.text_base).single_line().truncate(),
-            ),
+            col()
+                .gap(4.0)
+                .child(section_title(k, heading(run.kind)))
+                .child(
+                    text(run.name.clone())
+                        .font(k.ty.body_medium)
+                        .color(k.c.text_base)
+                        .single_line()
+                        .truncate(),
+                ),
         )
         .child(steps);
     let mut actions = Vec::new();
@@ -362,24 +470,40 @@ fn run_panel(run: &Run, k: &Kit) -> El {
         panel = panel.child(callout(k, &k.c.warning, note.clone()));
     }
     if run.cancelled {
-        panel = panel.child(text("Cancelled: nothing was changed.").font(k.ty.text_small).color(k.c.text_base));
+        panel = panel.child(
+            text("Cancelled: nothing was changed.")
+                .font(k.ty.text_small)
+                .color(k.c.text_base),
+        );
     }
     if let Some(n) = run.busy {
         let control = run.control.clone();
         let cancel = run.control.clone();
-        panel = panel.child(callout(k, &k.c.warning, format!("{n} session(s) mid-turn: the restart waits for them.")));
+        panel = panel.child(callout(
+            k,
+            &k.c.warning,
+            format!("{n} session(s) mid-turn: the restart waits for them."),
+        ));
         actions.push(
             Button::new("Restart anyway")
                 .variant(ButtonVariant::Warning)
                 .control_size(ControlSize::Small)
-                .on_press(move |_: &mut State| control.restart_anyway.store(true, std::sync::atomic::Ordering::Relaxed))
+                .on_press(move |_: &mut State| {
+                    control
+                        .restart_anyway
+                        .store(true, std::sync::atomic::Ordering::Relaxed)
+                })
                 .build(k)
                 .key("restart-anyway"),
         );
         actions.push(
             Button::new("Cancel")
                 .control_size(ControlSize::Small)
-                .on_press(move |_: &mut State| cancel.cancel.store(true, std::sync::atomic::Ordering::Relaxed))
+                .on_press(move |_: &mut State| {
+                    cancel
+                        .cancel
+                        .store(true, std::sync::atomic::Ordering::Relaxed)
+                })
                 .build(k)
                 .key("cancel"),
         );
@@ -435,7 +559,10 @@ fn success(run: &Run) -> String {
     match run.kind {
         Kind::Switch => format!("hooked now runs {}.", run.name),
         Kind::Install | Kind::Update => format!("{} is installed.", run.name),
-        Kind::Uninstall => format!("{} is uninstalled. Its data and settings files are kept.", run.name),
+        Kind::Uninstall => format!(
+            "{} is uninstalled. Its data and settings files are kept.",
+            run.name
+        ),
     }
 }
 
@@ -451,12 +578,20 @@ fn confirmation(run: &Run, k: &Kit) -> [El; 2] {
         Button::new(verb)
             .variant(ButtonVariant::Warning)
             .control_size(ControlSize::Small)
-            .on_press(move |_: &mut State| accept.confirm.store(true, std::sync::atomic::Ordering::Relaxed))
+            .on_press(move |_: &mut State| {
+                accept
+                    .confirm
+                    .store(true, std::sync::atomic::Ordering::Relaxed)
+            })
             .build(k)
             .key("confirm"),
         Button::new("Cancel")
             .control_size(ControlSize::Small)
-            .on_press(move |_: &mut State| cancel.cancel.store(true, std::sync::atomic::Ordering::Relaxed))
+            .on_press(move |_: &mut State| {
+                cancel
+                    .cancel
+                    .store(true, std::sync::atomic::Ordering::Relaxed)
+            })
             .build(k)
             .key("cancel"),
     ]
@@ -482,25 +617,45 @@ fn step_line(step: Step, status: Status, run: &Run, k: &Kit) -> El {
         .gap(8.0)
         .center_y()
         .child(glyph(mark, 14.0, color))
-        .child(text(label).font(k.ty.text_small).color(if state == StepState::Pending {
-            k.c.text_muted
-        } else {
-            k.c.text_base
-        }))
+        .child(
+            text(label)
+                .font(k.ty.text_small)
+                .color(if state == StepState::Pending {
+                    k.c.text_muted
+                } else {
+                    k.c.text_base
+                }),
+        )
 }
 
 fn failure(f: &crate::Failure, kind: Kind, k: &Kit) -> El {
     let note = |msg: &str| text(msg).font(k.ty.text_small).color(k.c.text_base).wrap();
-    let what = if kind == Kind::Switch { "the checkout" } else { "the extensions folder" };
+    let what = if kind == Kind::Switch {
+        "the checkout"
+    } else {
+        "the extensions folder"
+    };
     let undo = match &f.rollback {
         Rollback::Running => callout(k, &k.c.warning, "Rolling back…"),
-        Rollback::Done(Ok(())) => note(&format!("Rolled back: {what} and the service are as before.")),
-        Rollback::Done(Err(e)) => callout(k, &k.c.danger, format!("Rollback incomplete, fix by hand:\n{e}")),
-        Rollback::NotNeeded => note(&format!("Nothing was changed: {what} and the service are as before.")),
+        Rollback::Done(Ok(())) => note(&format!(
+            "Rolled back: {what} and the service are as before."
+        )),
+        Rollback::Done(Err(e)) => callout(
+            k,
+            &k.c.danger,
+            format!("Rollback incomplete, fix by hand:\n{e}"),
+        ),
+        Rollback::NotNeeded => note(&format!(
+            "Nothing was changed: {what} and the service are as before."
+        )),
     };
     let out = col()
         .gap(10.0)
-        .child(callout(k, &k.c.danger, format!("{} failed: {}", f.step.label(), f.error)))
+        .child(callout(
+            k,
+            &k.c.danger,
+            format!("{} failed: {}", f.step.label(), f.error),
+        ))
         .child(undo);
     with_log_tail(out, &f.log, k)
 }
@@ -515,7 +670,14 @@ fn app_failure(f: &crate::AppFailure, k: &Kit) -> El {
 }
 
 fn with_log_tail(out: El, log: &str, k: &Kit) -> El {
-    let tail: Vec<&str> = log.lines().rev().take(LOG_TAIL_LINES).collect::<Vec<_>>().into_iter().rev().collect();
+    let tail: Vec<&str> = log
+        .lines()
+        .rev()
+        .take(LOG_TAIL_LINES)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     if tail.is_empty() {
         return out;
     }
@@ -529,7 +691,14 @@ fn with_log_tail(out: El, log: &str, k: &Kit) -> El {
             .fill(k.c.layer_01)
             .border(1.0, k.c.border_weak)
             .scroll(ScrollSpec { stick_bottom: true })
-            .child(text(tail.join("\n")).font(k.ty.mono).color(k.c.text_muted).w_full().wrap().selectable(true)),
+            .child(
+                text(tail.join("\n"))
+                    .font(k.ty.mono)
+                    .color(k.c.text_muted)
+                    .w_full()
+                    .wrap()
+                    .selectable(true),
+            ),
     )
 }
 
@@ -554,7 +723,11 @@ mod tests {
             author: "Ada".into(),
             time: 1_700_000_000 - i as i64,
         };
-        Row { branch, running: false, update: false }
+        Row {
+            branch,
+            running: false,
+            update: false,
+        }
     }
 
     fn state(rows: usize) -> State {
@@ -603,7 +776,10 @@ mod tests {
     fn assert_in_window(rt: &Runtime<State>, key: &str) {
         let r = rect(rt, key);
         let (_, h) = rt.window_viewport();
-        assert!(r[1] >= TOP - 0.5 && bottom(r) <= h + 0.5, "{key} at {r:?} leaves the window (0..{h})");
+        assert!(
+            r[1] >= TOP - 0.5 && bottom(r) <= h + 0.5,
+            "{key} at {r:?} leaves the window (0..{h})"
+        );
     }
 
     fn settle(rt: &mut Runtime<State>) {
@@ -645,7 +821,11 @@ mod tests {
         assert!((a[1] - b[1]).abs() < 0.5 && b[0] > a[0] + a[2]);
         assert!(c[1] >= bottom(a));
         for r in [a, b, c] {
-            assert!(r[2] >= TILE_MIN - 0.5 && r[2] <= TILE_MAX + 0.5, "tile width {}", r[2]);
+            assert!(
+                r[2] >= TILE_MIN - 0.5 && r[2] <= TILE_MAX + 0.5,
+                "tile width {}",
+                r[2]
+            );
         }
     }
 
@@ -660,7 +840,11 @@ mod tests {
         s.exts = vec![ext(0)];
         let mut rt = runtime(s, (640.0, 600.0));
         settle(&mut rt);
-        let drawn = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting);
+        let drawn = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        };
         assert!(drawn(&rt, "branch-feat/branch-0") && !drawn(&rt, "ext-ext-0"));
         rt.update(|s, _| s.tab = Tab::Extensions);
         settle(&mut rt);
@@ -682,7 +866,10 @@ mod tests {
             assert_in_window(&rt, &last);
             // The content's bottom padding scrolls into view too: the row does not end flush with
             // the window's bottom, as when the padding sat on the viewport.
-            assert!((list_end(&rt) - bottom(rect(&rt, &last)) - 12.0).abs() < 0.5, "at {size:?}");
+            assert!(
+                (list_end(&rt) - bottom(rect(&rt, &last)) - 12.0).abs() < 0.5,
+                "at {size:?}"
+            );
         }
     }
 
@@ -724,7 +911,9 @@ mod tests {
     }
 
     fn drawn(rt: &Runtime<State>, key: &str) -> bool {
-        rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        rt.elements()
+            .into_iter()
+            .any(|e| e.key.as_deref() == Some(key) && !e.exiting)
     }
 
     fn click(rt: &mut Runtime<State>, key: &str) {
@@ -771,7 +960,11 @@ mod tests {
         let mut rt = runtime(extensions_tab(3), (640.0, 600.0));
         settle(&mut rt);
         assert_in_window(&rt, "ext-query");
-        for (q, key) in [("extension 2", "ext-ext-2"), ("EXT-0", "ext-ext-0"), ("gauge", "ext-ext-1")] {
+        for (q, key) in [
+            ("extension 2", "ext-ext-2"),
+            ("EXT-0", "ext-ext-0"),
+            ("gauge", "ext-ext-1"),
+        ] {
             rt.update(move |s, _| s.ext_query = TextEdit::new(q));
             settle(&mut rt);
             let keys = ["ext-ext-0", "ext-ext-1", "ext-ext-2"];
@@ -780,7 +973,10 @@ mod tests {
     }
 
     fn no_match_text(rt: &Runtime<State>) -> Option<String> {
-        rt.elements().into_iter().find(|e| e.key.as_deref() == Some("no-match") && !e.exiting)?.text
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("no-match") && !e.exiting)?
+            .text
     }
 
     #[test]
@@ -791,10 +987,16 @@ mod tests {
         s.exts = vec![ext(0)];
         let mut rt = runtime(s, (640.0, 600.0));
         settle(&mut rt);
-        assert_eq!(no_match_text(&rt).as_deref(), Some("No branch matches \"nope\""));
+        assert_eq!(
+            no_match_text(&rt).as_deref(),
+            Some("No branch matches \"nope\"")
+        );
         rt.update(|s, _| s.tab = Tab::Extensions);
         settle(&mut rt);
-        assert_eq!(no_match_text(&rt).as_deref(), Some("No extension matches \"nada\""));
+        assert_eq!(
+            no_match_text(&rt).as_deref(),
+            Some("No extension matches \"nada\"")
+        );
     }
 
     #[test]
@@ -832,7 +1034,12 @@ mod tests {
         rt.update(|s, _| s.tab = Tab::Extensions);
         settle(&mut rt);
         assert!(drawn(&rt, "ext-ext-1") && !drawn(&rt, "ext-ext-0"));
-        rt.update(|s, _| assert_eq!((s.branch_query.text.as_str(), s.ext_query.text.as_str()), ("branch-7", "extension 1")));
+        rt.update(|s, _| {
+            assert_eq!(
+                (s.branch_query.text.as_str(), s.ext_query.text.as_str()),
+                ("branch-7", "extension 1")
+            )
+        });
     }
 
     /// The run a button started: its kind and target.
@@ -852,7 +1059,10 @@ mod tests {
         settle(&mut rt);
         assert!((rect(&rt, "branch-feat/branch-7")[1] - top).abs() < 0.5);
         click(&mut rt, "switch");
-        assert_eq!(started(&mut rt), Some((Kind::Switch, "feat/branch-7".into())));
+        assert_eq!(
+            started(&mut rt),
+            Some((Kind::Switch, "feat/branch-7".into()))
+        );
 
         let mut s = extensions_tab(3);
         s.ext_query = TextEdit::new("extension 2");
@@ -864,7 +1074,10 @@ mod tests {
 
     fn failed_run(log_lines: usize) -> Run {
         let mut run = Run::new("feat/x".into(), true, Arc::new(Control::default()));
-        let log = (0..log_lines).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        let log = (0..log_lines)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         run.failure = Some(Failure {
             step: Step::Build,
             error: "vite build failed with a long message that wraps on a narrow window".into(),
@@ -877,7 +1090,11 @@ mod tests {
 
     #[test]
     fn an_extension_run_failing_before_any_change_ends_with_its_back_button() {
-        let mut run = crate::Run::extension(crate::Kind::Install, "hello".into(), Arc::new(Control::default()));
+        let mut run = crate::Run::extension(
+            crate::Kind::Install,
+            "hello".into(),
+            Arc::new(Control::default()),
+        );
         run.apply(crate::runner::Event::Start(Step::Fetch));
         run.apply(crate::runner::Event::Failed {
             step: Step::Fetch,
@@ -885,7 +1102,10 @@ mod tests {
             log: String::new(),
             rollback: false,
         });
-        assert_eq!(run.failure.as_ref().map(|f| &f.rollback), Some(&Rollback::NotNeeded));
+        assert_eq!(
+            run.failure.as_ref().map(|f| &f.rollback),
+            Some(&Rollback::NotNeeded)
+        );
         let mut s = state(3);
         s.run = Some(run);
         let mut rt = runtime(s, (520.0, 360.0));

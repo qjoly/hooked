@@ -16,7 +16,9 @@
   // `profile`: id of the connection profile the model is for ('' = the default one). On a
   // `compatible` profile the options are that server's models, and there is no effort to pick.
   // `modelOpts`/`effortList`: external lists ([[id, label]], [level]) that replace the provider's.
-  let { provider = null, profile = '', model = $bindable('opus'), effort = $bindable('high'), mode = $bindable('default'), compact = false, showMode = false, allowInherit = false, onchange = null, disabled = false, modelOpts = null, effortList = null, modelOptsLabel = null } = $props();
+  // `node`: the machine the session runs (or is launched) on, multi-machine hub; null = this one.
+  // Its models, efforts and profiles are that machine's.
+  let { provider = null, node = null, profile = '', model = $bindable('opus'), effort = $bindable('high'), mode = $bindable('default'), compact = false, showMode = false, allowInherit = false, onchange = null, disabled = false, modelOpts = null, effortList = null, modelOptsLabel = null } = $props();
   const fire = () => onchange && onchange();
 
   const info = $derived(providerInfo(provider, data.providerList));
@@ -25,10 +27,10 @@
   // shipped by an update shows up on its own.
   let opts = $state(null);
   $effect(() => {
-    const p = pid;
+    const p = pid, n = node;
     if (modelOpts) return; // external lists given
     let alive = true;
-    getProviderOptions(p).then((o) => { if (alive) opts = o; }).catch(() => {});
+    getProviderOptions(p, false, n).then((o) => { if (alive) opts = o; }).catch(() => {});
     return () => { alive = false; opts = null; };
   });
 
@@ -38,8 +40,9 @@
   let profiles = $state([]);
   $effect(() => {
     if (!profile) return;
+    const n = node;
     let alive = true;
-    getProfiles().then((r) => { if (alive) profiles = r.profiles || []; }).catch(() => {});
+    getProfiles(n).then((r) => { if (alive) profiles = r.profiles || []; }).catch(() => {});
     return () => { alive = false; };
   });
   const prof = $derived(profile ? profiles.find((p) => p.id === profile) || null : null);
@@ -50,7 +53,7 @@
     const p = prof;
     if (!isCompatible(p) || p.models.length) return;
     let alive = true;
-    getProfileModels(p.id)
+    getProfileModels(p.id, node)
       .then((r) => { if (alive) live = { id: p.id, models: r.models || [], error: r.error || null }; })
       .catch((e) => { if (alive) live = { id: p.id, models: [], error: e.message || 'failed' }; });
     return () => { alive = false; };

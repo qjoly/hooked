@@ -156,7 +156,11 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                 .on_press(move |s: &mut Hooked| s.start_rename(&rename))
             }
         })
-        .children(x.remote.iter().map(|r| super::remote_badge(k, r).key("remote-badge")))
+        .children(
+            x.remote
+                .iter()
+                .map(|r| super::remote_badge(k, r).key("remote-badge")),
+        )
         .children(
             x.profile
                 .iter()
@@ -249,7 +253,9 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                 .control_size(ControlSize::Regular)
                 .help(format!(
                     "Resume this {} session, driven by hooked",
-                    s.providers.info(x.provider.as_deref().unwrap_or("claude")).label
+                    s.providers
+                        .info(x.provider.as_deref().unwrap_or("claude"))
+                        .label
                 ))
                 .on_press(|s: &mut Hooked| s.resume())
                 .build(k)
@@ -340,19 +346,18 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
             .fill(super::remote_wash(k, false))
             .border_sides([3.0, 0.0, 0.0, 0.0], crate::theme::remote_color(k.dark));
     }
-    head
-        .child(
-            row()
-                .key("head-line")
-                .w_full()
-                .h(40.0)
-                .px(14.0)
-                .gap(12.0)
-                .center_y()
-                .child(left)
-                .child(right),
-        )
-        .child(sub_line)
+    head.child(
+        row()
+            .key("head-line")
+            .w_full()
+            .h(40.0)
+            .px(14.0)
+            .gap(12.0)
+            .center_y()
+            .child(left)
+            .child(right),
+    )
+    .child(sub_line)
 }
 
 fn head_tags(s: &Hooked, id: &str, k: &Kit) -> El {
@@ -411,7 +416,10 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                     MenuItem::new("Model")
                         .badge(fmt::short_model(&current))
                         .submenu(
-                            model_items(s, x).into_iter().map(rune_kit::MenuEntry::item).collect(),
+                            model_items(s, x)
+                                .into_iter()
+                                .map(rune_kit::MenuEntry::item)
+                                .collect(),
                             s.popup == Some(Popup::Model),
                         )
                         .on_select(|s: &mut Hooked| s.popup = Some(Popup::Model)),
@@ -422,7 +430,10 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                     MenuItem::new("Effort")
                         .badge(effort_now.clone())
                         .submenu(
-                            effort_items(s, x).into_iter().map(rune_kit::MenuEntry::item).collect(),
+                            effort_items(s, x)
+                                .into_iter()
+                                .map(rune_kit::MenuEntry::item)
+                                .collect(),
                             s.popup == Some(Popup::Effort),
                         )
                         .on_select(|s: &mut Hooked| s.popup = Some(Popup::Effort)),
@@ -454,8 +465,16 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
     // Only engines with a CLI that resumes by id have a command (an ACP agent resumes through
     // hooked): the copy then falls back to the plain cd.
     let resume_cmd = match pinfo.engine() {
-        "claude" => format!("cd {} && claude --resume {}", x.project.clone().unwrap_or_default(), x.id),
-        "pi" => format!("cd {} && pi --session-id {}", x.project.clone().unwrap_or_default(), x.id),
+        "claude" => format!(
+            "cd {} && claude --resume {}",
+            x.project.clone().unwrap_or_default(),
+            x.id
+        ),
+        "pi" => format!(
+            "cd {} && pi --session-id {}",
+            x.project.clone().unwrap_or_default(),
+            x.id
+        ),
         _ => format!("cd {}", x.project.clone().unwrap_or_default()),
     };
     let link = format!("{}/session/{}", crate::api::base_of(&x.id), x.id);
@@ -469,77 +488,84 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
     } else {
         m
     };
-    let m = m.item(
-        MenuItem::new("Copy as Markdown")
-            .icon(&icons::COPY)
-            .description("The whole conversation, tool calls included")
-            .on_select_tx(|s: &mut Hooked, tx: &mut rune::Tx| {
-                s.popup = None;
-                if let Some(d) = s.detail.as_ref() {
-                    tx.copy(crate::export::conversation(d));
-                    s.flash("✓ Conversation copied as Markdown", false);
-                }
-            }),
-    )
-    .item(
-        MenuItem::new(format!("Cost · {}", fmt::cost(x.cost)))
-            .description("Where the money went: input, output, cache")
-            .on_select(|s: &mut Hooked| {
-                s.popup = None;
-                s.picker = Some(crate::organize::Picker::Cost);
-            }),
-    )
-    .separator()
-    .item({
-        let id = x.id.clone();
-        MenuItem::new("Edit tags…")
-            .icon(&icons::TAG)
-            .on_select(move |s: &mut Hooked| s.open_tags(id.clone()))
-    })
-    .item({
-        let id = x.id.clone();
-        MenuItem::new("Move to group…")
-            .icon(&icons::LIST)
-            .on_select(move |s: &mut Hooked| s.open_group_picker(id.clone()))
-    })
-    .item({
-        let id = x.id.clone();
-        let grouped = s.group_of(&x.id).is_some();
-        let leads = !grouped && s.group_members(&x.id).len() > 1;
-        if grouped {
-            MenuItem::new("Leave the group").on_select(move |s: &mut Hooked| {
-                s.group_op("leave", id.clone(), serde_json::json!({}))
+    let m = m
+        .item(
+            MenuItem::new("Copy as Markdown")
+                .icon(&icons::COPY)
+                .description("The whole conversation, tool calls included")
+                .on_select_tx(|s: &mut Hooked, tx: &mut rune::Tx| {
+                    s.popup = None;
+                    if let Some(d) = s.detail.as_ref() {
+                        tx.copy(crate::export::conversation(d));
+                        s.flash("✓ Conversation copied as Markdown", false);
+                    }
+                }),
+        )
+        .item(
+            MenuItem::new(format!("Cost · {}", fmt::cost(x.cost)))
+                .description("Where the money went: input, output, cache")
+                .on_select(|s: &mut Hooked| {
+                    s.popup = None;
+                    s.picker = Some(crate::organize::Picker::Cost);
+                }),
+        )
+        .separator()
+        .item({
+            let id = x.id.clone();
+            MenuItem::new("Edit tags…")
+                .icon(&icons::TAG)
+                .on_select(move |s: &mut Hooked| s.open_tags(id.clone()))
+        })
+        .item({
+            let id = x.id.clone();
+            MenuItem::new("Move to group…")
+                .icon(&icons::LIST)
+                .on_select(move |s: &mut Hooked| s.open_group_picker(id.clone()))
+        })
+        .item({
+            let id = x.id.clone();
+            let grouped = s.group_of(&x.id).is_some();
+            let leads = !grouped && s.group_members(&x.id).len() > 1;
+            if grouped {
+                MenuItem::new("Leave the group").on_select(move |s: &mut Hooked| {
+                    s.group_op("leave", id.clone(), serde_json::json!({}))
+                })
+            } else if leads {
+                MenuItem::new("Rename the group…")
+                    .on_select(move |s: &mut Hooked| s.open_rename_group(id.clone()))
+            } else {
+                MenuItem::new("Not in a group").disabled(true)
+            }
+        })
+        .item({
+            let id = x.id.clone();
+            let on = s.meta.get(&x.id).is_some_and(|m| m.incognito);
+            MenuItem::new(if on {
+                "Remove from incognito"
+            } else {
+                "Mark incognito"
             })
-        } else if leads {
-            MenuItem::new("Rename the group…")
-                .on_select(move |s: &mut Hooked| s.open_rename_group(id.clone()))
-        } else {
-            MenuItem::new("Not in a group").disabled(true)
-        }
-    })
-    .item({
-        let id = x.id.clone();
-        let on = s.meta.get(&x.id).is_some_and(|m| m.incognito);
-        MenuItem::new(if on {
-            "Remove from incognito"
-        } else {
-            "Mark incognito"
+            .icon(if on { &icons::EYE } else { &icons::EYE_OFF })
+            .description("Incognito sessions stay visible in incognito mode")
+            .on_select(move |s: &mut Hooked| {
+                s.popup = None;
+                s.toggle_incognito(&id)
+            })
         })
-        .icon(if on { &icons::EYE } else { &icons::EYE_OFF })
-        .description("Incognito sessions stay visible in incognito mode")
-        .on_select(move |s: &mut Hooked| {
-            s.popup = None;
-            s.toggle_incognito(&id)
-        })
-    })
-    .separator();
+        .separator();
     let actions = crate::extensions::session_actions(&s.ext.list, x.live);
     let empty = actions.is_empty();
     let m = actions.into_iter().fold(m, |m, (ext, a)| {
-        let (ext, post, id) = (ext.to_string(), a["post"].as_str().unwrap_or("").to_string(), x.id.clone());
+        let (ext, post, id) = (
+            ext.to_string(),
+            a["post"].as_str().unwrap_or("").to_string(),
+            x.id.clone(),
+        );
         m.item(
             MenuItem::new(a["label"].as_str().unwrap_or(&post).to_string())
-                .icon(crate::extensions::icon_named(a["icon"].as_str().unwrap_or("")))
+                .icon(crate::extensions::icon_named(
+                    a["icon"].as_str().unwrap_or(""),
+                ))
                 .on_select(move |s: &mut Hooked| {
                     s.popup = None;
                     s.run_session_action(&ext, &post, &id);
@@ -589,13 +615,13 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
     .separator()
     .item(
         MenuItem::new(format!("Restart {}", pinfo.label))
-        .icon(&icons::RESTART)
-        .description(if pinfo.is_claude() {
-            "Stop the process and resume it from its transcript"
-        } else {
-            "Stop the process and resume it from its session"
-        })
-        .on_select(|s: &mut Hooked| s.restart()),
+            .icon(&icons::RESTART)
+            .description(if pinfo.is_claude() {
+                "Stop the process and resume it from its transcript"
+            } else {
+                "Stop the process and resume it from its session"
+            })
+            .on_select(|s: &mut Hooked| s.restart()),
     )
     .item(
         MenuItem::new("Move to trash")
@@ -610,12 +636,18 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
 /// strip under the composer.
 /// A session on a server picks among that server's models, and has no effort levels.
 fn on_server(s: &Hooked, x: &Session) -> bool {
-    let is_claude = s.providers.info(x.provider.as_deref().unwrap_or("claude")).is_claude();
+    let is_claude = s
+        .providers
+        .info(x.provider.as_deref().unwrap_or("claude"))
+        .is_claude();
     is_claude && s.is_server(session_profile(x).as_deref())
 }
 
 fn session_profile(x: &Session) -> Option<String> {
-    x.profile.as_ref().filter(|_| x.remote.is_none()).map(|p| p.id.clone())
+    x.profile
+        .as_ref()
+        .filter(|_| x.remote.is_none())
+        .map(|p| p.id.clone())
 }
 
 fn model_items(s: &Hooked, x: &Session) -> Vec<MenuItem> {
@@ -627,7 +659,11 @@ fn model_items(s: &Hooked, x: &Session) -> Vec<MenuItem> {
             .visible_provider_models(&pid)
             .into_iter()
             .map(|m| {
-                let alias = m["alias"].as_str().or(m["name"].as_str()).unwrap_or("").to_string();
+                let alias = m["alias"]
+                    .as_str()
+                    .or(m["name"].as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let label = fmt::model_choice_label(m["label"].as_str(), &alias);
                 MenuItem::new(label)
                     .checked(current == alias)
@@ -693,7 +729,10 @@ fn effort_items(s: &Hooked, x: &Session) -> Vec<MenuItem> {
             .split(',')
             .map(|v| serde_json::Value::String(v.trim().to_string()))
             .collect(),
-        _ => popts["thinkingLevels"].as_array().cloned().unwrap_or_default(),
+        _ => popts["thinkingLevels"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
     };
     arr.iter()
         .filter_map(|v| v.as_str().map(String::from))
@@ -826,8 +865,16 @@ fn lenses(s: &Hooked, d: &Detail, k: &Kit) -> El {
         // Only once the session has produced one: most never do.
         .children({
             let n = s.session_artifacts().len();
-            (s.lens_on(Lens::Artifacts) && n > 0)
-                .then(|| tab("lens-artifacts", &icons::IMAGE, "Artifacts", "6", n, Lens::Artifacts))
+            (s.lens_on(Lens::Artifacts) && n > 0).then(|| {
+                tab(
+                    "lens-artifacts",
+                    &icons::IMAGE,
+                    "Artifacts",
+                    "6",
+                    n,
+                    Lens::Artifacts,
+                )
+            })
         })
 }
 
@@ -964,7 +1011,12 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         .scroll_edge_fade(12.0)
         .child(chat)
         .on_layout_tx(|s: &mut Hooked, r, tx| s.chat_moved(1, r[1] + r[3], tx));
-    let mut pane = col().key("transcript-pane").w_full().grow(1.0).min_h(0.0).child(scroller);
+    let mut pane = col()
+        .key("transcript-pane")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(scroller);
     if s.chat_up {
         // Only there while the conversation is scrolled away from its end.
         pane = pane.child(
@@ -1020,7 +1072,11 @@ pub(super) fn comment_button(k: &Kit, rects: &[[f32; 4]], transcript: [f32; 4]) 
         return None;
     }
     // Above the first line; below it when that would cover the header.
-    let top = if y - H - GAP >= ty { y - H - GAP } else { y + rects[0][3] + GAP };
+    let top = if y - H - GAP >= ty {
+        y - H - GAP
+    } else {
+        y + rects[0][3] + GAP
+    };
     let left = (x + w / 2.0 - 48.0).clamp(tx, (tx + tw - 96.0).max(tx));
     Some(
         row()
@@ -1091,9 +1147,13 @@ fn who(k: &Kit, user: bool, extra: &str, agent: &str, ink: Color) -> El {
             ink,
         ))
         .child(
-            text(if user { "You".to_string() } else { agent.to_string() })
-                .font(k.ty.text_small_medium)
-                .color(ink),
+            text(if user {
+                "You".to_string()
+            } else {
+                agent.to_string()
+            })
+            .font(k.ty.text_small_medium)
+            .color(ink),
         );
     if !extra.is_empty() {
         r = r.child(
@@ -1302,12 +1362,20 @@ pub(super) fn bubble(s: &Hooked, session: &str, m: &Message, k: &Kit, i: usize) 
             }
             Part::Text(t) => {
                 let runs = s.code_runs_in(session, &t);
-                super::md_code(t, k, Some(session.to_string()), runs, s.extension_on("grafana"))
-                    .selectable(true)
-                    .build(k)
-                    .key(format!("md-{i}-{pi}"))
+                super::md_code(
+                    t,
+                    k,
+                    Some(session.to_string()),
+                    runs,
+                    s.extension_on("grafana"),
+                )
+                .selectable(true)
+                .build(k)
+                .key(format!("md-{i}-{pi}"))
             }
-            Part::Thinking(t) => thinking_block(s, &t, k, thinking_id(m, pi), format!("think-{i}-{pi}")),
+            Part::Thinking(t) => {
+                thinking_block(s, &t, k, thinking_id(m, pi), format!("think-{i}-{pi}"))
+            }
             Part::Tool(t) => tool_chip(s, session, &t, k, format!("tool-{i}-{pi}")),
         });
     }
@@ -1366,7 +1434,11 @@ fn thinking_block(s: &Hooked, t: &str, k: &Kit, id: String, key: String) -> El {
                 .radius(k.radius.sm)
                 .cursor(Cursor::Pointer)
                 .child(glyph(
-                    if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT },
+                    if open {
+                        &icons::CHEVRON_DOWN
+                    } else {
+                        &icons::CHEVRON_RIGHT
+                    },
                     12.0,
                     k.c.icon_faint,
                 ))
@@ -1377,12 +1449,16 @@ fn thinking_block(s: &Hooked, t: &str, k: &Kit, id: String, key: String) -> El {
                         .color(k.c.text_muted),
                 )
                 .child(
-                    text(if open { String::new() } else { fmt::first_line(t, 200) })
-                        .font(k.ty.text_small)
-                        .color(k.c.text_faint)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
+                    text(if open {
+                        String::new()
+                    } else {
+                        fmt::first_line(t, 200)
+                    })
+                    .font(k.ty.text_small)
+                    .color(k.c.text_faint)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
                 ),
         )
         .on_press(move |s: &mut Hooked| {
@@ -2036,7 +2112,10 @@ fn tool_chip(s: &Hooked, session: &str, t: &Tool, k: &Kit, key: String) -> El {
                 .find(|x| x.status == "in_progress")
                 .map(|x| x.active_form.clone().unwrap_or_else(|| x.content.clone()));
             let progress = format!("{done}/{}", ts.len());
-            ("Tasks".to_string(), cur.map_or(progress.clone(), |c| format!("{progress} · {c}")))
+            (
+                "Tasks".to_string(),
+                cur.map_or(progress.clone(), |c| format!("{progress} · {c}")),
+            )
         }
         None => (t.name.clone(), t.detail.clone().unwrap_or_default()),
     };
@@ -2061,7 +2140,15 @@ fn tool_chip(s: &Hooked, session: &str, t: &Tool, k: &Kit, key: String) -> El {
                 .center_y()
                 .radius(k.radius.sm)
                 .cursor(Cursor::Pointer)
-                .child(glyph(if todos.is_some() { &icons::TASKS } else { &icons::TOOL }, 12.0, k.c.icon_faint))
+                .child(glyph(
+                    if todos.is_some() {
+                        &icons::TASKS
+                    } else {
+                        &icons::TOOL
+                    },
+                    12.0,
+                    k.c.icon_faint,
+                ))
                 .child(
                     text(name.clone())
                         .font(k.ty.text_small_medium)
@@ -2237,16 +2324,25 @@ fn tool_chip(s: &Hooked, session: &str, t: &Tool, k: &Kit, key: String) -> El {
                             .wrap(),
                     );
                     if let Some(d) = o.description.clone().filter(|d| !d.is_empty()) {
-                        line = line.child(text(d).font(k.ty.text_xsmall).color(k.c.text_faint).wrap());
+                        line =
+                            line.child(text(d).font(k.ty.text_xsmall).color(k.c.text_faint).wrap());
                     }
                     b = b.child(
                         row()
                             .w_full()
                             .gap(6.0)
                             .child(glyph(
-                                if sel { &icons::CIRCLE_CHECK } else { &icons::CIRCLE },
+                                if sel {
+                                    &icons::CIRCLE_CHECK
+                                } else {
+                                    &icons::CIRCLE
+                                },
                                 12.0,
-                                if sel { k.c.success.icon } else { k.c.icon_faint },
+                                if sel {
+                                    k.c.success.icon
+                                } else {
+                                    k.c.icon_faint
+                                },
                             ))
                             .child(line),
                     );
@@ -2366,12 +2462,10 @@ fn question(s: &Hooked, q: &PendingQuestion, k: &Kit) -> El {
             .child(
                 text(format!(
                     "{} is asking",
-                    fmt::agent_label(
-                        s.selected.as_deref().and_then(|id| s.provider_of(id))
-                    )
+                    fmt::agent_label(s.selected.as_deref().and_then(|id| s.provider_of(id)))
                 ))
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base),
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
             ),
     );
     let mut body = col()
@@ -2904,18 +2998,24 @@ pub fn attachments_row(s: &Hooked, k: &Kit) -> El {
                 .center_y()
                 .radius(k.radius.md)
                 .fill(k.c.layer_02);
-            let chip = if has_thumb { chip.py(4.0) } else { chip.h(26.0) };
+            let chip = if has_thumb {
+                chip.py(4.0)
+            } else {
+                chip.h(26.0)
+            };
             chip.child(thumb.unwrap_or_else(|| glyph(&icons::IMAGE, 12.0, k.c.icon_muted)))
-                .child(text(a.name.clone()).font(k.ty.text_small).color(k.c.text_base))
+                .child(
+                    text(a.name.clone())
+                        .font(k.ty.text_small)
+                        .color(k.c.text_base),
+                )
                 .child(text(status).font(k.ty.text_xsmall).color(color))
                 .child(
                     IconButton::new(&icons::CLOSE)
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Small)
                         .label("Remove")
-                        .on_press(move |s: &mut Hooked| {
-                            s.attachments.retain(|x| x.id != id)
-                        })
+                        .on_press(move |s: &mut Hooked| s.attachments.retain(|x| x.id != id))
                         .build(k),
                 )
         }))
@@ -2978,16 +3078,12 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) ->
         .gap(8.0);
     for (key, q) in s.side_quests() {
         let (start_key, start_q, dismiss_key) = (key.clone(), q.clone(), key.clone());
-        let mut info = col()
-            .gap(2.0)
-            .grow(1.0)
-            .min_w(0.0)
-            .child(
-                text(format!("Side quest: {}", q.title))
-                    .font(k.ty.ui)
-                    .color(k.c.text_base)
-                    .truncate(),
-            );
+        let mut info = col().gap(2.0).grow(1.0).min_w(0.0).child(
+            text(format!("Side quest: {}", q.title))
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .truncate(),
+        );
         if !q.why.is_empty() {
             info = info.child(
                 text(fmt::first_line(&q.why, 200))
@@ -3015,7 +3111,9 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) ->
                         .control_size(ControlSize::Small)
                         .disabled(s.sending)
                         .help(fmt::first_line(&q.prompt, 400))
-                        .on_press(move |s: &mut Hooked| s.start_side_quest(start_key.clone(), start_q.clone()))
+                        .on_press(move |s: &mut Hooked| {
+                            s.start_side_quest(start_key.clone(), start_q.clone())
+                        })
                         .build(k),
                 )
                 .child(
@@ -3076,11 +3174,12 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) ->
             fmt::agent_label(s.selected.as_deref().and_then(|id| s.provider_of(id)))
         )
     };
-    let mut bar = row().w_full().gap(8.0).items_end().child(composer_field(
-        s,
-        k,
-        &reply_placeholder,
-    ));
+    let mut bar =
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_end()
+            .child(composer_field(s, k, &reply_placeholder));
     if busy {
         bar = bar.child(
             IconButton::new(&icons::STOP)
@@ -3133,7 +3232,9 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) ->
             "Change the model",
             models,
         ))
-        .children((!on_server(s, x)).then(|| text("·").font(k.ty.text_xsmall).color(k.c.text_faint)))
+        .children(
+            (!on_server(s, x)).then(|| text("·").font(k.ty.text_xsmall).color(k.c.text_faint)),
+        )
         .children((!on_server(s, x)).then(|| {
             hint_menu(
                 s,
@@ -3151,5 +3252,30 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) ->
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_faint),
         );
+    // The hub refused the last reply: another machine's session is read-only there.
+    if let Some((_, why)) = s.read_only.as_ref().filter(|(id, _)| *id == d.session.id) {
+        c = c.child(
+            row()
+                .key("composer-read-only")
+                .w_full()
+                .px(10.0)
+                .py(6.0)
+                .gap(8.0)
+                .center_y()
+                .radius(k.radius.md)
+                .fill(k.c.warning.bg)
+                .child(glyph(&icons::EYE, 12.0, k.c.warning.fg))
+                .child(
+                    text(format!(
+                        "{why}. Driving the sessions of another machine needs the multiMachineDrive feature flag on the hub (Settings → Feature flags there)."
+                    ))
+                    .font(k.ty.text_small)
+                    .color(k.c.warning.fg)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+                ),
+        );
+    }
     c.child(bar).child(hint)
 }

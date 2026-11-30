@@ -142,7 +142,10 @@ impl Hooked {
     pub fn folder_of(&self, id: &str) -> Option<&str> {
         let lead = self.group_of(id).unwrap_or(id);
         let folder = self.meta.get(lead)?.folder.as_deref()?;
-        self.folders.iter().any(|f| f.id == folder).then_some(folder)
+        self.folders
+            .iter()
+            .any(|f| f.id == folder)
+            .then_some(folder)
     }
 
     /// The folders above the sidebar's list, with their groups among `live`. By status, a snoozed
@@ -415,7 +418,11 @@ impl Hooked {
     /// The view actually shown: the persisted choice when it is still available, else the first.
     pub fn current_usage_view(&self) -> Option<crate::api::UsageView> {
         let views = self.usage_views();
-        if views.contains(&self.usage_view) { Some(self.usage_view.clone()) } else { views.into_iter().next() }
+        if views.contains(&self.usage_view) {
+            Some(self.usage_view.clone())
+        } else {
+            views.into_iter().next()
+        }
     }
 
     /// A click on the header usage block cycles Claude → each provider → Claude, when there is
@@ -736,9 +743,18 @@ mod tests {
         assert_eq!(next_provider_filter(None, &one), None);
         assert_eq!(next_provider_filter(Some("pi"), &one), None);
         // several -> all → each one → all
-        assert_eq!(next_provider_filter(None, &three).as_deref(), Some("claude"));
-        assert_eq!(next_provider_filter(Some("claude"), &three).as_deref(), Some("pi"));
-        assert_eq!(next_provider_filter(Some("pi"), &three).as_deref(), Some("gemini"));
+        assert_eq!(
+            next_provider_filter(None, &three).as_deref(),
+            Some("claude")
+        );
+        assert_eq!(
+            next_provider_filter(Some("claude"), &three).as_deref(),
+            Some("pi")
+        );
+        assert_eq!(
+            next_provider_filter(Some("pi"), &three).as_deref(),
+            Some("gemini")
+        );
         assert_eq!(next_provider_filter(Some("gemini"), &three), None);
         // a filter on a provider switched off since → back to all
         assert_eq!(next_provider_filter(Some("gone"), &three), None);

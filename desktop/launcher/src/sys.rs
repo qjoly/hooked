@@ -123,7 +123,11 @@ pub fn run(
         .envs(envs.iter().copied())
         // A fetch must fail rather than wait on a credential prompt nobody sees.
         .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -198,7 +202,14 @@ pub fn restart_service(log: &mut String, repo: &Path) -> Result<(), String> {
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
     let target = format!("gui/{uid}/{SERVICE_LABEL}");
-    run(log, repo, &["launchctl", "kickstart", "-k", &target], &[], None).map(drop)
+    run(
+        log,
+        repo,
+        &["launchctl", "kickstart", "-k", &target],
+        &[],
+        None,
+    )
+    .map(drop)
 }
 
 /// Waits for the service's session list to answer, which needs the whole back end up.
@@ -234,14 +245,21 @@ mod tests {
                 if let Some((head, rest)) = text.split_once("\r\n\r\n") {
                     let len = head
                         .lines()
-                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
                         .unwrap_or(0);
                     if rest.len() >= len {
                         break;
                     }
                 }
             }
-            let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
             stream.write_all(reply.as_bytes()).unwrap();
             String::from_utf8_lossy(&req).into_owned()
         });
@@ -252,10 +270,19 @@ mod tests {
     fn post_json_sends_the_body_and_reads_the_answer() {
         let (base, server) = serve_once("200 OK", r#"{"api":1,"extensions":[]}"#);
         let body = serde_json::json!({ "id": "hello" });
-        let answer = post_json_to(&base, "/api/extensions/reload", &body, Duration::from_secs(5)).unwrap();
+        let answer = post_json_to(
+            &base,
+            "/api/extensions/reload",
+            &body,
+            Duration::from_secs(5),
+        )
+        .unwrap();
         assert_eq!(answer["api"], 1);
         let req = server.join().unwrap();
-        assert!(req.starts_with("POST /api/extensions/reload HTTP/1.1"), "{req}");
+        assert!(
+            req.starts_with("POST /api/extensions/reload HTTP/1.1"),
+            "{req}"
+        );
         let sent: Value = serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(sent, body);
     }
@@ -263,7 +290,12 @@ mod tests {
     #[test]
     fn post_json_fails_on_an_error_status() {
         let (base, server) = serve_once("400 Bad Request", r#"{"error":"invalid extension id"}"#);
-        let r = post_json_to(&base, "/api/extensions/reload", &serde_json::json!({}), Duration::from_secs(5));
+        let r = post_json_to(
+            &base,
+            "/api/extensions/reload",
+            &serde_json::json!({}),
+            Duration::from_secs(5),
+        );
         assert!(r.unwrap_err().contains("400"));
         server.join().unwrap();
     }
@@ -276,9 +308,18 @@ mod tests {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(INSTALL_APP.as_bytes()).unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(INSTALL_APP.as_bytes())
+            .unwrap();
         let out = child.wait_with_output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     /// Fed on stdin, bash runs each line as it reads it: a command reading stdin would swallow the
