@@ -2594,6 +2594,8 @@ html { scrollbar-color: var(--border2) transparent; scrollbar-width: thin; }
    desktop and mobile apps draw their own UI. !important on the tokens: palettes and dark mode set
    them with more specific selectors. */
 :root[data-interface="minimal"] {
+  /* Every padding, margin and gap 10% tighter (the --space-N tokens read it). */
+  --density: .9;
   --shadow: none !important;
   --shadow-sm: none !important;
   --grain: none !important;
@@ -2628,13 +2630,13 @@ html { scrollbar-color: var(--border2) transparent; scrollbar-width: thin; }
 :root[data-interface="minimal"] :is(.head-meta, .ctx-gauge, .cache-badge, .head-tags, .head-profile, .hdr-icon-btn, .lens-kbd, .subtab .count, .subtab > svg) { display: none; }
 :root[data-interface="minimal"] .s-badge {
   background: transparent; border-color: transparent; padding-inline: 0; color: var(--muted);
-  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 /* Conversation: an unboxed assistant without a name line, tool calls as muted text, no thinking. */
 :root[data-interface="minimal"] :is(.bubble .thinking, .bubble.assistant > .who, .sd-thinking) { display: none; }
 :root[data-interface="minimal"] .bubble.assistant { background: transparent; border-color: transparent; box-shadow: none; padding: 0; }
-:root[data-interface="minimal"] .bubble .chip { background: transparent; border-color: transparent; color: var(--muted); padding-inline: 0; }
+:root[data-interface="minimal"] .bubble .chip { background: transparent; border-color: transparent; color: var(--muted); padding: var(--space-2) 0; }
 
 /* Composer: no microphone, no keyboard cheat sheet, no terminal strip (key 2 still opens it). */
 :root[data-interface="minimal"] :is(.reply-mic, .composer-foot .hint, .term-drawer) { display: none; }
@@ -2649,3 +2651,50 @@ html { scrollbar-color: var(--border2) transparent; scrollbar-width: thin; }
 /* Deck: no fleet wheel, no colour lots, and each fleet card is one line (dot, title, age). */
 :root[data-interface="minimal"] { --lot-display: none; }
 :root[data-interface="minimal"] :is(.wheel-card, .fconv, .fkids, .fpills, .fcard .fact) { display: none; }
+
+/* Layout. One centred column instead of panels that leave half the screen empty: the Deck stacks
+   the decisions above the fleet, and the conversation keeps a readable line length. */
+:root[data-interface="minimal"] .deck-cols { grid-template-columns: minmax(0, 1fr); max-width: 1120px; margin-inline: auto; gap: var(--space-10); }
+:root[data-interface="minimal"] .colhead { margin: 0 0 var(--space-8); }
+:root[data-interface="minimal"] .colhead h2 { font-size: var(--t-title); }
+/* No decision: one muted line, no card and no heading. */
+:root[data-interface="minimal"] .triage-col:has(.triage-empty) .colhead { display: none; }
+:root[data-interface="minimal"] .triage-empty {
+  display: flex; align-items: center; gap: var(--space-8); padding: 0; text-align: left;
+  border: none; background: none;
+}
+:root[data-interface="minimal"] .triage-empty .te-ico { margin: 0; }
+:root[data-interface="minimal"] .triage-empty svg { width: 16px; height: 16px; }
+/* Fleet: one-line cards in as many columns as the width holds. */
+:root[data-interface="minimal"] .fleet { gap: var(--space-6); }
+:root[data-interface="minimal"] .fleet.grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+:root[data-interface="minimal"] .fcard { padding: var(--space-8) var(--space-12); border-radius: var(--radius-9); }
+:root[data-interface="minimal"] .repo-group { margin-bottom: var(--space-14); }
+:root[data-interface="minimal"] .repo-head { margin-bottom: var(--space-6); }
+
+/* Session: a smaller header, then the conversation in a column of at most 880px. Tool calls of one
+   turn sit close together; a message from you keeps some air around it. */
+:root[data-interface="minimal"] .pane-head { padding: var(--space-10) var(--space-20) 0; }
+:root[data-interface="minimal"] .subtabs { margin-top: var(--space-4); }
+:root[data-interface="minimal"] :is(.chat, .composer-dock) { max-width: 880px; margin-inline: auto; }
+:root[data-interface="minimal"] .chat { gap: var(--space-4); }
+/* Your messages: a soft tint instead of the dark block, no name line (same inner fixes as the
+   Hermes palette, which also draws a light user bubble). */
+:root[data-interface="minimal"] {
+  --bubble-user-bg: color-mix(in srgb, var(--text) 7%, var(--panel)) !important;
+  --bubble-user-fg: var(--text) !important;
+}
+:root[data-interface="minimal"] .bubble.user { margin-block: var(--space-8); padding: var(--space-8) var(--space-12); }
+/* The name line holds the fork buttons: it floats above the bubble and shows on hover only. */
+:root[data-interface="minimal"] .bubble.user { position: relative; }
+:root[data-interface="minimal"] .bubble.user > .who {
+  position: absolute; right: 0; bottom: 100%; margin: 0; opacity: 0; transition: opacity .12s;
+  color: var(--muted);
+}
+:root[data-interface="minimal"] .bubble.user:is(:hover, :focus-within) > .who { opacity: 1; }
+:root[data-interface="minimal"] .bubble.user .md :not(pre) > code { background: var(--code-inline); }
+:root[data-interface="minimal"] .bubble.user .md a { color: var(--link); }
+:root[data-interface="minimal"] .bubble.user .md blockquote { border-left-color: var(--border2); color: var(--muted); }
+:root[data-interface="minimal"] .bubble.user ::selection { background: rgba(var(--accent-rgb), .25); }
+:root[data-interface="minimal"] .composer-dock { margin-top: var(--space-12); }
+
