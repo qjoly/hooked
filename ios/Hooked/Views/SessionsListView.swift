@@ -7,6 +7,9 @@ struct SessionsListView: View {
     @State private var showEnded = false
     @State private var showSettings = false
     @State private var showNew = false
+    @State private var query = ""
+    @State private var replyTo: Session?
+    @State private var replyText = ""
 
     /// 0 needs you, 1 working, 2 idle, 3 ended, nil hidden.
     private func bucket(_ s: Session, cutoff: Date) -> Int? {
@@ -56,41 +59,21 @@ struct SessionsListView: View {
     var body: some View {
         let g = groups
         List {
-            if let err = store.error {
-                Section {
-                    Label(err, systemImage: "wifi.exclamationmark")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.muted)
-                }
-            }
-            section("Needs you", g.needs)
-            section("Working", g.working)
-            section("Idle", g.idle)
-            if !g.ended.isEmpty {
-                Section {
-                    if showEnded { rows(g.ended) }
-                } header: {
-                    Button {
-                        withAnimation { showEnded.toggle() }
-                    } label: {
-                        HStack {
-                            Text("Ended")
-                            Text("\(g.ended.count)").monospacedDigit()
-                            Spacer()
-                            Image(systemName: showEnded ? "chevron.down" : "chevron.right")
-                        }
-                    }
-                    .foregroundStyle(Theme.muted)
-                }
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                SearchResults(store: store, query: query)
+            } else {
+                lists(g)
             }
         }
+        .searchable(text: $query, prompt: "Sessions and conversations")
+        .autocorrectionDisabled()
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Theme.ground)
         .overlay {
             if !store.loaded && store.error == nil {
                 ProgressView()
-            } else if store.loaded && store.sessions.isEmpty {
+            } else if store.loaded && store.sessions.isEmpty && query.isEmpty {
                 ContentUnavailableView("No sessions", systemImage: "cup.and.saucer", description: Text("Start one with +."))
             }
         }
@@ -105,7 +88,6 @@ struct SessionsListView: View {
             }
             Divider()
             Button { showSettings = true } label: { Label("Manage servers…", systemImage: "server.rack") }
-            updateButton
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -118,6 +100,7 @@ struct SessionsListView: View {
                     }
                     Divider()
                     Button { showSettings = true } label: { Label("Manage servers…", systemImage: "server.rack") }
+                    Button { app.path.append(SettingsView.route) } label: { Label("Settings", systemImage: "gearshape") }
                     updateButton
                 } label: {
                     Image(systemName: app.servers.count > 1 ? "server.rack" : "gearshape")
@@ -139,6 +122,16 @@ struct SessionsListView: View {
                     .accessibilityLabel("New session")
             }
         }
+        .alert(replyTo.map { "Reply to \($0.displayTitle)" } ?? "Reply", isPresented: Binding(get: { replyTo != nil }, set: { if !$0 { replyTo = nil } })) {
+            TextField("Message", text: $replyText, axis: .vertical)
+            Button("Send") { if let s = replyTo { Task { await store.reply(s, text: replyText) } } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Couldn't do that", isPresented: Binding(get: { store.actionError != nil }, set: { if !$0 { store.actionError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.actionError ?? "")
+        }
         .sheet(isPresented: $showSettings) { ServersView() }
         .sheet(isPresented: $showNew) {
             NewSessionView(store: store) { id in
@@ -148,10 +141,40 @@ struct SessionsListView: View {
         }
     }
 
+    @ViewBuilder private func lists(_ g: (needs: [SessionUnit], working: [SessionUnit], idle: [SessionUnit], ended: [SessionUnit])) -> some View {
+        if let err = store.error {
+            Section {
+                Label(err, systemImage: "wifi.exclamationmark")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+        section("Needs you", g.needs)
+        section("Working", g.working)
+        section("Idle", g.idle)
+        if !g.ended.isEmpty {
+            Section {
+                if showEnded { rows(g.ended) }
+            } header: {
+                Button {
+                    withAnimation { showEnded.toggle() }
+                } label: {
+                    HStack {
+                        Text("Ended")
+                        Text("\(g.ended.count)").monospacedDigit()
+                        Spacer()
+                        Image(systemName: showEnded ? "chevron.down" : "chevron.right")
+                    }
+                }
+                .foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
     /// An update is out: the way to Settings, where the Updates section says what to do.
     @ViewBuilder private var updateButton: some View {
         if app.updates.status.isAvailable {
-            Button { showSettings = true } label: { Label("Update available", systemImage: "arrow.down.circle") }
+            Button { app.path.append(SettingsView.route) } label: { Label("Update available", systemImage: "arrow.down.circle") }
         }
     }
 
@@ -180,12 +203,51 @@ struct SessionsListView: View {
                 .listRowBackground(Theme.card)
                 // Archiving a group's mother archives the whole group, as on the web.
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveButton(u.all) }
+                .swipeActions(edge: .leading, allowsFullSwipe: true) { allowButton(u.mother) }
+                .contextMenu { quickActions(u.mother) }
             ForEach(u.children) { c in
                 NavigationLink(value: c.id) { ChildRow(session: c) }
                     .listRowBackground(Theme.card)
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveButton([c]) }
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) { allowButton(c) }
+                    .contextMenu { quickActions(c) }
             }
         }
+    }
+
+    private func permission(_ s: Session) -> PendingQuestion? {
+        guard s.live, let q = s.question, q.isPermission else { return nil }
+        return q
+    }
+
+    /// Swipe right on a permission: allow it once.
+    @ViewBuilder private func allowButton(_ s: Session) -> some View {
+        if permission(s) != nil {
+            Button { Task { await store.answer(s, option: 0) } } label: { Label("Allow once", systemImage: "checkmark") }
+                .tint(StateStyle.of(.working).hue)
+        }
+    }
+
+    /// Long press: answer what the session waits on, send its suggestion, or reply.
+    @ViewBuilder private func quickActions(_ s: Session) -> some View {
+        if let q = permission(s) {
+            // Option order is the server contract: 0 allow once, 1 allow always, 2 deny.
+            Section(q.questions.first?.question ?? "Permission") {
+                Button { Task { await store.answer(s, option: 0) } } label: { Label("Allow once", systemImage: "checkmark") }
+                Button { Task { await store.answer(s, option: 1) } } label: { Label("Allow always", systemImage: "checkmark.seal") }
+                Button(role: .destructive) { Task { await store.answer(s, option: 2) } } label: { Label("Deny", systemImage: "xmark") }
+            }
+        } else if s.live, let q = s.question, q.questions.count == 1, let first = q.questions.first, !first.multiSelect {
+            Section(first.question) {
+                ForEach(Array(first.options.enumerated()), id: \.offset) { i, o in
+                    Button(o.label) { Task { await store.answer(s, option: i) } }
+                }
+            }
+        }
+        if s.live, s.question == nil, !s.hasPlan, !s.hasPr, s.state != .working, let f = s.followup {
+            Button { Task { await store.reply(s, text: f) } } label: { Label(f, systemImage: "sparkles") }
+        }
+        Button { replyText = ""; replyTo = s } label: { Label(s.live ? "Reply…" : "Resume with a message…", systemImage: "arrowshape.turn.up.left") }
     }
 
     private func archiveButton(_ sessions: [Session]) -> some View {

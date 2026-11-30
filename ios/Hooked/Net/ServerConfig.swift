@@ -82,5 +82,45 @@ enum ServerList {
         let d = UserDefaults.standard
         if let data = try? JSONEncoder().encode(servers) { d.set(data, forKey: listKey) }
         if let active { d.set(active.uuidString, forKey: activeKey) } else { d.removeObject(forKey: activeKey) }
+        if let data = try? JSONEncoder().encode(Shared(servers: servers, active: active)) { SharedKeychain.write(data) }
+    }
+
+    /// The share extension's copy, written by the app on each launch and change.
+    static func loadShared() -> (servers: [ServerConfig], active: UUID?) {
+        guard let data = SharedKeychain.read(), let s = try? JSONDecoder().decode(Shared.self, from: data) else { return ([], nil) }
+        return (s.servers, s.active ?? s.servers.first?.id)
+    }
+
+    private struct Shared: Codable {
+        var servers: [ServerConfig]
+        var active: UUID?
+    }
+}
+
+/// A keychain item shared by the app and its share extension. Keychain sharing needs no
+/// registration, unlike an App Group, which a free team can only create from Xcode's UI.
+private enum SharedKeychain {
+    private static var group: String? { (Bundle.main.object(forInfoDictionaryKey: "HookedKeychainGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } }
+
+    private static func query(_ group: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "dev.qjoly.hooked.servers",
+         kSecAttrAccount as String: "servers", kSecAttrAccessGroup as String: group]
+    }
+
+    static func write(_ data: Data) {
+        guard let group else { return }
+        let attrs: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+        if SecItemUpdate(query(group) as CFDictionary, attrs as CFDictionary) == errSecItemNotFound {
+            SecItemAdd(query(group).merging(attrs) { $1 } as CFDictionary, nil)
+        }
+    }
+
+    static func read() -> Data? {
+        guard let group else { return nil }
+        var q = query(group)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
     }
 }

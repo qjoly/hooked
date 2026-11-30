@@ -44,7 +44,10 @@ struct SessionView: View {
                     } else {
                         ProgressView().padding(.top, 40)
                     }
-                    if let o = store.outgoing { UserBubble(text: o, queued: true) }
+                    if let o = store.outgoing {
+                        let split = MessageImages.split(o)
+                        UserBubble(text: split.text, images: split.images, queued: true)
+                    }
                     if let snap = store.snapshot, snap.busy, !liveInLastTurn { LiveBubble(snapshot: snap) }
                     Color.clear.frame(height: 1).id("bottom")
                         .onAppear { atBottom = true }
@@ -59,6 +62,12 @@ struct SessionView: View {
                 if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
         }
+        // hooked session links in messages open in the app.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let id = SessionLink.id(of: url) else { return .systemAction }
+            app.path.append(id)
+            return .handled
+        })
         .safeAreaInset(edge: .top, spacing: 0) { relatedBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .navigationBarTitleDisplayMode(.inline)
@@ -66,6 +75,7 @@ struct SessionView: View {
             ToolbarItem(placement: .principal) { header }
             ToolbarItem(placement: .topBarTrailing) { menu }
         }
+        .task(id: links) { await store.loadLinks(links) }
         .onAppear { store.start() }
         .onDisappear { store.stop() }
         .onChange(of: scenePhase) { _, phase in
@@ -111,11 +121,16 @@ struct SessionView: View {
         }
     }
 
+    /// Linked PRs and issues, capped: a long session can mention dozens.
+    private var links: [String] { Array((store.detail?.links ?? []).prefix(8)) }
+
     @ViewBuilder private var relatedBar: some View {
         let items = related
-        if !items.isEmpty {
+        let links = links
+        if !items.isEmpty || !links.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    ForEach(links, id: \.self) { LinkChip(url: $0, repo: store.detail?.repo, info: store.ghLinks[$0]) }
                     ForEach(items, id: \.id) { r in
                         let style = r.session.map { $0.needsYou ? StateStyle.decision : StateStyle.of($0.state) } ?? StateStyle.of(.unknown)
                         Button { app.path.append(r.id) } label: {
@@ -144,6 +159,7 @@ struct SessionView: View {
         VStack(spacing: 6) {
             if let d = store.detail, d.session.live, let stuck = d.stuck { StuckBanner(stuck: stuck) }
             if let todos = store.detail?.todos, todos.contains(where: { !$0.done }) { TodoStrip(todos: todos) }
+            if let jobs = store.detail?.bgJobs, jobs.contains(where: \.running) { JobsStrip(store: store, jobs: jobs) }
             if let d = store.detail, d.session.live, d.hasPending {
                 ScrollView { PendingCard(store: store, detail: d) }
                     .scrollBounceBehavior(.basedOnSize)
