@@ -367,10 +367,10 @@ mise run deploy-if-stale || echo "⚠ back end not redeployed, the app may call 
 scripts/install-app --open
 """
 
-# No deploy-if-stale here: switching the service to a branch is the launcher's job, and it must not
-# restart hooked just because it got installed.
+# Ends with a restart of the service (no rebuild: switching it to a branch is the launcher's job).
+# Last, after the app is installed and open: the restart can take down the session running this task.
 [tasks.launcher]
-description = "Build hooked-launcher (switch the service between branches, then update the desktop app) and install it in /Applications"
+description = "Build hooked-launcher (switch the service between branches, then update the desktop app), install it in /Applications and restart the service"
 dir = "desktop/launcher"
 tools = { rust = "1.100.1" }
 run = """
@@ -389,6 +389,7 @@ sleep 1
 rm -rf "/Applications/hooked-launcher.app"
 ditto "$APP" "/Applications/hooked-launcher.app"
 open "/Applications/hooked-launcher.app"
+mise run service-restart
 """
 
 # Renamed into place, not copied: overwriting the binary of a running pr-gate window gets it killed by macOS.
