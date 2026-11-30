@@ -87,4 +87,13 @@ describe('MCP pr-gate instructions', () => {
     expect(instructions({ HOOKED_PR_GATE: '/opt/hooked/bin/pr-gate' })).toContain('/opt/hooked/bin/pr-gate --input');
     expect(instructions({ HOOKED_PR_GATE: '' })).not.toContain('pr-gate');
   });
+  // The pi package reads the instructions through require(), not the MCP handshake.
+  it('exports the pr-gate instructions for the pi package', () => {
+    const read = (gate) => execFileSync('node', ['-e', "process.stdout.write(require('./mcp/server.cjs').SERVER_INSTRUCTIONS)"], {
+      input: '',
+      env: { ...process.env, HOOKED_PR_GATE: gate },
+    }).toString();
+    expect(read('/opt/hooked/bin/pr-gate')).toContain('/opt/hooked/bin/pr-gate --input');
+    expect(read('')).not.toContain('pr-gate');
+  });
 });

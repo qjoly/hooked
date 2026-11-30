@@ -735,7 +735,7 @@ async function handle(msg) {
 
 // Required as a module (the hooked pi package, pi-package/extensions/hooked.js, registers these
 // same tools as native pi tools): export them and do not start the stdio server.
-module.exports = { TOOLS, INSTRUCTIONS, resultFrom, httpRequest, moduleTools };
+module.exports = { TOOLS, INSTRUCTIONS, SERVER_INSTRUCTIONS, resultFrom, httpRequest, moduleTools };
 if (require.main === module) startStdio();
 
 function startStdio() {
