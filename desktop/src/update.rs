@@ -205,23 +205,13 @@ impl Hooked {
                         let before = s.upd.pending().map(|o| o.commit.clone());
                         s.upd.latest = parse_offer(&v);
                         let now = s.upd.pending().map(|o| o.commit.clone());
-                        if now.is_some() && now != before {
-                            s.flash(
-                                format!(
-                                    "Update available: {} (Settings → This app)",
-                                    now.unwrap_or_default()
-                                ),
-                                false,
-                            );
+                        // The top bar gives its room to the tabs first: the toast stays short.
+                        if let Some(commit) = now.as_deref()
+                            && (now != before || manual)
+                        {
+                            s.flash(format!("Update available: {commit}"), false);
                         } else if manual {
-                            s.flash(
-                                if now.is_some() {
-                                    "Update available (Settings → This app)"
-                                } else {
-                                    "✓ This app is up to date"
-                                },
-                                false,
-                            );
+                            s.flash("✓ Up to date", false);
                         }
                     }
                     Err(e) => {
