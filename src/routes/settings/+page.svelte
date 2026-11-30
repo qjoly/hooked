@@ -1143,47 +1143,47 @@
     color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent);
     border-radius: var(--radius-6); padding: 1px var(--space-8);
   }
-  .dg-field { display: flex; align-items: center; gap: 8px; font-size: var(--t-ui); color: var(--muted); }
-  .dg-sel { background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: var(--t-ui); font-family: inherit; }
+  .dg-field { display: flex; align-items: center; gap: var(--space-8); font-size: var(--t-ui); color: var(--muted); }
+  .dg-sel { background: var(--surface); border: 1px solid var(--border2); border-radius: var(--radius-8); padding: var(--space-7) var(--space-10); color: var(--text); font-size: var(--t-ui); font-family: inherit; }
   .dg-sel:focus { outline: none; border-color: var(--accent); }
   .dg-sel:disabled { opacity: .5; }
   .tl-count { color: var(--muted); font-size: var(--t-meta); }
 
   /* The settings kit of extension sections (docs/extensions.md, "Settings section"): the classes of
      the core cards, offered to an extension's ui/Settings.svelte, whose own styles are scoped. */
-  .ext-card :global(h2) { font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; margin: 0 0 4px; }
-  .ext-card :global(.hint) { color: var(--muted); font-size: var(--t-ui); margin: 0 0 14px; }
-  .ext-card :global(.check) { display: flex; align-items: flex-start; gap: 10px; font-size: var(--t-ui); margin-bottom: 10px; cursor: pointer; }
+  .ext-card :global(h2) { font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; margin: 0 0 var(--space-4); }
+  .ext-card :global(.hint) { color: var(--muted); font-size: var(--t-ui); margin: 0 0 var(--space-14); }
+  .ext-card :global(.check) { display: flex; align-items: flex-start; gap: var(--space-10); font-size: var(--t-ui); margin-bottom: var(--space-10); cursor: pointer; }
   .ext-card :global(.check:last-child) { margin-bottom: 0; }
-  .ext-card :global(.check input) { margin-top: 2px; }
-  .ext-card :global(.check code) { font-size: var(--t-meta); background: var(--bg3); padding: 1px 5px; border-radius: 4px; }
-  .ext-card :global(.cmd-row) { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .ext-card :global(.cmd-input) { flex: 1; min-width: 240px; background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 9px 12px; color: var(--text); font-size: var(--t-ui); font-family: inherit; }
+  .ext-card :global(.check input) { margin-top: var(--space-2); }
+  .ext-card :global(.check code) { font-size: var(--t-meta); background: var(--bg3); padding: 1px var(--space-5); border-radius: var(--radius-4); }
+  .ext-card :global(.cmd-row) { display: flex; align-items: center; gap: var(--space-10); flex-wrap: wrap; }
+  .ext-card :global(.cmd-input) { flex: 1; min-width: 240px; background: var(--surface); border: 1px solid var(--border2); border-radius: var(--radius-8); padding: var(--space-9) var(--space-12); color: var(--text); font-size: var(--t-ui); font-family: inherit; }
   .ext-card :global(.cmd-input:focus) { outline: none; border-color: var(--accent); }
-  .ext-card :global(.save) { background: var(--accent); border: none; color: #fff; border-radius: 8px; padding: 9px 16px; cursor: pointer; font-weight: 600; font-size: var(--t-ui); }
+  .ext-card :global(.save) { background: var(--accent); border: none; color: #fff; border-radius: var(--radius-8); padding: var(--space-9) var(--space-16); cursor: pointer; font-weight: 600; font-size: var(--t-ui); }
   .ext-card :global(.save:hover) { background: var(--accent-d); }
   .ext-card :global(.status) { color: var(--muted); font-size: var(--t-ui); }
-  .ext-card :global(.rc-list) { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-direction: column; gap: 6px; }
-  .ext-card :global(.rc-row) { display: flex; align-items: center; gap: 10px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
-  .ext-card :global(.rc-dot) { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .ext-card :global(.rc-list) { list-style: none; padding: 0; margin: var(--space-14) 0 0; display: flex; flex-direction: column; gap: var(--space-6); }
+  .ext-card :global(.rc-row) { display: flex; align-items: center; gap: var(--space-10); background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-8); padding: var(--space-8) var(--space-12); }
+  .ext-card :global(.rc-dot) { flex: 0 0 auto; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--muted); }
   .ext-card :global(.rc-dot.on) { background: #12b76a; }
   .ext-card :global(.rc-dot.err) { background: #f04438; }
   .ext-card :global(.rc-path) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-family: var(--mono, ui-monospace, monospace); }
   .ext-card :global(.rc-state) { flex: 0 0 auto; color: var(--muted); font-size: var(--t-meta); }
-  .ext-card :global(.rc-rm) { flex: 0 0 auto; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; font-size: var(--t-micro); }
+  .ext-card :global(.rc-rm) { flex: 0 0 auto; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: var(--radius-6); width: 26px; height: 24px; cursor: pointer; font-size: var(--t-micro); }
   .ext-card :global(.rc-rm:hover) { border-color: #f04438; color: #f04438; }
   .ext-card :global(.wt-row) { flex-wrap: wrap; }
-  .ext-card :global(.wt-row .rc-state) { display: flex; flex-wrap: wrap; gap: 4px; }
+  .ext-card :global(.wt-row .rc-state) { display: flex; flex-wrap: wrap; gap: var(--space-4); }
   .ext-card :global(.wt-row .badge) { margin-left: 0; text-decoration: none; }
-  .ext-card :global(.wt-branch) { margin-left: 10px; color: var(--muted); }
-  .ext-card :global(.badge) { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 20px; font-size: var(--t-micro); font-weight: 600; background: var(--bg3); border: 1px solid var(--border); color: var(--muted); vertical-align: middle; }
+  .ext-card :global(.wt-branch) { margin-left: var(--space-10); color: var(--muted); }
+  .ext-card :global(.badge) { display: inline-block; margin-left: var(--space-6); padding: 1px var(--space-8); border-radius: var(--radius-20); font-size: var(--t-micro); font-weight: 600; background: var(--bg3); border: 1px solid var(--border); color: var(--muted); vertical-align: middle; }
   .ext-card :global(.badge.dirty) { color: var(--accent-d); border-color: var(--accent); background: var(--accent-soft); }
-  .ext-card :global(.dg-field) { display: flex; align-items: center; gap: 8px; font-size: var(--t-ui); color: var(--muted); }
-  .ext-card :global(.dg-sel) { background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: var(--t-ui); font-family: inherit; }
+  .ext-card :global(.dg-field) { display: flex; align-items: center; gap: var(--space-8); font-size: var(--t-ui); color: var(--muted); }
+  .ext-card :global(.dg-sel) { background: var(--surface); border: 1px solid var(--border2); border-radius: var(--radius-8); padding: var(--space-7) var(--space-10); color: var(--text); font-size: var(--t-ui); font-family: inherit; }
   .ext-card :global(.dg-sel:focus) { outline: none; border-color: var(--accent); }
   .ext-card :global(.dg-sel:disabled) { opacity: .5; }
-  .ext-card :global(.sc-section) { font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 6px; }
-  .ext-card :global(.mini) { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: 6px; width: 28px; height: 26px; cursor: pointer; font-size: var(--t-micro); }
+  .ext-card :global(.sc-section) { font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: var(--space-14) 0 var(--space-6); }
+  .ext-card :global(.mini) { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius-6); width: 28px; height: 26px; cursor: pointer; font-size: var(--t-micro); }
   .ext-card :global(.mini:hover:not(:disabled)) { border-color: var(--accent); color: var(--accent-d); }
   .ext-card :global(.mini:disabled) { opacity: .35; cursor: default; }
   .tl-actions { margin-left: auto; display: flex; gap: var(--space-6); }

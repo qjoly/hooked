@@ -66,5 +66,5 @@
     {/each}
   </ul>
 {:else}
-  <p class="hint" style="margin-top:8px">No projects yet — add one to expose it to the Claude app.</p>
+  <p class="hint" style="margin-top:var(--space-8)">No projects yet — add one to expose it to the Claude app.</p>
 {/if}

@@ -33,10 +33,10 @@
   <button class="save" onclick={pull} disabled={pulling}>{#if pulling}<Icon name="queued" size={14} />{:else}<Icon name="git-branch" size={14} />{/if} Pull now</button>
   {#if error}<span class="status">{error}</span>{/if}
 </div>
-<p class="hint" style="margin:6px 0 0">Repositories of the sessions of the last 30 days. Only a checkout on its default branch with no changed or untracked file, no local commit and no running session is pulled; anything else is left alone.</p>
+<p class="hint" style="margin:var(--space-6) 0 0">Repositories of the sessions of the last 30 days. Only a checkout on its default branch with no changed or untracked file, no local commit and no running session is pulled; anything else is left alone.</p>
 {#if report}
   {#if !shown.length}
-    <p class="hint" style="margin-top:8px">{report.checkouts.length} checkout{report.checkouts.length === 1 ? '' : 's'} up to date.</p>
+    <p class="hint" style="margin-top:var(--space-8)">{report.checkouts.length} checkout{report.checkouts.length === 1 ? '' : 's'} up to date.</p>
   {:else}
     <ul class="rc-list">
       {#each shown as c (c.path)}
@@ -44,6 +44,6 @@
           <span class="rc-state"><span class="badge" class:dirty={c.result !== 'pulled'}>{c.result === 'pulled' ? `pulled ${c.commits} commit${c.commits === 1 ? '' : 's'}` : `${c.result} · ${c.why}`}</span></span></li>
       {/each}
     </ul>
-    {#if report.checkouts.length > shown.length}<p class="hint" style="margin-top:4px">{report.checkouts.length - shown.length} more up to date.</p>{/if}
+    {#if report.checkouts.length > shown.length}<p class="hint" style="margin-top:var(--space-4)">{report.checkouts.length - shown.length} more up to date.</p>{/if}
   {/if}
 {/if}

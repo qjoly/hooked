@@ -60,9 +60,9 @@
   <span>Keep a 5-hour window open across my working hours</span>
 </label>
 
-<p class="hint" style="margin:14px 0 6px">Working hours — the anchor is derived from them, so this is the only thing worth tuning.</p>
+<p class="hint" style="margin:var(--space-14) 0 var(--space-6)">Working hours — the anchor is derived from them, so this is the only thing worth tuning.</p>
 {#each wu.workHours || [] as slot, i}
-  <div class="cmd-row" style="margin-bottom:6px">
+  <div class="cmd-row" style="margin-bottom:var(--space-6)">
     <input type="time" class="dg-sel" value={slot[0]} aria-label="Start of working slot"
            onchange={(e) => setSlot(i, 0, e.currentTarget.value)} />
     <span class="status">to</span>
@@ -95,7 +95,7 @@
   </div>
 {/if}
 
-<div class="cmd-row" style="margin-top:12px">
+<div class="cmd-row" style="margin-top:var(--space-12)">
   <label class="dg-field">Ping model
     <select class="dg-sel" value={wu.model ?? 'haiku'}
             onchange={(e) => saveWarmup({ model: e.currentTarget.value })}>
@@ -111,25 +111,25 @@
     </select>
   </label>
 </div>
-<p class="hint" style="margin:8px 0 0">The ping has to stay tiny — it spends the very budget it just unlocked. The weekly guard matters more than it looks: once the 7-day budget is the binding limit, opening extra 5-hour windows only helps you exhaust it sooner.</p>
+<p class="hint" style="margin:var(--space-8) 0 0">The ping has to stay tiny — it spends the very budget it just unlocked. The weekly guard matters more than it looks: once the 7-day budget is the binding limit, opening extra 5-hour windows only helps you exhaust it sooner.</p>
 
-<div class="cmd-row" style="margin-top:12px">
+<div class="cmd-row" style="margin-top:var(--space-12)">
   <button class="save" onclick={pingNow} disabled={warmupPinging}>{#if warmupPinging}<Icon name="queued" size={14} /> Pinging…{:else}<Icon name="refresh" size={14} /> Ping now{/if}</button>
   {#if warmupStatusMsg}<span class="status">{warmupStatusMsg}</span>{/if}
 </div>
 {#if warmupPlan?.decision}
-  <p class="hint" style="margin:8px 0 0">Scheduler right now: <strong>{warmupPlan.decision.act ? 'ping due' : warmupPlan.decision.reason}</strong>{#if warmupPlan.fiveHour} · window open until {warmupPlan.fiveHour.at} ({warmupPlan.fiveHour.pct}% used){/if}</p>
+  <p class="hint" style="margin:var(--space-8) 0 0">Scheduler right now: <strong>{warmupPlan.decision.act ? 'ping due' : warmupPlan.decision.reason}</strong>{#if warmupPlan.fiveHour} · window open until {warmupPlan.fiveHour.at} ({warmupPlan.fiveHour.pct}% used){/if}</p>
 {/if}
 
 <style>
-  .wu-days { display: flex; gap: 4px; margin-left: auto; }
-  .wu-day { background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 6px; padding: 5px 8px; font-size: var(--t-meta); font-family: inherit; cursor: pointer; }
+  .wu-days { display: flex; gap: var(--space-4); margin-left: auto; }
+  .wu-day { background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: var(--radius-6); padding: var(--space-5) var(--space-8); font-size: var(--t-meta); font-family: inherit; cursor: pointer; }
   .wu-day.on { border-color: var(--accent); color: var(--text); }
-  .wu-plan { margin-top: 14px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
-  .wu-head { font-size: var(--t-ui); color: var(--muted); margin-bottom: 8px; }
-  .wu-row { display: flex; align-items: center; gap: 10px; padding: 3px 0; }
+  .wu-plan { margin-top: var(--space-14); background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-8); padding: var(--space-10) var(--space-12); }
+  .wu-head { font-size: var(--t-ui); color: var(--muted); margin-bottom: var(--space-8); }
+  .wu-row { display: flex; align-items: center; gap: var(--space-10); padding: var(--space-3) 0; }
   .wu-span { flex: 0 0 auto; width: 110px; font-size: var(--t-ui); font-family: var(--mono, ui-monospace, monospace); }
-  .wu-bar { flex: 1; min-width: 0; height: 6px; background: var(--surface); border-radius: 3px; overflow: hidden; }
+  .wu-bar { flex: 1; min-width: 0; height: 6px; background: var(--surface); border-radius: var(--radius-3); overflow: hidden; }
   .wu-fill { display: block; height: 100%; background: var(--accent); }
   .wu-work { flex: 0 0 auto; width: 56px; text-align: right; color: var(--muted); font-size: var(--t-meta); }
 </style>

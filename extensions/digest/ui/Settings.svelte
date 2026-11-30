@@ -11,7 +11,7 @@
          onchange={(e) => updateSettings({ digest: { ...settings.digest, auto: e.currentTarget.checked } })} />
   <span>Generate yesterday's digest automatically each day</span>
 </label>
-<div class="cmd-row" style="margin-top:6px">
+<div class="cmd-row" style="margin-top:var(--space-6)">
   <label class="dg-field">At
     <select class="dg-sel" value={String(settings.digest?.hour ?? 7)} disabled={!(settings.digest?.auto ?? true)}
             onchange={(e) => updateSettings({ digest: { ...settings.digest, hour: parseInt(e.currentTarget.value, 10) } })}>
@@ -29,4 +29,4 @@
     </select>
   </label>
 </div>
-<p class="hint" style="margin:12px 0 0">A cheaper model (e.g. <code>haiku</code>/<code>sonnet</code>) keeps daily cost low on busy days.</p>
+<p class="hint" style="margin:var(--space-12) 0 0">A cheaper model (e.g. <code>haiku</code>/<code>sonnet</code>) keeps daily cost low on busy days.</p>

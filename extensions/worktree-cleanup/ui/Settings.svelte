@@ -42,10 +42,10 @@
   <button class="save" onclick={cleanUp} disabled={cleaning || !on}>{#if cleaning}<Icon name="queued" size={14} />{:else}<Icon name="trash" size={14} />{/if} Clean up now</button>
   {#if error}<span class="status">{error}</span>{/if}
 </div>
-<p class="hint" style="margin:6px 0 0">Only worktrees hooked created. A worktree with uncommitted or untracked files, or with a running session, is kept; ignored files (<code>.env</code>, build output) go with it. The branch stays unless it is merged, and resuming one of its sessions checks the worktree out again.</p>
+<p class="hint" style="margin:var(--space-6) 0 0">Only worktrees hooked created. A worktree with uncommitted or untracked files, or with a running session, is kept; ignored files (<code>.env</code>, build output) go with it. The branch stays unless it is merged, and resuming one of its sessions checks the worktree out again.</p>
 {#if report}
   {#if !report.removed.length && !report.kept.length && !report.failed.length}
-    <p class="hint" style="margin-top:8px">Nothing to clean up.</p>
+    <p class="hint" style="margin-top:var(--space-8)">Nothing to clean up.</p>
   {:else}
     <ul class="rc-list">
       {#each report.removed as x (x.path)}
