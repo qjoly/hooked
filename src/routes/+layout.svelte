@@ -165,7 +165,7 @@
 
   .flash {
     position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 9000;
-    padding: 8px 16px; border-radius: 8px; background: var(--bg3); color: var(--text);
+    padding: var(--space-8) var(--space-16); border-radius: var(--radius-8); background: var(--bg3); color: var(--text);
     border: 1px solid var(--border2); font-size: var(--t-ui); box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
   }
   .flash.error { color: var(--danger); border-color: var(--danger); }
