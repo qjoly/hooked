@@ -110,6 +110,14 @@ impl ExtState {
         self.list.iter().filter(|e| e.active && e.page_key() == Some(key)).find_map(ExtInfo::app_page)
     }
 
+    /// Whether `key` is a tab when none were picked, as the service decides it
+    /// (`defaultNavTabs()`): Sessions, then the extension pages whose manifest says
+    /// `page.defaultNav`, on or not.
+    pub fn default_nav_tab(&self, key: &str) -> bool {
+        key == "sessions"
+            || self.list.iter().any(|e| e.page_key() == Some(key) && e.page.as_ref().is_some_and(|p| p["defaultNav"] == true))
+    }
+
     /// The pending default page, once the list holds it and the app still shows the Deck.
     pub fn resolve_pending_page(&mut self, current: Page) -> Option<Page> {
         if current != Page::Deck {
@@ -517,6 +525,21 @@ mod tests {
         assert_eq!(st.resolve_pending_page(Page::Session), None);
         st.apply(&listed);
         assert_eq!(st.resolve_pending_page(Page::Deck), None);
+    }
+
+    #[test]
+    fn the_default_tabs_come_from_the_manifests() {
+        let mut st = ExtState::default();
+        assert!(st.default_nav_tab("sessions"));
+        assert!(!st.default_nav_tab("stats"));
+        st.apply(&json!({ "extensions": [
+            { "id": "stats", "label": "Stats", "active": false, "page": { "key": "stats", "order": 20, "defaultNav": true } },
+            { "id": "skills", "label": "Skills", "active": true, "page": { "key": "skills", "order": 60 } },
+        ] }));
+        assert!(st.default_nav_tab("sessions"));
+        assert!(st.default_nav_tab("stats"));
+        assert!(!st.default_nav_tab("skills"));
+        assert!(!st.default_nav_tab("cron"));
     }
 
     #[test]
