@@ -2,7 +2,9 @@
  * The prompt cache across the move to extensions: with every module and extension on, the tools a
  * new session gets (names, descriptions, schemas, order) are byte-identical to those captured on
  * origin/main before Cron became an extension (test/fixtures/extension-tools/), for the MCP server
- * (Claude, ACP) and for hooked's pi package.
+ * (Claude, ACP) and for hooked's pi package. Same with the sessionSchedules flag on
+ * (HOOKED_SESSION_SCHEDULES=1), whose schedule_* tools close the core list
+ * (fixtures *-schedules.json, captured on origin/main after #211).
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
@@ -43,6 +45,34 @@ describe('tool invariance', () => {
     registerHookedTools(pi, mcp.TOOLS, mcp.resultFrom);
     registerHookedTools(pi, mcp.extensionTools(ext.sessionToolFiles('page').join(',')), mcp.resultFrom);
     expect(registered).toEqual(fixture('pi.json'));
+  });
+
+  // The MCP server builds TOOLS when it loads: load a fresh copy with the flag in its env.
+  const withSchedules = () => {
+    const file = require.resolve('../mcp/server.cjs');
+    const saved = require.cache[file];
+    delete require.cache[file];
+    process.env.HOOKED_SESSION_SCHEDULES = '1';
+    try { return require(file); } finally {
+      delete process.env.HOOKED_SESSION_SCHEDULES;
+      require.cache[file] = saved;
+    }
+  };
+
+  it('MCP with sessionSchedules on: schedule tools close the core list, same bytes', () => {
+    const m = withSchedules();
+    const served = [...m.TOOLS, ...m.extensionTools(ext.sessionToolFiles('id').join(','))]
+      .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+    expect(JSON.stringify(served, null, 1) + '\n').toBe(fs.readFileSync(path.join(FX, 'mcp-schedules.json'), 'utf8'));
+  });
+
+  it('pi with sessionSchedules on: same tools, same order, same bytes', () => {
+    const m = withSchedules();
+    const registered = [];
+    const pi = { registerTool: (t) => registered.push({ name: t.name, label: t.label, description: t.description, parameters: t.parameters }) };
+    registerHookedTools(pi, m.TOOLS, m.resultFrom);
+    registerHookedTools(pi, m.extensionTools(ext.sessionToolFiles('page').join(',')), m.resultFrom);
+    expect(registered).toEqual(fixture('pi-schedules.json'));
   });
 
   it('an extension tool never shadows a core tool', () => {
