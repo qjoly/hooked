@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// The pre-release workflow passes a build number that grows with every commit
+// (-Phooked.versionCode / -Phooked.versionName), and the keystore it signs with (HOOKED_KEYSTORE_*).
+// A local build passes neither and keeps the values below and the debug key.
+val buildNumber = providers.gradleProperty("hooked.versionCode").orNull?.toInt()
+val buildName = providers.gradleProperty("hooked.versionName").orNull
+val keystoreFile = providers.environmentVariable("HOOKED_KEYSTORE_FILE").orNull
+
 android {
     namespace = "dev.qjoly.hooked"
     compileSdk = 37
@@ -11,17 +18,30 @@ android {
         applicationId = "dev.qjoly.hooked.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = buildNumber ?: 2
+        versionName = buildName ?: "2.0"
+    }
+
+    signingConfigs {
+        // Android only installs an update signed with the key of the installed app, so the
+        // pre-release builds all need the same one.
+        if (keystoreFile != null) {
+            create("prerelease") {
+                storeFile = file(keystoreFile)
+                storePassword = providers.environmentVariable("HOOKED_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("HOOKED_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("HOOKED_KEY_PASSWORD").get()
+            }
+        }
     }
 
     buildTypes {
-        // Sideloaded, so the debug key is enough to sign it.
+        // Sideloaded, so the debug key is enough to sign it when no keystore is given.
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("prerelease") ?: signingConfigs.getByName("debug")
         }
     }
 

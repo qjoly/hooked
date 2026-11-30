@@ -1,0 +1,91 @@
+name: prerelease
+
+# The continuous pre-release: every merge to main is tested, built for every platform and published
+# to the `edge` pre-release (the same download links, replaced each time). The server's container
+# image is image.yml's job and already follows main.
+on:
+  push:
+    # TEMPORARY: 'ci/**' is there to try the builds from the branch (nothing is published from it).
+    # Removed before the pull request.
+    branches: [main, 'ci/**']
+  workflow_dispatch:
+
+# One run at a time, the newest last: a run in progress is not cut off in the middle of a publish,
+# and of several waiting runs only the newest is kept.
+concurrency:
+  group: prerelease
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  desktop:
+    uses: ./.github/workflows/build-desktop.yml
+
+  android:
+    uses: ./.github/workflows/build-android.yml
+    secrets: inherit
+
+  ios:
+    uses: ./.github/workflows/build-ios.yml
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [test, desktop, android, ios]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: edge
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Manifest and checksums
+        working-directory: assets
+        run: |
+          ls -l
+          sha256sum hooked-* > SHA256SUMS
+          # What a client needs to tell which build is newer (commit time, as the desktop updater does).
+          jq -n --arg commit "$(git rev-parse --short=7 HEAD)" \
+                --argjson builtAt "$(git log -1 --format=%ct)" \
+                --arg date "$(git log -1 --format=%cs)" \
+                --rawfile sums SHA256SUMS \
+                '{commit: $commit, builtAt: $builtAt, date: $date,
+                  assets: ($sums | split("\n") | map(select(length > 0) | split("  ") | {(.[1]): .[0]}) | add)}' \
+            > manifest.json
+          cat manifest.json
+      - name: Move the tag
+        run: |
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+      - name: Publish
+        run: |
+          SUBJECT=$(git log -1 --format=%s)
+          NOTES=$(printf 'Continuous pre-release, replaced by every merge to `main`.\n\nBuilt from %s: %s\n\nAndroid and desktop builds update in place; the iOS IPA is unsigned and needs signing on install (see ios/README.md).' "$(git rev-parse --short=7 HEAD)" "$SUBJECT")
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --prerelease --latest=false --title "hooked $TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" --prerelease --latest=false --target "$GITHUB_SHA" --title "hooked $TAG" --notes "$NOTES"
+          fi
+          # Replace in place: the links keep working while the assets are swapped, and an asset a
+          # platform no longer produces does not stay behind.
+          gh release upload "$TAG" assets/* --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r name; do
+            [ -e "assets/$name" ] || gh release delete-asset "$TAG" "$name" --yes
+          done
