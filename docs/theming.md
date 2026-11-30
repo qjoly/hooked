@@ -1,7 +1,10 @@
 # Theming
 
-Settings → Theme has three per-browser axes: light/dark (`data-theme`), palette (`data-scheme`) and
-corners (`data-corners`). Each one only sets CSS variables declared in `src/app.css`.
+Settings → Theme has four per-browser axes: light/dark (`data-theme`), palette (`data-scheme`),
+corners (`data-corners`) and interface (`data-interface`). The first three only set CSS variables
+declared in `src/app.css`. Interface `minimal` also hides secondary chrome (gauges, hints, tags,
+thinking blocks, the terminal strip) with the rules at the end of `src/app.css`. Each hidden
+control stays reachable through the command palette, the ⋯ menus or Settings.
 
 ## Custom CSS
 

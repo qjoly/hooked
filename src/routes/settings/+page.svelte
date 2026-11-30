@@ -1,6 +1,6 @@
 <script>
   import { untrack, onMount } from 'svelte';
-  import { data, ui, settings, updateSettings, openModal, setTheme, setScheme, setCorners, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
+  import { data, ui, settings, updateSettings, openModal, setTheme, setScheme, setCorners, setInterface, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
   import { tagColor } from '#lib/format.js';
   import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, pickFolder, getRemoteControl, getCapabilities, getPiOptions, getWarmup, runWarmup, listWorktrees, removeWorktree, cleanupWorktrees, pullCheckouts, getUserTheme } from '#lib/api.js';
   import { COMPACT_LEAD_MS, CACHED_READ_SHARE } from '#lib/promptCache.js';
@@ -289,6 +289,10 @@
     { key: 'hermes',  icon: 'dot', color: '#0053fd', label: 'Hermes' },
   ];
   // Forme des angles (3e axe orthogonal : se combine avec n'importe quel clair/sombre et palette).
+  const INTERFACES = [
+    { key: 'full', icon: 'pane', label: 'Full' },
+    { key: 'minimal', icon: 'dot', label: 'Minimal' },
+  ];
   const CORNERS = [
     { key: 'round', icon: 'dot', label: 'Rounded' },
     { key: 'sharp', icon: 'pane', label: 'Square' },
@@ -606,6 +610,16 @@
         {#each THEMES as t (t.key)}
           <button class="chip" class:active={ui.theme === t.key} onclick={() => setTheme(t.key)}>
             <Icon name={t.icon} size={14} /> {t.label}
+          </button>
+        {/each}
+      </div>
+
+      <h2 style="margin-top:var(--space-22)">Interface</h2>
+      <p class="hint"><strong>Minimal</strong> keeps the conversation, the session list and the main actions, and hides the rest: usage gauges, keyboard hints, tags, the fleet wheel, thinking blocks, the terminal strip, shadows and textures. Hidden controls stay in the command palette, the ⋯ menus and Settings. Combines with any theme and palette. (Per-browser preference.)</p>
+      <div class="chips">
+        {#each INTERFACES as v (v.key)}
+          <button class="chip" class:active={ui.iface === v.key} onclick={() => setInterface(v.key)}>
+            <Icon name={v.icon} size={14} /> {v.label}
           </button>
         {/each}
       </div>

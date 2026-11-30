@@ -5,7 +5,7 @@
   import { copyText } from '#lib/clipboard.js';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { ui, data, settings, sessionTitle, setTheme, toggleFocus, toggleNotify, toggleIncognitoMode, openModal, toggleArchive, isArchived } from '#lib/state.svelte.js';
+  import { ui, data, settings, sessionTitle, setTheme, setInterface, toggleFocus, toggleNotify, toggleIncognitoMode, openModal, toggleArchive, isArchived } from '#lib/state.svelte.js';
   import { editorFor } from '#lib/editors.js';
   import { interrupt, openInEditor, openInGhostty, resync, searchTranscripts } from '#lib/api.js';
   import { shortcutForCommand, formatKeys } from '#lib/shortcuts.js';
@@ -47,6 +47,7 @@
       { id: 'act:theme-light', label: 'Theme: Light', section: 'Appearance', icon: 'theme-light', action: () => setTheme('light') },
       { id: 'act:theme-dark', label: 'Theme: Dark', section: 'Appearance', icon: 'theme-dark', action: () => setTheme('dark') },
       { id: 'act:theme-system', label: 'Theme: System', section: 'Appearance', icon: 'theme-system', action: () => setTheme('system') },
+      { id: 'act:interface', label: ui.iface === 'minimal' ? 'Interface: Full' : 'Interface: Minimal', section: 'Appearance', icon: 'pane', action: () => setInterface(ui.iface === 'minimal' ? 'full' : 'minimal') },
       { id: 'act:focus', label: ui.focus ? 'Exit focus mode' : 'Enter focus mode', section: 'Actions', icon: 'focus', action: toggleFocus },
       { id: 'act:incognito', label: ui.incognito ? 'Leave incognito mode' : 'Enter incognito mode (hide every other session)', section: 'Actions', icon: ui.incognito ? 'eye' : 'eye-off', action: toggleIncognitoMode },
       { id: 'act:notify', label: ui.notify ? 'Disable notifications' : 'Enable notifications', section: 'Actions', icon: ui.notify ? 'bell' : 'bell-off', action: toggleNotify },

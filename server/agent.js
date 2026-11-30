@@ -31,6 +31,7 @@ import { injectedMcpFor } from './mcpServers.js';
 import { isValidEffort } from './capabilities.js';
 import { emitExtensionEvent } from './extensionEvents.js';
 import { statSafe } from './util.js';
+import { stripAnsi, formatLocalCommand, formatInteractiveCommand } from './localCommand.js';
 import { scanSessions } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
 import { readSettings, workspaceDir } from './settings.js';
@@ -1362,30 +1363,32 @@ function parseBangCommand(text) {
   return { command: cmd, interactive: m[1] === '!!' };
 }
 
-// Séquences d'échappement ANSI (couleurs, déplacements de curseur, titre de fenêtre). Les outils
-// les omettent d'ordinaire ici — `spawn` sans PTY laisse `isatty()` faux, donc la couleur est
-// désactivée — mais un `FORCE_COLOR` dans le profil de l'utilisateur suffit à les faire réapparaître.
-// On les retire : elles ne veulent rien dire ni pour Claude, ni pour un bloc rendu en HTML.
-const ANSI_RE = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[=>()][0-9A-Za-z]?/g;
-const stripAnsi = (s) => String(s).replace(ANSI_RE, '');
+// `!!commande` : ouvre un PTY sur le dossier de la session et y écrit la commande. Le shell reste
+// interactif après coup — on peut répondre à un prompt, faire Ctrl-C, enchaîner une autre commande.
+// Resolves to the terminal info; the caller records the `pty` fence where its session keeps context.
+function openInlineCommand(st, id, command) {
+  // Import PARESSEUX : terminal.js importe loginEnv/err400 d'ici, un import statique ferait un cycle.
+  // Effet de bord utile : node-pty reste hors du chemin de démarrage tant qu'on n'ouvre aucun PTY.
+  return import('./terminal.js').then(({ openTerminal, writeTerminal }) => new Promise((resolve, reject) => {
+    openTerminal({ cwd: st.cwd, sessionId: id, inline: true }, (err, info) => {
+      if (err) return reject(err);
+      // Écrite DANS le PTY, pas passée en argv : c'est ce qui laisse la main à l'utilisateur ensuite.
+      // Vérifié : pas besoin d'attendre le prompt, le tampon du tty met la frappe en file et zsh la
+      // lit après son init (mesuré, écriture immédiate et à 800 ms donnent le même résultat).
+      writeTerminal(info.id, command + '\n', () => {});
+      resolve(info);
+    });
+  }), (e) => { throw new Error('failed to open an interactive terminal: ' + ((e && e.message) || e)); });
+}
 
-// Met en forme le compte rendu injecté dans le contexte de la session. Pur/testable.
-//
-// C'est un BLOC DE CODE FENCÉ `console`, avec le code de sortie et le dossier dans l'info-string.
-// Deux lecteurs, un seul format : Claude y lit une transcription de terminal on ne peut plus
-// ordinaire, et l'UI reconnaît le langage `console` pour rendre la bulle comme un terminal (cf.
-// TerminalBlock.svelte) au lieu d'un paragraphe de texte. Avant, l'en-tête était de la prose
-// (« Local command (…exit 0) »), donc le front aurait dû reconnaître une phrase — fragile, et
-// impossible à distinguer d'un utilisateur qui l'aurait tapée.
-function formatLocalCommand(command, code, output, truncated, cwd) {
-  const info = ['console', `exit=${code}`];
-  if (cwd) info.push(`cwd=${cwd}`);
-  if (truncated) info.push('truncated=1');
-  const body = stripAnsi(output || '').replace(/\n+$/, '');
-  // Une fence dont le CONTENU contient ``` casserait le bloc : on allonge le délimiteur au besoin.
-  const longest = (body.match(/`{3,}/g) || []).reduce((m, r) => Math.max(m, r.length), 0);
-  const fence = '`'.repeat(Math.max(3, longest + 1));
-  return `${fence}${info.join(' ')}\n$ ${command}\n${body}\n${fence}`;
+function runInteractiveCommand(id, command, cb) {
+  const st = agentSession(id);
+  if (!st) return cb(err400('no live agent session for this id'));
+  if (!command) return cb(err400('command required'));
+  openInlineCommand(st, id, command).then((info) => {
+    st.input.push({ ...userMessage(formatInteractiveCommand(command, info.id, st.cwd)), shouldQuery: false });
+    cb(null, { sessionId: id, interactiveCommand: { command, terminalId: info.id, cwd: st.cwd } });
+  }, cb);
 }
 
 // Exécute la commande dans le dossier de la session, avec l'environnement du shell de login (le même
@@ -1393,45 +1396,12 @@ function formatLocalCommand(command, code, output, truncated, cwd) {
 // `sh -c` est volontaire : l'utilisateur A ÉCRIT une ligne de shell, on veut ses pipes et ses
 // redirections. Ce n'est pas une surface d'injection — c'est la saisie de l'utilisateur, sur une
 // interface liée à localhost, dans une session qui peut déjà tout faire.
-// Fence d'un terminal INTERACTIF. Porte l'id du PTY : le bloc du chat s'y abonne et rend un vrai
-// terminal. Contrairement à `console`, la sortie n'est PAS recopiée ici — elle vit dans le PTY, et un
-// transcript n'a pas à contenir les 200 repaints d'un TUI. Le fence reste donc lisible même quand le
-// terminal a disparu (redémarrage de hooked) : on sait quelle commande a été lancée, et où.
-function formatInteractiveCommand(command, terminalId, cwd) {
-  const info = ['pty', `id=${terminalId}`];
-  if (cwd) info.push(`cwd=${cwd}`);
-  return `\`\`\`${info.join(' ')}\n$ ${command}\n\`\`\``;
-}
-
-// `!!commande` : ouvre un PTY sur le dossier de la session et y écrit la commande. Le shell reste
-// interactif après coup — on peut répondre à un prompt, faire Ctrl-C, enchaîner une autre commande.
-function runInteractiveCommand(id, command, cb) {
-  const st = agentSession(id);
-  if (!st) return cb(err400('no live agent session for this id'));
-  if (!command) return cb(err400('command required'));
-  // Import PARESSEUX : terminal.js importe loginEnv/err400 d'ici, un import statique ferait un cycle.
-  // Effet de bord utile : node-pty reste hors du chemin de démarrage tant qu'on n'ouvre aucun PTY.
-  import('./terminal.js').then(({ openTerminal, writeTerminal }) => {
-    openTerminal({ cwd: st.cwd, sessionId: id, inline: true }, (err, info) => {
-      if (err) return cb(err);
-      // Écrite DANS le PTY, pas passée en argv : c'est ce qui laisse la main à l'utilisateur ensuite.
-      // Vérifié : pas besoin d'attendre le prompt, le tampon du tty met la frappe en file et zsh la
-      // lit après son init (mesuré, écriture immédiate et à 800 ms donnent le même résultat).
-      writeTerminal(info.id, command + '\n', () => {});
-      st.input.push({ ...userMessage(formatInteractiveCommand(command, info.id, st.cwd)), shouldQuery: false });
-      cb(null, { sessionId: id, interactiveCommand: { command, terminalId: info.id, cwd: st.cwd } });
-    });
-  }).catch((e) => cb(new Error('failed to open an interactive terminal: ' + ((e && e.message) || e))));
-}
-
-// `onOutput` receives the output as it is produced (ANSI stripped), for the Run button's live log;
-// the callback still only fires once the command has exited.
-function runLocalCommand(id, command, cb, { respond = false, onOutput = null } = {}) {
-  const st = agentSession(id);
-  if (!st) return cb(err400('no live agent session for this id'));
-  if (!command) return cb(err400('command required'));
-  const startedAt = Date.now();
-  loginEnv().then((env) => {
+// `onOutput` receives the output as it is produced (ANSI stripped). Resolves to
+// { code, output, truncated } once the command has exited.
+function captureCommand(st, command, onOutput = null) {
+  return loginEnv().catch((e) => {
+    throw new Error('failed to resolve the login environment: ' + ((e && e.message) || e));
+  }).then((env) => new Promise((resolve, reject) => {
     let out = '';
     let done = false;
     const child = spawn(process.env.SHELL || '/bin/sh', ['-c', command], {
@@ -1451,29 +1421,73 @@ function runLocalCommand(id, command, cb, { respond = false, onOutput = null } =
     child.on('error', (e) => {
       if (done) return;
       done = true; clearTimeout(timer);
-      cb(new Error('failed to run the command: ' + (e.message || e)));
+      reject(new Error('failed to run the command: ' + (e.message || e)));
     });
     child.on('close', (code) => {
       if (done) return;
       done = true; clearTimeout(timer);
       const truncated = out.length > LOCAL_CMD_MAX_OUTPUT;
-      const output = truncated ? out.slice(0, LOCAL_CMD_MAX_OUTPUT) : out;
-      // `shouldQuery: false` : la sortie rejoint le contexte SANS déclencher de tour modèle —
-      // exactement le comportement du mode bash du TUI. Sans ça, chaque `!ls` ferait répondre Claude.
-      // `respond` (Run on a command Claude proposed) is the exception: Claude asked for that output.
-      const msg = userMessage(formatLocalCommand(command, code, output, truncated, st.cwd));
-      if (respond) {
-        if (!st.input.push(msg)) return cb(new Error('session input closed'));
-        markReplied(st);
-      } else {
-        st.input.push({ ...msg, shouldQuery: false });
-      }
-      cb(null, {
-        sessionId: id,
-        localCommand: { command, code, output, truncated, durationMs: Date.now() - startedAt, cwd: st.cwd },
-      });
+      resolve({ code, output: truncated ? out.slice(0, LOCAL_CMD_MAX_OUTPUT) : out, truncated });
     });
-  }).catch((e) => cb(new Error('failed to resolve the login environment: ' + ((e && e.message) || e))));
+  }));
+}
+
+// `onOutput` receives the output as it is produced (ANSI stripped), for the Run button's live log;
+// the callback still only fires once the command has exited.
+function runLocalCommand(id, command, cb, { respond = false, onOutput = null } = {}) {
+  const st = agentSession(id);
+  if (!st) return cb(err400('no live agent session for this id'));
+  if (!command) return cb(err400('command required'));
+  const startedAt = Date.now();
+  captureCommand(st, command, onOutput).then(({ code, output, truncated }) => {
+    // `shouldQuery: false` : la sortie rejoint le contexte SANS déclencher de tour modèle —
+    // exactement le comportement du mode bash du TUI. Sans ça, chaque `!ls` ferait répondre Claude.
+    // `respond` (Run on a command Claude proposed) is the exception: Claude asked for that output.
+    const msg = userMessage(formatLocalCommand(command, code, output, truncated, st.cwd));
+    if (respond) {
+      if (!st.input.push(msg)) return cb(new Error('session input closed'));
+      markReplied(st);
+    } else {
+      st.input.push({ ...msg, shouldQuery: false });
+    }
+    cb(null, {
+      sessionId: id,
+      localCommand: { command, code, output, truncated, durationMs: Date.now() - startedAt, cwd: st.cwd },
+    });
+  }, cb);
+}
+
+// Bash mode on a session of another engine (pi, an external engine). The command never goes to the
+// model as text. Three cases, through optional driver methods:
+//   `!cmd`            → drv.bash(st, command): the engine runs it and keeps the output in context
+//                        without starting a turn (pi: its own `bash` RPC command);
+//   `!cmd` + respond  → the Run button: hooked runs it (live log), and the output is the prompt;
+//   `!!cmd`           → a PTY like the Claude path, its fence kept by drv.recordCommand(st, text).
+function runDriverCommand(st, id, drv, bang, cb, { respond = false, onOutput = null } = {}) {
+  const { command, interactive } = bang;
+  if (interactive) {
+    if (!drv.recordCommand) return cb(err400(`interactive commands are not supported by ${st.provider} sessions`));
+    return openInlineCommand(st, id, command)
+      .then((info) => drv.recordCommand(st, formatInteractiveCommand(command, info.id, st.cwd)).then(() => info))
+      .then((info) => cb(null, { sessionId: id, interactiveCommand: { command, terminalId: info.id, cwd: st.cwd } }), cb);
+  }
+  const startedAt = Date.now();
+  const report = ({ code, output, truncated }) => cb(null, {
+    sessionId: id,
+    localCommand: { command, code, output, truncated, durationMs: Date.now() - startedAt, cwd: st.cwd },
+  });
+  if (respond) {
+    return captureCommand(st, command, onOutput).then((r) => {
+      markReplied(st);
+      drv.prompt(st, formatLocalCommand(command, r.code, r.output, r.truncated, st.cwd))
+        .catch((e) => { st.error = `${st.provider} prompt failed: ` + ((e && e.message) || e); });
+      report(r);
+    }, cb);
+  }
+  drv.bash(st, command).then((r) => {
+    if (onOutput && r.output) onOutput(stripAnsi(r.output));
+    report(r);
+  }, cb);
 }
 
 // Une session qui n'a pas encore produit son premier message n'est pas prête : y pousser un texte le
@@ -1513,7 +1527,7 @@ function pushReply(st, id, text, cb, { respond = false, onOutput = null } = {}) 
     .filter(Boolean);
   if (!parts.length) return cb(err400('text required'));
   // Non-Claude driver: sent through it, fire and forget — the live state arrives through its
-  // events. Dispatched BEFORE the `!cmd` bang mode: pi interprets `!command` itself.
+  // events. A `!cmd` goes through runDriverCommand when the engine can keep its output.
   // A line an extension handles itself (`/later …`, cf. server/sessionSchedules.js).
   if (parts.length === 1 && parts[0].startsWith('/')) {
     let handled;
@@ -1522,6 +1536,9 @@ function pushReply(st, id, text, cb, { respond = false, onOutput = null } = {}) 
   }
   const drv = driverFor(st);
   if (drv) {
+    // Bash mode stays hooked's on every engine: `!cmd` must never reach the model as prose.
+    const bang = parts.length === 1 && drv.bash ? parseBangCommand(parts[0]) : null;
+    if (bang) return runDriverCommand(st, id, drv, bang, cb, { respond, onOutput });
     markReplied(st);
     drv.prompt(st, parts.join('\n')).catch((e) => { st.error = `${st.provider} prompt failed: ` + ((e && e.message) || e); });
     return cb(null, { sessionId: id, sent: parts.length });

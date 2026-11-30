@@ -100,7 +100,7 @@ describe('pi package: the extension', () => {
     for (const t of TOOLS) expect(pi.tools.has('hooked_' + t.name)).toBe(true);
     expect(pi.tools.has('AskUserQuestion')).toBe(true);
     expect(pi.tools.has('ExitPlanMode')).toBe(true);
-    expect([...pi.commands.keys()].sort()).toEqual(['hooked-auto-approve', 'hooked-mode']);
+    expect([...pi.commands.keys()].sort()).toEqual(['hooked-auto-approve', 'hooked-command', 'hooked-mode']);
     // hooked's instructions: one constant section, so the prompt never changes between turns
     const event = { systemPromptOptions: { sections: {} } };
     await pi.emit('before_agent_start', event, fakeCtx());
@@ -118,6 +118,16 @@ describe('pi package: the extension', () => {
     expect(ctx.titles.length).toBe(2); // the third call did not ask
     // a dismissed card is a denial
     expect(await pi.emit('tool_call', { toolName: 'write', input: {} }, fakeCtx())).toMatchObject({ block: true });
+  });
+
+  it('keeps the fence of a dashboard terminal as a custom message, without a turn', async () => {
+    const pi = load();
+    const text = '```pty id=t1 cwd=/tmp\n$ top\n```';
+    await pi.commands.get('hooked-command').handler(JSON.stringify({ text }), fakeCtx());
+    expect(pi.sent.at(-1)).toEqual({ msg: { customType: 'hooked-command', content: text, display: true }, opts: { triggerTurn: false } });
+    const n = pi.sent.length;
+    await pi.commands.get('hooked-command').handler('not json', fakeCtx()); // ignored
+    expect(pi.sent.length).toBe(n);
   });
 
   it('auto-approve and the mode follow hooked\'s commands', async () => {

@@ -15,7 +15,7 @@ import {
   piSubagents, piBackgroundJobs, piSubSessions, piScreenshots, piContext, piToolPaths, piSetArchived,
 } from '../pi.js';
 import {
-  piStart, piPrompt, piCancel, piCompact, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piOptions,
+  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piOptions,
   piBinaryAvailable, piSessionsDirFor,
 } from '../piAgent.js';
 import { hookedPackageEnabled } from '../piHooked.js';
@@ -88,6 +88,9 @@ const piEngine = {
     prompt: (st, text) => piPrompt(st, text),
     cancel: piCancel,
     compact: piCompact,
+    // Bash mode of the composer (`!cmd`, `!!cmd`), cf. runDriverCommand in agent.js.
+    bash: piBash,
+    recordCommand: piRecordCommand,
     setMode: piSetMode,
     setConfig: (st, { model, effort }) => piSetConfig(st, { model, thinking: effort }),
     kill: piKill,

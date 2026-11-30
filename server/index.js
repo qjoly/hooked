@@ -60,6 +60,7 @@ export * from './status.js';
 export * from './stats.js';
 export * from './detailDelta.js';
 export * from './claudeUpdate.js';
+export * from './desktopUpdates.js';
 export * from './editor.js';
 export * from './trash.js';
 export * from './worktrees.js';
