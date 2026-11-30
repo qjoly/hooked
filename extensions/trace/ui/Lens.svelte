@@ -1,8 +1,11 @@
 <script>
+  // The Trace extension's session lens (contributes.lens): the session's tool calls as a timed
+  // waterfall (GET /api/trace), input and output of a call on click.
   import { untrack } from 'svelte';
-  import { getTrace, getTraceTool } from '#lib/api.js';
-  import { tagColor } from '#lib/format.js';
-  import Icon from './Icon.svelte';
+  import { jget, tagColor, Icon } from '@hooked/ext/ui';
+
+  const getTrace = (sid) => jget('/api/trace?id=' + encodeURIComponent(sid));
+  const getTraceTool = (sid, tool) => jget('/api/trace?id=' + encodeURIComponent(sid) + '&tool=' + encodeURIComponent(tool));
 
   // `version` changes whenever the transcript grows; the trace only refetches while visible.
   let { id, version = 0, active = false } = $props();
