@@ -3,7 +3,7 @@
   // dashed back-edge from the decider to the stage it loops to. `stages` (the run's state map) is
   // optional: without it the graph is a template preview.
   import { columns } from '../lib/flows.js';
-  import Icon from '#lib/components/Icon.svelte';
+  import { Icon } from '@hooked/ext/ui';
 
   let { flow, stages = null, iteration = 1, selected = null, onselect = null } = $props();
 

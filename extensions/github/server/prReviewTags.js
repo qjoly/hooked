@@ -6,11 +6,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOOKED_DIR } from '#server/config.js';
-import { scanAllSessions } from '#server/sessions.js';
-import { ghViewMany } from '#server/ghMeta.js';
-import { readTags, setTags } from '#server/tags.js';
 import { TAG_BY_DECISION, PR_REVIEW_TAGS } from '../lib/reviewTags.js';
+import { ctx } from './ctx.js';
 
 // Matches ghMeta's shortest TTL: each tick only re-reads the PRs that are due.
 const TICK_INTERVAL = parseInt(process.env.HOOKED_PR_REVIEW_INTERVAL || '60000', 10) || 60000;
@@ -23,10 +20,10 @@ const TICK_INTERVAL = parseInt(process.env.HOOKED_PR_REVIEW_INTERVAL || '60000',
 // Dans le data dir hooked (PAS os.tmpdir() global) : tous les process d'une même install le
 // partagent (le verrou inter-process fonctionne), mais une install isolée par HOOKED_DATA_DIR
 // (tests, dev parallèle) ne se fait pas voler son tick par le service réel de la machine.
-const LOCK_FILE = path.join(HOOKED_DIR, 'pr-review.lock');
+const LOCK_FILE = () => path.join(ctx.hookedDir, 'pr-review.lock');
 const LOCK_STALE_MS = TICK_INTERVAL * 3; // au-delà, on considère le détenteur mort ou gelé
 function readLock() {
-  try { return JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8')); } catch { return null; }
+  try { return JSON.parse(fs.readFileSync(LOCK_FILE(), 'utf8')); } catch { return null; }
 }
 function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
@@ -36,14 +33,14 @@ function acquirePollLock() {
   // Un autre process détient un verrou récent ET est toujours vivant → on lui laisse le polling.
   if (cur && cur.pid !== process.pid && pidAlive(cur.pid) && Date.now() - (cur.at || 0) < LOCK_STALE_MS) return false;
   try {
-    fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true }); // data dir peut ne pas exister (1er run / tests)
-    fs.writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, at: Date.now() }));
+    fs.mkdirSync(path.dirname(LOCK_FILE()), { recursive: true }); // data dir peut ne pas exister (1er run / tests)
+    fs.writeFileSync(LOCK_FILE(), JSON.stringify({ pid: process.pid, at: Date.now() }));
     return true;
   } catch { return false; }
 }
 function releasePollLock() {
   const cur = readLock();
-  if (cur && cur.pid === process.pid) { try { fs.unlinkSync(LOCK_FILE); } catch { /* ignore */ } }
+  if (cur && cur.pid === process.pid) { try { fs.unlinkSync(LOCK_FILE()); } catch { /* ignore */ } }
 }
 
 
@@ -52,16 +49,16 @@ function releasePollLock() {
 // already-merged one.
 async function prReviewTick() {
   if (!acquirePollLock()) return; // un autre process poll déjà GitHub → on n'ajoute pas de charge
-  const linked = scanAllSessions().filter((s) => s.prLinks && s.prLinks[0]);
+  const linked = ctx.scanAllSessions().filter((s) => s.prLinks && s.prLinks[0]);
   if (!linked.length) return;
-  const views = await ghViewMany(linked.map((s) => s.prLinks[0]), { background: true });
+  const views = await ctx.ghViewMany(linked.map((s) => s.prLinks[0]), { background: true });
   for (const s of linked) {
     const meta = views.get(s.prLinks[0]);
     const tag = meta && TAG_BY_DECISION[meta.reviewDecision];
     if (!tag) continue;
-    const current = readTags()[s.id] || [];
+    const current = ctx.readTags()[s.id] || [];
     if (current.includes(tag) && !current.some((t) => t !== tag && PR_REVIEW_TAGS.includes(t))) continue; // déjà à jour
-    setTags(s.id, [...current.filter((t) => !PR_REVIEW_TAGS.includes(t)), tag]);
+    ctx.setTags(s.id, [...current.filter((t) => !PR_REVIEW_TAGS.includes(t)), tag]);
   }
 }
 

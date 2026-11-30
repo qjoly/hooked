@@ -1,5 +1,5 @@
 /*
- * The incident.io extension's lifecycle (cf. server/extensions.js). Nothing runs in the background: the
+ * The incident.io extension's lifecycle. Nothing runs in the background: the
  * incident.io process starts with the first read. The page exists only where the incident.io
  * desktop app is installed, as in the desktop app.
  */

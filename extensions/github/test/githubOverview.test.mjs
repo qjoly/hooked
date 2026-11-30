@@ -6,7 +6,6 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-gh-'));
 const calls = { rest: 0, graphql: [] };
 
-vi.mock('../../../server/config.js', () => ({ HOOKED_DIR: dir }));
 vi.mock('../../../server/ghClient.js', () => ({
   parseItemUrl: () => null,
   ghRest: async () => { calls.rest++; return []; },
@@ -23,6 +22,8 @@ vi.mock('../../../server/ghClient.js', () => ({
 }));
 
 const { githubOverview, githubRepoPrs, isStale } = await import('../server/github.js');
+const gh = await import('../../../server/ghClient.js');
+(await import('../server/ctx.js')).useGithubContext({ hookedDir: dir, ghRest: gh.ghRest, ghGraphql: gh.ghGraphql, parseItemUrl: gh.parseItemUrl });
 const FILE = path.join(dir, 'github-overview.json');
 
 beforeEach(() => {

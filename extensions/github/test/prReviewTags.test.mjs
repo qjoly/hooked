@@ -21,6 +21,9 @@ beforeAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
   ({ readTags, setTags } = await import('../../../server/tags.js'));
   ({ prReviewTick } = await import('../server/prReviewTags.js'));
+  const { scanAllSessions } = await import('../../../server/sessions.js');
+  const { ghViewMany } = await import('../../../server/ghMeta.js');
+  (await import('../server/ctx.js')).useGithubContext({ hookedDir: TMP, scanAllSessions, ghViewMany, readTags, setTags });
 });
 
 describe('prReviewTick', () => {

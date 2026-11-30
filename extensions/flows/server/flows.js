@@ -18,21 +18,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { HOOKED_DIR } from '#server/config.js';
-import {
-  launchSession, deliverReply, interruptSession, agentAlive, agentBusy, agentPendingAsk, agentLastProse,
-  sessionIdForLaunchKey, err400,
-} from '#server/agent.js';
-import { createWorktree, attachWorktreeSession, autoNameBranch } from '#server/worktrees.js';
-import { renameGroup } from '#server/sessionMeta.js';
-import { readTags, setTags } from '#server/tags.js';
+// The core's facade (server/ext/context.js), handed over by the lifecycle and by api.js.
+let ctx = null;
+function useFlowsContext(c) { ctx = c; }
 import {
   FEATURE_TEMPLATE, VERDICTS, cleanFlow, validateFlow, readyStages, verdictOutcome, loopResetKeys,
   downstreamOf, stagePrompt, stageLoopPrompt, NUDGE_PROMPT,
 } from '../lib/flows.js';
 
-const TEMPLATES_FILE = path.join(HOOKED_DIR, 'flow-templates.json');
-const RUNS_FILE = path.join(HOOKED_DIR, 'flow-runs.json');
+// Where they always lived: HOOKED_DIR (no data move with the extension).
+const templatesFile = () => path.join(ctx.hookedDir, 'flow-templates.json');
+const runsFile = () => path.join(ctx.hookedDir, 'flow-runs.json');
 const FLOW_TAG = 'flow';
 const TICK_MS = 3000;
 const LOST_GRACE_MS = 3 * 60 * 1000;  // boot: resumeDrivenSessions brings sessions back one by one
@@ -54,7 +50,7 @@ const nowIso = () => new Date().toISOString();
 
 function readStoredTemplates() {
   try {
-    const list = JSON.parse(fs.readFileSync(TEMPLATES_FILE, 'utf8'));
+    const list = JSON.parse(fs.readFileSync(templatesFile(), 'utf8'));
     return Array.isArray(list) ? list.map(cleanFlow).filter((t) => t.id) : [];
   } catch (_) {
     return [];
@@ -74,7 +70,7 @@ function saveFlowTemplate(raw) {
   if (!t.id) t.id = crypto.randomBytes(4).toString('hex');
   const i = list.findIndex((x) => x.id === t.id);
   if (i >= 0) list[i] = t; else list.push(t);
-  writeJson(TEMPLATES_FILE, list);
+  writeJson(templatesFile(), list);
   return t;
 }
 
@@ -82,18 +78,18 @@ function saveFlowTemplate(raw) {
 function deleteFlowTemplate(id) {
   const list = readStoredTemplates();
   const next = list.filter((t) => t.id !== id);
-  if (next.length === list.length) throw err400(id === FEATURE_TEMPLATE.id ? 'the built-in template cannot be deleted' : 'template not found');
-  writeJson(TEMPLATES_FILE, next);
+  if (next.length === list.length) throw ctx.err400(id === FEATURE_TEMPLATE.id ? 'the built-in template cannot be deleted' : 'template not found');
+  writeJson(templatesFile(), next);
 }
 
 function wrap400(flow) {
-  try { return validateFlow(flow); } catch (e) { throw err400(e.message); }
+  try { return validateFlow(flow); } catch (e) { throw ctx.err400(e.message); }
 }
 
 // ── Runs storage ────────────────────────────────────────────────────────────────────────────────
 
 function writeJson(file, data) {
-  fs.mkdirSync(HOOKED_DIR, { recursive: true });
+  fs.mkdirSync(ctx.hookedDir, { recursive: true });
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
   fs.renameSync(tmp, file);
@@ -101,7 +97,7 @@ function writeJson(file, data) {
 
 function readRuns() {
   try {
-    const list = JSON.parse(fs.readFileSync(RUNS_FILE, 'utf8'));
+    const list = JSON.parse(fs.readFileSync(runsFile(), 'utf8'));
     return Array.isArray(list) ? list.filter((r) => r && r.id && r.flow) : [];
   } catch (_) {
     return [];
@@ -115,7 +111,7 @@ function mutateRun(id, fn) {
   if (!run) return null;
   fn(run);
   run.updatedAt = nowIso();
-  writeJson(RUNS_FILE, list);
+  writeJson(runsFile(), list);
   return run;
 }
 
@@ -140,12 +136,12 @@ function getFlowRun(id) {
 function withLive(run) {
   const stages = {};
   for (const [k, st] of Object.entries(run.stages)) {
-    const alive = st.sessionId ? agentAlive(st.sessionId) : false;
+    const alive = st.sessionId ? ctx.agentAlive(st.sessionId) : false;
     stages[k] = {
       ...st,
       alive,
-      busy: alive ? agentBusy(st.sessionId) === true : false,
-      waiting: alive ? !!agentPendingAsk(st.sessionId) : false,
+      busy: alive ? ctx.agentBusy(st.sessionId) === true : false,
+      waiting: alive ? !!ctx.agentPendingAsk(st.sessionId) : false,
       starting: ENGINE.inflight.has(run.id + ':' + k),
     };
   }
@@ -159,14 +155,14 @@ function startFlowRun(opts, cb) {
   let flow;
   try {
     const tpl = o.flow ? cleanFlow(o.flow) : listFlowTemplates().find((t) => t.id === o.templateId);
-    if (!tpl) throw err400('template not found');
+    if (!tpl) throw ctx.err400('template not found');
     flow = wrap400(cleanFlow(tpl));
   } catch (e) { return cb(e); }
   const task = typeof o.task === 'string' ? o.task.trim() : '';
-  if (!task) return cb(err400('task required'));
+  if (!task) return cb(ctx.err400('task required'));
   const cwd = str(o.cwd, 1024);
   const st = cwd && fs.statSync(cwd, { throwIfNoEntry: false });
-  if (!st || !st.isDirectory()) return cb(err400('not a directory: ' + (cwd || '(empty)')));
+  if (!st || !st.isDirectory()) return cb(ctx.err400('not a directory: ' + (cwd || '(empty)')));
   const useWorktree = o.worktree === undefined ? flow.worktree : o.worktree !== false;
   startFlowEngine();
 
@@ -196,16 +192,16 @@ function startFlowRun(opts, cb) {
     const list = readRuns();
     list.push(run);
     // Keep the newest runs; a finished run older than the cap only holds history.
-    writeJson(RUNS_FILE, list.slice(-MAX_RUNS));
+    writeJson(runsFile(), list.slice(-MAX_RUNS));
     flowTick();
     cb(null, { run: withLive(run), link: '/flows?run=' + run.id });
   };
 
   if (!useWorktree) return make(cwd, null);
-  createWorktree({ cwd, base: o.base }).then((wt) => {
-    if (wt.autoName) autoNameBranch(wt.path, task).catch(() => {});
+  ctx.createWorktree({ cwd, base: o.base }).then((wt) => {
+    if (wt.autoName) ctx.autoNameBranch(wt.path, task).catch(() => {});
     make(wt.path, wt);
-  }, (e) => cb(err400('could not create the worktree: ' + ((e && e.message) || e) + ' (start without a worktree to run in the project directly)')));
+  }, (e) => cb(ctx.err400('could not create the worktree: ' + ((e && e.message) || e) + ' (start without a worktree to run in the project directly)')));
 }
 
 // ── Engine ──────────────────────────────────────────────────────────────────────────────────────
@@ -261,9 +257,9 @@ function observeStage(runId, key) {
   if (!st || !st.sessionId || !['running', 'stalled', 'lost'].includes(st.status)) return;
   if (ENGINE.inflight.has(runId + ':' + key)) return;
   const sid = st.sessionId;
-  const alive = agentAlive(sid);
-  const busy = alive && agentBusy(sid) === true;
-  const waiting = alive && !!agentPendingAsk(sid);
+  const alive = ctx.agentAlive(sid);
+  const busy = alive && ctx.agentBusy(sid) === true;
+  const waiting = alive && !!ctx.agentPendingAsk(sid);
 
   if (st.report && !busy && !waiting) return finishStage(runId, key);
   if (alive) {
@@ -274,7 +270,7 @@ function observeStage(runId, key) {
     if (st.status === 'stalled') return;
     if (!st.nudged) {
       mutateRun(runId, (run) => { run.stages[key].nudged = true; log(run, `${key}: turn ended without a report, nudged`); });
-      deliverReply(sid, NUDGE_PROMPT, () => {});
+      ctx.deliverReply(sid, NUDGE_PROMPT, () => {});
       return;
     }
     mutateRun(runId, (run) => { run.stages[key].status = 'stalled'; log(run, `${key}: stalled, waiting on you`); });
@@ -297,7 +293,7 @@ function relaunch(runId, key, sid, prompt) {
   const run = readRuns().find((r) => r.id === runId);
   const stage = run?.flow.stages.find((s) => s.key === key);
   // No `model` on a resume: the CLI restores the transcript's, forcing one would empty the cache.
-  launchSession({ resumeId: sid, prompt, effort: stage?.effort || undefined }, (err) => {
+  ctx.launchSession({ resumeId: sid, prompt, effort: stage?.effort || undefined }, (err) => {
     ENGINE.inflight.delete(k);
     mutateRun(runId, (r) => {
       if (err) { r.stages[key].status = 'lost'; log(r, `${key}: could not resume (${err.message || err})`); }
@@ -372,10 +368,10 @@ function launchStage(run, stage) {
   // Back to a stage that already ran: same session, so it keeps its context.
   if (prevSid) {
     const prompt = stageLoopPrompt(run, stage);
-    if (agentAlive(prevSid)) return deliverReply(prevSid, prompt, (err) => done(err, prevSid));
-    return launchSession({ resumeId: prevSid, prompt, effort: stage.effort || undefined }, (err) => done(err, prevSid));
+    if (ctx.agentAlive(prevSid)) return ctx.deliverReply(prevSid, prompt, (err) => done(err, prevSid));
+    return ctx.launchSession({ resumeId: prevSid, prompt, effort: stage.effort || undefined }, (err) => done(err, prevSid));
   }
-  launchSession({
+  ctx.launchSession({
     cwd: run.cwd,
     prompt: stagePrompt(run, stage),
     model: stage.model || undefined,
@@ -385,9 +381,9 @@ function launchStage(run, stage) {
   }, (err, info) => {
     if (err) return done(err);
     const sid = info.sessionId;
-    try { setTags(sid, [...new Set([...(readTags()[sid] || []), FLOW_TAG])]); } catch (_) {}
-    if (run.worktree) { try { attachWorktreeSession(run.worktree.path, sid); } catch (_) {} }
-    if (!run.mother) { try { renameGroup(sid, 'Flow · ' + run.name); } catch (_) {} }
+    try { ctx.setTags(sid, [...new Set([...(ctx.readTags()[sid] || []), FLOW_TAG])]); } catch (_) {}
+    if (run.worktree) { try { ctx.attachWorktreeSession(run.worktree.path, sid); } catch (_) {} }
+    if (!run.mother) { try { ctx.renameGroup(sid, 'Flow · ' + run.name); } catch (_) {} }
     done(null, sid);
   });
 }
@@ -395,18 +391,18 @@ function launchStage(run, stage) {
 // ── Stage reports (MCP flow_report) ─────────────────────────────────────────────────────────────
 
 function reportFlowStage({ launchKey, sessionId, summary, verdict } = {}) {
-  const sid = sessionId || sessionIdForLaunchKey(launchKey);
-  if (!sid) throw err400('only a session driven by hooked can report to a flow');
+  const sid = sessionId || ctx.sessionIdForLaunchKey(launchKey);
+  if (!sid) throw ctx.err400('only a session driven by hooked can report to a flow');
   const text = typeof summary === 'string' ? summary.trim().slice(0, 20000) : '';
-  if (!text) throw err400('summary required');
+  if (!text) throw ctx.err400('summary required');
   const found = readRuns().find((r) => Object.values(r.stages).some((s) => s.sessionId === sid && ['running', 'stalled', 'lost', 'starting'].includes(s.status)));
-  if (!found) throw err400('this session is not an active stage of a flow');
+  if (!found) throw ctx.err400('this session is not an active stage of a flow');
   const key = Object.keys(found.stages).find((k) => found.stages[k].sessionId === sid);
   const stage = found.flow.stages.find((s) => s.key === key);
   const v = verdict ? String(verdict).trim().toLowerCase() : null;
-  if (v && !VERDICTS.includes(v)) throw err400('verdict must be one of ' + VERDICTS.join(', '));
-  if (stage.decider && !v) throw err400('the decider must give a verdict: done, loop or escalate');
-  if (!stage.decider && v === 'loop') throw err400('only the decider stage can loop');
+  if (v && !VERDICTS.includes(v)) throw ctx.err400('verdict must be one of ' + VERDICTS.join(', '));
+  if (stage.decider && !v) throw ctx.err400('the decider must give a verdict: done, loop or escalate');
+  if (!stage.decider && v === 'loop') throw ctx.err400('only the decider stage can loop');
   mutateRun(found.id, (run) => {
     run.stages[key].report = { summary: text, verdict: v, at: nowIso() };
     run.history = [...(run.history || []), { iteration: run.iteration, stage: key, summary: text, verdict: v, at: nowIso() }];
@@ -419,14 +415,14 @@ function reportFlowStage({ launchKey, sessionId, summary, verdict } = {}) {
 
 function needRun(id) {
   const r = readRuns().find((x) => x.id === id);
-  if (!r) throw err400('run not found');
+  if (!r) throw ctx.err400('run not found');
   return r;
 }
 
 function stopFlowRun(id) {
   const run = needRun(id);
   for (const st of Object.values(run.stages)) {
-    if (st.sessionId && ['running', 'starting'].includes(st.status) && agentBusy(st.sessionId)) interruptSession(st.sessionId, () => {});
+    if (st.sessionId && ['running', 'starting'].includes(st.status) && ctx.agentBusy(st.sessionId)) ctx.interruptSession(st.sessionId, () => {});
   }
   return mutateRun(id, (r) => { r.status = 'stopped'; r.finishedAt = nowIso(); log(r, 'stopped by you'); });
 }
@@ -440,7 +436,7 @@ function finishFlowRun(id) {
 // already reported keep their report; the engine picks up from there.
 function continueFlowRun(id) {
   const run = needRun(id);
-  if (Object.values(run.stages).every((s) => s.status === 'done')) throw err400('nothing left to run: loop again or close the run');
+  if (Object.values(run.stages).every((s) => s.status === 'done')) throw ctx.err400('nothing left to run: loop again or close the run');
   startFlowEngine();
   const r = mutateRun(id, (run) => { run.status = 'running'; run.note = null; run.finishedAt = null; run.owner = ENGINE.owner; log(run, 'resumed by you'); });
   flowTick();
@@ -452,11 +448,11 @@ function continueFlowRun(id) {
 function rerunFlowStage(id, key, { note, loop = false } = {}) {
   const run = needRun(id);
   const stage = run.flow.stages.find((s) => s.key === key);
-  if (!stage) throw err400('unknown stage');
+  if (!stage) throw ctx.err400('unknown stage');
   for (const k of [key, ...downstreamOf(run.flow.stages, key)]) {
-    if (ENGINE.inflight.has(id + ':' + k)) throw err400(`stage ${k} is starting`);
+    if (ENGINE.inflight.has(id + ':' + k)) throw ctx.err400(`stage ${k} is starting`);
     const sid = run.stages[k].sessionId;
-    if (sid && agentBusy(sid) && !run.stages[k].report) throw err400(`stage ${k} is still working`);
+    if (sid && ctx.agentBusy(sid) && !run.stages[k].report) throw ctx.err400(`stage ${k} is still working`);
   }
   startFlowEngine();
   const text = typeof note === 'string' ? note.trim() : '';
@@ -485,9 +481,9 @@ function rerunFlowStage(id, key, { note, loop = false } = {}) {
 function markFlowStageDone(id, key, { summary, verdict } = {}) {
   const run = needRun(id);
   const st = run.stages[key];
-  if (!st) throw err400('unknown stage');
+  if (!st) throw ctx.err400('unknown stage');
   const text = (typeof summary === 'string' && summary.trim())
-    || (st.sessionId && agentLastProse(st.sessionId))
+    || (st.sessionId && ctx.agentLastProse(st.sessionId))
     || 'Marked done by the user.';
   const stage = run.flow.stages.find((s) => s.key === key);
   const v = stage.decider ? (VERDICTS.includes(verdict) ? verdict : 'done') : null;
@@ -507,13 +503,13 @@ function markFlowStageDone(id, key, { summary, verdict } = {}) {
 function deleteFlowRun(id) {
   const list = readRuns();
   const run = list.find((r) => r.id === id);
-  if (!run) throw err400('run not found');
-  if (run.status === 'running') throw err400('stop the run before deleting it');
-  writeJson(RUNS_FILE, list.filter((r) => r.id !== id));
+  if (!run) throw ctx.err400('run not found');
+  if (run.status === 'running') throw ctx.err400('stop the run before deleting it');
+  writeJson(runsFile(), list.filter((r) => r.id !== id));
 }
 
 export {
-  TEMPLATES_FILE as FLOW_TEMPLATES_FILE, RUNS_FILE as FLOW_RUNS_FILE,
+  useFlowsContext,
   listFlowTemplates, saveFlowTemplate, deleteFlowTemplate,
   listFlowRuns, getFlowRun, startFlowRun, startFlowEngine, stopFlowEngine, flowTick,
   reportFlowStage, stopFlowRun, finishFlowRun, continueFlowRun, rerunFlowStage, markFlowStageDone, deleteFlowRun,

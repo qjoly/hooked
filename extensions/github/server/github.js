@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ghRest, ghGraphql } from '#server/ghClient.js';
-import { HOOKED_DIR } from '#server/config.js';
+import { ctx } from './ctx.js';
 
 // The GitHub extension's page: unread notifications, assigned issues, open PRs (authored / review
 // requested), and the open PRs of one repo. Its caches live on globalThis, where the PR actions of
@@ -51,12 +50,12 @@ async function prsByIds(ids) {
   const chunks = [];
   for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
   const pages = await Promise.all(chunks.map((c) =>
-    ghGraphql(`query($ids: [ID!]!) { nodes(ids: $ids) { ${PR_FIELDS} } }`, { ids: c }, { partial: true })));
+    ctx.ghGraphql(`query($ids: [ID!]!) { nodes(ids: $ids) { ${PR_FIELDS} } }`, { ids: c }, { partial: true })));
   return pages.flatMap((p) => p.nodes.filter((n) => n?.number).map(toPr));
 }
 
 async function searchPrs(q) {
-  const data = await ghGraphql(
+  const data = await ctx.ghGraphql(
     `query($q: String!) { search(query: $q, type: ISSUE, first: ${CAP}) { nodes { ... on PullRequest { id } } } }`, { q });
   return prsByIds(data.search.nodes.map((n) => n.id).filter(Boolean));
 }
@@ -72,7 +71,7 @@ export async function githubRepoPrs(repo, { refresh = false } = {}) {
   const hit = repoCache.get(repo);
   if (!refresh && hit && Date.now() - hit.at < REPO_TTL_MS) return hit.promise;
   const [owner, name] = repo.split('/');
-  const promise = ghGraphql(`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+  const promise = ctx.ghGraphql(`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: ${CAP}, orderBy: { field: UPDATED_AT, direction: DESC }) { totalCount nodes { id } }
   } }`, { owner, name }).then(async (d) => {
     const list = d.repository?.pullRequests;
@@ -118,7 +117,7 @@ export function toIssue(n) {
 }
 
 async function searchIssues(q) {
-  const data = await ghGraphql(`query($q: String!) {
+  const data = await ctx.ghGraphql(`query($q: String!) {
     search(query: $q, type: ISSUE, first: ${CAP}) { nodes { ... on Issue {
       number title url updatedAt repository { nameWithOwner } author { login }
       comments { totalCount } labels(first: 5) { nodes { name color } }
@@ -129,14 +128,14 @@ async function searchIssues(q) {
 // GitHub's search alone takes 2 to 5 s, so a cold overview can't be fast. The last one is kept
 // in memory and on disk and served at once (stale-while-revalidate): the page paints the last
 // state, then swaps in the fresh one. One fetch at a time; a refresh joins the one in flight.
-const OVERVIEW_FILE = path.join(HOOKED_DIR, 'github-overview.json');
+const OVERVIEW_FILE = () => path.join(ctx.hookedDir, 'github-overview.json');
 const OVERVIEW = Symbol.for('hooked.github.overview');
 const ov = () => (globalThis[OVERVIEW] ??= { data: undefined, inflight: null });
 
 async function fetchOverview() {
   const [viewer, notifs, issues, mine, review] = await Promise.all([
-    ghRest('user', { etag: true }).then((u) => u.login || '', () => ''),
-    ghRest('notifications?per_page=50', { etag: true }),
+    ctx.ghRest('user', { etag: true }).then((u) => u.login || '', () => ''),
+    ctx.ghRest('notifications?per_page=50', { etag: true }),
     searchIssues('is:issue is:open archived:false assignee:@me sort:updated-desc'),
     searchPrs('is:pr is:open archived:false author:@me sort:updated-desc'),
     // ponytail: direct requests only — team requests (review-requested:@me) are ~15x more and mostly bots.
@@ -146,7 +145,7 @@ async function fetchOverview() {
 }
 
 function readOverviewFile() {
-  try { return JSON.parse(fs.readFileSync(OVERVIEW_FILE, 'utf8')); } catch { return null; }
+  try { return JSON.parse(fs.readFileSync(OVERVIEW_FILE(), 'utf8')); } catch { return null; }
 }
 
 function refreshOverview() {
@@ -154,9 +153,9 @@ function refreshOverview() {
   s.inflight ??= fetchOverview().then((data) => {
     s.data = data;
     try {
-      fs.mkdirSync(HOOKED_DIR, { recursive: true });
-      fs.writeFileSync(OVERVIEW_FILE + '.tmp', JSON.stringify(data));
-      fs.renameSync(OVERVIEW_FILE + '.tmp', OVERVIEW_FILE);
+      fs.mkdirSync(ctx.hookedDir, { recursive: true });
+      fs.writeFileSync(OVERVIEW_FILE() + '.tmp', JSON.stringify(data));
+      fs.renameSync(OVERVIEW_FILE() + '.tmp', OVERVIEW_FILE());
     } catch { /* the memory copy is enough */ }
     return data;
   }).finally(() => { s.inflight = null; });
@@ -186,7 +185,7 @@ export async function markNotificationsDone(ids) {
   const done = [];
   let error = null;
   const results = await Promise.allSettled(ids.map((id) =>
-    ghRest(`notifications/threads/${id}`, { method: 'DELETE', raw: true })));
+    ctx.ghRest(`notifications/threads/${id}`, { method: 'DELETE', raw: true })));
   results.forEach((r, i) => {
     if (r.status === 'fulfilled') done.push(ids[i]);
     else error ??= r.reason.message;

@@ -27,3 +27,13 @@ Approving or closing a PR drops this extension's page caches through globalThis
   `github-overview.json`), PR details fetched by ids in parallel chunks (a search with
   statusCheckRollup brushes GitHub's 10 s gateway timeout).
 - API: `/api/github` (overview), `/api/github/repo`, `/api/github/notifications`, `/api/pr-watch`.
+- **Through `ctx` only**: GitHub calls go through the core's request policy (`ctx.ghRest`,
+  `ctx.ghGraphql`, `ctx.ghViewMany`, `ctx.headChecks`), the modules share one `ctx` (`server/ctx.js`).
+  The page uses the core's `GhDetail` through `@hooked/ext/ui`.
+- **Reserved tags**: `contributes.tags` lists `pr-approved` and `pr-changes-requested`, so tag
+  suggestions (Auto-tags) never propose them. No core file reads this extension any more.
+- **PR review tags follow `autoPrReviewTag`** through the `settings:changed` event.
+- **URLs**: `/api/github`, `/api/github/repo`, `/api/github/notifications` and
+  `/api/github/pr-watch` are this extension's. The dock's viewers (`/api/github/detail`, `diff`, `run`,
+  `approve`, `close`, `review`) are core routes that share the prefix. `/api/pr-watch` is a core
+  forward for sessions launched before the move.

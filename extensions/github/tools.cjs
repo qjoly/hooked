@@ -5,9 +5,7 @@
  */
 'use strict';
 
-const { httpRequest } = require('../../mcp/http.cjs');
-
-const tools = [
+module.exports = ({ httpRequest }) => ({ tools: [
   {
     name: 'watch_pull_request',
     description:
@@ -24,7 +22,7 @@ const tools = [
     },
     run: async (a) => {
       if (!process.env.HOOKED_LAUNCH_KEY) return { error: 'this session is not driven by hooked, it cannot watch a pull request' };
-      const r = await httpRequest('POST', '/api/pr-watch', { op: 'watch', launchKey: process.env.HOOKED_LAUNCH_KEY, url: a.url });
+      const r = await httpRequest('POST', '/api/github/pr-watch', { op: 'watch', launchKey: process.env.HOOKED_LAUNCH_KEY, url: a.url });
       if (!r.ok) return r;
       return { ok: true, data: `Watching pull request #${r.data.number} (${r.data.url}). You will get a message here when there is news.` };
     },
@@ -39,12 +37,10 @@ const tools = [
     },
     run: async (a) => {
       if (!process.env.HOOKED_LAUNCH_KEY) return { error: 'this session is not driven by hooked' };
-      const r = await httpRequest('POST', '/api/pr-watch', { op: 'unwatch', launchKey: process.env.HOOKED_LAUNCH_KEY, url: a.url });
+      const r = await httpRequest('POST', '/api/github/pr-watch', { op: 'unwatch', launchKey: process.env.HOOKED_LAUNCH_KEY, url: a.url });
       if (!r.ok) return r;
       const removed = r.data.removed || [];
       return { ok: true, data: removed.length ? `Stopped watching ${removed.join(', ')}.` : 'Nothing was being watched.' };
     },
   },
-];
-
-module.exports = { tools };
+] });

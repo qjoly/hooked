@@ -22,3 +22,10 @@ the engine and the page (and ported by the desktop app's `desktop/src/flows.rs`)
   Switching the extension off stops the engine; runs keep their state and go on once it is back on.
 - **Agent tools** (`tools.cjs`): `flow_report` (needs the launch key hooked gives the sessions it
   drives), `list_flows`, `start_flow`.
+- **Adoption after the resume** (lifecycle `afterResume`): the service adopts every running run once
+  the boot has resumed the driven sessions, or at once when the extension is switched on later.
+  The engine still waits a grace period before calling a missing session lost.
+- **Everything from the core comes through `ctx`**: sessions (`launchSession`, `deliverReply`,
+  `interruptSession`, `agentBusy`…), worktrees (`createWorktree`, `attachWorktreeSession`,
+  `autoNameBranch`), groups (`renameGroup`) and tags. The page imports `@hooked/ext/ui` only. Its
+  native desktop page (`desktop/src/flows.rs`) stays native, hidden when the extension is off.

@@ -6,6 +6,9 @@
   "description": "Incidents from the incident.io desktop app: list, details, updates and actions.",
   "icon": "warning",
   "default": true,
-  "legacy": true,
-  "page": { "key": "incidents", "order": 55, "tint": "var(--danger)" }
+  "page": {
+    "key": "incidents",
+    "order": 55,
+    "tint": "var(--danger)"
+  }
 }

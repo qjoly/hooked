@@ -13,7 +13,9 @@ const sessions = new Map();
 const launches = [];
 const replies = [];
 let seq = 0;
-vi.mock('../../../server/agent.js', () => ({
+// The core's facade the engine gets (ctx): a fake agent registry, no worktree, group or tag.
+const ctx = {
+  hookedDir: dir,
   launchSession: (opts, cb) => {
     const id = opts.resumeId || 'sess-' + ++seq;
     sessions.set(id, { busy: !!opts.prompt, waiting: false, key: 'key-' + id });
@@ -28,13 +30,12 @@ vi.mock('../../../server/agent.js', () => ({
   agentLastProse: () => 'last words',
   sessionIdForLaunchKey: (k) => [...sessions].find(([, s]) => s.key === k)?.[0] || null,
   err400: (m) => Object.assign(new Error(m), { code: 400 }),
-}));
-vi.mock('../../../server/worktrees.js', () => ({ createWorktree: vi.fn(), attachWorktreeSession: () => {}, autoNameBranch: async () => {} }));
-vi.mock('../../../server/sessionMeta.js', () => ({ renameGroup: () => {} }));
-vi.mock('../../../server/tags.js', () => ({ readTags: () => ({}), setTags: () => {} }));
+  createWorktree: vi.fn(), attachWorktreeSession: () => {}, autoNameBranch: async () => {},
+  renameGroup: () => {}, readTags: () => ({}), setTags: () => {},
+};
 
 let F;
-beforeAll(async () => { F = await import('../server/flows.js'); });
+beforeAll(async () => { F = await import('../server/flows.js'); F.useFlowsContext(ctx); });
 
 const start = () => new Promise((res, rej) => F.startFlowRun(
   { templateId: 'feature', task: 'Add a toggle', cwd: dir, worktree: false },

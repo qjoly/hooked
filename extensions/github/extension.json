@@ -6,6 +6,15 @@
   "description": "The GitHub page (reviews, your PRs, notifications), PR watches that wake a session, and PR review tags.",
   "icon": "pr",
   "default": true,
-  "legacy": true,
-  "page": { "key": "github", "order": 50, "tint": "var(--danger)" }
+  "page": {
+    "key": "github",
+    "order": 50,
+    "tint": "var(--danger)"
+  },
+  "contributes": {
+    "tags": [
+      "pr-approved",
+      "pr-changes-requested"
+    ]
+  }
 }

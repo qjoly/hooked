@@ -32,6 +32,18 @@ vi.mock('../../../server/ghClient.js', async (orig) => ({
 }));
 
 const { watchReport, watchBaseline, watchMessage, toSnapshot, prWatchTick, watchPullRequest, unwatchPullRequest, listPrWatches, PR_WATCH_WAKE_LIMIT } = await import('../server/prWatch.js');
+{
+  const agent = await import('../../../server/agent.js');
+  const gh = await import('../../../server/ghClient.js');
+  const { scanAllSessions } = await import('../../../server/sessions.js');
+  const { headChecks } = await import('../../../server/github.js');
+  const { readSettings } = await import('../../../server/settings.js');
+  (await import('../server/ctx.js')).useGithubContext({
+    hookedDir: process.env.HOOKED_DATA_DIR, agentAlive: agent.agentAlive, agentBusy: agent.agentBusy,
+    agentPendingAsk: agent.agentPendingAsk, deliverReply: agent.deliverReply, hookedSettings: readSettings,
+    scanAllSessions, ghGraphql: gh.ghGraphql, parseItemUrl: gh.parseItemUrl, headChecks,
+  });
+}
 
 const URL1 = 'https://github.com/o/r/pull/1';
 

@@ -2,10 +2,7 @@
   // incident.io: the lists by scope on the left, one incident on the right. Read only; the writes
   // (merge, pin, roles) stay in the desktop app for now. Data from extensions/incidents/server/.
   import { onMount, onDestroy } from 'svelte';
-  import { goto } from '$app/navigation';
-  import { ago } from '#lib/format.js';
-  import Markdown from '#lib/components/Markdown.svelte';
-  import Icon from '#lib/components/Icon.svelte';
+  import { goto, ago, Markdown, Icon } from '@hooked/ext/ui';
   import { getIncidentStatus, getIncidents, getIncident } from './api.js';
   import { incidentPrompt, isOpen, leadOf } from '../lib/incidents.js';
 

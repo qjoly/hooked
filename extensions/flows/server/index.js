@@ -1,10 +1,12 @@
 /*
- * The Flows extension's lifecycle (cf. server/extensions.js). The service adopts every running run at
- * boot; a bare `npm run live` starts the engine lazily, for the runs it starts itself.
+ * The Flows extension's lifecycle. The service adopts every running run once the driven sessions are
+ * back (`afterResume`: after the boot's resume, or at once when the extension starts later); a bare
+ * `npm run live` starts the engine lazily, for the runs it starts itself.
  */
-import { startFlowEngine, stopFlowEngine } from './flows.js';
+import { useFlowsContext, startFlowEngine, stopFlowEngine } from './flows.js';
 
 export default {
-  start({ service }) { if (service) startFlowEngine({ adopt: true }); },
+  start(ctx) { useFlowsContext(ctx); },
+  afterResume(ctx) { if (ctx.service) startFlowEngine({ adopt: true }); },
   stop() { stopFlowEngine(); },
 };

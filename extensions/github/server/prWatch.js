@@ -1,15 +1,10 @@
-import { scanAllSessions } from '#server/sessions.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOOKED_DIR } from '#server/config.js';
-import { readSettings } from '#server/settings.js';
-import { agentAlive, agentBusy, agentPendingAsk, deliverReply } from '#server/agent.js';
-import { ghGraphql, parseItemUrl } from '#server/ghClient.js';
-import { headChecks } from '#server/github.js';
+import { ctx } from './ctx.js';
 
 // Design after T3 Code (MIT, pingdotgg/t3code): pullRequestWatch.ts.
 
-const STORE_FILE = path.join(HOOKED_DIR, 'pr-watches.json');
+const STORE_FILE = () => path.join(ctx.hookedDir, 'pr-watches.json');
 const TICK_MS = parseInt(process.env.HOOKED_PR_WATCH_INTERVAL || '60000', 10) || 60000;
 // Consecutive comment-only wakes before giving up, so two bots answering each other cannot loop.
 export const PR_WATCH_WAKE_LIMIT = 10;
@@ -40,7 +35,7 @@ export function toSnapshot(pr) {
   return {
     number: pr.number, url: pr.url, state: pr.state, mergeable: pr.mergeable,
     head: pr.headRefOid, base: pr.baseRefName, author: pr.author?.login || '',
-    checks: headChecks(pr),
+    checks: ctx.headChecks(pr),
     remarks: [
       ...(pr.comments?.nodes || []).map((c) => remark(c)),
       ...(pr.reviews?.nodes || [])
@@ -52,13 +47,13 @@ export function toSnapshot(pr) {
 }
 
 async function fetchSnapshots(urls, { background }) {
-  const refs = urls.map((url) => ({ url, ...parseItemUrl(url) }));
+  const refs = urls.map((url) => ({ url, ...ctx.parseItemUrl(url) }));
   const snaps = new Map();
   let viewer = '';
   for (let i = 0; i < refs.length; i += BATCH) {
     const chunk = refs.slice(i, i + BATCH);
     const parts = chunk.map((r, j) => `p${j}: repository(owner: ${JSON.stringify(r.owner)}, name: ${JSON.stringify(r.name)}) { pullRequest(number: ${r.number}) { ...W } }`);
-    const data = await ghGraphql(`query { viewer { login } ${parts.join(' ')} } ${FRAGMENT}`, {}, { background, partial: true });
+    const data = await ctx.ghGraphql(`query { viewer { login } ${parts.join(' ')} } ${FRAGMENT}`, {}, { background, partial: true });
     viewer = data.viewer?.login || viewer;
     chunk.forEach((r, j) => {
       const pr = data[`p${j}`]?.pullRequest;
@@ -175,16 +170,16 @@ export function watchMessage(items) {
 
 function readStore() {
   try {
-    const s = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8'));
+    const s = JSON.parse(fs.readFileSync(STORE_FILE(), 'utf8'));
     return { sessions: s.sessions || {}, dismissed: s.dismissed || {} };
   } catch { return { sessions: {}, dismissed: {} }; }
 }
 
 function writeStore(store) {
-  fs.mkdirSync(path.dirname(STORE_FILE), { recursive: true });
-  const tmp = `${STORE_FILE}.${process.pid}.tmp`;
+  fs.mkdirSync(path.dirname(STORE_FILE()), { recursive: true });
+  const tmp = `${STORE_FILE()}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
-  fs.renameSync(tmp, STORE_FILE);
+  fs.renameSync(tmp, STORE_FILE());
 }
 
 function dismiss(store, id, url) {
@@ -199,21 +194,21 @@ function removeWatch(store, id, url) {
 }
 
 function deliver(id, text) {
-  return new Promise((resolve) => deliverReply(id, text, (err) => {
+  return new Promise((resolve) => ctx.deliverReply(id, text, (err) => {
     if (err) console.warn(`[hooked] pr-watch: could not wake ${id}: ${err.message}`);
     resolve(!err);
   }));
 }
 
 function latestPrLink(id) {
-  const s = scanAllSessions().find((x) => x.id === id);
-  return (s?.prLinks || []).find((u) => parseItemUrl(u)?.kind === 'pr') || null;
+  const s = ctx.scanAllSessions().find((x) => x.id === id);
+  return (s?.prLinks || []).find((u) => ctx.parseItemUrl(u)?.kind === 'pr') || null;
 }
 
 export async function watchPullRequest(id, url) {
-  if (!id || !agentAlive(id)) throw new Error('only a session driven by hooked can watch a pull request');
+  if (!id || !ctx.agentAlive(id)) throw new Error('only a session driven by hooked can watch a pull request');
   const target = url || latestPrLink(id);
-  if (parseItemUrl(target)?.kind !== 'pr') throw new Error(url ? 'not a GitHub pull request URL' : 'this session has no pull request link yet: pass its url');
+  if (ctx.parseItemUrl(target)?.kind !== 'pr') throw new Error(url ? 'not a GitHub pull request URL' : 'this session has no pull request link yet: pass its url');
   const { snaps } = await fetchSnapshots([target], { background: false });
   const snap = snaps.get(target);
   if (!snap) throw new Error('GitHub could not find this pull request');
@@ -240,9 +235,9 @@ export function listPrWatches(id) {
 
 async function autoWatch() {
   const before = readStore();
-  const candidates = scanAllSessions()
-    .filter((s) => agentAlive(s.id))
-    .map((s) => [s.id, (s.prLinks || []).find((u) => parseItemUrl(u)?.kind === 'pr')])
+  const candidates = ctx.scanAllSessions()
+    .filter((s) => ctx.agentAlive(s.id))
+    .map((s) => [s.id, (s.prLinks || []).find((u) => ctx.parseItemUrl(u)?.kind === 'pr')])
     .filter(([id, url]) => url && !before.sessions[id]?.[url] && !(before.dismissed[id] || []).includes(url));
   if (!candidates.length) return;
   const { viewer, snaps } = await fetchSnapshots([...new Set(candidates.map(([, url]) => url))], { background: true });
@@ -257,10 +252,10 @@ async function autoWatch() {
 }
 
 export async function prWatchTick() {
-  if (readSettings().autoPrWatch) await autoWatch();
+  if (ctx.hookedSettings().autoPrWatch) await autoWatch();
   const store = readStore();
   const now = Date.now();
-  const due = Object.entries(store.sessions).filter(([id]) => agentAlive(id));
+  const due = Object.entries(store.sessions).filter(([id]) => ctx.agentAlive(id));
   if (!due.length) return;
   const { viewer, snaps } = await fetchSnapshots([...new Set(due.flatMap(([, w]) => Object.keys(w)))], { background: true });
   const updates = [];
@@ -274,7 +269,7 @@ export async function prWatchTick() {
       nexts.push([url, report.next]);
       if (report.changes.length) items.push({ snap, report });
     }
-    if (items.length && (agentBusy(id) || agentPendingAsk(id))) continue;
+    if (items.length && (ctx.agentBusy(id) || ctx.agentPendingAsk(id))) continue;
     if (items.length && !(await deliver(id, watchMessage(items)))) continue;
     updates.push([id, nexts]);
   }
@@ -287,7 +282,7 @@ export async function prWatchTick() {
     }
   }
   for (const [id, watches] of Object.entries(fresh.sessions)) {
-    if (agentAlive(id)) continue;
+    if (ctx.agentAlive(id)) continue;
     for (const [url, w] of Object.entries(watches)) if (now - (w.touchedAt || 0) > STALE_WATCH_MS) removeWatch(fresh, id, url);
   }
   writeStore(fresh);

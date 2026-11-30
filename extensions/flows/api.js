@@ -1,27 +1,26 @@
 /*
- * /api/flows (src/routes/api/flows/+server.js re-exports these).
+ * /api/flows. GET → { templates, runs }, or ?run=<id> → { run }. POST ops below.
  */
-import { json } from '@sveltejs/kit';
 import {
+  useFlowsContext,
   listFlowTemplates, saveFlowTemplate, deleteFlowTemplate, listFlowRuns, getFlowRun, startFlowRun,
   reportFlowStage, stopFlowRun, finishFlowRun, continueFlowRun, rerunFlowStage, markFlowStageDone, deleteFlowRun,
 } from './server/flows.js';
-import { gated } from '#lib/server/extensions.js';
-import { ok, fail, toPromise, readJson } from '#lib/server/respond.js';
 
-export const GET = gated('flows', ({ url }) => {
-  const id = url.searchParams.get('run');
+function get(ctx, request) {
+  const id = new URL(request.url).searchParams.get('run');
   if (id) {
     const run = getFlowRun(id);
-    return run ? json({ run }) : json({ error: 'run not found' }, { status: 404 });
+    return run ? ctx.json({ run }) : ctx.json({ error: 'run not found' }, { status: 404 });
   }
-  return json({ templates: listFlowTemplates(), runs: listFlowRuns() });
-});
+  return ctx.json({ templates: listFlowTemplates(), runs: listFlowRuns() });
+}
 
 // Ops: saveTemplate { template }, deleteTemplate { id }, start { templateId | flow, task, cwd, name?,
 // worktree?, base? }, report { launchKey, summary, verdict? } (MCP flow_report), stop / finish /
 // continue / delete { id }, rerun { id, stage, note?, loop? }, markDone { id, stage, summary?, verdict? }.
-export const POST = gated('flows', async ({ request }) => {
+async function post(ctx, request) {
+  const { ok, fail, toPromise, readJson } = ctx;
   const b = await readJson(request);
   if (!b || typeof b !== 'object') return fail(400, 'invalid request');
   try {
@@ -45,4 +44,9 @@ export const POST = gated('flows', async ({ request }) => {
   } catch (e) {
     return fail(e.code === 400 ? 400 : 500, e.message || String(e));
   }
-});
+}
+
+export default (ctx) => {
+  useFlowsContext(ctx);
+  return { '': { GET: (request) => get(ctx, request), POST: (request) => post(ctx, request) } };
+};

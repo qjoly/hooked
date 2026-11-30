@@ -18,3 +18,5 @@ stdio (`incident mcp`): `server/client.js` is the Node twin of the desktop app's
 - No agent tools: sessions use the incident.io MCP server directly (Claude Code's own config, or
   pi's `mcp.json` through `mise run pi-migrate`).
 - API: `GET /api/incidents` (status), `?scope=<key>&after=<cursor>` (a list page), `?id=<id>`.
+- Follows the contract: `api.js` is a route map, the page imports `@hooked/ext/ui` only. The native
+  desktop pages (`incidents.rs`, `incmcp.rs`) stay native, hidden when the extension is off.

@@ -1,12 +1,12 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { ago } from '#lib/format.js';
+  import { ago, goto, jpost, Icon, GhDetail } from '@hooked/ext/ui';
   import { ghFilter } from '../lib/filter.js';
-  import { goto } from '$app/navigation';
-  import { approvePr, reviewPrInSession } from '#lib/api.js';
   import { markGithubNotificationsDone } from './api.js';
-  import Icon from '#lib/components/Icon.svelte';
-  import GhDetail from '#lib/components/GhDetail.svelte';
+
+  // The session dock's PR actions (core routes, shared with the desktop app).
+  const reviewPrInSession = (url) => jpost('/api/github/review', { url });
+  const approvePr = (url) => jpost('/api/github/approve', { url });
 
   let res = $state(null); // { notifications, issues, mine, review, fetchedAt } | { error }
   let loading = $state(false);

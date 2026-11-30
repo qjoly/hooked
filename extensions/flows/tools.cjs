@@ -5,9 +5,7 @@
  */
 'use strict';
 
-const { httpRequest } = require('../../mcp/http.cjs');
-
-const tools = [
+module.exports = ({ httpRequest }) => ({ tools: [
   {
     name: 'flow_report',
     description:
@@ -72,6 +70,4 @@ const tools = [
       return { ok: true, data: { id: r.data.run.id, name: r.data.run.name, cwd: r.data.run.cwd, link: r.data.link } };
     },
   },
-];
-
-module.exports = { tools };
+] });
