@@ -122,34 +122,34 @@
 </div>
 
 <style>
-  .rs-head { margin-bottom: 14px; padding-right: 24px; }
-  .rs-title { display: flex; align-items: center; gap: 8px; font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; }
-  .rs-sub { font-size: var(--t-ui); color: var(--muted); margin-top: 2px; }
-  .rs-sec { padding: 10px 0; border-top: 1px solid var(--border); }
-  .rs-sec h3 { margin: 0 0 8px; font: 700 10px var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
-  .rs-note { font-weight: 600; letter-spacing: 0; text-transform: none; opacity: .8; margin-left: 6px; }
-  .rs-hint { margin: 0 0 8px; font-size: var(--t-meta); color: var(--muted); line-height: 1.5; }
+  .rs-head { margin-bottom: var(--space-14); padding-right: var(--space-24); }
+  .rs-title { display: flex; align-items: center; gap: var(--space-8); font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; }
+  .rs-sub { font-size: var(--t-ui); color: var(--muted); margin-top: var(--space-2); }
+  .rs-sec { padding: var(--space-10) 0; border-top: 1px solid var(--border); }
+  .rs-sec h3 { margin: 0 0 var(--space-8); font: 700 10px var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+  .rs-note { font-weight: 600; letter-spacing: 0; text-transform: none; opacity: .8; margin-left: var(--space-6); }
+  .rs-hint { margin: 0 0 var(--space-8); font-size: var(--t-meta); color: var(--muted); line-height: 1.5; }
   .rs-q {
-    width: 100%; box-sizing: border-box; background: var(--input); border: 1px solid var(--border); border-radius: 9px;
-    padding: 7px 11px; font: inherit; font-size: var(--t-ui); color: var(--text); margin-bottom: 8px;
+    width: 100%; box-sizing: border-box; background: var(--input); border: 1px solid var(--border); border-radius: var(--radius-9);
+    padding: var(--space-7) var(--space-11); font: inherit; font-size: var(--t-ui); color: var(--text); margin-bottom: var(--space-8);
   }
   .rs-q:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-  .rs-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 160px; overflow-y: auto; }
+  .rs-chips { display: flex; flex-wrap: wrap; gap: var(--space-6); max-height: 160px; overflow-y: auto; }
   .rs-chip {
-    display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
-    background: var(--chip); border: 1px solid var(--border); border-radius: 999px;
-    color: var(--muted); font: inherit; font-size: var(--t-meta); font-weight: 600; padding: 4px 11px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: var(--space-6); max-width: 100%;
+    background: var(--chip); border: 1px solid var(--border); border-radius: var(--radius-pill);
+    color: var(--muted); font: inherit; font-size: var(--t-meta); font-weight: 600; padding: var(--space-4) var(--space-11); cursor: pointer;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .rs-chip:hover { color: var(--text); }
   .rs-chip.on { background: var(--accent-soft); border-color: rgba(var(--accent-rgb), .4); color: var(--accent-d); }
   .rs-chip.mono { font-family: var(--mono); }
   .rs-cur { font-size: var(--t-micro); font-weight: 800; letter-spacing: .05em; text-transform: uppercase; opacity: .7; }
-  .rs-commits { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 260px; overflow-y: auto; }
+  .rs-commits { list-style: none; margin: var(--space-8) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); max-height: 260px; overflow-y: auto; }
   .rs-commit {
-    display: grid; grid-template-columns: 72px 1fr auto; align-items: center; gap: 10px; width: 100%; text-align: left;
-    background: var(--bg2); border: 1px solid var(--border); border-radius: 9px; color: var(--text);
-    padding: 6px 10px; cursor: pointer; font: inherit; font-size: var(--t-ui); min-width: 0;
+    display: grid; grid-template-columns: 72px 1fr auto; align-items: center; gap: var(--space-10); width: 100%; text-align: left;
+    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-9); color: var(--text);
+    padding: var(--space-6) var(--space-10); cursor: pointer; font: inherit; font-size: var(--t-ui); min-width: 0;
   }
   .rs-commit:hover { border-color: var(--accent); }
   .rs-commit.on { background: var(--accent-soft); border-color: rgba(var(--accent-rgb), .4); }
@@ -157,10 +157,10 @@
   .rs-sha { font-family: var(--mono); font-size: var(--t-micro); font-weight: 800; color: var(--accent-d); }
   .rs-subj { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rs-meta { font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); white-space: nowrap; }
-  .rs-foot { display: flex; justify-content: flex-end; margin-top: 14px; }
+  .rs-foot { display: flex; justify-content: flex-end; margin-top: var(--space-14); }
   .rs-done {
-    background: var(--accent); color: var(--accent-fg); border: 1px solid var(--accent); border-radius: 9px;
-    padding: 8px 16px; font: inherit; font-size: var(--t-ui); font-weight: 700; cursor: pointer;
+    background: var(--accent); color: var(--accent-fg); border: 1px solid var(--accent); border-radius: var(--radius-9);
+    padding: var(--space-8) var(--space-16); font: inherit; font-size: var(--t-ui); font-weight: 700; cursor: pointer;
   }
   .rs-done:hover { background: var(--accent-d); }
 </style>

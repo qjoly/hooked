@@ -165,38 +165,38 @@
      fils de commentaires (.dv-thread), pour qu'un bloc inséré sous une ligne se lise toujours
      de la même façon. */
   .dp {
-    margin: 4px 0; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border2));
-    border-radius: 10px; overflow: hidden; background: var(--surface);
+    margin: var(--space-4) 0; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border2));
+    border-radius: var(--radius-10); overflow: hidden; background: var(--surface);
   }
   .dp-head {
-    display: flex; align-items: center; gap: 8px; padding: 5px 8px;
+    display: flex; align-items: center; gap: var(--space-8); padding: var(--space-5) var(--space-8);
     background: var(--surface); border-bottom: 1px solid var(--border2);
     font-family: var(--mono); font-size: var(--t-micro); color: var(--muted);
   }
-  .dp-where { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .dp-where { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
   .dp-crumb { color: var(--muted); }
   .dp-crumb.on { color: var(--accent-d); font-weight: 700; }
   .dp-sep { opacity: .5; }
   .dp-path { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dp-kind {
-    flex: 0 0 auto; padding: 1px 7px; border-radius: 999px; font-size: var(--t-micro); font-weight: 700;
+    flex: 0 0 auto; padding: 1px var(--space-7); border-radius: var(--radius-pill); font-size: var(--t-micro); font-weight: 700;
     text-transform: uppercase; background: rgba(var(--accent-rgb), .14); color: var(--accent-d);
   }
   .dp-load { flex: 0 0 auto; opacity: .7; }
   .dp-btn {
     flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
-    background: none; border: none; padding: 2px; border-radius: 5px; cursor: pointer; color: var(--muted);
+    background: none; border: none; padding: var(--space-2); border-radius: var(--radius-5); cursor: pointer; color: var(--muted);
   }
   .dp-btn:hover { color: var(--text); background: rgba(255,255,255,.06); }
   /* Plafonné : une définition de 400 lignes ne doit pas repousser le diff hors de l'écran. */
   .dp-body { max-height: min(46vh, 420px); overflow-y: auto; }
-  .dp-msg { padding: 8px 12px; font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); }
+  .dp-msg { padding: var(--space-8) var(--space-12); font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); }
   .dp-title { color: var(--muted); }
-  .dp-list { max-height: min(46vh, 420px); overflow-y: auto; padding: 4px; }
-  .dp-list-note { padding: 4px 8px; font-family: var(--mono); font-size: var(--t-micro); color: var(--warning, #c98a1b); }
+  .dp-list { max-height: min(46vh, 420px); overflow-y: auto; padding: var(--space-4); }
+  .dp-list-note { padding: var(--space-4) var(--space-8); font-family: var(--mono); font-size: var(--t-micro); color: var(--warning, #c98a1b); }
   .dp-cand {
-    display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 4px 8px;
-    background: none; border: none; border-radius: 7px; cursor: pointer; text-align: left;
+    display: flex; align-items: baseline; gap: var(--space-8); width: 100%; padding: var(--space-4) var(--space-8);
+    background: none; border: none; border-radius: var(--radius-7); cursor: pointer; text-align: left;
     font-family: var(--mono); font-size: var(--t-micro); color: var(--text);
   }
   .dp-cand:hover { background: rgba(var(--accent-rgb), .10); }

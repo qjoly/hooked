@@ -124,23 +124,23 @@
 <style>
   .ttl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); text-decoration: none; }
   a.ttl:hover { color: var(--accent); }
-  .empty { text-align: center; padding: 40px 12px; color: var(--muted); }
+  .empty { text-align: center; padding: var(--space-40) var(--space-12); color: var(--muted); }
   .dim { color: var(--muted); }
   .ok { color: var(--success); } .ko { color: var(--danger); } .wait { color: var(--warn); } .muted { color: var(--muted); }
   .ico { display: inline-flex; flex: none; }
-  .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: var(--t-meta); }
-  code { font-family: var(--mono); font-size: var(--t-micro); background: var(--bg3); padding: 1px 5px; border-radius: 5px; }
+  .meta { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; color: var(--muted); font-size: var(--t-meta); }
+  code { font-family: var(--mono); font-size: var(--t-micro); background: var(--bg3); padding: 1px var(--space-5); border-radius: var(--radius-5); }
 
-  .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 12px; }
+  .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: var(--space-12); }
   .jobs, .steps { list-style: none; margin: 0; padding: 0; }
   .jobs { overflow: auto; }
-  .jobs button { width: 100%; display: flex; align-items: center; gap: 7px; padding: 6px 8px; border: none; background: none; color: var(--text); font: inherit; text-align: left; border-radius: 7px; cursor: pointer; }
+  .jobs button { width: 100%; display: flex; align-items: center; gap: var(--space-7); padding: var(--space-6) var(--space-8); border: none; background: none; color: var(--text); font: inherit; text-align: left; border-radius: var(--radius-7); cursor: pointer; }
   .jobs button:hover { background: rgba(var(--ink-rgb), .04); }
   .jobs button.on { background: var(--bg3); }
   .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .job { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+  .job { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-8); }
   .steps { flex: none; max-height: 35%; overflow: auto; }
-  .steps li { display: flex; align-items: center; gap: 7px; padding: 2px 4px; font-size: var(--t-meta); }
-  pre { flex: 1; min-height: 0; margin: 0; overflow: auto; padding: 10px 12px; border-radius: 9px; background: var(--bg3); font-family: var(--mono); font-size: var(--t-micro); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .steps li { display: flex; align-items: center; gap: var(--space-7); padding: var(--space-2) var(--space-4); font-size: var(--t-meta); }
+  pre { flex: 1; min-height: 0; margin: 0; overflow: auto; padding: var(--space-10) var(--space-12); border-radius: var(--radius-9); background: var(--bg3); font-family: var(--mono); font-size: var(--t-micro); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
   pre .err { color: var(--danger); background: var(--danger-soft); }
 </style>

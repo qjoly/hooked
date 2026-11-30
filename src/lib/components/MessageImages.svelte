@@ -28,9 +28,9 @@
 <Lightbox src={zoom} onclose={() => (zoom = null)} />
 
 <style>
-  .msg-imgs { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 6px; }
+  .msg-imgs { display: flex; flex-wrap: wrap; gap: var(--space-8); margin: var(--space-2) 0 var(--space-6); }
   .msg-img {
-    padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg2);
+    padding: 0; border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--bg2);
     cursor: zoom-in; overflow: hidden; line-height: 0; max-width: 220px;
   }
   .msg-img:hover { border-color: var(--accent); }

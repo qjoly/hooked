@@ -9,7 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOOKED_DIR, LAUNCH_PERMISSION_MODES, isValidModelArg } from './config.js';
+import { HOME, HOOKED_DIR, LAUNCH_PERMISSION_MODES, isValidModelArg } from './config.js';
 import { EDITOR_KEYS, DEFAULT_EDITOR } from '../src/lib/editors.js';
 import { sanitizeProviders } from './providerConfig.js';
 import { sanitizeModules } from '../modules/index.js';
@@ -84,6 +84,9 @@ const DEFAULTS = {
   // un raccourci macOS (Quick Action) qui POST /api/launch avec seulement un prompt. '' = aucun ;
   // launchSession exige alors un cwd explicite comme avant.
   quickLaunchProject: '',
+  // Instructions added after the agent's own system prompt in every new session (Claude: the SDK's
+  // preset `append`; pi: --append-system-prompt). '' = none.
+  systemPromptAppend: '',
   // Provider used by launches that name none (macOS Quick Action, PR review…): any provider id.
   defaultProvider: 'claude',
   // Providers (cf. server/providerConfig.js, docs/providers.md). Keyed by id; a bare string is the
@@ -177,6 +180,7 @@ function sanitize(raw) {
     typeof o.quickLaunchProject === 'string' && o.quickLaunchProject.startsWith('/')
       ? o.quickLaunchProject.slice(0, 4096)
       : '';
+  const systemPromptAppend = typeof o.systemPromptAppend === 'string' ? o.systemPromptAppend.trim().slice(0, 20_000) : '';
   // providers: built-ins always present (bare mode string when not customised), custom entries
   // kept when they name an engine. defaultProvider: any configured id, else 'claude'.
   const providers = sanitizeProviders(o.providers);
@@ -288,6 +292,7 @@ function sanitize(raw) {
     defaultEffort,
     defaultMode,
     quickLaunchProject,
+    systemPromptAppend,
     defaultProvider,
     providers,
     defaultProfile,
@@ -315,6 +320,13 @@ function sanitize(raw) {
   };
 }
 
+// Where a session launched without a folder runs: the Default folder setting, else
+// HOOKED_WORKSPACE_DIR (the container image sets it), else ~/hooked-workspace. Not under ~/.claude:
+// Claude Code guards writes there.
+function workspaceDir(settings = readSettings()) {
+  return settings.quickLaunchProject || process.env.HOOKED_WORKSPACE_DIR || path.join(HOME, 'hooked-workspace');
+}
+
 // Lit les réglages (défauts si le fichier est absent/illisible). Pas de cache : lecture directe
 // à chaque appel — le fichier est minuscule et rarement lu (au chargement de page).
 function readSettings() {
@@ -337,4 +349,4 @@ function writeSettings(patch) {
   return merged;
 }
 
-export { SETTINGS_FILE, AUTH_MODES, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings };
+export { SETTINGS_FILE, AUTH_MODES, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings, workspaceDir };

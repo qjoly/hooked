@@ -17,6 +17,9 @@ targets:
     platform: iOS
     sources:
       - path: Hooked
+      - path: Shared
+    dependencies:
+      - target: HookedWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.qjoly.hooked.ios
@@ -47,7 +50,30 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: hooked connects to the dashboard running on your computer over the local network.
+        NSSupportsLiveActivities: true
         CFBundleURLTypes:
           - CFBundleURLName: dev.qjoly.hooked.ios
             CFBundleURLSchemes:
               - hooked
+  # Lock Screen banner / Dynamic Island of a followed session (Live Activity).
+  HookedWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: HookedWidgets
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.qjoly.hooked.ios.widgets
+        PRODUCT_NAME: HookedWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+    info:
+      path: HookedWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: hooked
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

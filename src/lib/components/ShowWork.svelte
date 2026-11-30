@@ -111,26 +111,26 @@
 <Lightbox src={zoom} onclose={() => (zoom = null)} />
 
 <style>
-  .show { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg2); }
-  .show-head { display: flex; align-items: center; gap: 6px; font-size: var(--t-ui); color: var(--muted); }
+  .show { display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-10); border: 1px solid var(--border); border-radius: var(--radius-10); background: var(--bg2); }
+  .show-head { display: flex; align-items: center; gap: var(--space-6); font-size: var(--t-ui); color: var(--muted); }
   .show-title { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .show-link { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--accent); text-decoration: none; }
-  .show-media { display: grid; gap: 8px; }
+  .show-link { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-4); color: var(--accent); text-decoration: none; }
+  .show-media { display: grid; gap: var(--space-8); }
   .show-media.pair { grid-template-columns: 1fr 1fr; }
   audio { width: 100%; }
-  figure { margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  figure { margin: 0; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   figcaption { font-size: var(--t-micro); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-  video, .show-img img { display: block; width: 100%; max-height: 480px; object-fit: contain; border-radius: 6px; background: #000; }
+  video, .show-img img { display: block; width: 100%; max-height: 480px; object-fit: contain; border-radius: var(--radius-6); background: #000; }
   .show-img { padding: 0; border: 0; background: none; cursor: zoom-in; line-height: 0; }
   .show-err { font-size: var(--t-ui); color: var(--danger); }
-  .show-lists { display: flex; flex-wrap: wrap; gap: 16px; }
-  .show-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: var(--t-ui); flex: 1 1 220px; }
-  .show-list li { display: flex; align-items: baseline; gap: 6px; }
+  .show-lists { display: flex; flex-wrap: wrap; gap: var(--space-16); }
+  .show-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--t-ui); flex: 1 1 220px; }
+  .show-list li { display: flex; align-items: baseline; gap: var(--space-6); }
   .show-h { font-size: var(--t-micro); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
   .show-d { color: var(--muted); }
   .show-at { font-family: var(--mono); font-size: var(--t-micro); color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
   .ok { color: var(--success-ink, var(--success)); }
   .ko { color: var(--danger); }
   .pending { color: var(--muted); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid currentColor; display: inline-block; }
+  .dot { width: 8px; height: 8px; border-radius: var(--radius-round); border: 1px solid currentColor; display: inline-block; }
 </style>

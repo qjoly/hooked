@@ -44,21 +44,21 @@
 </div>
 
 <style>
-  .lg { flex: 1 1 auto; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; background: var(--bg); }
+  .lg { flex: 1 1 auto; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--space-24) var(--space-16); background: var(--bg); }
   .lg-card {
-    width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 12px;
-    background: var(--bg2); border: 1px solid var(--border); border-radius: 14px; padding: 28px 24px;
+    width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: var(--space-12);
+    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-14); padding: var(--space-28) var(--space-24);
     box-shadow: var(--shadow-sm); color: var(--text);
   }
   h1 { margin: 0; font-family: var(--font-display); font-size: var(--t-head); font-weight: 700; }
   .lg-hint { margin: 0; color: var(--muted); font-size: var(--t-meta); line-height: 1.5; }
   .lg-input {
-    font: inherit; font-size: var(--t-ui); padding: 9px 11px; border-radius: 9px;
+    font: inherit; font-size: var(--t-ui); padding: var(--space-9) var(--space-11); border-radius: var(--radius-9);
     border: 1px solid var(--border2); background: var(--bg); color: var(--text);
   }
   .lg-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   .lg-btn {
-    font: inherit; font-size: var(--t-ui); font-weight: 600; padding: 9px 12px; border-radius: 9px; cursor: pointer;
+    font: inherit; font-size: var(--t-ui); font-weight: 600; padding: var(--space-9) var(--space-12); border-radius: var(--radius-9); cursor: pointer;
     border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg);
   }
   .lg-btn:disabled { opacity: .55; cursor: default; }

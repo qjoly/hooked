@@ -167,44 +167,44 @@
 </div>
 
 <style>
-  .mc { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 18px 24px 80px; max-width: 760px; }
-  .mc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .mc { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-18) var(--space-24) var(--space-80); max-width: 760px; }
+  .mc-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); padding-bottom: var(--space-12); border-bottom: 1px solid var(--border); }
   h1 { margin: 0; font-size: var(--t-head); line-height: var(--lh-head); letter-spacing: -.01em; }
-  .count { color: var(--muted); font-size: var(--t-body); font-weight: 600; margin-left: 6px; }
-  .intro { color: var(--muted); padding: 18px 0; font-size: var(--t-body); line-height: 1.5; }
+  .count { color: var(--muted); font-size: var(--t-body); font-weight: 600; margin-left: var(--space-6); }
+  .intro { color: var(--muted); padding: var(--space-18) 0; font-size: var(--t-body); line-height: 1.5; }
   .intro strong { color: var(--text); }
-  .intro-ico { opacity: .5; margin-bottom: 6px; }
-  .hint { font-size: var(--t-meta); color: var(--muted); margin: 6px 0; }
+  .intro-ico { opacity: .5; margin-bottom: var(--space-6); }
+  .hint { font-size: var(--t-meta); color: var(--muted); margin: var(--space-6) 0; }
   .hint a { color: var(--accent); }
-  .status { color: var(--muted); font-size: var(--t-ui); margin: 10px 0 0; }
-  .panel { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg2); font-size: var(--t-ui); }
-  .panel p { margin: 6px 0; }
-  .field { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: var(--t-meta); color: var(--muted); }
+  .status { color: var(--muted); font-size: var(--t-ui); margin: var(--space-10) 0 0; }
+  .panel { margin-top: var(--space-14); padding: var(--space-12) var(--space-14); border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--bg2); font-size: var(--t-ui); }
+  .panel p { margin: var(--space-6) 0; }
+  .field { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-8); font-size: var(--t-meta); color: var(--muted); }
   .field.grow { flex: 1; min-width: 200px; }
-  .cmd-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
-  .cmd-input { flex: 1; min-width: 200px; background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 9px 12px; color: var(--text); font-size: var(--t-ui); font-family: inherit; }
+  .cmd-row { display: flex; align-items: center; gap: var(--space-10); flex-wrap: wrap; margin-top: var(--space-8); }
+  .cmd-input { flex: 1; min-width: 200px; background: var(--surface); border: 1px solid var(--border2); border-radius: var(--radius-8); padding: var(--space-9) var(--space-12); color: var(--text); font-size: var(--t-ui); font-family: inherit; }
   .cmd-input:focus { outline: none; border-color: var(--accent); }
   .cmd-input:disabled { opacity: .6; }
   textarea.cmd-input { resize: vertical; }
   .sel { flex: none; min-width: 0; }
-  .save { display: inline-flex; align-items: center; gap: 6px; background: var(--accent); border: none; color: #fff; border-radius: 8px; padding: 9px 16px; cursor: pointer; font-weight: 600; font-size: var(--t-ui); }
+  .save { display: inline-flex; align-items: center; gap: var(--space-6); background: var(--accent); border: none; color: #fff; border-radius: var(--radius-8); padding: var(--space-9) var(--space-16); cursor: pointer; font-weight: 600; font-size: var(--t-ui); }
   .save:hover { background: var(--accent-d); }
   .save:disabled { opacity: .5; cursor: default; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: 20px; padding: 5px 12px; cursor: pointer; font-size: var(--t-ui); font-weight: 600; flex: none; text-decoration: none; }
+  .chip { display: inline-flex; align-items: center; gap: var(--space-5); background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius-20); padding: var(--space-5) var(--space-12); cursor: pointer; font-size: var(--t-ui); font-weight: 600; flex: none; text-decoration: none; }
   .chip:hover { border-color: var(--border2); }
-  ul { list-style: none; margin: 0; padding: 6px 0; }
-  .item { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 8px; }
+  ul { list-style: none; margin: 0; padding: var(--space-6) 0; }
+  .item { display: flex; align-items: center; gap: var(--space-10); padding: var(--space-10); border-radius: var(--radius-8); }
   .item:hover { background: var(--bg2); }
-  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--muted); }
   .dot.st-online { background: var(--success); }
   .dot.st-incompatible { background: var(--warn); }
-  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .name { font-weight: 600; font-size: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { color: var(--muted); font-size: var(--t-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .id { font-family: var(--mono); }
-  .badge { flex: none; font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .03em; padding: 2px 7px; border-radius: 6px; background: var(--bg3); color: var(--muted); }
+  .badge { flex: none; font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .03em; padding: var(--space-2) var(--space-7); border-radius: var(--radius-6); background: var(--bg3); color: var(--muted); }
   .badge.st-online { color: var(--success); }
   .badge.st-incompatible { color: var(--warn); }
-  .rm { flex: none; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+  .rm { flex: none; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: var(--radius-6); width: 26px; height: 24px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
   .rm:hover { border-color: #f04438; color: #f04438; }
 </style>

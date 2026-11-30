@@ -82,30 +82,30 @@
 
 <style>
   .dcard { border-bottom: 1px solid var(--border); flex: 0 0 auto; }
-  .dh { display: flex; align-items: center; gap: 6px; padding: 10px 14px 7px; }
-  .dh-t { flex: 1; display: flex; align-items: center; gap: 7px; background: none; border: none; padding: 0; font: 750 var(--t-micro) var(--font); letter-spacing: .07em; text-transform: uppercase; color: var(--muted); cursor: pointer; text-align: left; }
+  .dh { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-10) var(--space-14) var(--space-7); }
+  .dh-t { flex: 1; display: flex; align-items: center; gap: var(--space-7); background: none; border: none; padding: 0; font: 750 var(--t-micro) var(--font); letter-spacing: .07em; text-transform: uppercase; color: var(--muted); cursor: pointer; text-align: left; }
   .dh-t:hover { color: var(--text); }
   .dh-n { margin-left: auto; font-size: var(--t-micro); font-weight: 600; letter-spacing: 0; text-transform: none; }
-  .dh-add { display: flex; background: none; border: none; padding: 2px; color: var(--muted); cursor: pointer; border-radius: 5px; }
+  .dh-add { display: flex; background: none; border: none; padding: var(--space-2); color: var(--muted); cursor: pointer; border-radius: var(--radius-5); }
   .dh-add:hover { color: var(--text); background: var(--hover); }
-  .form { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 10px; }
-  .in { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: var(--t-meta); resize: vertical; }
-  .row { display: flex; gap: 6px; }
+  .form { display: flex; flex-direction: column; gap: var(--space-6); padding: 0 var(--space-14) var(--space-10); }
+  .in { width: 100%; box-sizing: border-box; padding: var(--space-5) var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-7); background: var(--bg); color: var(--text); font: inherit; font-size: var(--t-meta); resize: vertical; }
+  .row { display: flex; gap: var(--space-6); }
   .times { width: 80px; }
-  .btn { flex: 1; padding: 5px 10px; border: 1px solid var(--accent); border-radius: 7px; background: var(--accent); color: var(--accent-fg); font-size: var(--t-meta); font-weight: 600; cursor: pointer; }
+  .btn { flex: 1; padding: var(--space-5) var(--space-10); border: 1px solid var(--accent); border-radius: var(--radius-7); background: var(--accent); color: var(--accent-fg); font-size: var(--t-meta); font-weight: 600; cursor: pointer; }
   .btn:disabled { opacity: .5; cursor: default; }
-  .db { padding: 2px 14px 11px; font-size: var(--t-meta); }
-  .task { padding: 5px 0; border-top: 1px solid var(--border); }
+  .db { padding: var(--space-2) var(--space-14) var(--space-11); font-size: var(--t-meta); }
+  .task { padding: var(--space-5) 0; border-top: 1px solid var(--border); }
   .task:first-child { border-top: none; }
   .task.paused { opacity: .65; }
-  .line { display: flex; align-items: center; gap: 6px; color: var(--text); }
+  .line { display: flex; align-items: center; gap: var(--space-6); color: var(--text); }
   .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .st { margin-left: auto; flex: 0 0 auto; color: var(--muted); font-size: var(--t-micro); font-variant-numeric: tabular-nums; }
-  .pr { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 2px 0; }
-  .acts { display: flex; align-items: center; gap: 8px; }
+  .pr { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: var(--space-2) 0; }
+  .acts { display: flex; align-items: center; gap: var(--space-8); }
   .acts button { background: none; border: none; padding: 0; color: var(--accent-d); font-size: var(--t-micro); cursor: pointer; }
   .acts button:disabled { opacity: .5; cursor: default; }
   .by { margin-left: auto; color: var(--muted); font-size: var(--t-micro); }
   .empty { margin: 0; color: var(--muted); font-size: var(--t-micro); }
-  .err { margin: 0 14px 8px; color: var(--danger); font-size: var(--t-micro); }
+  .err { margin: 0 var(--space-14) var(--space-8); color: var(--danger); font-size: var(--t-micro); }
 </style>

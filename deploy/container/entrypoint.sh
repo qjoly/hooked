@@ -1,7 +1,7 @@
 #!/bin/bash
 # Container entrypoint: prepares HOME (a persistent volume) and starts hooked.
 set -e
-mkdir -p "$HOME/.claude" "${HOOKED_WORKDIR:-$HOME/work}"
+mkdir -p "$HOME/.claude" "${HOOKED_WORKSPACE_DIR:-$HOME/work}"
 # Hooks every Claude Code event into hooked (idempotent, keeps the user's own settings).
 node /app/install.cjs >/dev/null
 # Sessions commit from here: without an identity every `git commit` fails.

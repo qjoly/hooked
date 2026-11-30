@@ -291,15 +291,15 @@
   /* The espresso bar: the shell's one committed surface (--shell-*). Every scheme other than the
      coffee default maps those tokens back onto its own panel colours, so it keeps its old bar. */
   .topbar {
-    flex: 0 0 auto; display: flex; align-items: stretch; gap: 12px;
-    padding: 0 14px 0 0; background: var(--shell-bg); color: var(--shell-fg);
+    flex: 0 0 auto; display: flex; align-items: stretch; gap: var(--space-12);
+    padding: 0 var(--space-14) 0 0; background: var(--shell-bg); color: var(--shell-fg);
     border-bottom: 1px solid var(--shell-line); min-height: 48px;
   }
   :global(body.focus) .topbar { display: none; }
 
   .tb-logo {
-    align-self: stretch; display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
-    padding: 0 14px 0 12px; border-right: 1px solid var(--shell-line);
+    align-self: stretch; display: flex; align-items: center; gap: var(--space-8); flex: 0 0 auto;
+    padding: 0 var(--space-14) 0 var(--space-12); border-right: 1px solid var(--shell-line);
     color: var(--shell-fg); text-decoration: none; transition: background .12s;
   }
   .tb-logo:hover { background: var(--shell-hover); }
@@ -310,8 +310,8 @@
 
   .tb-spaces { display: flex; gap: 0; flex: 0 0 auto; align-items: stretch; }
   .tb-space {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 0 13px; font-size: var(--t-ui); font-weight: 600;
+    display: inline-flex; align-items: center; gap: var(--space-6);
+    padding: 0 var(--space-13); font-size: var(--t-ui); font-weight: 600;
     color: var(--shell-muted); text-decoration: none; white-space: nowrap;
     box-shadow: inset 0 -2px 0 transparent; transition: color .12s, box-shadow .12s;
   }
@@ -321,19 +321,19 @@
   .tb-space.on :global(svg) { color: var(--shell-tab, var(--tab-tint, var(--accent))); }
   .tb-more { border: none; background: none; font: inherit; font-size: var(--t-ui); font-weight: 600; cursor: pointer; }
   .tb-menu {
-    position: fixed; inset: auto; margin: 0; min-width: 180px; padding: 4px;
-    background: var(--bg2); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+    position: fixed; inset: auto; margin: 0; min-width: 180px; padding: var(--space-4);
+    background: var(--bg2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-10);
     box-shadow: 0 8px 24px rgba(0,0,0,.18);
   }
   .tb-menu-item, .tb-menu-foot {
-    display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 7px;
+    display: flex; align-items: center; gap: var(--space-8); padding: var(--space-7) var(--space-10); border-radius: var(--radius-7);
     color: var(--text); text-decoration: none; font-size: var(--t-ui); font-weight: 600;
   }
   .tb-menu-item:hover, .tb-menu-foot:hover { background: rgba(var(--ink-rgb), .06); }
   .tb-menu-item.on { color: var(--accent); }
-  .tb-menu-foot { margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0 0 7px 7px; color: var(--muted); font-weight: 500; }
+  .tb-menu-foot { margin-top: var(--space-4); border-top: 1px solid var(--border); border-radius: 0 0 var(--radius-7) var(--radius-7); color: var(--muted); font-weight: 500; }
   .tb-badge {
-    min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px;
+    min-width: 17px; height: 17px; padding: 0 var(--space-5); border-radius: var(--radius-pill);
     background: var(--attention); color: var(--accent-fg); font-size: var(--t-micro); font-weight: 800;
     display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums;
   }
@@ -342,8 +342,8 @@
   .tb-omni {
     align-self: center;
     flex: 1 1 auto; max-width: 430px; min-width: 0;
-    display: flex; align-items: center; gap: 9px; padding: 7px 12px;
-    background: var(--shell-input); border: 1px solid var(--shell-line); border-radius: 10px;
+    display: flex; align-items: center; gap: var(--space-9); padding: var(--space-7) var(--space-12);
+    background: var(--shell-input); border: 1px solid var(--shell-line); border-radius: var(--radius-10);
     color: var(--shell-muted); font: inherit; font-size: var(--t-ui); cursor: pointer; text-align: left;
     transition: border-color .12s, background .12s;
   }
@@ -351,14 +351,14 @@
   .tb-omni-ph { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .tb-omni kbd {
     font: 10.5px/1 var(--mono); color: var(--shell-muted);
-    background: var(--shell-hover); border: 1px solid var(--shell-line); border-radius: 4px; padding: 2px 6px;
+    background: var(--shell-hover); border: 1px solid var(--shell-line); border-radius: var(--radius-4); padding: var(--space-2) var(--space-6);
   }
 
-  .tb-gauges { display: flex; gap: 14px; margin-left: auto; flex: 0 0 auto; align-self: center; }
-  .tb-gauge { display: flex; flex-direction: column; gap: 4px; width: 82px; }
+  .tb-gauges { display: flex; gap: var(--space-14); margin-left: auto; flex: 0 0 auto; align-self: center; }
+  .tb-gauge { display: flex; flex-direction: column; gap: var(--space-4); width: 82px; }
   .tb-g-sub { font-size: var(--t-micro); color: var(--shell-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   /* Quand les deux fournisseurs sont configurés, un clic sur le bloc alterne claude ↔ pi. */
-  .tb-gauges.tb-toggle { cursor: pointer; padding: 3px 8px; margin-right: -8px; border-radius: 8px; }
+  .tb-gauges.tb-toggle { cursor: pointer; padding: var(--space-3) var(--space-8); margin-right: calc(-1 * var(--space-8)); border-radius: var(--radius-8); }
   .tb-gauges.tb-toggle:hover, .tb-gauges.tb-toggle:focus-visible { background: var(--shell-hover); outline: none; }
   .tb-g-lbl {
     display: flex; justify-content: space-between;
@@ -366,8 +366,8 @@
     font-variant-numeric: tabular-nums;
   }
   .tb-g-lbl span:last-child { color: var(--shell-fg); }
-  .tb-g-track { height: 4px; border-radius: 2px; background: var(--shell-line); overflow: hidden; }
-  .tb-g-fill { height: 100%; border-radius: 2px; background: var(--shell-accent); transition: width .3s ease; }
+  .tb-g-track { height: 4px; border-radius: var(--radius-2); background: var(--shell-line); overflow: hidden; }
+  .tb-g-fill { height: 100%; border-radius: var(--radius-2); background: var(--shell-accent); transition: width .3s ease; }
   .tb-gauge.warn .tb-g-fill { background: var(--waiting); }
   .tb-gauge.crit .tb-g-fill { background: var(--attention); }
   /* Stale bucket (source older than 10 min): dimmed + hatched, so a frozen number never
@@ -377,9 +377,9 @@
     background-image: repeating-linear-gradient(45deg, transparent 0 2px, rgba(0,0,0,.35) 2px 4px);
   }
 
-  .tb-actions { display: flex; gap: 2px; flex: 0 0 auto; align-self: center; }
+  .tb-actions { display: flex; gap: var(--space-2); flex: 0 0 auto; align-self: center; }
   .tb-icon {
-    width: 32px; height: 32px; border-radius: 8px; border: none; background: transparent;
+    width: 32px; height: 32px; border-radius: var(--radius-8); border: none; background: transparent;
     display: flex; align-items: center; justify-content: center; color: var(--shell-muted);
     cursor: pointer; padding: 0; text-decoration: none; transition: background .12s, color .12s;
   }
@@ -387,11 +387,11 @@
   .tb-icon.on { color: var(--shell-fg); }
   /* On : le bouton s'élargit et s'annonce — impossible de laisser le mode actif sans le voir. */
   .tb-icon.incog {
-    width: auto; gap: 5px; padding: 0 9px; background: var(--shell-accent); color: var(--shell-accent-fg);
+    width: auto; gap: var(--space-5); padding: 0 var(--space-9); background: var(--shell-accent); color: var(--shell-accent-fg);
   }
   .tb-machines { position: relative; }
   .tb-mdot {
-    position: absolute; right: 6px; bottom: 6px; width: 6px; height: 6px; border-radius: 50%;
+    position: absolute; right: 6px; bottom: 6px; width: 6px; height: 6px; border-radius: var(--radius-round);
     background: var(--warn); box-shadow: 0 0 0 1.5px var(--shell-bg, var(--bg));
   }
   .tb-mdot.all { background: var(--success); }
@@ -401,16 +401,16 @@
 
   .tb-new {
     align-self: center;
-    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
-    background: var(--shell-accent); color: var(--shell-accent-fg); border-radius: 999px;
-    padding: 7px 15px 7px 12px; font-size: var(--t-ui); font-weight: 700; text-decoration: none;
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--space-5);
+    background: var(--shell-accent); color: var(--shell-accent-fg); border-radius: var(--radius-pill);
+    padding: var(--space-7) var(--space-15) var(--space-7) var(--space-12); font-size: var(--t-ui); font-weight: 700; text-decoration: none;
     transition: background .12s; white-space: nowrap;
   }
   .tb-new:hover { background: var(--shell-accent-d); }
 
   .tb-avatar {
     align-self: center;
-    position: relative; width: 30px; height: 30px; border-radius: 50%; flex: 0 0 auto;
+    position: relative; width: 30px; height: 30px; border-radius: var(--radius-round); flex: 0 0 auto;
     background: var(--shell-input); color: var(--shell-fg); border: 1px solid var(--shell-line);
     font: inherit; padding: 0; cursor: pointer;
     display: flex; align-items: center; justify-content: center;
@@ -419,12 +419,12 @@
   }
   .tb-avatar:hover { background: var(--shell-hover); }
   .tb-avatar::after {
-    content: ""; position: absolute; bottom: -1px; right: -1px; width: 9px; height: 9px; border-radius: 50%;
+    content: ""; position: absolute; bottom: -1px; right: -1px; width: 9px; height: 9px; border-radius: var(--radius-round);
     background: var(--idle); border: 2px solid var(--shell-bg);
   }
   .tb-avatar.live::after { background: var(--success); }
 
-  @media (max-width: 1180px) { .tb-word { display: none; } .tb-logo { padding: 0 11px; } }
+  @media (max-width: 1180px) { .tb-word { display: none; } .tb-logo { padding: 0 var(--space-11); } }
   @media (max-width: 900px) {
     .tb-gauges, .tb-omni kbd { display: none; }
     .tb-omni { max-width: none; }
@@ -435,22 +435,22 @@
     .topbar { min-height: 52px; }
     .tb-icon { width: 40px; height: 40px; }
     .tb-avatar { width: 36px; height: 36px; }
-    .tb-new { padding: 10px 14px; }
+    .tb-new { padding: var(--space-10) var(--space-14); }
   }
   @media (max-width: 640px) {
     /* Les actions quittent la barre, pas l'application : thème, notifications, incognito,
        corbeille et réglages vivent tous dans la palette, ouverte ici par la loupe. */
     .tb-actions { display: none; }
-    .topbar { gap: 6px; padding: 0 8px 0 0; }
-    .tb-logo { padding: 0 8px; }
+    .topbar { gap: var(--space-6); padding: 0 var(--space-8) 0 0; }
+    .tb-logo { padding: 0 var(--space-8); }
     /* Spaces scroll sideways instead of pushing the omnibar and "+ Session" off-screen. */
     .tb-spaces { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
     .tb-spaces::-webkit-scrollbar { display: none; }
     /* Icons only on a phone: three labelled tabs overflowed under the search button. */
-    .tb-space { padding: 0 12px; min-width: 44px; justify-content: center; }
+    .tb-space { padding: 0 var(--space-12); min-width: 44px; justify-content: center; }
     .tb-lbl { display: none; }
     /* Omnibar collapses to its magnifier — the placeholder alone eats the whole width. */
-    .tb-omni { flex: 0 0 auto; padding: 10px 11px; }
+    .tb-omni { flex: 0 0 auto; padding: var(--space-10) var(--space-11); }
     .tb-omni-ph { display: none; }
     /* Le libellé tombe, la cible reste ronde et pleine : un « + » de 28px ne s'attrape pas. */
     .tb-new { width: 40px; padding: 0; font-size: 0; gap: 0; justify-content: center; align-self: center; height: 40px; }

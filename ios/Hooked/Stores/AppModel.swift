@@ -3,7 +3,9 @@ import Observation
 
 @MainActor @Observable
 final class AppModel {
-    private(set) var config: ServerConfig?
+    /// Every hooked the app knows, and the one it is connected to.
+    private(set) var servers: [ServerConfig] = []
+    private(set) var activeId: UUID?
     private(set) var client: HookedClient?
     private(set) var sessions: SessionsStore?
     var capabilities = Capabilities()
@@ -12,47 +14,106 @@ final class AppModel {
     var notice: String?
 
     init() {
-        if let c = ServerConfig.load() { connect(c, token: TokenStore.load()) }
+        let saved = ServerList.load()
+        servers = saved.servers
+        if let c = saved.servers.first(where: { $0.id == saved.active }) ?? saved.servers.first {
+            TokenStore.migrateLegacy(to: c.id)
+            connect(c)
+        }
     }
 
-    var savedConfig: ServerConfig? { config ?? ServerConfig.load() }
+    var config: ServerConfig? { servers.first { $0.id == activeId } }
 
-    /// The device token in use (Keychain), nil without one.
-    var token: String? { client?.token ?? TokenStore.load() }
+    /// The device token of server `id` (Keychain), nil without one.
+    func token(for id: UUID) -> String? { TokenStore.load(for: id) }
 
-    /// Stores the server and its device token (nil or blank: none), then connects.
+    /// Adds a server, or updates the one with the same id, stores its device token (nil or blank:
+    /// none), and switches to it.
     func save(_ c: ServerConfig, token: String?) {
-        c.save()
-        TokenStore.save(token)
-        connect(c, token: TokenStore.clean(token))
+        TokenStore.save(token, for: c.id)
+        save(c)
     }
 
-    private func connect(_ c: ServerConfig, token: String?) {
+    /// Adds a server, or updates the one with the same id, and switches to it.
+    func save(_ c: ServerConfig) {
+        if let i = servers.firstIndex(where: { $0.id == c.id }) { servers[i] = c } else { servers.append(c) }
+        connect(c)
+    }
+
+    func select(_ id: UUID) {
+        guard id != activeId, let c = servers.first(where: { $0.id == id }) else { return }
+        connect(c)
+    }
+
+    /// Removing the active server moves to the next one, or back to the connect screen.
+    func remove(_ id: UUID) {
+        servers.removeAll { $0.id == id }
+        TokenStore.save(nil, for: id)
+        if id == activeId {
+            if let next = servers.first { connect(next) } else { disconnect() }
+        } else {
+            persist()
+        }
+    }
+
+    func move(from: IndexSet, to: Int) {
+        servers.move(fromOffsets: from, toOffset: to)
+        persist()
+    }
+
+    private func connect(_ c: ServerConfig) {
         sessions?.stop()
-        config = c
+        activeId = c.id
+        persist()
         path = []
-        let client = HookedClient(config: c, token: token)
+        capabilities = Capabilities()
+        let client = HookedClient(config: c, token: TokenStore.load(for: c.id))
         self.client = client
         let store = SessionsStore(client: client)
         sessions = store
         store.start()
         Task { [weak self] in
-            if let caps = try? await client.capabilities() { self?.capabilities = caps }
+            if let caps = try? await client.capabilities(), self?.activeId == c.id { self?.capabilities = caps }
         }
     }
 
-    /// A pairing link: its token, or the token its one-time code is exchanged for
-    /// (`POST /api/auth/pair`), else the token already stored. Saved at once, as before codes; a
-    /// code that fails leaves the connection as it was.
+    private func disconnect() {
+        sessions?.stop()
+        sessions = nil
+        client = nil
+        activeId = nil
+        path = []
+        persist()
+    }
+
+    private func persist() { ServerList.save(servers, active: activeId) }
+
+    /// A pairing link: the server at that address is updated (or added), with the link's token, or
+    /// the token its one-time code is exchanged for (`POST /api/auth/pair`), else the token already
+    /// stored for it. A code that fails leaves everything as it was.
     func pair(_ link: PairingLink) async throws {
-        var token = link.token ?? self.token
-        if link.token == nil, let code = link.code {
-            token = try await Pairing.exchange(link.config, code: code, name: Pairing.deviceName)
+        var c = link.config
+        if let known = servers.first(where: { $0.sameAddress(as: c) }) {
+            c.id = known.id
+            if c.name.isEmpty { c.name = known.name }
         }
-        save(link.config, token: token)
+        var token = link.token ?? TokenStore.load(for: c.id)
+        if link.token == nil, let code = link.code {
+            token = try await Pairing.exchange(c, code: code, name: Pairing.deviceName)
+        }
+        save(c, token: token)
     }
 
+    /// `hooked://session/<id>?server=<uuid>` (a Lock Screen banner) opens that session; a pairing
+    /// link pairs (`pair`).
     func handle(url: URL) {
+        if url.scheme == "hooked", url.host == "session", let id = url.pathComponents.dropFirst().first {
+            let server = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "server" }?.value.flatMap(UUID.init(uuidString:))
+            if let server, server != activeId { select(server) }
+            path = [id]
+            return
+        }
         guard let link = PairingLink(url) else { return }
         Task {
             do { try await pair(link) } catch { notice = "Pairing failed: \(error.localizedDescription)" }
