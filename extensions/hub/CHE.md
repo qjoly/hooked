@@ -50,6 +50,15 @@ gets a one-time code instead, in its spec in clear but harmless: single use, val
 (≤ 60), and it enrolls the node id `che-<id>` only (any other id is refused, `enroll.js`). Once
 the workspace used it, it opens nothing; the node token never appears in the cluster's objects.
 
+**The residual risk, and what closes it.** Until the workspace has used its code, whoever can read
+DevWorkspaces in the namespace can read the code and enroll `che-<id>` first: that machine then
+receives the session's prompt and becomes the session (the real workspace's join is refused and it
+runs standalone, which the page shows as a workspace that never joins). So the namespace must be
+the hub's alone: no Che user's namespace, no one else with `get`/`list`/`watch` on
+`devworkspaces` there (the chart's Role grants it to the hub's ServiceAccount only; check the
+cluster's other RoleBindings and ClusterRoles). Keep `startMinutes` as low as image pulls allow: it
+is also the code's validity.
+
 ### Garbage collection
 
 Every tick also lists the DevWorkspaces labelled `app.kubernetes.io/managed-by=hooked,
@@ -144,6 +153,8 @@ the machine `che-<id>`: the hub's `machine_get_session` / `machine_reply` follow
   `che-workspaces.json`.
 - A hub restart between the record and the DevWorkspace leaves a record in `starting`, failed
   after `startMinutes`; one between the DevWorkspace and the record cannot happen (record first).
-- A hub restart during `launching` relaunches on the next tick: the session may start twice.
+- A launch whose answer was lost (a timeout, a hub restart during `launching`) is not sent twice:
+  before launching again the controller looks for a session on the workspace, fresh by
+  construction, and takes it.
 - The workspace image must run its entrypoint: a devfile `parent` that overrides the `hooked`
   component's command breaks the join.

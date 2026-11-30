@@ -174,8 +174,25 @@ function createController(deps) {
     return { status: res.status, data };
   }
 
+  // The session a previous launch left on the workspace, or null. A workspace is fresh: any session
+  // there is the one this controller launched (an answer lost to a timeout, a hub restart mid-launch).
+  async function launchedBefore(w) {
+    let r;
+    try { r = await nodeRequest(w.nodeId, 'GET', '/api/sessions'); } catch (_) { return null; }
+    if (r.status !== 200 || !Array.isArray(r.data?.sessions) || !r.data.sessions.length) return null;
+    return [...r.data.sessions].sort((a, b) => String(b.lastActivity || '').localeCompare(String(a.lastActivity || '')))[0];
+  }
+
   async function launch(w) {
-    update(w.id, { phase: 'launching', message: 'launching the session' });
+    // Launched already? Then take that session instead of sending the prompt twice.
+    if (w.launchAttempted) {
+      const s = await launchedBefore(w);
+      if (s) {
+        update(w.id, { phase: 'running', message: '', sessionId: s.id, launchedAt: now(), lastActiveAt: now(), prompt: undefined, codeId: undefined });
+        return;
+      }
+    }
+    update(w.id, { phase: 'launching', message: 'launching the session', launchAttempted: true });
     // No cwd: the workspace runs it in its clone (HOOKED_WORKSPACE_DIR, lib/devworkspace.js).
     const body = { prompt: w.prompt };
     if (w.model) body.model = w.model;

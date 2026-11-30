@@ -11,6 +11,7 @@ import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-enroll-'));
 process.env.HOOKED_DATA_DIR = TMP;
 fs.writeFileSync(path.join(TMP, 'settings.json'), JSON.stringify({ auth: 'off', featureFlags: { multiMachine: true } }));
+import { normalizeCode } from '../../../server/oneTimeCodes.js';
 const { installHubContext } = await import('./context.mjs');
 const CTX = await installHubContext();
 
@@ -82,10 +83,10 @@ describe('enrolment codes', () => {
   });
 
   it('accept the code typed in lower case or without the dash', () => {
-    expect(enroll.normalizeCode('abcd efgh')).toBe('ABCD-EFGH');
-    expect(enroll.normalizeCode('ABCDEFGH')).toBe('ABCD-EFGH');
-    expect(enroll.normalizeCode('ABC')).toBeNull();
-    expect(enroll.normalizeCode(42)).toBeNull();
+    expect(normalizeCode('abcd efgh')).toBe('ABCD-EFGH');
+    expect(normalizeCode('ABCDEFGH')).toBe('ABCD-EFGH');
+    expect(normalizeCode('ABC')).toBeNull();
+    expect(normalizeCode(42)).toBeNull();
   });
 
   it('can be cancelled', () => {

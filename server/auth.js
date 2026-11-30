@@ -26,6 +26,7 @@ import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { HOOKED_DIR } from './config.js';
 import { SETTINGS_FILE, AUTH_MODES, readSettings } from './settings.js';
+import { createAttemptLimiter } from './oneTimeCodes.js';
 
 const scrypt = promisify(scryptCb);
 
@@ -52,7 +53,6 @@ const G = (globalThis[Symbol.for('hooked.auth')] ??= {
   cache: null,          // { mtimeMs, data } — auth.json, reloaded when its mtime changes
   settings: null,       // { mtimeMs, mode } — settings.json's `auth`, same rule
   verifiers: new Map(), // name → fn(token, event) → principal | null
-  failures: new Map(),  // ip → [timestamps of failed logins]
   internal: null,       // the internal token (clear), minted once per process
 });
 
@@ -507,28 +507,13 @@ const isOwner = (request) => canManageCredentials({ mode: authMode(), principal:
 
 // ─── login rate limit ──────────────────────────────────────────────────────────────────────
 
-function recentFailures(ip) {
-  const t = now();
-  const list = (G.failures.get(ip) || []).filter((x) => t - x < LOGIN_WINDOW_MS);
-  if (list.length) G.failures.set(ip, list); else G.failures.delete(ip);
-  return list;
-}
+// server/oneTimeCodes.js: per key, at most LOGIN_MAX_FAILURES failures per LOGIN_WINDOW_MS.
+const LOGIN_LIMIT = createAttemptLimiter('hooked.auth.login', { windowMs: LOGIN_WINDOW_MS, max: LOGIN_MAX_FAILURES });
 
 // { allowed, retryAfter (s) } for a login attempt from `ip`.
-function loginAllowed(ip) {
-  const list = recentFailures(ip || '?');
-  if (list.length < LOGIN_MAX_FAILURES) return { allowed: true, retryAfter: 0 };
-  return { allowed: false, retryAfter: Math.ceil((list[0] + LOGIN_WINDOW_MS - now()) / 1000) };
-}
-
-function noteLoginFailure(ip) {
-  const key = ip || '?';
-  G.failures.set(key, [...recentFailures(key), now()]);
-  // Bounded: an attacker rotating addresses must not grow the map forever.
-  if (G.failures.size > 10000) G.failures.delete(G.failures.keys().next().value);
-}
-
-const noteLoginSuccess = (ip) => G.failures.delete(ip || '?');
+const loginAllowed = (ip) => LOGIN_LIMIT.allowed(ip);
+const noteLoginFailure = (ip) => LOGIN_LIMIT.fail(ip);
+const noteLoginSuccess = (ip) => LOGIN_LIMIT.succeed(ip);
 
 // ─── accessControl feature flag ─────────────────────────────────────────────────────────────
 

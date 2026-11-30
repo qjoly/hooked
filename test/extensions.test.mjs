@@ -259,6 +259,22 @@ describe('what the registry refuses', () => {
     for (const id of ['pg-a', 'pg-b', 'pg-c']) { fs.rmSync(path.join(INSTALLED, id), { recursive: true }); await ext.reloadExtension(id); }
   }, 30000);
 
+  it('a tool name is checked against what the others declare now, not when they loaded', async () => {
+    // Like the hub and node extensions: each declares the shared tool only while a setting says so.
+    const swap = (me) => `module.exports = () => ({ tools: globalThis.__hookedToolOwner === '${me}' ? [{ name: 'list_things', description: 'x', inputSchema: { type: 'object' } }] : [] });`;
+    globalThis.__hookedToolOwner = 'sw-a';
+    place('sw-a', { 'extension.json': manifest('sw-a'), 'tools.cjs': swap('sw-a') });
+    place('sw-b', { 'extension.json': manifest('sw-b'), 'tools.cjs': swap('sw-b') });
+    expect(await ext.reloadExtension('sw-a')).toEqual({ id: 'sw-a', state: 'loaded' });
+    expect(await ext.reloadExtension('sw-b')).toEqual({ id: 'sw-b', state: 'loaded' });
+    // The setting moves the tool to sw-b, which reloads: sw-a's names from its load are stale.
+    globalThis.__hookedToolOwner = 'sw-b';
+    fs.appendFileSync(path.join(INSTALLED, 'sw-b', 'tools.cjs'), '\n// changed\n');
+    expect(await ext.reloadExtension('sw-b')).toEqual({ id: 'sw-b', state: 'loaded' });
+    delete globalThis.__hookedToolOwner;
+    for (const id of ['sw-a', 'sw-b']) { fs.rmSync(path.join(INSTALLED, id), { recursive: true }); await ext.reloadExtension(id); }
+  }, 30000);
+
   it('two extensions cannot declare overlapping settings, and a rejected one owns none', async () => {
     place('set-a', { 'extension.json': manifest('set-a'), 'settings.json': { shared: { type: 'object', properties: { x: { type: 'bool', default: true } } } } });
     place('set-b', { 'extension.json': manifest('set-b'), 'settings.json': { 'shared.y': { type: 'bool', default: true } } });

@@ -295,12 +295,22 @@ const loadToolDefs = (file, helpers) => createRequire(path.join(checkoutDir(), '
 const STUB_HELPERS = { httpRequest: async () => ({ ok: false }), resultFrom: (r) => r };
 const coreToolNames = () => createRequire(path.join(checkoutDir(), 'package.json'))('./mcp/server.cjs').coreToolNames();
 
+// An extension's tool names as its tools.cjs declares them now. A factory may declare different
+// tools as the settings change (the hub and node extensions declare theirs only while their switch
+// is on): the names read when the extension loaded can be stale by the time another one reloads.
+function currentToolNames(entry) {
+  if (!entry.srcDir || !fs.existsSync(path.join(entry.srcDir, 'tools.cjs'))) return entry.tools;
+  try { entry.tools = loadToolDefs(path.join(entry.srcDir, 'tools.cjs'), STUB_HELPERS).map((t) => t.name); } catch (_) { /* keep the last names */ }
+  return entry.tools;
+}
+
 // An extension tool named like a core tool or another extension's would shadow it in every session.
 function toolClash(entry) {
   const core = coreToolNames();
+  const others = [...REG.loaded.values()].filter((e) => e.id !== entry.id).map((e) => ({ id: e.id, tools: currentToolNames(e) }));
   for (const name of entry.tools) {
     if (core.has(name)) return `tool "${name}" is already provided by hooked`;
-    const other = [...REG.loaded.values()].find((e) => e.id !== entry.id && e.tools.includes(name));
+    const other = others.find((e) => e.tools.includes(name));
     if (other) return `tool "${name}" is already provided by ${other.id}`;
   }
   return null;

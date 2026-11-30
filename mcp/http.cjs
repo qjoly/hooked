@@ -18,6 +18,10 @@ const PORT = process.env.HOOKED_PORT || '4123';
 // joint hooked qu'il soit en IPv4 (127.0.0.1) OU IPv6 (::1).
 const BASE = (process.env.HOOKED_MCP_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 
+// Read once, when this file loads: a process that hosts the tools may then drop it from its
+// environment so the commands it runs do not inherit it (the pi package does: pi-package/extensions/hooked.js).
+const TOKEN = process.env.HOOKED_TOKEN || '';
+
 // --- client HTTP minimal ------------------------------------------------------
 
 // `extraHeaders` (optional): more request headers, e.g. the caller's identity a module's tool sends.
@@ -35,7 +39,7 @@ function httpRequest(method, pathQuery, body, extraHeaders) {
       hostname: url.hostname,
       port: url.port,
       path: url.pathname + url.search,
-      headers: { ...(extraHeaders || {}), ...(process.env.HOOKED_TOKEN ? { authorization: 'Bearer ' + process.env.HOOKED_TOKEN } : {}) },
+      headers: { ...(extraHeaders || {}), ...(TOKEN ? { authorization: 'Bearer ' + TOKEN } : {}) },
       // Essaie IPv4 ET IPv6 (happy-eyeballs) quand hostname=localhost → joint hooked que vite
       // écoute en 127.0.0.1 ou ::1. Défaut à true depuis Node 20 ; explicite par sûreté.
       autoSelectFamily: true,

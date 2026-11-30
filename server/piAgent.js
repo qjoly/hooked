@@ -68,7 +68,8 @@ function expandHome(p) {
 function piEnvFor(baseEnv, provider) {
   const env = providerEnv(baseEnv || process.env, provider);
   // The hooked package loads mcp/server.cjs in the pi process: its calls to hooked carry the internal
-  // token (server/auth.js), needed once authentication is on.
+  // token (server/auth.js), needed once authentication is on. The package takes it out of the
+  // process environment once its tools are loaded (pi-package/extensions/hooked.js).
   env.HOOKED_TOKEN = internalToken();
   if (provider && provider.agentDir) env.PI_CODING_AGENT_DIR = expandHome(provider.agentDir);
   return env;

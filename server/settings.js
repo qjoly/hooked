@@ -141,8 +141,12 @@ function learningFromFlag(o) {
 // The hub and node extensions used to hide behind the `multiMachine` feature flag (modules `hub`
 // and `node`, on once the flag was unless switched off). They are now extensions that are off by
 // default: until their own switch is set, that state carries over.
+// Without the flag, a `modules.hub` / `modules.node` left true (a mirror of the module defaults)
+// turns nothing on, as for Learning: the machine never became a hub or a node without the flag.
 function multiMachineFromFlag(o) {
-  if (o.featureFlags?.multiMachine !== true) return {};
+  if (o.featureFlags?.multiMachine !== true) {
+    return Object.fromEntries(['hub', 'node'].filter((id) => o.modules?.[id] === true).map((id) => [id, false]));
+  }
   return { hub: o.modules?.hub !== false, node: o.modules?.node !== false };
 }
 

@@ -115,7 +115,8 @@ serviceAccount:
 # DevWorkspace per session in `namespace`, and the workspace joins this hooked as a machine. Needs
 # the DevWorkspace Operator (Eclipse Che or Red Hat OpenShift Dev Spaces) in the cluster. Enabling
 # it mounts the ServiceAccount token into the pod and grants it DevWorkspaces in that namespace:
-# sessions running in this pod can read that token too.
+# sessions running in this pod can read that token too. Keep that namespace the hub's alone: whoever
+# can read DevWorkspaces there can read a workspace's one-time enrolment code (extensions/hub/CHE.md).
 che:
   enabled: false
   # Where DevWorkspaces are created (the RBAC is limited to it). Default: the release namespace.

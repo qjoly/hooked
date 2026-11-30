@@ -155,6 +155,11 @@ export default function hooked(pi) {
   let autoApprove = process.env.HOOKED_AUTO_APPROVE !== '0';
   const alwaysAllowed = new Set();
   const mcp = loadHookedTools();
+  // hooked's internal token (a read+drive credential, server/piAgent.js) only serves the tools just
+  // loaded: mcp/http.cjs kept it. Out of this process's environment, so the agent's shell commands
+  // (bash, background jobs, subagents) never inherit it, as in a Claude session where only the MCP
+  // server holds it.
+  delete process.env.HOOKED_TOKEN;
 
   const notice = (text) => pi.sendMessage(
     { customType: 'hooked-mode', content: text, display: false },

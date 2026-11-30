@@ -249,6 +249,20 @@ describe('the controller', () => {
     expect(h.c.list().find((w) => w.id === b.id)).toMatchObject({ phase: 'failed', message: expect.stringMatching(/refused the launch/) });
   });
 
+  it('takes the session a lost launch left instead of launching twice', async () => {
+    const h = harness();
+    const { workspace: w } = await h.c.create({ repo: 'https://github.com/a/b', prompt: 'x' });
+    h.join(w.nodeId);
+    h.setLaunchStatus(504); // the workspace launched, but the answer was lost
+    await h.c.tick();
+    expect(h.c.list()[0]).toMatchObject({ phase: 'starting', message: expect.stringMatching(/retrying/) });
+    h.setSessions([{ id: 'sess-lost', state: 'working', lastActivity: new Date().toISOString() }]);
+    h.setLaunchStatus(200);
+    await h.c.tick();
+    expect(h.launches).toHaveLength(1);
+    expect(h.c.list()[0]).toMatchObject({ phase: 'running', sessionId: 'sess-lost' });
+  });
+
   it('caps the number of workspaces and needs a configuration', async () => {
     const h = harness();
     await h.c.create({ repo: 'https://github.com/a/b', prompt: 'x' });

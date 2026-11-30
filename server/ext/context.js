@@ -37,6 +37,7 @@ import { publicOrigin } from '../../src/lib/server/origin.js';
 import { authMode, internalToken, registerTokenVerifier, unregisterTokenVerifier, principalOf, requestAddress, requestRateKey, isOwner } from '../auth.js';
 import { registerSessionSource, unregisterSessionSource, listSessionSources, notifySourceTick } from '../sessionSources.js';
 import { DROP_REQUEST_HEADERS, DROP_RESPONSE_HEADERS, MACHINE_PRIVATE_PATH } from '../relayPolicy.js';
+import { createCodeStore, createAttemptLimiter } from '../oneTimeCodes.js';
 import { forwardRequestHeaders, relayResponse } from '../remoteRoute.js';
 
 let version;
@@ -127,6 +128,9 @@ function buildContext({ id, service, reservedTags = () => ['incognito'], extensi
     registerSessionSource, unregisterSessionSource, listSessionSources, notifySourceTick,
     // What a relay to or from another machine keeps (server/relayPolicy.js, server/remoteRoute.js).
     DROP_REQUEST_HEADERS, DROP_RESPONSE_HEADERS, MACHINE_PRIVATE_PATH, forwardRequestHeaders, relayResponse,
+    // One-time codes traded for a credential, and per-client limits on failed attempts
+    // (server/oneTimeCodes.js), the same as the pairing codes and the password login.
+    createCodeStore, createAttemptLimiter,
   });
 }
 

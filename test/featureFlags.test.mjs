@@ -32,5 +32,8 @@ describe('feature flags', () => {
     expect(sanitizeSettings({ featureFlags: { multiMachine: true }, modules: { node: false } }).extensions).toMatchObject({ hub: true, node: false });
     expect(sanitizeSettings({ featureFlags: { multiMachine: true }, extensions: { hub: false } }).extensions.hub).toBe(false);
     expect(sanitizeSettings({ featureFlags: { multiMachine: true } }).featureFlags).not.toHaveProperty('multiMachine');
+    // A module switch left true without the flag turns nothing on.
+    expect(sanitizeSettings({ modules: { hub: true, node: true } }).extensions).toMatchObject({ hub: false, node: false });
+    expect(sanitizeSettings({ modules: { hub: true }, extensions: { hub: true } }).extensions.hub).toBe(true);
   });
 });

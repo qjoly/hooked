@@ -253,7 +253,8 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   (`authMode`, `registerTokenVerifier`, `unregisterTokenVerifier`, `internalToken`); other machines'
   sessions (`registerSessionSource`, `unregisterSessionSource`, `listSessionSources`,
   `notifySourceTick`) and the relay policy (`DROP_REQUEST_HEADERS`, `DROP_RESPONSE_HEADERS`,
-  `MACHINE_PRIVATE_PATH`, `forwardRequestHeaders`, `relayResponse`).
+  `MACHINE_PRIVATE_PATH`, `forwardRequestHeaders`, `relayResponse`); one-time codes and attempt
+  limits (`createCodeStore`, `createAttemptLimiter`).
 - `@hooked/ext/ui`: `jget`, `jpost`, `pickFolder`, `goto`, `page`; `data` (filtered), `sessionTitle`, `settings`,
   `updateSettings`, `extensionSettings`, `liveTick()` (read it in an effect to refetch on live
   events); `providerListAll`, `providerEngine`, `effectiveProvider`, `knownProjects`; `fmtSpan`,
