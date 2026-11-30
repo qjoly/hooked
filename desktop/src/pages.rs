@@ -290,6 +290,21 @@ pub struct PageData {
     pub settings_active: usize,
 }
 
+/// What the settings sections of extensions read, each only while its extension is on: the
+/// 5-hour window, the remote-control daemons, and the last cleanup and pull reports.
+type Extras = (Option<Value>, Option<Value>, Option<Value>, Option<Value>);
+
+fn settings_extras([warmup, rc, cleanup, pull]: [bool; 4]) -> Extras {
+    let get = |on: bool, path: &str| on.then(|| api::get(path).ok()).flatten();
+    let last = |on: bool, path: &str| get(on, path).map(|v| v["last"].clone()).filter(|v| v.is_object());
+    (
+        get(warmup, "/api/warmup"),
+        get(rc, "/api/remote-control"),
+        last(cleanup, "/api/worktree-cleanup"),
+        last(pull, "/api/auto-pull"),
+    )
+}
+
 impl Hooked {
     /// The synchronous twin of `ensure_page`, for headless renders where no worker lands in time.
     pub fn preload_page(&mut self) {
@@ -345,11 +360,14 @@ impl Hooked {
             Page::Settings => {
                 pd.claude = api::get("/api/claude").ok();
                 pd.git = api::get("/api/git").ok();
-                pd.warmup = api::get("/api/warmup").ok();
-                pd.rc = api::get("/api/remote-control").ok();
                 if let Ok(v) = api::get("/api/settings") {
                     self.apply_settings(v);
                 }
+                let (w, r, c, p) = settings_extras(self.settings_extras_on());
+                let pd = &mut self.pages;
+                (pd.warmup, pd.rc) = (w, r);
+                pd.wt_cleanup = pd.wt_cleanup.take().or(c);
+                pd.wt_pull = pd.wt_pull.take().or(p);
                 self.caps = api::capabilities().unwrap_or_default();
                 self.preload_extension_settings();
             }
@@ -359,8 +377,12 @@ impl Hooked {
 
     /// Starts the fetch the open page is missing; true when state changed synchronously.
     pub fn ensure_page(&mut self) -> bool {
+        // A page whose extension is off has nothing to fetch: its routes answer 404.
+        if !self.page_on(self.page) {
+            return false;
+        }
         if let Page::Ext(id) = self.page {
-            if self.ext.views.contains_key(id) || !self.page_on(self.page) {
+            if self.ext.views.contains_key(id) {
                 return false;
             }
             self.ext_open(id, "");
@@ -1111,22 +1133,25 @@ impl Hooked {
         self.pages.settings = Some(v);
     }
 
+    /// Which settings sections that belong to an extension are on: (5-hour window, remote control,
+    /// worktree cleanup, auto-pull), so an off one costs no request.
+    fn settings_extras_on(&self) -> [bool; 4] {
+        ["warmup", "remote-control", "worktree-cleanup", "auto-pull"].map(|id| self.extension_on(id))
+    }
+
     pub fn load_settings_extras(&mut self) {
         self.load_extension_settings();
+        let on = self.settings_extras_on();
         self.spawn(
-            || {
-                (
-                    api::get("/api/claude").ok(),
-                    api::get("/api/git").ok(),
-                    api::get("/api/remote-control").ok(),
-                    api::get("/api/warmup").ok(),
-                )
-            },
-            |s, (c, g, r, w), _| {
+            move || (api::get("/api/claude").ok(), api::get("/api/git").ok(), settings_extras(on)),
+            |s, (c, g, (w, r, cleanup, pull)), _| {
                 s.pages.claude = c;
                 s.pages.git = g;
                 s.pages.rc = r;
                 s.pages.warmup = w;
+                // The last pass the service ran, until "Clean up now" / "Pull now" shows a newer one.
+                s.pages.wt_cleanup = s.pages.wt_cleanup.take().or(cleanup);
+                s.pages.wt_pull = s.pages.wt_pull.take().or(pull);
             },
         );
     }
@@ -1268,7 +1293,7 @@ impl Hooked {
     pub fn cleanup_worktrees_now(&mut self) {
         self.pages.busy = Some("wt-cleanup");
         self.spawn(
-            || api::post("/api/worktrees", json!({ "action": "cleanup" })),
+            || api::post("/api/worktree-cleanup", json!({})),
             |s, r, _| {
                 s.pages.busy = None;
                 match r {
@@ -1286,7 +1311,7 @@ impl Hooked {
     pub fn pull_checkouts_now(&mut self) {
         self.pages.busy = Some("wt-pull");
         self.spawn(
-            || api::post("/api/worktrees", json!({ "action": "pull" })),
+            || api::post("/api/auto-pull", json!({})),
             |s, r, _| {
                 s.pages.busy = None;
                 match r {

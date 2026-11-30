@@ -146,10 +146,10 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
     if let Some(w) = s.run_win.as_ref() {
         layer.push(ghrun::view(s, w, &k));
     }
-    if let Some(w) = s.query_win.as_ref() {
+    if let Some(w) = s.query_win.as_ref().filter(|_| s.extension_on("grafana")) {
         layer.push(querywin::view(s, w, &k));
     }
-    if let Some(w) = s.panel_win.as_ref() {
+    if let Some(w) = s.panel_win.as_ref().filter(|_| s.extension_on("panels")) {
         layer.push(panel::view(s, w, &k, cx));
     }
     if let Some(d) = s.dnd.as_ref() {
@@ -209,20 +209,10 @@ impl Shadows for El {
 
 use crate::extensions::NavPage;
 
-/// The core pages the top bar can show next to Deck and Sessions, with their place among the
-/// tabs; the extensions' pages slot in by their `page.order`.
-const NAV_PAGES: [(NavPage, f64); 5] = [
-    (("stats", "tb-stats", "Stats", &icons::CHART, Page::Stats), 20.0),
-    (("digest", "tb-digest", "Digest", &icons::BOOK, Page::Digest), 30.0),
-    (("memory", "tb-memory", "Memory", &icons::BRAIN, Page::Memory), 40.0),
-    (("skills", "tb-skills", "Skills", &icons::SPARKLE, Page::Skills), 93.0),
-    (("prompts", "tb-prompts", "Prompts", &icons::BOOK, Page::Prompts), 100.0),
-];
-
-/// The core pages and the active extensions' pages, by their `page.order`.
+/// The pages the top bar can show next to Deck and Sessions: those of the active extensions, by
+/// their `page.order` (Stats, Digest, Memory, Skills and Prompts are extensions too).
 pub(crate) fn nav_pages(s: &Hooked) -> Vec<NavPage> {
-    let mut all: Vec<(NavPage, f64)> = NAV_PAGES.to_vec();
-    all.extend(crate::extensions::nav_entries(&s.ext.list));
+    let mut all = crate::extensions::nav_entries(&s.ext.list);
     all.sort_by(|a, b| a.1.total_cmp(&b.1));
     all.into_iter().map(|(p, _)| p).collect()
 }
@@ -1902,11 +1892,13 @@ pub fn log_pane(k: &Kit, body: String, max_h: f32) -> El {
 
 /// Markdown whose code blocks carry Copy, and Run for shell blocks of a session. `runs` are that
 /// session's Runs by command (`Hooked::code_runs_in`): a block that ran shows its output under it.
+/// `grafana` (its extension is on) adds View to promql / logql blocks.
 pub fn md_code(
     src: impl Into<String>,
     k: &Kit,
     session: Option<String>,
     runs: BTreeMap<String, CodeRun>,
+    grafana: bool,
 ) -> rune_kit::Markdown {
     let k = k.clone();
     let src: String = src.into();
@@ -1914,7 +1906,7 @@ pub fn md_code(
     md(src).code_frame(move |card, c| {
         let code = c.source.to_string();
         let lang = c.language.unwrap_or("").to_string();
-        let query = matches!(lang.to_lowercase().as_str(), "promql" | "logql") && !c.open;
+        let query = grafana && matches!(lang.to_lowercase().as_str(), "promql" | "logql") && !c.open;
         let shell = matches!(
             lang.to_lowercase().as_str(),
             "sh" | "bash" | "shell" | "zsh"

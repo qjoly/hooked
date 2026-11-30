@@ -16,9 +16,18 @@ use crate::icons;
 /// A fallback only: the service pushes `extensionsChanged` on its stream (`start_workers`).
 const LIST_REFRESH_MS: i64 = 30_000;
 
-/// Legacy extensions whose desktop page is native code of this app, by extension id. Any other
+/// Extensions whose desktop page is native code of this app, by extension id. Any other
 /// extension page is `Page::Ext`.
-const NATIVE_PAGES: [(&str, Page); 3] = [("flows", Page::Flows), ("github", Page::GitHub), ("incidents", Page::Incidents)];
+const NATIVE_PAGES: [(&str, Page); 8] = [
+    ("flows", Page::Flows),
+    ("github", Page::GitHub),
+    ("incidents", Page::Incidents),
+    ("stats", Page::Stats),
+    ("digest", Page::Digest),
+    ("memory", Page::Memory),
+    ("skills", Page::Skills),
+    ("prompts", Page::Prompts),
+];
 
 /// An extension as GET /api/extensions lists it (the fields the app needs).
 #[derive(Deserialize, Debug, Clone, Default, PartialEq)]
@@ -117,7 +126,11 @@ pub fn icon_named(name: &str) -> &'static Icon {
         "github" | "pr" => &icons::GITHUB,
         "warning" | "siren" => &icons::SIREN,
         "workflow" => &icons::WORKFLOW,
-        "book" => &icons::BOOK,
+        "book" | "digest" | "note" => &icons::BOOK,
+        "stats" | "chart" => &icons::CHART,
+        "memory" | "brain" => &icons::BRAIN,
+        "git-branch" => &icons::GIT_BRANCH,
+        "trash" => &icons::TRASH,
         _ => &icons::PLUG,
     }
 }
@@ -233,6 +246,7 @@ impl Hooked {
         // By hash: `extensionsChanged` also follows every settings save, and reopening a view
         // drops what the user typed in it.
         let updated = |e: &ExtInfo| before.get(&e.id).is_some_and(|h| *h != e.hash);
+        self.drop_switched_off();
         // An extension switched off or removed takes its page with it, the open one included: no
         // tab is left behind to say it is off.
         if !self.page_on(self.page) {
@@ -248,6 +262,20 @@ impl Hooked {
         }
         if self.ext.list.iter().any(|e| !e.settings.is_empty() && updated(e)) {
             self.load_extension_settings();
+        }
+    }
+
+    /// What a switched-off extension leaves open closes with it: the Grafana window, the panel,
+    /// the Trace lens (back to Converse).
+    fn drop_switched_off(&mut self) {
+        if !self.extension_on("grafana") {
+            self.query_win = None;
+        }
+        if !self.extension_on("panels") {
+            self.panel_win = None;
+        }
+        if !self.lens_on(self.lens) {
+            self.lens = crate::app::Lens::Converse;
         }
     }
 
@@ -397,9 +425,46 @@ mod tests {
         assert_eq!(pages, vec![("cron", Page::Ext(intern("cron")), 80.0), ("github", Page::GitHub, 50.0)]);
         assert_eq!(page_extension(Page::GitHub), Some("github"));
         assert_eq!(page_extension(Page::Ext(intern("cron"))), Some("cron"));
-        assert_eq!(page_extension(Page::Stats), None);
+        assert_eq!(page_extension(Page::Memory), Some("memory"));
+        assert_eq!(page_extension(Page::Settings), None);
         assert_eq!(list[0].view_route(), Some("view"));
         assert_eq!(list[1].view_route(), None);
+    }
+
+    #[test]
+    fn former_core_pages_keep_their_native_page_and_icon() {
+        let ext = |id: &str, icon: &str, order: f64| ExtInfo {
+            id: id.into(),
+            label: id.into(),
+            icon: icon.into(),
+            page: Some(json!({ "key": id, "order": order })),
+            active: true,
+            ..Default::default()
+        };
+        let mut list = vec![ext("stats", "stats", 20.0), ext("memory", "memory", 40.0), ext("prompts", "note", 100.0)];
+        list[1].active = false;
+        let pages: Vec<(&str, Page, *const Icon)> =
+            nav_entries(&list).into_iter().map(|((key, _, _, icon, page), _)| (key, page, icon as *const Icon)).collect();
+        // A switched-off extension takes its page out of the navigation.
+        assert_eq!(pages, vec![("stats", Page::Stats, &icons::CHART as *const Icon), ("prompts", Page::Prompts, &icons::BOOK as *const Icon)]);
+        for (page, id) in [(Page::Stats, "stats"), (Page::Digest, "digest"), (Page::Skills, "skills"), (Page::Prompts, "prompts")] {
+            assert_eq!(page_extension(page), Some(id));
+        }
+        assert!(std::ptr::eq(icon_named("digest"), &icons::BOOK));
+        assert!(std::ptr::eq(icon_named("memory"), &icons::BRAIN));
+        assert!(std::ptr::eq(icon_named("zap"), &icons::SPARKLE));
+        assert!(std::ptr::eq(icon_named("git-branch"), &icons::GIT_BRANCH));
+        assert!(std::ptr::eq(icon_named("trash"), &icons::TRASH));
+        assert!(std::ptr::eq(icon_named("plug"), &icons::PLUG));
+    }
+
+    #[test]
+    fn only_the_trace_lens_belongs_to_an_extension() {
+        use crate::app::{Lens, lens_extension};
+        assert_eq!(lens_extension(Lens::Trace), Some("trace"));
+        for lens in [Lens::Converse, Lens::Review, Lens::Mcp] {
+            assert_eq!(lens_extension(lens), None);
+        }
     }
 
     #[test]

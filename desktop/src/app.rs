@@ -70,6 +70,14 @@ pub enum Lens {
     Trace,
 }
 
+/// The extension a lens belongs to, if any.
+pub fn lens_extension(lens: Lens) -> Option<&'static str> {
+    match lens {
+        Lens::Trace => Some("trace"),
+        _ => None,
+    }
+}
+
 pub use hooked_ui::theme::Theme;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -660,11 +668,6 @@ impl Hooked {
             s.apply_settings(v);
             s.page = match s.setting("defaultPage").as_str().unwrap_or("deck") {
                 "sessions" => Page::Session,
-                "stats" => Page::Stats,
-                "digest" => Page::Digest,
-                "memory" => Page::Memory,
-                "skills" => Page::Skills,
-                "prompts" => Page::Prompts,
                 other => s.ext_page_for(other).unwrap_or(Page::Deck),
             };
             s.new_mode = s
@@ -882,12 +885,7 @@ impl Hooked {
         if let Some(i) = args.iter().position(|a| a == "--page") {
             s.page = match args.get(i + 1).map(String::as_str) {
                 Some("deck") => Page::Deck,
-                Some("stats") => Page::Stats,
-                Some("digest") => Page::Digest,
-                Some("memory") => Page::Memory,
-                Some("skills") => Page::Skills,
                 Some("settings") => Page::Settings,
-                Some("prompts") => Page::Prompts,
                 Some(other) => s.ext_page_for(other).unwrap_or(s.page),
                 None => s.page,
             };
@@ -1013,7 +1011,7 @@ impl Hooked {
                 args.get(i + 2).cloned().unwrap_or_default(),
             );
             let v = api::get(&format!(
-                "/api/query-result?session={}&agent=&id={}",
+                "/api/grafana/result?session={}&agent=&id={}",
                 api::enc(&session),
                 api::enc(&id)
             ))
@@ -2807,6 +2805,22 @@ pub fn composer_changed(&mut self) {
             Page::Ext(id) => self.ext_info(id).is_some_and(|e| e.active),
             _ => crate::extensions::page_extension(page).is_none_or(|id| self.extension_on(id)),
         }
+    }
+
+    /// Whether a session lens can be shown: Trace belongs to the `trace` extension.
+    pub fn lens_on(&self, lens: Lens) -> bool {
+        lens_extension(lens).is_none_or(|id| self.extension_on(id))
+    }
+
+    /// Whether the palette and the shortcuts offer `page`: on, Memory only while something uses
+    /// the Claude account (it is ~/.claude), Incidents only once incident.io is there.
+    pub fn nav_page_on(&self, page: Page) -> bool {
+        self.page_on(page)
+            && match page {
+                Page::Memory => self.providers.claude_account(),
+                Page::Incidents => self.incidents_on(),
+                _ => true,
+            }
     }
 
     pub fn nav_tab(&self, key: &str) -> bool {

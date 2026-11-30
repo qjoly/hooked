@@ -165,7 +165,7 @@ fn on_key(s: &mut Hooked, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "5" => Some(Lens::Trace),
             _ => None,
         };
-        if let Some(l) = lens {
+        if let Some(l) = lens.filter(|l| s.lens_on(*l)) {
             s.lens = l;
             return true;
         }

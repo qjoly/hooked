@@ -37,6 +37,18 @@ pub const ACTIONS: [(&str, &str, &str); 20] = [
     ("review-file", "Mark the current file reviewed", "v"),
 ];
 
+/// The page a `go-…` shortcut opens, for those that belong to an extension.
+pub fn action_page(id: &str) -> Option<Page> {
+    match id {
+        "go-stats" => Some(Page::Stats),
+        "go-digest" => Some(Page::Digest),
+        "go-memory" => Some(Page::Memory),
+        "go-github" => Some(Page::GitHub),
+        "go-incidents" => Some(Page::Incidents),
+        _ => None,
+    }
+}
+
 pub fn default_of(id: &str) -> Option<Shortcut> {
     ACTIONS
         .iter()
@@ -79,6 +91,14 @@ impl Hooked {
     /// Runs `id`; false when it doesn't apply here, so the key goes on to the focused field.
     pub fn run_shortcut(&mut self, id: &str, tx: &mut Tx) -> bool {
         let session = self.page == Page::Session;
+        // A page whose extension is off (or Memory without the Claude account): inert.
+        if let Some(page) = action_page(id) {
+            if !self.nav_page_on(page) {
+                return false;
+            }
+            self.go(page);
+            return true;
+        }
         match id {
             "command-palette" => {
                 if self.palette_open {
@@ -93,12 +113,6 @@ impl Hooked {
             "go-sessions" => self.go_deck(),
             "go-board" => self.open_sessions(),
             "filter-provider" => self.cycle_provider_filter(),
-            "go-stats" => self.go(Page::Stats),
-            "go-digest" => self.go(Page::Digest),
-            // Mémoire = ~/.claude (Claude-only) : raccourci inerte sans binaire claude.
-            "go-memory" if self.providers.claude_account() => self.go(Page::Memory),
-            "go-github" if self.page_on(Page::GitHub) => self.go(Page::GitHub),
-            "go-incidents" if self.incidents_on() => self.go(Page::Incidents),
             "toggle-sidebar" => self.toggle_sidebar(),
             "open-terminal" if session => self.toggle_terms(),
             "new-terminal" if session => {
@@ -151,6 +165,19 @@ mod tests {
     fn every_default_parses() {
         for (id, _, chord) in ACTIONS {
             assert!(chord.parse::<Shortcut>().is_ok(), "{id}: {chord}");
+        }
+    }
+
+    #[test]
+    fn page_shortcuts_name_their_page() {
+        assert_eq!(action_page("go-memory"), Some(Page::Memory));
+        assert_eq!(action_page("go-stats"), Some(Page::Stats));
+        assert_eq!(action_page("go-sessions"), None);
+        // Every page shortcut is gated by its extension.
+        for (id, _, _) in ACTIONS {
+            if let Some(page) = action_page(id) {
+                assert!(crate::extensions::page_extension(page).is_some(), "{id}");
+            }
         }
     }
 }

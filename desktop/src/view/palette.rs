@@ -60,18 +60,6 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
         cmd(nav, &icons::PLUS, "New session", "⌘N", |s, _| {
             s.go_new(None)
         }),
-        cmd(nav, &icons::CHART, "Go to Stats", "⌥4", |s, _| {
-            s.go(Page::Stats)
-        }),
-        cmd(nav, &icons::BOOK, "Go to Digest", "⌥5", |s, _| {
-            s.go(Page::Digest)
-        }),
-        cmd(nav, &icons::ZAP, "Go to Skills", "", |s, _| {
-            s.go(Page::Skills)
-        }),
-        cmd(nav, &icons::BOOK, "Go to Prompts", "", |s, _| {
-            s.go(Page::Prompts)
-        }),
         cmd(nav, &icons::GEAR, "Go to Settings", "⌘,", |s, _| {
             s.go(Page::Settings)
         }),
@@ -122,10 +110,13 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
     ]);
     // The extensions' pages, from the service's list: a page switched off has no entry.
     for ((_, _, label, icon, page), _) in crate::extensions::nav_entries(&s.ext.list) {
-        if page == Page::Incidents && !s.incidents_on() {
+        if !s.nav_page_on(page) {
             continue;
         }
         let keys = match page {
+            Page::Stats => "⌥4",
+            Page::Digest => "⌥5",
+            Page::Memory => "⌥6",
             Page::GitHub => "⌥7",
             Page::Incidents => "⌥8",
             _ => "",
@@ -247,11 +238,6 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
             |s, _| s.resync_states(),
         ),
     ]);
-    if s.providers.claude_account() {
-        out.push(cmd(nav, &icons::BRAIN, "Go to Memory", "⌥6", |s, _| {
-            s.go(Page::Memory)
-        }));
-    }
     let Some(x) = s
         .selected
         .as_deref()
@@ -289,9 +275,13 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
         cmd(cur, &icons::PLUG, "Lens: MCP", "4", |s, _| {
             s.lens = Lens::Mcp
         }),
-        cmd(cur, &icons::ACTIVITY, "Lens: Trace", "5", |s, _| {
+    ]);
+    if s.lens_on(Lens::Trace) {
+        out.push(cmd(cur, &icons::ACTIVITY, "Lens: Trace", "5", |s, _| {
             s.lens = Lens::Trace
-        }),
+        }));
+    }
+    out.extend([
         cmd(
             cur,
             &icons::SPLIT,
