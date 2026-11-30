@@ -115,3 +115,13 @@ final class UpdatesStore {
         return false
     }
 }
+
+// Here and not in HookedClient.swift: the share extension compiles that file with only the few
+// models it needs, and the update check is the app's business alone.
+extension HookedClient {
+    /// The newest pre-release and the build the service runs. `refresh` makes the service fetch
+    /// GitHub now instead of answering from its hourly cache, which may take a moment.
+    func updates(refresh: Bool = false) async throws -> UpdateInfo {
+        UpdateInfo(try await get("api/updates", query: refresh ? ["refresh": "1"] : [:], timeout: 30))
+    }
+}
