@@ -101,6 +101,15 @@ impl ExtState {
         self.rejected = v["rejected"].as_array().cloned().unwrap_or_default();
         self.pending = v["pending"].as_array().cloned().unwrap_or_default();
     }
+
+    /// What the service's list says of an extension: off when rejected, its `active` when listed,
+    /// None when the list does not name it.
+    pub fn on(&self, id: &str) -> Option<bool> {
+        if self.rejected.iter().any(|r| r["id"] == id) {
+            return Some(false);
+        }
+        self.list.iter().find(|e| e.id == id).map(|e| e.active)
+    }
 }
 
 /// Extension ids, labels and keys as `&'static str`, so `Page` stays `Copy` and the navigation
@@ -148,13 +157,16 @@ pub type NavPage = (&'static str, &'static str, &'static str, &'static Icon, Pag
 /// The pages of the active extensions with their `page.order`, for the top bar, the palette and
 /// Settings → navigation.
 pub fn nav_entries(list: &[ExtInfo]) -> Vec<(NavPage, f64)> {
-    list.iter()
+    let mut out: Vec<(&str, NavPage, f64)> = list
+        .iter()
         .filter(|e| e.active)
         .filter_map(|e| {
             let key = intern(e.page_key()?);
-            Some(((key, intern(&format!("tb-{key}")), intern(&e.label), icon_named(&e.icon), e.app_page()?), e.order()))
+            Some((e.id.as_str(), (key, intern(&format!("tb-{key}")), intern(&e.label), icon_named(&e.icon), e.app_page()?), e.order()))
         })
-        .collect()
+        .collect();
+    out.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(b.0)));
+    out.into_iter().map(|(_, p, o)| (p, o)).collect()
 }
 
 /// The session menu entries of the active extensions, as (extension id, entry), filtered by
@@ -228,8 +240,8 @@ impl Hooked {
     /// Whether an extension is on: what the service's list says once loaded, else the switches of
     /// the settings (`modules` is the mirror an older service only has). Unnamed means on.
     pub fn extension_on(&self, id: &str) -> bool {
-        if let Some(e) = self.ext_info(id) {
-            return e.active;
+        if let Some(on) = self.ext.on(id) {
+            return on;
         }
         let named = |k: &str| self.setting(k)[id].as_bool();
         named("extensions").or_else(|| named("modules")) != Some(false)
@@ -421,8 +433,8 @@ mod tests {
     fn the_navigation_holds_the_pages_of_the_active_extensions() {
         let list = list();
         let pages: Vec<(&str, Page, f64)> = nav_entries(&list).into_iter().map(|((key, _, _, _, page), order)| (key, page, order)).collect();
-        // Legacy pages keep their native code; Flows is off, Hello has no page.
-        assert_eq!(pages, vec![("cron", Page::Ext(intern("cron")), 80.0), ("github", Page::GitHub, 50.0)]);
+        // Legacy pages keep their native code; Flows is off, Hello has no page. By order, not by id.
+        assert_eq!(pages, vec![("github", Page::GitHub, 50.0), ("cron", Page::Ext(intern("cron")), 80.0)]);
         assert_eq!(page_extension(Page::GitHub), Some("github"));
         assert_eq!(page_extension(Page::Ext(intern("cron"))), Some("cron"));
         assert_eq!(page_extension(Page::Memory), Some("memory"));
@@ -456,6 +468,32 @@ mod tests {
         assert!(std::ptr::eq(icon_named("git-branch"), &icons::GIT_BRANCH));
         assert!(std::ptr::eq(icon_named("trash"), &icons::TRASH));
         assert!(std::ptr::eq(icon_named("plug"), &icons::PLUG));
+    }
+
+    #[test]
+    fn a_rejected_extension_is_off() {
+        let mut st = ExtState::default();
+        st.apply(&json!({
+            "extensions": [{ "id": "stats", "label": "Stats", "active": true }],
+            "rejected": [{ "id": "trace", "error": "load: boom" }],
+        }));
+        assert_eq!(st.on("trace"), Some(false));
+        assert_eq!(st.on("stats"), Some(true));
+        assert_eq!(st.on("digest"), None);
+    }
+
+    #[test]
+    fn the_navigation_is_sorted_by_order_then_id() {
+        let ext = |id: &str, order: f64| ExtInfo {
+            id: id.into(),
+            label: id.into(),
+            page: Some(json!({ "key": id, "order": order })),
+            active: true,
+            ..Default::default()
+        };
+        let list = vec![ext("prompts", 100.0), ext("digest", 30.0), ext("stats", 20.0), ext("cron", 30.0)];
+        let keys: Vec<&str> = nav_entries(&list).into_iter().map(|((key, ..), _)| key).collect();
+        assert_eq!(keys, vec!["stats", "cron", "digest", "prompts"]);
     }
 
     #[test]

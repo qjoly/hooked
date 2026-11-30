@@ -212,9 +212,7 @@ use crate::extensions::NavPage;
 /// The pages the top bar can show next to Deck and Sessions: those of the active extensions, by
 /// their `page.order` (Stats, Digest, Memory, Skills and Prompts are extensions too).
 pub(crate) fn nav_pages(s: &Hooked) -> Vec<NavPage> {
-    let mut all = crate::extensions::nav_entries(&s.ext.list);
-    all.sort_by(|a, b| a.1.total_cmp(&b.1));
-    all.into_iter().map(|(p, _)| p).collect()
+    crate::extensions::nav_entries(&s.ext.list).into_iter().map(|(p, _)| p).collect()
 }
 
 fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
