@@ -58,3 +58,5 @@ jobs:
           name: android
           path: hooked-android.apk
           if-no-files-found: error
+          # A rerun of every job uploads the same name again.
+          overwrite: true

@@ -100,3 +100,71 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     uses: ./.github/workflows/build-ios.yml
+
+  # One comment per pull request listing the artifacts of its builds, edited in place by every run
+  # (a push, or a rerun of failed jobs: the artifacts of all attempts are listed together). Not for a
+  # fork's pull request, whose token cannot write; its artifacts are on the run page. `!cancelled()`
+  # and not `always()`: a run superseded by a newer push must not overwrite the newer comment.
+  artifacts:
+    name: comment the artifacts
+    needs: [desktop, android, ios]
+    if: >-
+      ${{ !cancelled()
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && (needs.desktop.result != 'skipped' || needs.android.result != 'skipped' || needs.ios.result != 'skipped') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DESKTOP: ${{ needs.desktop.result }}
+          ANDROID: ${{ needs.android.result }}
+          IOS: ${{ needs.ios.result }}
+        run: |
+          MARKER='<!-- hooked-ci-artifacts -->'
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          arts=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" --jq '.artifacts')
+          # name | what it is | which build group made it
+          rows=(
+            'desktop-macos-arm64|macOS, Apple silicon|desktop'
+            'desktop-windows-x64|Windows, x64|desktop'
+            'desktop-linux-x64|Linux, x64|desktop'
+            'android|Android APK|android'
+            'ios|iOS IPA, unsigned|ios'
+          )
+          declare -A RESULT=([desktop]="$DESKTOP" [android]="$ANDROID" [ios]="$IOS")
+          {
+            echo "$MARKER"
+            echo "### Builds of \`${HEAD_SHA:0:7}\`"
+            echo
+            echo "| Build | Download | Size |"
+            echo "|---|---|---|"
+            for row in "${rows[@]}"; do
+              IFS='|' read -r name label group <<< "$row"
+              [ "${RESULT[$group]}" = skipped ] && continue
+              id=$(jq -r --arg n "$name" '.[] | select(.name == $n and (.expired | not)) | .id' <<< "$arts" | head -1)
+              if [ -n "$id" ]; then
+                size=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .size_in_bytes' <<< "$arts" | head -1 | numfmt --to=si --suffix=B)
+                echo "| $label | [\`$name\`](${RUN_URL}/artifacts/${id}) | $size |"
+              else
+                echo "| $label | not built: the job failed, was cancelled or has not run (see the [run](${RUN_URL})) | |"
+              fi
+            done
+            echo
+            echo "Downloads need a GitHub login and expire after 90 days. This comment is edited by every run of the builds."
+            echo "The APK is signed with a throwaway key here, so it does not install over a hooked from the pre-release: uninstall that one first."
+          } > body.md
+          cat body.md
+          ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"${MARKER}\"))) | .id" | head -1)
+          if [ -n "$ID" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${ID}" -F body=@body.md > /dev/null
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -F body=@body.md > /dev/null
+          fi
