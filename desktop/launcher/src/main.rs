@@ -3,7 +3,6 @@
 //! hooked does not take it down.
 
 mod branches;
-mod catalog;
 mod extensions;
 mod flow;
 mod runner;
@@ -18,11 +17,10 @@ use hooked_ui::logo;
 use hooked_ui::theme::{Look, PREFS_ID, Theme};
 use hooked_ui::widgets;
 use rune::prefs::Prefs;
-use rune::{AppHandle, AppSpec, Image, ImageCache, TextEdit, Tx};
+use rune::{AppHandle, AppSpec, Image, ImageCache, Tx};
 
 use crate::branches::Row;
-use crate::catalog::Entry;
-use crate::extensions::{Ext, Source};
+use crate::extensions::Ext;
 use crate::flow::Step;
 use crate::runner::{Control, Event, ExtChange};
 
@@ -191,29 +189,16 @@ impl Run {
     }
 }
 
-/// "Add from git…": where to fetch an extension from.
-pub struct GitForm {
-    pub repo: TextEdit,
-    pub r#ref: TextEdit,
-    pub path: TextEdit,
-}
-
-impl Default for GitForm {
-    fn default() -> Self {
-        GitForm { repo: TextEdit::new(""), r#ref: TextEdit::new("main"), path: TextEdit::new(".") }
-    }
-}
-
-impl GitForm {
-    /// Blank fields fall back to the defaults; None without a URL.
-    pub fn source(&self) -> Option<Source> {
-        let or = |t: &TextEdit, default: &str| Some(t.text.trim()).filter(|v| !v.is_empty()).unwrap_or(default).to_string();
-        let repo = self.repo.text.trim();
-        (!repo.is_empty()).then(|| Source { repo: repo.to_string(), r#ref: or(&self.r#ref, "main"), path: or(&self.path, ".") })
-    }
+/// The launcher's two tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Branches,
+    Extensions,
 }
 
 pub struct State {
+    pub tab: Tab,
     pub repo: PathBuf,
     pub rows: Vec<Row>,
     pub loading: bool,
@@ -227,12 +212,6 @@ pub struct State {
     /// The extension whose switch is being applied.
     pub ext_busy: Option<String>,
     pub ext_error: Option<String>,
-    /// The extension contract hooked offers, to flag incompatible catalog entries.
-    pub ext_api: Option<u64>,
-    /// "Add from catalog…": None while closed, then loading (`Some(None)`) or loaded.
-    pub catalog: Option<Option<Result<Vec<Entry>, String>>>,
-    /// "Add from git…": the form, while open.
-    pub git_form: Option<GitForm>,
     /// The desktop app's appearance setting; its scheme and corners live in `hooked_ui::theme`.
     pub theme: Theme,
     pub logo: Option<[Image; 2]>,
@@ -243,6 +222,7 @@ pub struct State {
 impl State {
     fn new() -> Self {
         State {
+            tab: Tab::Branches,
             repo: sys::repo(),
             rows: Vec::new(),
             loading: false,
@@ -254,9 +234,6 @@ impl State {
             exts_live: false,
             ext_busy: None,
             ext_error: None,
-            ext_api: None,
-            catalog: None,
-            git_form: None,
             theme: Theme::System,
             logo: None,
             images: None,
@@ -304,7 +281,6 @@ impl State {
             update(move |s| {
                 s.exts = listing.exts;
                 s.exts_live = listing.live;
-                s.ext_api = listing.api;
             });
         });
     }
@@ -330,41 +306,6 @@ impl State {
         });
     }
 
-    pub fn toggle_catalog(&mut self) {
-        if self.catalog.take().is_some() {
-            return;
-        }
-        self.catalog = Some(None);
-        let repo = self.repo.clone();
-        background(move || {
-            let r = catalog::load(&repo);
-            update(move |s| {
-                if s.catalog.is_some() {
-                    s.catalog = Some(Some(r));
-                }
-            });
-        });
-    }
-
-    pub fn toggle_git_form(&mut self) {
-        self.git_form = match self.git_form {
-            Some(_) => None,
-            None => Some(GitForm::default()),
-        };
-    }
-
-    pub fn install_from_git(&mut self) {
-        let Some(source) = self.git_form.as_ref().and_then(GitForm::source) else { return };
-        let name = source.repo.clone();
-        self.start_extension(Kind::Install, name, ExtChange::Install { source, id: None });
-    }
-
-    pub fn install(&mut self, entry: &Entry) {
-        let kind = if self.installed(&entry.id) { Kind::Update } else { Kind::Install };
-        let change = ExtChange::Install { source: entry.source.clone(), id: Some(entry.id.clone()) };
-        self.start_extension(kind, entry.id.clone(), change);
-    }
-
     /// Fetches the source recorded at install time again; the confirmation shows the new commit.
     pub fn update_extension(&mut self, ext: &Ext) {
         let Some(source) = ext.from.clone() else { return };
@@ -386,8 +327,6 @@ impl State {
         let control = Arc::new(Control::default());
         let app = sys::desktop_app_installed();
         self.run = Some(Run::extension(kind, name, control.clone()));
-        self.catalog = None;
-        self.git_form = None;
         let repo = self.repo.clone();
         background(move || {
             let root = extensions::installed_root();
@@ -491,6 +430,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extensions::Source;
 
     fn run_with_app() -> Run {
         Run::new("feat/x".into(), true, Arc::new(Control::default()))
@@ -662,19 +602,6 @@ mod tests {
         let run = Run::extension(Kind::Uninstall, "hello".into(), Arc::new(Control::default()));
         assert_eq!(run.status(Step::Fetch), None);
         assert_eq!(run.steps.len(), 3);
-    }
-
-    #[test]
-    fn the_git_form_falls_back_to_the_defaults() {
-        let mut form = GitForm::default();
-        assert_eq!(form.source(), None);
-        form.repo = TextEdit::new(" https://x/h.git ");
-        form.r#ref = TextEdit::new("");
-        form.path = TextEdit::new(" ext/h ");
-        assert_eq!(
-            form.source(),
-            Some(Source { repo: "https://x/h.git".into(), r#ref: "main".into(), path: "ext/h".into() })
-        );
     }
 
     #[test]

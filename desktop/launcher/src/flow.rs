@@ -179,8 +179,8 @@ pub fn valid_extension_id(id: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// The Fetch checks on a cloned manifest; returns its id. `expected`: the id a catalog entry or an
-/// update targets. `bundled`: whether the checkout ships an extension with that id, which would win
+/// The Fetch checks on a cloned manifest; returns its id. `expected`: the id an update
+/// targets. `bundled`: whether the checkout ships an extension with that id, which would win
 /// over the installed one and leave it rejected.
 pub fn check_manifest(
     m: &serde_json::Value,

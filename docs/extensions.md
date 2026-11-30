@@ -267,16 +267,17 @@ of sessions does not move:
 `test/extensionTools.test.mjs` pins both lists, names, descriptions and schemas, byte for byte,
 against fixtures captured before the move (with `showWork` and `showPanels` off, as they were
 captured). `test/extensionToolsHistory.test.mjs` compares the lists with every setting on, and the
-MCP instructions with the PR gate on, against the core source of `mcp/` at the commit before those
-tools moved (`git show`). Neither is ever recaptured. A server registered by hand (no
-`HOOKED_EXTENSION_TOOLS`) serves every extension on disk, by id.
+MCP instructions with the PR gate on, against a frozen copy of the core's `mcp/` from before those
+tools moved (`test/fixtures/extension-tools/history/`), with the `sessionSchedules` flag off and on.
+Neither is ever recaptured. A server registered by hand (no `HOOKED_EXTENSION_TOOLS`) serves the
+extensions on disk that `settings.json` switches on, by id.
 
 ## Installing, updating, removing
 
-Installed extensions come from git, through the launcher (EXTENSIONS section): **Add from git…**
-(URL, ref, path in the repo) or **Add from catalog…** (`extensions/catalog.json` in the hooked repo
-by default; the `catalog` setting of `~/.claude/hooked/launcher.json` points to another repo).
-The launcher stages the folder as `<id>.next` with an `.origin.json` (repo, ref, path, commit),
+The launcher (EXTENSIONS section) lists the extensions, switches them, and updates or uninstalls
+an installed one; it does not add new ones. An extension is installed by placing its folder in
+`~/.claude/hooked/extensions` (`HOOKED_EXTENSIONS_DIR`), then `POST /api/extensions/reload`.
+On an update, the launcher stages the folder as `<id>.next` with an `.origin.json` (repo, ref, path, commit),
 shows the source and commit for confirmation, moves it in place, calls
 `POST /api/extensions/reload`, checks `GET /api/extensions`, and puts the previous folder back on
 any failure. It never restarts the service. Uninstalling keeps the extension's data and settings

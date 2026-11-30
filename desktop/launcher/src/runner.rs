@@ -321,8 +321,8 @@ fn rename(log: &mut String, from: &Path, to: &Path) -> Result<(), String> {
 }
 
 pub enum ExtChange {
-    /// Install, or update when `<id>` is already there. `id`: the id a catalog entry or an update
-    /// targets; a bare git source learns it from the manifest.
+    /// Install, or update when `<id>` is already there. `id`: the id an update targets;
+    /// without it, the id comes from the manifest.
     Install { source: Source, id: Option<String> },
     Uninstall(String),
 }

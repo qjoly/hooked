@@ -4,13 +4,12 @@ use hooked_ui::widgets::{
 };
 use hooked_ui::{icons, logo, theme};
 use rune::{Cursor, Cx, El, ScrollSpec, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, StateColors, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, StateColors, Switch};
 
 use crate::branches::{self, Row};
-use crate::catalog::Entry;
 use crate::extensions::Ext;
 use crate::flow::Step;
-use crate::{GitForm, Kind, Rollback, Run, State, Status};
+use crate::{Kind, Rollback, Run, State, Status, Tab};
 
 const LOG_TAIL_LINES: usize = 30;
 /// The log tail scrolls on its own past this height, inside the run page that scrolls too.
@@ -20,6 +19,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = theme::kit(s.theme.dark(cx.system_dark()));
     let body = match &s.run {
         Some(run) => run_panel(run, &k),
+        None if s.tab == Tab::Extensions => extensions(s, &k),
         None => list(s, &k),
     };
     let base = col()
@@ -38,8 +38,19 @@ fn header(s: &State, k: &Kit, inset: f32) -> El {
     };
     let mut bar = topbar(k, inset)
         .child(mark)
-        .child(text("hooked launcher").font(k.ty.ui_medium).color(k.c.text_base).single_line())
-        .child(el().grow(1.0));
+        .child(text("hooked launcher").font(k.ty.ui_medium).color(k.c.text_base).single_line());
+    if s.run.is_none() {
+        let at = if s.tab == Tab::Extensions { 1 } else { 0 };
+        bar = bar.child(
+            SegmentedControl::new(&["Branches", "Extensions"], Some(at))
+                .label("View")
+                .fit()
+                .on_pick(|s: &mut State, i, _| s.tab = if i == 1 { Tab::Extensions } else { Tab::Branches })
+                .build(k)
+                .key("tabs"),
+        );
+    }
+    bar = bar.child(el().grow(1.0));
     if s.run.is_none() {
         bar = bar.child(
             Button::new(if s.loading { "Fetching…" } else { "Refresh" })
@@ -111,12 +122,11 @@ fn list(s: &State, k: &Kit) -> El {
     for r in &s.rows {
         out = out.child(branch_row(r, now, k));
     }
-    let (out, actions) = extensions(s, k, out);
-    page("branches", out.padding(12.0), actions, PageEnd::Top, k)
+    page("branches", out.padding(12.0), Vec::new(), PageEnd::Top, k)
 }
 
-fn extensions(s: &State, k: &Kit, mut out: El) -> (El, Vec<El>) {
-    out = out.child(row().w_full().px(10.0).pt(18.0).pb(6.0).child(section_title(k, "EXTENSIONS")));
+fn extensions(s: &State, k: &Kit) -> El {
+    let mut out = col().w_full().gap(8.0);
     if !s.exts_live && !s.exts.is_empty() {
         out = out.child(callout(k, &k.c.warning, "The service is unreachable: read from disk, switches disabled."));
     }
@@ -126,27 +136,9 @@ fn extensions(s: &State, k: &Kit, mut out: El) -> (El, Vec<El>) {
     if s.exts.is_empty() {
         out = out.child(text("No extension.").font(k.ty.text_small).color(k.c.text_muted).px(10.0));
     }
-    for e in &s.exts {
-        out = out.child(extension_row(s, e, k));
-    }
-    // Pinned under the list; what they open lands at its end, scrolled into view.
-    let actions = vec![
-        small_button(k, "Add from catalog…", "add-catalog", |s, tx| {
-            s.toggle_catalog();
-            tx.scroll_into_view("catalog");
-        }),
-        small_button(k, "Add from git…", "add-git", |s, tx| {
-            s.toggle_git_form();
-            tx.scroll_into_view("git-form");
-        }),
-    ];
-    if let Some(catalog) = &s.catalog {
-        out = out.child(catalog_panel(s, catalog.as_ref(), k));
-    }
-    if let Some(form) = &s.git_form {
-        out = out.child(git_form(form, k));
-    }
-    (out, actions)
+    // Tiles that wrap: as many per line as the window holds, each growing up to TILE_MAX.
+    let tiles = s.exts.iter().fold(row().key("ext-tiles").w_full().gap(8.0).flex_wrap(), |r, e| r.child(extension_tile(s, e, k)));
+    page("extensions", out.child(tiles).padding(12.0), Vec::new(), PageEnd::Top, k)
 }
 
 /// Where a page's scroll stays when its content grows.
@@ -194,144 +186,67 @@ fn page(key: &str, content: El, actions: Vec<El>, end: PageEnd, k: &Kit) -> El {
     )
 }
 
-fn small_button(k: &Kit, label: &str, key: &str, press: impl Fn(&mut State, &mut rune::Tx) + 'static) -> El {
-    Button::new(label).control_size(ControlSize::Small).on_press_tx(press).build(k).key(key.to_string())
-}
+const TILE_MIN: f32 = 220.0;
+const TILE_MAX: f32 = 340.0;
 
-fn catalog_panel(s: &State, catalog: Option<&Result<Vec<Entry>, String>>, k: &Kit) -> El {
-    let mut out = col().key("catalog").w_full().pt(6.0).gap(2.0);
-    match catalog {
-        None => out = out.child(text("Loading the catalog…").font(k.ty.text_small).color(k.c.text_muted).px(10.0)),
-        Some(Err(e)) => out = out.child(callout(k, &k.c.danger, format!("Could not read the catalog: {e}"))),
-        Some(Ok(entries)) if entries.is_empty() => {
-            out = out.child(text("The catalog is empty.").font(k.ty.text_small).color(k.c.text_muted).px(10.0));
-        }
-        Some(Ok(entries)) => {
-            for e in entries {
-                out = out.child(catalog_row(s, e, k));
-            }
-        }
-    }
-    out
-}
-
-/// A catalog entry with its badges; incompatible or bundled ones cannot be installed.
-fn catalog_row(s: &State, e: &Entry, k: &Kit) -> El {
-    let mut title = row().w_full().gap(8.0).center_y().child(list_row_title(k, e.label.clone()));
-    let installed = s.installed(&e.id);
-    let bundled = s.exts.iter().any(|x| x.id == e.id && x.source == "bundled");
-    let incompatible = s.ext_api.is_some_and(|api| api != e.api);
-    if installed {
-        title = title.child(pill(k, "installed", k.c.success.fg, k.c.success.bg));
-    }
-    if bundled {
-        title = title.child(pill(k, "bundled", k.c.text_muted, k.c.layer_01));
-    }
-    if incompatible {
-        title = title.child(pill(k, format!("incompatible (api {})", e.api), k.c.warning.fg, k.c.warning.bg));
-    }
-    let sub = format!("{}@{} · {}", e.source.repo, e.source.r#ref, e.description);
-    let entry = e.clone();
-    let button = Button::new(if installed { "Update" } else { "Install" })
-        .control_size(ControlSize::Small)
-        .disabled(incompatible || bundled)
-        .on_press(move |s: &mut State| s.install(&entry))
-        .build(k)
-        .key("install");
-    list_row(k, 0)
-        .key(format!("catalog-{}", e.id))
-        .label(e.label.clone())
-        .cursor(Cursor::Default)
-        .child(list_row_lines(title, list_row_subtitle(k, sub)))
-        .child(row().pl(12.0).center_y().child(button))
-}
-
-fn git_form(form: &GitForm, k: &Kit) -> El {
-    let field = |label: &str, value: &rune::TextEdit, edit: fn(&mut GitForm) -> &mut rune::TextEdit| {
-        // Grows rather than taking the full width, so two fields share a row.
-        col().grow(1.0).min_w(0.0).gap(4.0).child(section_title(k, label)).child(
-            TextInput::new(value)
-                .width(None)
-                .on_edit(move |s: &mut State| edit(s.git_form.get_or_insert_with(GitForm::default)))
-                .build(k)
-                .key(label.to_lowercase()),
-        )
-    };
-    col()
-        .key("git-form")
-        .w_full()
-        .px(10.0)
-        .pt(8.0)
-        .gap(8.0)
-        .child(row().w_full().child(field("GIT URL", &form.repo, |f| &mut f.repo)))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(field("REF", &form.r#ref, |f| &mut f.r#ref))
-                .child(field("PATH IN THE REPO", &form.path, |f| &mut f.path)),
-        )
-        .child(
-            row().child(
-                Button::new("Fetch")
-                    .control_size(ControlSize::Small)
-                    .disabled(form.source().is_none())
-                    .on_press(|s: &mut State| s.install_from_git())
-                    .build(k)
-                    .key("git-fetch"),
-            ),
-        )
-}
-
-/// An extension over where it comes from, with its switch. Applied at once by the service.
-fn extension_row(s: &State, e: &Ext, k: &Kit) -> El {
-    let mut title = row().w_full().gap(8.0).center_y().child(list_row_title(k, e.label.clone()));
-    if !e.errors.is_empty() {
-        title = title.child(pill(k, "error", k.c.danger.fg, k.c.danger.bg));
-    } else if e.enabled && e.active {
-        title = title.child(pill(k, "on", k.c.success.fg, k.c.success.bg));
-    }
-    let mut sub = e.origin();
-    if !e.description.is_empty() {
-        sub = format!("{sub} · {}", e.description);
-    }
-    if let Some(err) = e.errors.first() {
-        sub = format!("{err} · {sub}");
-    }
+/// An extension as a tile: its name and switch, what it does, where it comes from, and
+/// for an installed one its Update and Uninstall buttons.
+fn extension_tile(s: &State, e: &Ext, k: &Kit) -> El {
     let (id, on) = (e.id.clone(), e.enabled);
-    let mut actions = row().pl(12.0).gap(6.0).center_y();
-    if e.source == "installed" {
-        let (update, uninstall) = (e.clone(), e.id.clone());
-        actions = actions
-            .child(
-                Button::new("Update")
-                    .control_size(ControlSize::Small)
-                    .disabled(e.from.is_none())
-                    .help(if e.from.is_none() { "No .origin.json: installed by hand" } else { "Fetch its source again" })
-                    .on_press(move |s: &mut State| s.update_extension(&update))
-                    .build(k)
-                    .key("update"),
-            )
-            .child(
-                Button::new("Uninstall")
-                    .control_size(ControlSize::Small)
-                    .on_press(move |s: &mut State| s.uninstall(uninstall.clone()))
-                    .build(k)
-                    .key("uninstall"),
-            );
-    }
     let switch = Switch::new(on)
         .label(format!("{} on", e.label))
         .hide_label()
         .disabled(!s.exts_live || s.ext_busy.is_some() || e.errors.iter().any(|x| x.starts_with("rejected")))
         .on_toggle(move |s: &mut State| s.set_extension(id.clone(), !on))
         .build(k);
-    list_row(k, 0)
+    let mut head = row().w_full().gap(8.0).center_y().child(list_row_title(k, e.label.clone()));
+    if !e.errors.is_empty() {
+        head = head.child(pill(k, "error", k.c.danger.fg, k.c.danger.bg));
+    }
+    let head = head.child(switch);
+    let mut tile = col()
         .key(format!("ext-{}", e.id))
-        .label(e.label.clone())
-        .cursor(Cursor::Default)
-        .child(list_row_lines(title, list_row_subtitle(k, sub)))
-        .child(actions.child(switch))
+        .min_w(TILE_MIN)
+        .grow(1.0)
+        .max_w(TILE_MAX)
+        .padding(12.0)
+        .gap(6.0)
+        .radius(k.radius.md)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_weak)
+        .child(head);
+    if !e.description.is_empty() {
+        tile = tile.child(text(e.description.clone()).font(k.ty.text_xsmall).color(k.c.text_muted).wrap().max_lines(2));
+    }
+    if let Some(err) = e.errors.first() {
+        tile = tile.child(text(err.clone()).font(k.ty.text_xsmall).color(k.c.danger.fg).wrap().max_lines(2));
+    }
+    tile = tile.child(list_row_subtitle(k, e.origin()));
+    if e.source == "installed" {
+        let (update, uninstall) = (e.clone(), e.id.clone());
+        tile = tile.child(
+            row()
+                .gap(6.0)
+                .pt(4.0)
+                .child(
+                    Button::new("Update")
+                        .control_size(ControlSize::Small)
+                        .disabled(e.from.is_none())
+                        .help(if e.from.is_none() { "No .origin.json: installed by hand" } else { "Fetch its source again" })
+                        .on_press(move |s: &mut State| s.update_extension(&update))
+                        .build(k)
+                        .key("update"),
+                )
+                .child(
+                    Button::new("Uninstall")
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut State| s.uninstall(uninstall.clone()))
+                        .build(k)
+                        .key("uninstall"),
+                ),
+        );
+    }
+    tile
 }
 
 /// A sidebar row: the branch over its last commit.
@@ -593,6 +508,7 @@ mod tests {
 
     fn state(rows: usize) -> State {
         State {
+            tab: Tab::Branches,
             repo: "/tmp/hooked".into(),
             rows: (0..rows).map(row).collect(),
             loading: false,
@@ -604,9 +520,6 @@ mod tests {
             exts_live: true,
             ext_busy: None,
             ext_error: None,
-            ext_api: Some(1),
-            catalog: None,
-            git_form: None,
             theme: hooked_ui::theme::Theme::Dark,
             logo: None,
             images: None,
@@ -668,30 +581,43 @@ mod tests {
     }
 
     #[test]
-    fn the_add_buttons_stay_in_a_small_window_with_many_branches_and_extensions() {
-        let mut s = state(40);
-        s.exts = (0..6).map(ext).collect();
-        let mut rt = runtime(s, (520.0, 360.0));
+    fn extensions_show_as_tiles_that_wrap() {
+        let mut s = state(2);
+        s.tab = Tab::Extensions;
+        s.exts = (0..3).map(ext).collect();
+        let mut rt = runtime(s, (640.0, 900.0));
         settle(&mut rt);
-        assert_in_window(&rt, "add-catalog");
-        assert_in_window(&rt, "add-git");
-        // Still there at the end of the list, under the last extension.
-        scroll_to_end(&mut rt);
-        assert_in_window(&rt, "add-catalog");
-        assert_in_window(&rt, "add-git");
-        assert!(bottom(rect(&rt, "add-git")) <= rt.window_viewport().1 + 0.5);
+        let [a, b, c] = ["ext-ext-0", "ext-ext-1", "ext-ext-2"].map(|key| rect(&rt, key));
+        // Side by side, then the third wraps to the next line.
+        assert!((a[1] - b[1]).abs() < 0.5 && b[0] > a[0] + a[2]);
+        assert!(c[1] >= bottom(a));
+        for r in [a, b, c] {
+            assert!(r[2] >= TILE_MIN - 0.5 && r[2] <= TILE_MAX + 0.5, "tile width {}", r[2]);
+        }
     }
 
-    /// 40 branches, then one extension: the list's last row.
+    /// 40 branches: the list's last row.
     fn listed() -> (State, String) {
-        let mut s = state(40);
-        s.exts = vec![ext(0)];
-        (s, "ext-ext-0".into())
+        (state(40), "branch-feat/branch-39".into())
     }
 
-    /// Where the scrolling list ends: the top of the action bar pinned under it.
+    #[test]
+    fn branches_and_extensions_are_two_tabs() {
+        let mut s = state(3);
+        s.exts = vec![ext(0)];
+        let mut rt = runtime(s, (640.0, 600.0));
+        settle(&mut rt);
+        let drawn = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting);
+        assert!(drawn(&rt, "branch-feat/branch-0") && !drawn(&rt, "ext-ext-0"));
+        rt.update(|s, _| s.tab = Tab::Extensions);
+        settle(&mut rt);
+        assert!(drawn(&rt, "ext-ext-0") && !drawn(&rt, "branch-feat/branch-0"));
+        assert!(drawn(&rt, "tabs"));
+    }
+
+    /// Where the scrolling list ends: the bottom of the window (no action bar under it).
     fn list_end(rt: &Runtime<State>) -> f32 {
-        rect(rt, "branches-actions")[1]
+        rt.window_viewport().1
     }
 
     #[test]
@@ -702,7 +628,7 @@ mod tests {
             scroll_to_end(&mut rt);
             assert_in_window(&rt, &last);
             // The content's bottom padding scrolls into view too: the row does not end flush with
-            // the action bar, as when the padding sat on the viewport.
+            // the window's bottom, as when the padding sat on the viewport.
             assert!((list_end(&rt) - bottom(rect(&rt, &last)) - 12.0).abs() < 0.5, "at {size:?}");
         }
     }

@@ -49,8 +49,6 @@ pub struct Listing {
     pub exts: Vec<Ext>,
     /// Read from the service: the switches work. Otherwise read from disk.
     pub live: bool,
-    /// The extension contract hooked offers (`EXTENSION_API`): the service's, else the checkout's.
-    pub api: Option<u64>,
 }
 
 /// Written into an installed extension's folder by the launcher; the service shows it as `origin`.
@@ -224,10 +222,10 @@ fn roots(repo: &Path) -> Vec<(PathBuf, &'static str)> {
 
 pub fn list(repo: &Path) -> Listing {
     match Http.listing() {
-        Ok(v) => Listing { exts: from_service(&v), live: true, api: v["api"].as_u64() },
+        Ok(v) => Listing { exts: from_service(&v), live: true },
         Err(_) => {
             let settings = read_json(&data_dir().join("settings.json")).unwrap_or(Value::Null);
-            Listing { exts: from_disk(&roots(repo), &settings), live: false, api: api_from_checkout(repo) }
+            Listing { exts: from_disk(&roots(repo), &settings), live: false }
         }
     }
 }
