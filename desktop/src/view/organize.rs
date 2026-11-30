@@ -924,7 +924,7 @@ fn account(s: &Hooked, k: &Kit, a: &crate::account::AccountWin) -> El {
     modal(k, "account-modal", "Accounts", scroll)
 }
 
-fn plan_of(info: &serde_json::Value) -> Option<String> {
+pub(super) fn plan_of(info: &serde_json::Value) -> Option<String> {
     let t = info["subscriptionType"]
         .as_str()
         .filter(|t| !t.is_empty())?;
