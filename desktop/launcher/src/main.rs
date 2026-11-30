@@ -6,6 +6,7 @@ mod branches;
 mod extensions;
 mod flow;
 mod runner;
+mod search;
 mod sys;
 mod view;
 
@@ -17,7 +18,7 @@ use hooked_ui::logo;
 use hooked_ui::theme::{Look, PREFS_ID, Theme};
 use hooked_ui::widgets;
 use rune::prefs::Prefs;
-use rune::{AppHandle, AppSpec, Image, ImageCache, Tx};
+use rune::{AppHandle, AppSpec, Image, ImageCache, TextEdit, Tx};
 
 use crate::branches::Row;
 use crate::extensions::Ext;
@@ -199,6 +200,9 @@ pub enum Tab {
 
 pub struct State {
     pub tab: Tab,
+    /// Each tab's search field, kept across tab switches and runs.
+    pub branch_query: TextEdit,
+    pub ext_query: TextEdit,
     pub repo: PathBuf,
     pub rows: Vec<Row>,
     pub loading: bool,
@@ -223,6 +227,8 @@ impl State {
     fn new() -> Self {
         State {
             tab: Tab::Branches,
+            branch_query: TextEdit::default(),
+            ext_query: TextEdit::default(),
             repo: sys::repo(),
             rows: Vec::new(),
             loading: false,
@@ -365,6 +371,11 @@ impl State {
 }
 
 fn background(work: impl FnOnce() + Send + 'static) {
+    // Unit tests press the view's buttons; the tasks behind them would reach git, the running
+    // service and the real extensions folder.
+    if cfg!(test) {
+        return;
+    }
     let _ = std::thread::Builder::new().name("launcher-task".into()).spawn(work);
 }
 

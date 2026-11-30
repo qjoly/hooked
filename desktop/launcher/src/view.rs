@@ -3,12 +3,13 @@ use hooked_ui::widgets::{
     pill, section_title, step_glyph, topbar,
 };
 use hooked_ui::{icons, logo, theme};
-use rune::{Cursor, Cx, El, ScrollSpec, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, StateColors, Switch};
+use rune::{Cursor, Cx, El, ScrollSpec, TextEdit, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, StateColors, Switch, TextInput};
 
 use crate::branches::{self, Row};
 use crate::extensions::Ext;
 use crate::flow::Step;
+use crate::search;
 use crate::{Kind, Rollback, Run, State, Status, Tab};
 
 const LOG_TAIL_LINES: usize = 30;
@@ -118,11 +119,56 @@ fn list(s: &State, k: &Kit) -> El {
     if s.rows.is_empty() && s.loading {
         out = out.child(text("Loading branches…").font(k.ty.text_small).color(k.c.text_muted).px(10.0));
     }
+    let q = &s.branch_query.text;
+    let shown: Vec<&Row> = s.rows.iter().filter(|r| shows_branch(q, r)).collect();
+    if shown.is_empty() && !s.rows.is_empty() {
+        out = out.child(no_match(k, "branch", q));
+    }
     let now = crate::now();
-    for r in &s.rows {
+    for r in shown {
         out = out.child(branch_row(r, now, k));
     }
-    page("branches", out.padding(12.0), Vec::new(), PageEnd::Top, k)
+    let field = search_field(k, &s.branch_query, "Search branches…", "branch-query", |s| &mut s.branch_query);
+    searchable(field, page("branches", out.padding(12.0), Vec::new(), PageEnd::Top, k))
+}
+
+/// What a branch row shows: its name, and its last commit's subject and author.
+fn shows_branch(q: &str, r: &Row) -> bool {
+    let b = &r.branch;
+    search::matches(q, [b.name.as_str(), b.subject.as_str(), b.author.as_str()])
+}
+
+fn shows_extension(q: &str, e: &Ext) -> bool {
+    search::matches(q, [e.label.as_str(), e.id.as_str(), e.description.as_str()])
+}
+
+/// The desktop app's search field (its Memory and Skills pages), full width over the tab's content.
+fn search_field(k: &Kit, edit: &TextEdit, placeholder: &str, key: &str, field: fn(&mut State) -> &mut TextEdit) -> El {
+    TextInput::new(edit)
+        .placeholder(placeholder)
+        .width(None)
+        .on_edit(field)
+        .build(k)
+        .key(key.to_string())
+}
+
+/// The search field sits outside the page's scroll, so it stays in view while the list scrolls.
+fn searchable(field: El, page: El) -> El {
+    col()
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .child(row().w_full().px(12.0).pt(12.0).child(field))
+        .child(page)
+}
+
+fn no_match(k: &Kit, what: &str, q: &str) -> El {
+    text(format!("No {what} matches \"{}\"", q.trim()))
+        .key("no-match")
+        .font(k.ty.text_small)
+        .color(k.c.text_muted)
+        .px(10.0)
 }
 
 fn extensions(s: &State, k: &Kit) -> El {
@@ -133,12 +179,17 @@ fn extensions(s: &State, k: &Kit) -> El {
     if let Some(e) = &s.ext_error {
         out = out.child(callout(k, &k.c.danger, e.clone()));
     }
+    let q = &s.ext_query.text;
+    let shown: Vec<&Ext> = s.exts.iter().filter(|e| shows_extension(q, e)).collect();
     if s.exts.is_empty() {
         out = out.child(text("No extension.").font(k.ty.text_small).color(k.c.text_muted).px(10.0));
+    } else if shown.is_empty() {
+        out = out.child(no_match(k, "extension", q));
     }
     // Tiles that wrap: as many per line as the window holds, each growing up to TILE_MAX.
-    let tiles = s.exts.iter().fold(row().key("ext-tiles").w_full().gap(8.0).flex_wrap(), |r, e| r.child(extension_tile(s, e, k)));
-    page("extensions", out.child(tiles).padding(12.0), Vec::new(), PageEnd::Top, k)
+    let tiles = shown.into_iter().fold(row().key("ext-tiles").w_full().gap(8.0).flex_wrap(), |r, e| r.child(extension_tile(s, e, k)));
+    let field = search_field(k, &s.ext_query, "Search extensions…", "ext-query", |s| &mut s.ext_query);
+    searchable(field, page("extensions", out.child(tiles).padding(12.0), Vec::new(), PageEnd::Top, k))
 }
 
 /// Where a page's scroll stays when its content grows.
@@ -509,6 +560,8 @@ mod tests {
     fn state(rows: usize) -> State {
         State {
             tab: Tab::Branches,
+            branch_query: TextEdit::default(),
+            ext_query: TextEdit::default(),
             repo: "/tmp/hooked".into(),
             rows: (0..rows).map(row).collect(),
             loading: false,
@@ -668,6 +721,145 @@ mod tests {
         rt.update(|s, _| s.rows.insert(1, row(99)));
         settle(&mut rt);
         assert!((rect(&rt, "branch-feat/branch-20")[1] - before[1]).abs() < 0.5);
+    }
+
+    fn drawn(rt: &Runtime<State>, key: &str) -> bool {
+        rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+    }
+
+    fn click(rt: &mut Runtime<State>, key: &str) {
+        let r = rect(rt, key);
+        let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    }
+
+    /// Clicks into the search field `key` and types `query` in it.
+    fn search(rt: &mut Runtime<State>, key: &str, query: &str) {
+        click(rt, key);
+        rt.paste(query);
+        settle(rt);
+    }
+
+    fn extensions_tab(n: usize) -> State {
+        let mut s = state(3);
+        s.tab = Tab::Extensions;
+        s.exts = (0..n).map(ext).collect();
+        s.exts[1].description = "Shows a gauge.".into();
+        s
+    }
+
+    #[test]
+    fn typing_in_the_branch_search_keeps_the_matching_rows() {
+        let mut rt = runtime(state(12), (640.0, 600.0));
+        settle(&mut rt);
+        assert_in_window(&rt, "branch-query");
+        search(&mut rt, "branch-query", "BRANCH-1");
+        // branch-1, branch-10, branch-11: by name, whatever the case.
+        assert!(drawn(&rt, "branch-feat/branch-1") && drawn(&rt, "branch-feat/branch-11"));
+        assert!(!drawn(&rt, "branch-feat/branch-2") && !drawn(&rt, "no-match"));
+        rt.update(|s, _| s.branch_query = TextEdit::new("change 7"));
+        settle(&mut rt);
+        assert!(drawn(&rt, "branch-feat/branch-7") && !drawn(&rt, "branch-feat/branch-1"));
+    }
+
+    #[test]
+    fn the_extension_search_matches_name_id_and_description() {
+        let mut rt = runtime(extensions_tab(3), (640.0, 600.0));
+        settle(&mut rt);
+        assert_in_window(&rt, "ext-query");
+        for (q, key) in [("extension 2", "ext-ext-2"), ("EXT-0", "ext-ext-0"), ("gauge", "ext-ext-1")] {
+            rt.update(move |s, _| s.ext_query = TextEdit::new(q));
+            settle(&mut rt);
+            let keys = ["ext-ext-0", "ext-ext-1", "ext-ext-2"];
+            assert!(keys.iter().all(|k| drawn(&rt, k) == (*k == key)), "{q}");
+        }
+    }
+
+    fn no_match_text(rt: &Runtime<State>) -> Option<String> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some("no-match") && !e.exiting)?.text
+    }
+
+    #[test]
+    fn a_search_with_no_match_says_so() {
+        let mut s = state(5);
+        s.branch_query = TextEdit::new("nope");
+        s.ext_query = TextEdit::new("nada");
+        s.exts = vec![ext(0)];
+        let mut rt = runtime(s, (640.0, 600.0));
+        settle(&mut rt);
+        assert_eq!(no_match_text(&rt).as_deref(), Some("No branch matches \"nope\""));
+        rt.update(|s, _| s.tab = Tab::Extensions);
+        settle(&mut rt);
+        assert_eq!(no_match_text(&rt).as_deref(), Some("No extension matches \"nada\""));
+    }
+
+    #[test]
+    fn the_search_field_stays_in_view_while_the_list_scrolls() {
+        let (s, last) = listed();
+        let mut rt = runtime(s, (520.0, 360.0));
+        scroll_to_end(&mut rt);
+        assert_in_window(&rt, &last);
+        assert_in_window(&rt, "branch-query");
+    }
+
+    #[test]
+    fn each_tab_keeps_its_query_across_tab_switches_and_runs() {
+        let mut s = state(12);
+        s.exts = (0..3).map(ext).collect();
+        let mut rt = runtime(s, (640.0, 600.0));
+        settle(&mut rt);
+        search(&mut rt, "branch-query", "branch-7");
+        rt.update(|s, _| s.tab = Tab::Extensions);
+        settle(&mut rt);
+        search(&mut rt, "ext-query", "extension 1");
+        rt.update(|s, _| s.tab = Tab::Branches);
+        settle(&mut rt);
+        assert!(drawn(&rt, "branch-feat/branch-7") && !drawn(&rt, "branch-feat/branch-0"));
+        let mut run = failed_run(1);
+        if let Some(f) = run.failure.as_mut() {
+            f.rollback = Rollback::NotNeeded;
+        }
+        rt.update(move |s, _| s.run = Some(run));
+        settle(&mut rt);
+        assert!(!drawn(&rt, "branch-query"));
+        rt.update(|s, _| s.close_run());
+        settle(&mut rt);
+        assert!(drawn(&rt, "branch-feat/branch-7") && !drawn(&rt, "branch-feat/branch-0"));
+        rt.update(|s, _| s.tab = Tab::Extensions);
+        settle(&mut rt);
+        assert!(drawn(&rt, "ext-ext-1") && !drawn(&rt, "ext-ext-0"));
+        rt.update(|s, _| assert_eq!((s.branch_query.text.as_str(), s.ext_query.text.as_str()), ("branch-7", "extension 1")));
+    }
+
+    /// The run a button started: its kind and target.
+    fn started(rt: &mut Runtime<State>) -> Option<(Kind, String)> {
+        let mut out = None;
+        rt.update(|s, _| out = s.run.as_ref().map(|r| (r.kind, r.name.clone())));
+        out
+    }
+
+    #[test]
+    fn a_button_on_a_filtered_list_acts_on_the_row_it_shows() {
+        // The top row is branch-7, where branch-0 sits unfiltered.
+        let mut rt = runtime(state(12), (640.0, 600.0));
+        settle(&mut rt);
+        let top = rect(&rt, "branch-feat/branch-0")[1];
+        rt.update(|s, _| s.branch_query = TextEdit::new("branch-7"));
+        settle(&mut rt);
+        assert!((rect(&rt, "branch-feat/branch-7")[1] - top).abs() < 0.5);
+        click(&mut rt, "switch");
+        assert_eq!(started(&mut rt), Some((Kind::Switch, "feat/branch-7".into())));
+
+        let mut s = extensions_tab(3);
+        s.ext_query = TextEdit::new("extension 2");
+        let mut rt = runtime(s, (640.0, 600.0));
+        settle(&mut rt);
+        click(&mut rt, "uninstall");
+        assert_eq!(started(&mut rt), Some((Kind::Uninstall, "ext-2".into())));
     }
 
     fn failed_run(log_lines: usize) -> Run {
