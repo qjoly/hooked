@@ -133,15 +133,24 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                 .build(k)
                 .key("pane-back"),
         )
-        .child(
-            text(s.title_of(x))
-                .font(k.ty.body_medium)
-                .color(k.c.text_base)
-                .truncate()
-                .shrink()
-                .min_w(60.0)
-                .key("sess-name"),
-        )
+        .child(match s.renaming.as_ref().filter(|(rid, _)| *rid == x.id) {
+            Some((_, edit)) => super::rename_input(k, edit),
+            None => {
+                let rename = x.id.clone();
+                k.interactive(
+                    text(s.title_of(x))
+                        .font(k.ty.body_medium)
+                        .color(k.c.text_base)
+                        .truncate()
+                        .shrink()
+                        .min_w(60.0)
+                        .key("sess-name")
+                        .cursor(Cursor::Text),
+                )
+                .help("Rename this session")
+                .on_press(move |s: &mut Hooked| s.start_rename(&rename))
+            }
+        })
         .children(x.remote.iter().map(|r| super::remote_badge(k, r).key("remote-badge")))
         .children(
             x.profile

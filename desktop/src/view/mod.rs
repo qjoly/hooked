@@ -803,6 +803,25 @@ pub(super) fn snooze_menu(
     m.build(k, layer)
 }
 
+/// The inline field of a session rename (sidebar row and session header); Esc cancels.
+pub(super) fn rename_input(k: &Kit, edit: &rune::TextEdit) -> El {
+    rune_kit::TextInput::new(edit)
+        .width(None)
+        .on_edit(|s: &mut Hooked| &mut s.renaming.as_mut().expect("renaming").1)
+        .on_submit(|s: &mut Hooked, _| s.commit_rename())
+        .on_key(|s: &mut Hooked, ev: &rune::KeyEvent, _| {
+            if ev.key == rune::Key::Escape {
+                s.renaming = None;
+                return true;
+            }
+            false
+        })
+        .build(k)
+        .key("rename")
+        .grow(1.0)
+        .min_w(0.0)
+}
+
 fn session_row(
     s: &Hooked,
     x: &Session,
@@ -850,21 +869,7 @@ fn session_row(
     let selected = s.page == Page::Session && s.selected.as_deref() == Some(x.id.as_str());
     let renaming = s.renaming.as_ref().filter(|(rid, _)| *rid == x.id);
     let title: El = match renaming {
-        Some((_, edit)) => rune_kit::TextInput::new(edit)
-            .width(None)
-            .on_edit(|s: &mut Hooked| &mut s.renaming.as_mut().expect("renaming").1)
-            .on_submit(|s: &mut Hooked, _| s.commit_rename())
-            .on_key(|s: &mut Hooked, ev: &rune::KeyEvent, _| {
-                if ev.key == rune::Key::Escape {
-                    s.renaming = None;
-                    return true;
-                }
-                false
-            })
-            .build(k)
-            .key("rename")
-            .grow(1.0)
-            .min_w(0.0),
+        Some((_, edit)) => rename_input(k, edit),
         None => list_row_title(k, label),
     };
     let mut line1 = row().grow(1.0).min_w(0.0).gap(6.0).center_y();
