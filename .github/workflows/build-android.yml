@@ -1,19 +1,15 @@
 name: build-android
 
 # The Android APK. Called by ci.yml (a pull request touching android/) and prerelease.yml.
-# Every call builds the release APK; it is signed with the pre-release key when the caller passes it
-# (ANDROID_KEYSTORE_BASE64 and the three that go with it), otherwise with the runner's own debug key,
-# which Android will not accept as an update of an app installed from another build.
+# It is signed with the pre-release key when the caller passes it (the ANDROID_KEYSTORE_BASE64 and
+# ANDROID_KEYSTORE_PASSWORD secrets), so that a build installs over the previous one. Without it, the
+# runner's own throwaway debug key signs it, and Android will not take it as an update.
 on:
   workflow_call:
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
       ANDROID_KEYSTORE_PASSWORD:
-        required: false
-      ANDROID_KEY_ALIAS:
-        required: false
-      ANDROID_KEY_PASSWORD:
         required: false
 
 permissions:
@@ -39,8 +35,6 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
             echo "::warning::No signing key: the APK is signed with a throwaway key and cannot update an installed build."
@@ -50,8 +44,6 @@ jobs:
           {
             echo "HOOKED_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
             echo "HOOKED_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
-            echo "HOOKED_KEY_ALIAS=$KEY_ALIAS"
-            echo "HOOKED_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
           } >> "$GITHUB_ENV"
       - name: Build
         working-directory: android

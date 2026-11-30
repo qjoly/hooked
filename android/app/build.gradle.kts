@@ -4,8 +4,9 @@ plugins {
 }
 
 // The pre-release workflow passes a build number that grows with every commit
-// (-Phooked.versionCode / -Phooked.versionName), and the keystore it signs with (HOOKED_KEYSTORE_*).
-// A local build passes neither and keeps the values below and the debug key.
+// (-Phooked.versionCode / -Phooked.versionName) and the keystore it signs with (HOOKED_KEYSTORE_FILE
+// and HOOKED_KEYSTORE_PASSWORD). A local build passes none of them: it keeps the values below and
+// the debug key.
 val buildNumber = providers.gradleProperty("hooked.versionCode").orNull?.toInt()
 val buildName = providers.gradleProperty("hooked.versionName").orNull
 val keystoreFile = providers.environmentVariable("HOOKED_KEYSTORE_FILE").orNull
@@ -24,13 +25,13 @@ android {
 
     signingConfigs {
         // Android only installs an update signed with the key of the installed app, so the
-        // pre-release builds all need the same one.
+        // pre-release builds all need the same one (a secret of the repository, never committed).
         if (keystoreFile != null) {
             create("prerelease") {
                 storeFile = file(keystoreFile)
                 storePassword = providers.environmentVariable("HOOKED_KEYSTORE_PASSWORD").get()
-                keyAlias = providers.environmentVariable("HOOKED_KEY_ALIAS").get()
-                keyPassword = providers.environmentVariable("HOOKED_KEY_PASSWORD").get()
+                keyAlias = "hooked"
+                keyPassword = storePassword
             }
         }
     }
