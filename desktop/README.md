@@ -231,3 +231,4 @@ the page off): the same MCP tools over made-up incidents kept in memory, so a me
 can be exercised without touching a real incident. `cargo test` runs them against it.
 
 With these flags the app loads the data synchronously before the first frame, so the PNG shows it.
+Test line for the PR approval gate.
