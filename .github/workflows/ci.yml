@@ -3,9 +3,6 @@ name: ci
 # Tests on every pull request, and the platform builds when what they build from changed.
 on:
   pull_request:
-  # TEMPORARY, to try the workflows from the branch before the pull request exists.
-  push:
-    branches: ['ci/**']
 
 concurrency:
   group: ci-${{ github.ref }}

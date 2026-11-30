@@ -5,9 +5,7 @@ name: prerelease
 # image is image.yml's job and already follows main.
 on:
   push:
-    # TEMPORARY: 'ci/**' is there to try the builds from the branch (nothing is published from it).
-    # Removed before the pull request.
-    branches: [main, 'ci/**']
+    branches: [main]
   workflow_dispatch:
 
 # One run at a time, the newest last: a run in progress is not cut off in the middle of a publish,
