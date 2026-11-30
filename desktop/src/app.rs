@@ -80,6 +80,10 @@ pub enum Popup {
     Nav,
     Model,
     Effort,
+    /// The mode, model and effort shown under the composer, each a menu of its own.
+    HintMode,
+    HintModel,
+    HintEffort,
 }
 
 pub struct Attachment {
@@ -2414,6 +2418,7 @@ pub fn composer_changed(&mut self) {
         let Some(id) = self.selected.clone() else {
             return;
         };
+        self.popup = None;
         if let Some(d) = self.detail.as_mut() {
             d.permission_mode = Some(mode.into());
         }
