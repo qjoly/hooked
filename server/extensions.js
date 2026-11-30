@@ -343,7 +343,10 @@ async function loadExtension(scan) {
     tools: has('tools.cjs') ? loadToolDefs(path.join(srcDir, 'tools.cjs'), STUB_HELPERS).map((t) => t.name) : [],
     page: null,
   };
-  entry.ctx = buildContext({ id: scan.id, service: REG.service, settings: () => readExtensionSettings(scan.id, schema), reservedTags });
+  entry.ctx = buildContext({
+    id: scan.id, service: REG.service, settings: () => readExtensionSettings(scan.id, schema), reservedTags,
+    extensionActive: (other) => { const e = REG.loaded.get(other); return !!e && isActive(e, readSettings()); },
+  });
   const apiFactory = await importFrom('api.js');
   if (apiFactory) entry.routes = apiFactory(entry.ctx) || {};
   const section = !!scan.manifest.contributes?.settingsSection;

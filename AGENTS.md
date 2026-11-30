@@ -111,6 +111,11 @@ Claude Code sessions run inside the hooked process, through the Agent SDK's `que
 
 - The first prompt is sent right away. The SDK buffers input until the CLI is ready, so there is nothing to wait for or detect.
 
+- **Loop guard** (`src/lib/loopGuard.js`): 4 failing tool calls in a row with the same tool and input
+  interrupt the turn and set `st.stuck` (shown as a banner) until the user replies. Claude is
+  tracked in `readLoop` (`trackClaudeTools`), pi through `st.onToolResult` from its
+  `tool_execution_*` events. Seen live: codestral resent one broken `codemode` script 20 times.
+
 - **The prompt cache lives on the server, not in the process.** It is keyed on the exact bytes of
   the prefix (tools, then system, then messages) and lives for 1 h after the start of the last
   request (the CLI's automatic TTL on a subscription within plan limits; 5 min in overage or with
@@ -227,7 +232,9 @@ Every session belongs to exactly one group. A session on its own is an implicit 
 
 Every optional feature is an extension: one folder each (`extensions/<id>/` with an
 `extension.json`), switched as a whole in Settings → Extensions (`settings.extensions`). Pages:
-Stats, Digest, Memory, Skills, Prompts, Cron, GitHub, incident.io, Flows. Session lens: Trace.
+Stats, Digest, Memory, Skills, Prompts, Cron, GitHub, incident.io, Flows, Learning (off by default: a
+`featureFlags.learning` left on carries over to its switch, `learningFromFlag` in
+`server/settings.js`). Session lens: Trace.
 Window: Grafana views. Agent tools only: Show your work, Panels. Instructions: PR approval gate.
 Settings and background work: the 5-hour window (`warmup`), Remote control, Auto-pull, Worktree
 cleanup, Auto-tags. The full list, the contract and what stays in the core and why are in
@@ -269,6 +276,25 @@ touching the extension.
 - **Never mutate `process.env` in the service.** The page compiler runs `vite.build()` in a child
   process for that reason: Vite sets `NODE_ENV`, and resumed sessions inherited it.
 - `settings.modules` and `GET /api/modules` survive only as a mirror and an alias for Android.
+
+## Scheduled tasks in a session (`server/sessionSchedules.js`, flag `sessionSchedules`)
+
+A prompt sent into an existing session, with its context: once (`in 30m`, `at 15:00`), every N, or on
+a cron schedule. The Cron extension starts a new session per run; this does not. After Hermes' `/loop`.
+
+- **Three ways in**: `/later …` in the composer (intercepted in `pushReply` through
+  `agentExtensions.onCommand`, never sent to the model), the dock card (shown only once the session
+  has a task: opt-in), and the MCP tools
+  `schedule_in_session` / `list_session_schedules` / `cancel_session_schedule` (own session by
+  launch key, so not for pi). `/loop` and `/schedule` stay Claude Code's.
+- **A run is an ordinary user message**, sent only while the session is idle (no turn, no pending
+  question); missed runs collapse into one, and the next run is anchored on the fire. A session that
+  is not live is resumed with the run as its prompt; an archived one pauses the task.
+- **Stops**: `LOOP_COMPLETE` on its own line in the reply, `--times`, 100 runs (pauses). Interrupting
+  a run pauses it. Firing is service-only (it resumes sessions), like the Cron scheduler.
+- The core's cron parser is `src/lib/cron.js`. The Cron extension cannot import the core, so it
+  keeps an identical copy in `extensions/cron/lib/cron.js` and tests that one;
+  `test/cronParserCopy.test.mjs` keeps the two byte for byte equal.
 
 ## Incognito mode (`ui.incognito`, `incognito` flag in `session-meta.json`)
 
@@ -434,6 +460,15 @@ The trap that shapes everything:
 - The launch (`toolUseResult.status === "async_launched"`) and the completion
   (`<task-notification>`, with the same three redundant carriers as `server/background.js`) both
   live in the main transcript.
+
+## Theme tokens (`src/app.css`, `docs/theming.md`)
+
+- **No literal radius or spacing in a component.** Use `var(--radius-N)` / `var(--space-N)` (named
+  after their px value), so `--roundness`, `--radius-max` and `--density` reach every element.
+  `test/themeTokens.test.mjs` fails on a literal; a new value needs its token in app.css's shape
+  and spacing block.
+- The user's `theme.css` is linked after `<body>`'s content in `app.html`, so it also follows Vite's
+  dev `<style>` tags, and reloads live through the `userTheme` SSE event.
 
 ## Svelte 5
 

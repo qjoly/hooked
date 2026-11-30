@@ -37,8 +37,9 @@ import { broadcastEvent } from '../../src/lib/server/live.js';
 const EXTENSION_API = 1;
 
 // `settings` reads the extension's declarative values; the registry owns that file.
-// `reservedTags` lists the status tags features own (the registry's).
-function buildContext({ id, service, settings, reservedTags = () => ['incognito'] }) {
+// `reservedTags` lists the status tags features own (the registry's); `extensionActive(id)` says
+// whether another extension is loaded, switched on and running.
+function buildContext({ id, service, settings, reservedTags = () => ['incognito'], extensionActive = () => false }) {
   const dataDir = path.join(HOOKED_DIR, 'extension-data', id);
   return Object.freeze({
     id,
@@ -65,6 +66,7 @@ function buildContext({ id, service, settings, reservedTags = () => ['incognito'
     liveSessionCwds, renameGroup,
     // The session a hooked MCP server speaks for (its HOOKED_LAUNCH_KEY), null when not driven.
     sessionIdForLaunchKey,
+    extensionActive,
     readTags, setTags, reservedTags, scanAllSessions, findSessionAny, readSessionMeta, setSessionMeta, buildConversation,
     sessionTranscriptPath, agentTranscriptPath,
     engineOf, engineForSession,

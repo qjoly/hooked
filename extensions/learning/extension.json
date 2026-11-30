@@ -1,0 +1,11 @@
+{
+  "id": "learning",
+  "label": "Learning",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Driven sessions review themselves and keep what they learned as skills in a library of hooked's own.",
+  "icon": "lightbulb",
+  "default": false,
+  "legacy": true,
+  "page": { "key": "learning", "order": 95, "tint": "var(--accent)" }
+}

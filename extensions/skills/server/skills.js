@@ -76,6 +76,15 @@ function pluginSkills() {
   return out;
 }
 
+// The Learning extension's library: a plugin hooked passes to its own sessions (extensions/learning), so it
+// is not in installed_plugins.json. Same path rule as extensions/learning/server/library.js.
+function learnedSkills() {
+  if (!ctx.extensionActive('learning')) return [];
+  const root = path.join(process.env.HOOKED_LEARNED_DIR || path.join(ctx.hookedDir, 'learned'), 'skills');
+  return scanRoot(root, 'plugin', { plugin: 'hooked-learned', enabled: true })
+    .map((s) => ({ ...s, name: `hooked-learned:${s.name}` }));
+}
+
 // pi's skill roots (as pi's GLOBAL_SKILLS_DIR): <cwd>/.pi/skills, <cwd>/.agents/skills,
 // <pi agent dir>/skills, ~/.agents/skills.
 function piSkillRoots(cwds) {
@@ -117,6 +126,7 @@ export function listSkills(cwds = [], provider = undefined) {
     ...scanRoot(path.join(ctx.home, '.claude', 'skills'), 'user', { provider: 'claude' }),
     ...projects.flatMap((cwd) => scanRoot(path.join(cwd, '.claude', 'skills'), 'project', { project: cwd, provider: 'claude' })),
     ...pluginSkills(),
+    ...learnedSkills(),
   ];
   const all = provider === 'all' ? [...claude, ...listPiSkills(cwds)] : claude;
   // A session opened in the home directory would list the user skills a second time as project ones.

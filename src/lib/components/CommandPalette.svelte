@@ -327,14 +327,14 @@
   .palette-overlay {
     position: fixed; inset: 0; z-index: 1000;
     background: var(--overlay);
-    display: flex; justify-content: center; padding-top: min(20vh, 120px);
+    display: flex; justify-content: center; padding-top: min(20vh, var(--space-120));
   }
   .palette {
     width: min(640px, calc(100vw - 32px));
     max-height: min(480px, 70vh);
     background: var(--bg2);
     border: 1px solid var(--border2);
-    border-radius: 12px;
+    border-radius: var(--radius-12);
     box-shadow: 0 16px 48px -8px rgba(0,0,0,.4);
     display: flex; flex-direction: column;
     overflow: hidden;
@@ -342,8 +342,8 @@
   }
   .palette.tall { max-height: min(720px, 85vh); }
   .palette-input-row {
-    display: flex; align-items: center; gap: 8px;
-    padding: 12px 16px;
+    display: flex; align-items: center; gap: var(--space-8);
+    padding: var(--space-12) var(--space-16);
     border-bottom: 1px solid var(--border);
   }
   .palette-search-icon { flex: 0 0 auto; color: var(--muted); }
@@ -356,23 +356,23 @@
     flex: 0 0 auto;
     font: 11px/1 var(--mono); color: var(--muted);
     background: var(--bg3); border: 1px solid var(--border);
-    border-radius: 4px; padding: 2px 6px;
+    border-radius: var(--radius-4); padding: var(--space-2) var(--space-6);
   }
   .palette-list {
-    flex: 1 1 auto; overflow-y: auto; padding: 4px 0;
+    flex: 1 1 auto; overflow-y: auto; padding: var(--space-4) 0;
   }
   .palette-empty {
-    padding: 24px 16px; text-align: center;
+    padding: var(--space-24) var(--space-16); text-align: center;
     color: var(--muted); font: 14px/1.4 var(--font);
   }
   .palette-section {
-    padding: 8px 16px 4px;
+    padding: var(--space-8) var(--space-16) var(--space-4);
     font: 600 11px/1 var(--font); color: var(--muted);
     text-transform: uppercase; letter-spacing: .06em;
   }
   .palette-item {
-    display: flex; align-items: center; gap: 10px;
-    width: 100%; padding: 7px 16px;
+    display: flex; align-items: center; gap: var(--space-10);
+    width: 100%; padding: var(--space-7) var(--space-16);
     background: none; border: none; cursor: pointer;
     font: 14px/1.4 var(--font); color: var(--text);
     text-align: left; transition: background .06s;
@@ -393,11 +393,11 @@
     flex: 0 0 auto;
     font: 11px/1 var(--mono); color: var(--muted);
     background: var(--bg3); border: 1px solid var(--border);
-    border-radius: 4px; padding: 2px 6px; white-space: nowrap;
+    border-radius: var(--radius-4); padding: var(--space-2) var(--space-6); white-space: nowrap;
   }
   .palette-item.citation { align-items: flex-start; }
-  .palette-item.citation .palette-icon { margin-top: 2px; }
-  .citation-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .palette-item.citation .palette-icon { margin-top: var(--space-2); }
+  .citation-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .citation-snippet {
     font-size: var(--t-ui); line-height: 1.4; color: var(--text);
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -405,18 +405,18 @@
   }
   .citation-snippet :global(mark) {
     background: var(--waiting); color: var(--on-state);
-    padding: 0 3px; border-radius: 3px; font-weight: 600;
+    padding: 0 var(--space-3); border-radius: var(--radius-3); font-weight: 600;
   }
   .citation-meta { font-size: var(--t-micro); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .palette-searching { padding: 6px 16px 10px; color: var(--muted); font: 13px/1.4 var(--font); }
+  .palette-searching { padding: var(--space-6) var(--space-16) var(--space-10); color: var(--muted); font: 13px/1.4 var(--font); }
   .palette-footer {
-    display: flex; gap: 16px; padding: 8px 16px;
+    display: flex; gap: var(--space-16); padding: var(--space-8) var(--space-16);
     border-top: 1px solid var(--border);
     font: 12px/1 var(--font); color: var(--muted);
   }
   .palette-footer kbd {
     font: 11px/1 var(--mono); background: var(--bg3);
-    border: 1px solid var(--border); border-radius: 3px;
-    padding: 1px 4px; margin-right: 2px;
+    border: 1px solid var(--border); border-radius: var(--radius-3);
+    padding: 1px var(--space-4); margin-right: var(--space-2);
   }
 </style>

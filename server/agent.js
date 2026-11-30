@@ -33,10 +33,12 @@ import { emitExtensionEvent } from './extensionEvents.js';
 import { statSafe } from './util.js';
 import { scanSessions } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
-import { readSettings } from './settings.js';
+import { readSettings, workspaceDir } from './settings.js';
 import { sessionToolFiles, sessionInstructions, extensionsBooting, extensionsReady } from './extensions.js';
 import { getProvider, getEngine, driverFor, providerLaunchError, defaultProviderId } from './providers.js';
 import { refreshAgentStatus } from './agent-status.js';
+import { extensionPlugins, emitTurnEnd, emitInterrupt, extensionCommand } from './agentExtensions.js';
+import { toolSignature, trackToolResult } from '../src/lib/loopGuard.js';
 import { buildToolCatalog } from './llmTools.js';
 import { contextFromUsage, compactDue } from '../src/lib/promptCache.js';
 import { joinGroup, setSessionMeta, isIncognitoSession } from './sessionMeta.js';
@@ -482,6 +484,7 @@ function hookedMcpServer(launchKey) {
   const env = { HOOKED_PORT: String(PORT) };
   if (launchKey) env.HOOKED_LAUNCH_KEY = launchKey;
   const settings = readSettings();
+  if (settings.featureFlags?.sessionSchedules) env.HOOKED_SESSION_SCHEDULES = '1';
   // The tools and instructions of the extensions switched on, decided now: a session keeps them
   // until it restarts.
   env.HOOKED_EXTENSION_TOOLS = sessionToolFiles('id', settings).join(',');
@@ -532,6 +535,13 @@ function sdkOptions({ cwd, model, effort, permissionMode, resumeId, input, st, e
   const hookedMcp = hookedMcpServer(st.launchKey);
   const servers = { ...(mcp || {}), ...(hookedMcp ? { hooked: hookedMcp } : {}) };
   if (Object.keys(servers).length) opts.mcpServers = servers;
+  const plugins = extensionPlugins({ cwd });
+  if (plugins.length) opts.plugins = plugins;
+  // Settings → System prompt, after Claude Code's own. The CLI records the prompt at a session's
+  // first request and reuses it on resume, so a change reaches new sessions and never breaks the
+  // cache of a running one.
+  const append = readSettings().systemPromptAppend;
+  if (append) opts.systemPrompt = { type: 'preset', preset: 'claude_code', append };
   return opts;
 }
 
@@ -704,6 +714,9 @@ async function readLoop(st) {
         emitExtensionEvent('session:start', { sessionId: st.id, project: st.cwd || null, provider: st.provider || null, driven: true });
       }
       if (!st.sawMsg) { st.sawMsg = true; clearTimeout(st.watchdog); settleReady(st, true); }
+      const ownCompact = st.autoCompacting;
+      if (msg.type === 'assistant' && (msg.message?.content || []).some((b) => b.type === 'tool_use')) st.turnToolIters++;
+      trackClaudeTools(st, msg);
       const changed = applyMessage(st, msg);
       st.lastMsgAt = Date.now();
       if (isRequestStart(msg)) st.lastRequestAt = Date.now();
@@ -726,6 +739,13 @@ async function readLoop(st) {
       if (msg.type === 'result') {
         refreshAgentStatus(st, true);
         emitExtensionEvent('turn:end', { sessionId: st.id, project: st.cwd || null, usage: msg.usage || null });
+        if (!ownCompact) {
+          emitTurnEnd({
+            id: st.id, cwd: st.cwd, engine: st.engine, toolIters: st.turnToolIters, waiting: !!st.pendingAsk,
+            text: st.lastProse, isError: !!msg.is_error, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,
+          });
+        }
+        st.turnToolIters = 0;
       }
       else if (msg.type === 'assistant' || (msg.type === 'system' && msg.subtype === 'init')) refreshAgentStatus(st);
     }
@@ -745,6 +765,33 @@ async function readLoop(st) {
     if (retireFromLive(st)) emitExtensionEvent('session:end', { sessionId: st.id, reason: st.error ? 'error' : 'ended' });
     pending.delete(st.launchKey);
     settleExit(st);
+  }
+}
+
+// Loop guard: a finished tool call. LOOP_LIMIT identical failures in a row interrupt the turn and
+// mark the session stuck, until the user replies (a weak model can resend one broken script for
+// minutes, at a turn's cost each time).
+function noteToolResult(st, { name, sig, isError }) {
+  const r = trackToolResult(st.loopGuard, { name, sig, isError });
+  st.loopGuard = r.guard;
+  if (!r.stuck || st.stuck || !st.id) return;
+  st.stuck = { tool: name, count: r.guard.count, at: new Date().toISOString() };
+  console.log(`[hooked] ${st.id}: ${name} failed ${r.guard.count} times in a row with the same input, interrupting`);
+  interruptSession(st.id, () => {});
+}
+
+// The Claude stream: tool_use blocks in assistant messages, their tool_result in user messages.
+function trackClaudeTools(st, msg) {
+  const blocks = (msg.message && Array.isArray(msg.message.content)) ? msg.message.content : [];
+  if (msg.type === 'assistant') {
+    for (const b of blocks) if (b.type === 'tool_use' && b.id) st.toolSigs.set(b.id, { name: b.name, sig: toolSignature(b.name, b.input) });
+  } else if (msg.type === 'user') {
+    for (const b of blocks) {
+      if (b.type !== 'tool_result' || !st.toolSigs.has(b.tool_use_id)) continue;
+      const t = st.toolSigs.get(b.tool_use_id);
+      st.toolSigs.delete(b.tool_use_id);
+      noteToolResult(st, { ...t, isError: !!b.is_error });
+    }
   }
 }
 
@@ -847,13 +894,12 @@ function launchSession(opts, cb) {
     dir = dir || sess.project;
     id = resumeId;
   }
-  // Aucun cwd (ni resume) : projet par défaut des réglages (quickLaunchProject) — permet à un
-  // déclencheur externe (Quick Action macOS) de POST /api/launch avec seulement un prompt.
+  // No folder (nor resume): the default one (cf. workspaceDir), created on first use. A launch from
+  // the dashboard, an MCP start_session or a macOS Quick Action can then send only a prompt.
   if (!dir) {
-    const def = readSettings().quickLaunchProject;
-    if (def) dir = def;
+    dir = workspaceDir();
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { return cb(err400(`cannot create the default folder ${dir}: ${e.message}`)); }
   }
-  if (!dir) return cb(err400('directory (cwd) required'));
   const stDir = statSafe(dir);
   if (!stDir && id && !opts[RESTORED_WORKTREE]) {
     return restoreWorktree(dir).then(
@@ -956,9 +1002,16 @@ function launchSession(opts, cb) {
     autoCompacting: false,      // the turn in flight is hooked's own /compact (cf. startAutoCompact)
     dropNextSuggestion: false,  // a suggestion computed after our /compact must not replace the real one
     modelSwitch: null,          // { force, held } around a setModel() we initiated (PreModelSwitch hook)
+    toolSigs: new Map(),        // tool_use id → { name, sig }, until its result (cf. noteToolResult)
+    loopGuard: null,            // the run of identical failing calls (src/lib/loopGuard.js)
+    stuck: null,                // { tool, count, at } once the loop guard interrupted a turn
+    ephemeral: ephemeral === true,
+    turnToolIters: 0,           // assistant messages with a tool call in the turn in flight (cf. emitTurnEnd)
+    sdkLaunch: null,            // { env, mcp } the CLI was spawned with, reused by sideFork()
   };
   // Enregistrés SYNCHRONEMENT (avant l'attente de l'env) : une reprise concurrente de la même
   // session doit être rejetée tout de suite, et la session doit être annulable pendant son démarrage.
+  st.onToolResult = (info) => noteToolResult(st, info);
   pending.set(st.launchKey, st);
   if (id) live.set(id, st); // reprise : l'id est connu d'avance, la session est pilotable tout de suite
   // A resumed session's cache clock starts from its transcript: the last response stands for the
@@ -980,7 +1033,13 @@ function launchSession(opts, cb) {
   // End of a turn on a non-Claude driver (readLoop handles the Claude one): an ephemeral session
   // that called archive_this_session closes now.
   st.onTurnEnd = () => {
-    if (st.id) emitExtensionEvent('turn:end', { sessionId: st.id, project: st.cwd || null, usage: null });
+    if (st.id) {
+      emitExtensionEvent('turn:end', { sessionId: st.id, project: st.cwd || null, usage: null });
+      emitTurnEnd({
+        id: st.id, cwd: st.cwd, engine: st.engine, toolIters: 0, waiting: !!st.pendingAsk,
+        text: st.lastProse, isError: false, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,
+      });
+    }
     if (!st.closeAfterTurn || !st.id) return;
     try { setSessionMeta(st.id, { archived: true }); } catch (_) {}
     killSession(st.id, () => {});
@@ -1018,6 +1077,7 @@ function launchSession(opts, cb) {
       return;
     }
     try {
+      st.sdkLaunch = { env, mcp: injected.servers };
       st.q = query({ prompt: input, options: sdkOptions({ cwd: dir, model, effort, permissionMode, resumeId: id, input, st, env, mcp: injected.servers }) });
     } catch (e) {
       st.error = 'agent sdk query failed: ' + ((e && e.message) || e);
@@ -1433,6 +1493,8 @@ function deliverReply(id, text, cb, opts = {}) {
 
 function markReplied(st) {
   st.busy = true;
+  st.stuck = null; // the user stepped in: the loop guard starts over
+  st.loopGuard = null;
   st.followup = null; // la suggestion précédente n'a plus de sens
   st.dropNextSuggestion = false; // a real turn: its suggestion is wanted again
 }
@@ -1444,6 +1506,12 @@ function pushReply(st, id, text, cb, { respond = false, onOutput = null } = {}) 
   if (!parts.length) return cb(err400('text required'));
   // Non-Claude driver: sent through it, fire and forget — the live state arrives through its
   // events. Dispatched BEFORE the `!cmd` bang mode: pi interprets `!command` itself.
+  // A line an extension handles itself (`/later …`, cf. server/sessionSchedules.js).
+  if (parts.length === 1 && parts[0].startsWith('/')) {
+    let handled;
+    try { handled = extensionCommand(id, parts[0]); } catch (e) { return cb(e.code === 400 ? err400(e.message) : e); }
+    if (handled != null) return cb(null, { sessionId: id, sent: 0, ...handled });
+  }
   const drv = driverFor(st);
   if (drv) {
     markReplied(st);
@@ -1634,6 +1702,7 @@ function answerPendingSelection(id, selections, note, cb) {
 function interruptSession(id, cb) {
   const st = drivableSession(id);
   if (!st) return cb(err400('no live agent session for this id'));
+  emitInterrupt(id);
   // Une attente en cours est annulée : la laisser bloquée après un interrupt figerait la session.
   if (st.pendingAsk) {
     const r = st.pendingAsk.resolve;
@@ -2080,6 +2149,60 @@ function clearAgentState() {
   for (const st of live.values()) { st.activity = null; st.followup = null; }
 }
 
+// A throwaway fork of a live Claude session, for work that must not touch its conversation (cf.
+// extensions/learning). Same options as the parent, so the request reuses its cached prefix; tools are
+// refused by a PreToolUse hook rather than removed, since removing them would change that prefix.
+// Not persisted, and hook.cjs skips it (HOOKED_SIDE_FORK), so no session shows up in the dashboard.
+async function sideFork(id, { prompt, allowTool = () => false, maxTurns = 8, timeoutMs = 5 * 60_000 } = {}) {
+  const st = agentSession(id);
+  if (!st || st.engine !== 'claude' || !st.sdkLaunch || !st.id) throw err400('no live Claude session for this id');
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  timer.unref?.();
+  const allowed = (name, input) => { try { return !!allowTool(name, input); } catch (_) { return false; } };
+  const REFUSED = 'Not available in this review.';
+  const opts = {
+    ...sdkOptions({
+      cwd: st.cwd, model: st.model, effort: st.effort, permissionMode: st.permissionMode, resumeId: st.id, st,
+      env: { ...st.sdkLaunch.env, HOOKED_SIDE_FORK: '1' }, mcp: st.sdkLaunch.mcp,
+    }),
+    abortController: abort,
+    forkSession: true,
+    persistSession: false,
+    includePartialMessages: false,
+    promptSuggestions: false,
+    maxTurns,
+    stderr: () => {},
+    canUseTool: async (name, input) => (allowed(name, input)
+      ? { behavior: 'allow', updatedInput: input }
+      : { behavior: 'deny', message: REFUSED }),
+    hooks: {
+      PreToolUse: [{ hooks: [async (input) => ({ hookSpecificOutput: allowed(input.tool_name, input.tool_input)
+        ? { hookEventName: 'PreToolUse', permissionDecision: 'allow' }
+        : { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REFUSED } })] }],
+    },
+  };
+  let text = '';
+  let result = null;
+  try {
+    for await (const msg of query({ prompt, options: opts })) {
+      if (msg.type === 'assistant') {
+        const t = (msg.message?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+        if (t) text = t;
+      } else if (msg.type === 'result') result = msg;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  if (abort.signal.aborted && !result) throw new Error('review timed out');
+  return {
+    text: (typeof result?.result === 'string' && result.result.trim()) || text,
+    costUsd: result?.total_cost_usd || 0,
+    turns: result?.num_turns ?? null,
+    isError: !!result?.is_error,
+  };
+}
+
 export {
   agentAlive, agentSession, liveSessionIds, liveSessionCwds,
   agentBusy, agentActivity, agentFollowup, agentLastProse, agentMode, agentAutoApprove, agentPendingAsk,
@@ -2094,5 +2217,5 @@ export {
   isRequestStart, shouldAutoCompact, autoCompactTick, startAutoCompactScheduler, agentCacheInfo, decideModelSwitch,
   runInteractiveCommand, formatInteractiveCommand, whenReady, settleReady,
   parseBangCommand, formatLocalCommand, stripAnsi, runLocalCommand,
-  PLAN_ACTIONS, err400,
+  PLAN_ACTIONS, err400, sideFork, trackClaudeTools,
 };

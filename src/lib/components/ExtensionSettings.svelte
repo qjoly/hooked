@@ -63,16 +63,16 @@
 {/each}
 
 <style>
-  .ext { display: flex; flex-direction: column; gap: 4px; }
-  .src { margin-left: 6px; color: var(--muted); font-size: var(--t-micro); }
-  .fields { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 8px 26px; }
-  .fld { display: flex; align-items: center; gap: 10px; font-size: var(--t-ui); color: var(--muted); }
+  .ext { display: flex; flex-direction: column; gap: var(--space-4); }
+  .src { margin-left: var(--space-6); color: var(--muted); font-size: var(--t-micro); }
+  .fields { display: flex; flex-direction: column; gap: var(--space-6); margin: var(--space-2) 0 var(--space-8) var(--space-26); }
+  .fld { display: flex; align-items: center; gap: var(--space-10); font-size: var(--t-ui); color: var(--muted); }
   .fld > span { min-width: 140px; }
   .fld input:not([type='checkbox']), .fld select { flex: 1; min-width: 0; }
-  .err { margin: 0 0 0 26px; color: var(--danger); font-size: var(--t-ui); }
+  .err { margin: 0 0 0 var(--space-26); color: var(--danger); font-size: var(--t-ui); }
   .fld .err { margin: 0; }
   .hint { color: var(--muted); }
-  .unavail { margin-left: 6px; color: var(--warn); }
+  .unavail { margin-left: var(--space-6); color: var(--warn); }
   .off, .pending { margin: 0; }
   .pending { color: var(--muted); font-size: var(--t-ui); }
 </style>

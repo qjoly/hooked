@@ -79,7 +79,7 @@ describe('facades (EXTENSION_API ' + 1 + ')', () => {
       'DIGEST_PROMPT_PREFIX', 'LAUNCH_PERMISSION_MODES', 'accountLimit', 'agentAlive', 'agentBusy', 'agentLastProse',
       'agentPendingAsk', 'agentTranscriptPath', 'api', 'attachWorktreeSession', 'autoNameBranch', 'broadcast',
       'buildConversation', 'buildStats', 'createWorktree', 'currentUtilization', 'dataDir', 'deliverReply',
-      'engineForSession', 'engineOf', 'err400', 'fail', 'findGitConfig', 'findSessionAny', 'ghGraphql', 'ghRest',
+      'engineForSession', 'engineOf', 'err400', 'extensionActive', 'fail', 'findGitConfig', 'findSessionAny', 'ghGraphql', 'ghRest',
       'ghViewMany', 'headChecks', 'home', 'hookedDir', 'hookedSettings', 'id', 'interruptSession', 'isInsidePath',
       'isValidModelArg', 'json', 'killSession', 'launchSession', 'liveSessionCwds', 'log', 'loginEnv', 'modelJson',
       'objFromBraces', 'ok', 'openWindow', 'parseItemUrl', 'piAgentDir', 'projectsDir', 'readJson',

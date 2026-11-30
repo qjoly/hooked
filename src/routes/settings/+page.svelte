@@ -2,7 +2,7 @@
   import { untrack, onMount, tick } from 'svelte';
   import { data, ui, settings, updateSettings, openModal, setTheme, setScheme, setCorners, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
   import { tagColor } from '#lib/format.js';
-  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, pickFolder, getCapabilities, getPiOptions, listWorktrees, removeWorktree } from '#lib/api.js';
+  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, pickFolder, getCapabilities, getPiOptions, listWorktrees, removeWorktree, getUserTheme } from '#lib/api.js';
   import { COMPACT_LEAD_MS, CACHED_READ_SHARE } from '#lib/promptCache.js';
   import { isHideableModel, isHideablePiModel } from '#lib/models.js';
   import { knownProjects } from '#lib/projects.js';
@@ -29,6 +29,7 @@
     { id: 'pset-new', label: 'New session defaults' },
     { id: 'pset-models', label: 'Models' },
     { id: 'pset-project', label: 'Default project' },
+    { id: 'pset-prompt', label: 'System prompt' },
     { id: 'pset-autocompact', label: 'Auto-compact' },
     { id: 'pset-prwatch', label: 'Pull request watch' },
     { id: 'pset-live', label: 'Live state' },
@@ -232,6 +233,7 @@
     { key: 'datadog', icon: 'dot', color: '#632ca6', label: 'Datadog' },
     { key: 'gruvbox', icon: 'dot', color: '#d65d0e', label: 'Gruvbox' },
     { key: 'claude',  icon: 'dot', color: '#b14f32', label: 'Claude' },
+    { key: 'hermes',  icon: 'dot', color: '#0053fd', label: 'Hermes' },
   ];
   // Forme des angles (3e axe orthogonal : se combine avec n'importe quel clair/sombre et palette).
   const CORNERS = [
@@ -428,6 +430,9 @@
   }
   onMount(() => { loadGit(); loadClaude(); });
 
+  let userTheme = $state(null);
+  onMount(() => { getUserTheme().then((t) => (userTheme = t)).catch(() => {}); });
+
   // ── Keyboard shortcuts ─────────────────────────────────────────────────────────────────────
   let shortcuts = $state(getAllBindings());
   let recordingId = $state(null);
@@ -516,7 +521,7 @@
         {/each}
       </div>
 
-      <h2 style="margin-top:22px">Corners</h2>
+      <h2 style="margin-top:var(--space-22)">Corners</h2>
       <p class="hint"><strong>Square</strong> removes every rounded corner — cards, buttons, chips, status dots, the lot. Combines with any theme and palette. (Per-browser preference.)</p>
       <div class="chips">
         {#each CORNERS as c (c.key)}
@@ -526,8 +531,8 @@
         {/each}
       </div>
 
-      <h2 style="margin-top:22px">Color scheme</h2>
-      <p class="hint">Palette used for both light and dark. <strong>Coffee</strong> is the default: raw green-coffee surfaces, espresso ink, one flavour-wheel colour per session state. <strong>Indigo</strong> is the previous default. <strong>Legacy</strong> restores the previous warm cream / terracotta look; <strong>Datadog</strong> is a cool purple, tighter corners and flatter surfaces, closer to a monitoring console; <strong>Gruvbox</strong> is the retro warm palette of the editor theme of the same name. (Per-browser preference.)</p>
+      <h2 style="margin-top:var(--space-22)">Color scheme</h2>
+      <p class="hint">Palette used for both light and dark. <strong>Coffee</strong> is the default: raw green-coffee surfaces, espresso ink, one flavour-wheel colour per session state. <strong>Indigo</strong> is the previous default. <strong>Legacy</strong> restores the previous warm cream / terracotta look; <strong>Datadog</strong> is a cool purple, tighter corners and flatter surfaces, closer to a monitoring console; <strong>Gruvbox</strong> is the retro warm palette of the editor theme of the same name; <strong>Hermes</strong> follows Hermes Desktop: GitHub neutrals, Nous blue, near-square corners, an unboxed conversation. (Per-browser preference.)</p>
       <div class="chips">
         {#each SCHEMES as s (s.key)}
           <button class="chip" class:active={ui.scheme === s.key} onclick={() => setScheme(s.key)}>
@@ -535,6 +540,9 @@
           </button>
         {/each}
       </div>
+
+      <h2 style="margin-top:var(--space-22)">Custom CSS</h2>
+      <p class="hint"><code>{userTheme?.file || 'theme.css'}</code>{userTheme && !userTheme.exists ? ' (not created yet)' : ''} loads after hooked's styles and applies as soon as you save it. Override any token there, including <code>--density</code>, <code>--roundness</code> and <code>--radius-max</code>. Add <code>!important</code> to win over every palette and dark mode. (Shared setting.)</p>
     </div>
 
     <div class="card">
@@ -559,17 +567,17 @@
           </label>
         {/each}
       </div>
-      <h2 style="margin-top:16px">Default page</h2>
+      <h2 style="margin-top:var(--space-16)">Default page</h2>
       <p class="hint">Which space opens when you first load hooked (also where the logo goes).</p>
-      <label class="filter" style="margin-bottom:16px">
+      <label class="filter" style="margin-bottom:var(--space-16)">
         <select value={settings.defaultPage} onchange={(e) => updateSettings({ defaultPage: e.currentTarget.value })}>
           <option value="deck">Deck (triage)</option>
           {#each navTabsWith(extensionTabs()).filter((t) => pageAvailable(t.key, extensions.list)) as t (t.key)}<option value={t.key}>{t.label}</option>{/each}
         </select>
       </label>
-      <h2 style="margin-top:6px">Prompt cache countdown</h2>
+      <h2 style="margin-top:var(--space-6)">Prompt cache countdown</h2>
       <p class="hint">Time left before a session's prompt cache expires, on its sidebar row. Replying before then re-reads the conversation at the cached rate.</p>
-      <div style="display:flex; gap:10px; flex-wrap:wrap">
+      <div style="display:flex; gap:var(--space-10); flex-wrap:wrap">
         <label class="filter">
           <select value={settings.sidebarCache.display} onchange={(e) => saveSidebarCache({ display: e.currentTarget.value })}>
             <option value="badge">Badge beside the elapsed time</option>
@@ -666,12 +674,19 @@
       {/if}
     </div>
 
+    <div class="card" id="pset-prompt" data-sec>
+      <h2>System prompt</h2>
+      <p class="hint">Instructions added after the agent's own system prompt, in every new session (Claude and pi): your conventions, the language to answer in, what to never do… They apply to sessions launched from now on; a Claude session keeps the prompt it started with.</p>
+      <textarea class="cmd-input sp-input" rows="6" spellcheck="false" placeholder="e.g. Answer in French. Commit messages in English, signed. Never push to main."
+                value={settings.systemPromptAppend || ''} onchange={(e) => updateSettings({ systemPromptAppend: e.currentTarget.value })}></textarea>
+    </div>
+
     <div class="card" id="pset-project" data-sec>
-      <h2>Default project</h2>
-      <p class="hint">Working directory used when a session is launched <strong>without</strong> a folder — e.g. from a macOS shortcut that posts to <code>/api/launch</code> with only a prompt. Leave empty to keep requiring an explicit folder.</p>
+      <h2>Default folder</h2>
+      <p class="hint">Where a session runs when it is launched <strong>without</strong> a folder: “Default folder” in New session, a macOS shortcut or an agent's <code>start_session</code> with only a prompt. Left empty, it is <code>~/hooked-workspace</code> (<code>/home/hooked/work</code> in the container), created on first use.</p>
       <div class="cmd-row">
         <select class="cmd-input" value={quickProject} onchange={(e) => updateSettings({ quickLaunchProject: e.currentTarget.value })}>
-          <option value="">— None —</option>
+          <option value="">Built-in default</option>
           {#each projs as [cwd, name] (cwd)}
             <option value={cwd}>{name} — {cwd}</option>
           {/each}
@@ -681,7 +696,7 @@
         </select>
         <button class="save" onclick={browseQuickProject} disabled={picking}>{#if picking}<Icon name="queued" size={14} />{:else}<Icon name="folder-open" size={14} />{/if} Browse…</button>
       </div>
-      <h2 style="margin-top:18px">Providers</h2>
+      <h2 style="margin-top:var(--space-18)">Providers</h2>
       <p class="hint">The agents hooked can drive. Built-ins: <strong>Claude</strong> (Claude Code through the Agent SDK) and <strong>Pi</strong> (the pi coding agent, any model it is signed in to). Add your own on an engine: <code>pi</code> narrowed to some models (<code>mistral/*</code>…), <code>acp</code> for any Agent Client Protocol agent (Gemini CLI, Codex, OpenCode, Goose…), or an external engine module. <strong>Auto</strong> = detect the agent; <strong>On</strong> = forced active (e.g. frozen PATH under launchd); <strong>Off</strong> = hidden and not launchable. Details in <code>docs/providers.md</code>.</p>
       <ProvidersSettings />
     </div>
@@ -699,8 +714,8 @@
                onchange={(e) => saveAutoCompact({ enabled: e.currentTarget.checked })} />
         <span>Compact sessions left waiting for me, just before their cache expires</span>
       </label>
-      <p class="hint" style="margin:10px 0 0">hooked runs <code>/compact</code> about {AC_LEAD_MIN} min before expiry on a driven session waiting for your reply — never while it works or while a question is pending, never once the cache is already cold. The conversation is re-read at the cached rate (≈ {AC_READ_PCT} % of a cold re-write) and replaced by a summary: coming back two hours or a day later re-caches the summary, not the thread, and every later turn is lighter too.</p>
-      <div class="cmd-row" style="margin-top:10px">
+      <p class="hint" style="margin:var(--space-10) 0 0">hooked runs <code>/compact</code> about {AC_LEAD_MIN} min before expiry on a driven session waiting for your reply — never while it works or while a question is pending, never once the cache is already cold. The conversation is re-read at the cached rate (≈ {AC_READ_PCT} % of a cold re-write) and replaced by a summary: coming back two hours or a day later re-caches the summary, not the thread, and every later turn is lighter too.</p>
+      <div class="cmd-row" style="margin-top:var(--space-10)">
         <label class="dg-field">Only above
           <select class="dg-sel" value={String(ac.minContextK ?? 100)} disabled={!ac.enabled}
                   onchange={(e) => saveAutoCompact({ minContextK: parseInt(e.currentTarget.value, 10) })}>
@@ -709,7 +724,7 @@
           of context
         </label>
       </div>
-      <p class="hint" style="margin:8px 0 0"><strong>It is lossy</strong>: exact outputs, file contents and reasoning of earlier turns give way to a summary, and Claude may re-read files to pick the thread back up. Worth it if you often leave sessions for more than an hour; skip it if you usually come back within the hour — the cache is still warm then. Below the size threshold a cold resume is cheap anyway, so nothing is compacted.</p>
+      <p class="hint" style="margin:var(--space-8) 0 0"><strong>It is lossy</strong>: exact outputs, file contents and reasoning of earlier turns give way to a summary, and Claude may re-read files to pick the thread back up. Worth it if you often leave sessions for more than an hour; skip it if you usually come back within the hour — the cache is still warm then. Below the size threshold a cold resume is cheap anyway, so nothing is compacted.</p>
     </div>
 
     <div class="card" id="pset-prwatch" data-sec>
@@ -735,7 +750,7 @@
     {#if claudeAccount}
     <div class="card" id="pset-claude" data-sec>
       <h2>Claude Code</h2>
-      <div class="cmd-row" style="margin-bottom:12px">
+      <div class="cmd-row" style="margin-bottom:var(--space-12)">
         <button class="save" onclick={() => openModal('llmTools')}><Icon name="tool" size={14} /> Show tools sent to the model</button>
         <span class="hint" style="margin:0">Built-in and MCP tools a driven session sends with each request, with their token cost.</span>
       </div>
@@ -746,7 +761,7 @@
       {:else if claude?.error}
         <p class="hint"><Icon name="close" size={13} /> {claude.error}</p>
       {:else if claude}
-        <p class="hint" style="margin-bottom:12px">
+        <p class="hint" style="margin-bottom:var(--space-12)">
           {#if claude.install?.method === 'absent'}
             <strong>claude not found on PATH</strong>
           {:else}
@@ -762,17 +777,17 @@
               <span><Icon name="lock" size={14} /> Upgrade needs elevated permissions (install prefix not writable). Run <code>{claude.install.upgrade}</code> in a terminal.</span>
             </div>
           {:else if claude.install?.upgrade}
-            <div class="cmd-row" style="margin-bottom:12px">
+            <div class="cmd-row" style="margin-bottom:var(--space-12)">
               <button class="save" onclick={doUpgrade} disabled={upgrading || bulkBusy}>{#if upgrading}<Icon name="queued" size={14} /> Upgrading…{:else}<Icon name="arrow-up" size={14} /> Upgrade claude{/if}</button>
               <span class="hint" style="margin:0"><code>{claude.install.upgrade}</code></span>
             </div>
           {:else}
-            <p class="hint" style="margin-bottom:12px">Unknown install method — upgrade claude manually.</p>
+            <p class="hint" style="margin-bottom:var(--space-12)">Unknown install method — upgrade claude manually.</p>
           {/if}
         {/if}
 
         {#if outdatedRows.length}
-          <div class="cmd-row" style="margin-bottom:10px">
+          <div class="cmd-row" style="margin-bottom:var(--space-10)">
             <strong style="font-size: var(--t-ui)">{outdatedRows.length} live session{outdatedRows.length === 1 ? '' : 's'} running an older version</strong>
             <button class="save" onclick={doUpgradeAndReconnect} disabled={bulkBusy || !!restartingId || upgrading}>{#if bulkBusy}<Icon name="queued" size={14} /> Working…{:else}<Icon name="arrow-up" size={14} /> Upgrade & reconnect all{/if}</button>
           </div>
@@ -793,7 +808,7 @@
         {:else if claude.installed}
           <p class="hint" style="margin:0"><Icon name="check" size={13} /> All live sessions are on the installed version.</p>
         {/if}
-        {#if claudeStatus}<p class="status" style="margin:10px 0 0">{claudeStatus}</p>{/if}
+        {#if claudeStatus}<p class="status" style="margin:var(--space-10) 0 0">{claudeStatus}</p>{/if}
       {/if}
     </div>
     {/if}
@@ -808,7 +823,7 @@
           <button class="mini" onclick={dismissRestart}>Dismiss</button>
         </div>
       {:else if git?.sync?.note}
-        <p class="hint" style="margin-bottom:12px"><Icon name="info" size={14} /> {git.sync.note}</p>
+        <p class="hint" style="margin-bottom:var(--space-12)"><Icon name="info" size={14} /> {git.sync.note}</p>
       {/if}
 
       {#if gitLoading && !git}
@@ -816,7 +831,7 @@
       {:else if git?.error}
         <p class="hint"><Icon name="close" size={13} /> {git.error}</p>
       {:else if git}
-        <p class="hint" style="margin-bottom:12px">
+        <p class="hint" style="margin-bottom:var(--space-12)">
           Current: <strong>{git.detached ? '(detached HEAD)' : git.current}</strong>
           {#if git.dirty}<span class="badge dirty">dirty</span>{/if}
           {#if git.behind}<span class="badge"><Icon name="arrow-down" size={12} />{git.behind} behind</span>{/if}
@@ -837,7 +852,7 @@
           {#if checkoutStatus}<span class="status">{checkoutStatus}</span>{/if}
         </div>
         {#if showOverrides}
-          <div class="cmd-row" style="margin-top:10px">
+          <div class="cmd-row" style="margin-top:var(--space-10)">
             <span class="hint" style="margin:0">Working tree is dirty:</span>
             <button class="chip" onclick={() => doCheckout('stash')} disabled={checkingOut}><Icon name="package" size={14} /> Stash &amp; checkout</button>
             <button class="chip danger" onclick={() => doCheckout('force')} disabled={checkingOut}><Icon name="warning" size={14} tint={false} /> Force (discard changes)</button>
@@ -870,7 +885,7 @@
         <input class="cmd-input" placeholder="~/.claude/hooked/worktrees" value={wtSet.location || ''} spellcheck="false"
                onchange={(e) => saveWorktrees({ location: e.currentTarget.value.trim() })} />
       </div>
-      <p class="hint" style="margin:6px 0 12px">Folder new worktrees go into (absolute or <code>~/…</code>). Existing worktrees stay where they are.</p>
+      <p class="hint" style="margin:var(--space-6) 0 var(--space-12)">Folder new worktrees go into (absolute or <code>~/…</code>). Existing worktrees stay where they are.</p>
       <label class="check">
         <input type="checkbox" checked={wtSet.autoName !== false} onchange={(e) => saveWorktrees({ autoName: e.currentTarget.checked })} />
         <span>Name the branch from the first prompt (one Haiku call, e.g. <code>feat/dark-mode-toggle</code>). The session starts on a temporary <code>hooked/…</code> branch, renamed a few seconds later.</span>
@@ -878,7 +893,7 @@
       <textarea class="cmd-input wt-instr" rows="2" placeholder="Extra naming instructions, e.g. “prefix with the Jira key when the prompt has one”" disabled={wtSet.autoName === false}
                 value={wtSet.nameInstructions || ''} onchange={(e) => saveWorktrees({ nameInstructions: e.currentTarget.value })}></textarea>
 
-      <div class="cmd-row" style="margin-top:14px">
+      <div class="cmd-row" style="margin-top:var(--space-14)">
         <button class="save" onclick={scanWorktrees} disabled={wtScanning}>{#if wtScanning}<Icon name="queued" size={14} />{:else}<Icon name="search" size={14} />{/if} {wtList ? 'Rescan' : 'Scan worktrees'}</button>
         {#if wtStatus}<span class="status">{wtStatus}</span>{/if}
       </div>
@@ -906,7 +921,7 @@
             {/each}
           </ul>
         {:else}
-          <p class="hint" style="margin-top:8px">No linked worktree in the repositories of your sessions.</p>
+          <p class="hint" style="margin-top:var(--space-8)">No linked worktree in the repositories of your sessions.</p>
         {/if}
       {/if}
     </div>
@@ -976,7 +991,7 @@
           {/each}
         </ul>
       {/each}
-      <div class="cmd-row" style="margin-top:14px">
+      <div class="cmd-row" style="margin-top:var(--space-14)">
         <button class="chip" onclick={doResetAll}>Reset all to defaults</button>
       </div>
     </div>
@@ -1017,6 +1032,11 @@
                onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, showPanels: e.currentTarget.checked } })} />
         <span>Interactive panels: Claude gets the <code>show_panel</code> tool and draws small sandboxed Luau panels in the desktop app (Rune). Applies from the next launch or resume.</span>
       </label>
+      <label class="check">
+        <input type="checkbox" checked={!!settings.featureFlags?.sessionSchedules}
+               onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, sessionSchedules: e.currentTarget.checked } })} />
+        <span>Scheduled tasks in a session: <code>/later in 30m …</code>, <code>at 15:00</code>, <code>every 10m</code> or <code>cron …</code> sends a prompt into the same session, with its context, and resumes it if needed. Agent tools from the next launch or resume.</span>
+      </label>
     </div>
     </div>
 
@@ -1033,74 +1053,75 @@
 </section>
 
 <style>
-  #view-settings { overflow-y: auto; padding: 26px; }
-  .set-wrap { display: flex; align-items: flex-start; gap: 32px; max-width: 1000px; margin: 0 auto; }
-  .set-nav { position: sticky; top: 0; flex: 0 0 190px; width: 190px; display: flex; flex-direction: column; gap: 2px; padding-top: 40px; }
-  .set-nav a { display: block; padding: 7px 10px; border-radius: 8px; font-size: var(--t-ui); font-weight: 600; color: var(--muted); text-decoration: none; transition: background .12s, color .12s; }
+  #view-settings { overflow-y: auto; padding: var(--space-26); }
+  .set-wrap { display: flex; align-items: flex-start; gap: var(--space-32); max-width: 1000px; margin: 0 auto; }
+  .set-nav { position: sticky; top: 0; flex: 0 0 190px; width: 190px; display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-40); }
+  .set-nav a { display: block; padding: var(--space-7) var(--space-10); border-radius: var(--radius-8); font-size: var(--t-ui); font-weight: 600; color: var(--muted); text-decoration: none; transition: background .12s, color .12s; }
   .set-nav a:hover { color: var(--text); background: var(--hover); }
   .set-nav a.active { color: var(--accent); background: var(--accent-soft); }
   .settings { flex: 1; min-width: 0; max-width: 720px; }
   .card { scroll-margin-top: 64px; }   /* clears the sticky search bar */
-  h1 { font-size: var(--t-head); line-height: var(--lh-head); font-weight: 800; letter-spacing: -.01em; margin: 0 0 4px; }
-  .lead { color: var(--muted); margin: 0 0 22px; font-size: var(--t-ui); }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px 24px; margin-bottom: 20px; }
-  h2 { font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; margin: 0 0 4px; }
+  h1 { font-size: var(--t-head); line-height: var(--lh-head); font-weight: 800; letter-spacing: -.01em; margin: 0 0 var(--space-4); }
+  .lead { color: var(--muted); margin: 0 0 var(--space-22); font-size: var(--t-ui); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-14); padding: var(--space-22) var(--space-24); margin-bottom: var(--space-20); }
+  h2 { font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; margin: 0 0 var(--space-4); }
   @media (max-width: 780px) {
     .set-nav { display: none; }
     .settings { max-width: none; }
   }
-  .hint { color: var(--muted); font-size: var(--t-ui); margin: 0 0 14px; }
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
-  .chip { background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: 20px; padding: 6px 14px; cursor: pointer; font-size: var(--t-ui); font-weight: 600; }
+  .hint { color: var(--muted); font-size: var(--t-ui); margin: 0 0 var(--space-14); }
+  .chips { display: flex; gap: var(--space-8); flex-wrap: wrap; }
+  .chip { background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius-20); padding: var(--space-6) var(--space-14); cursor: pointer; font-size: var(--t-ui); font-weight: 600; }
   .chip:hover { border-color: var(--border2); }
   .chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-d); }
-  .reorder { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .reorder li { display: flex; align-items: center; gap: 12px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+  .reorder { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-6); }
+  .reorder li { display: flex; align-items: center; gap: var(--space-12); background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-8); padding: var(--space-8) var(--space-12); }
   .ro-name { flex: 1; font-weight: 600; font-size: var(--t-body); }
-  .ro-actions { display: flex; gap: 4px; }
-  .mini { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: 6px; width: 28px; height: 26px; cursor: pointer; font-size: var(--t-micro); }
+  .ro-actions { display: flex; gap: var(--space-4); }
+  .mini { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius-6); width: 28px; height: 26px; cursor: pointer; font-size: var(--t-micro); }
   .mini:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-d); }
   .mini:disabled { opacity: .35; cursor: default; }
-  .cmd-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .cmd-input { flex: 1; min-width: 240px; background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 9px 12px; color: var(--text); font-size: var(--t-ui); font-family: inherit; }
+  .cmd-row { display: flex; align-items: center; gap: var(--space-10); flex-wrap: wrap; }
+  .cmd-input { flex: 1; min-width: 240px; background: var(--surface); border: 1px solid var(--border2); border-radius: var(--radius-8); padding: var(--space-9) var(--space-12); color: var(--text); font-size: var(--t-ui); font-family: inherit; }
   .cmd-input:focus { outline: none; border-color: var(--accent); }
-  .save { background: var(--accent); border: none; color: #fff; border-radius: 8px; padding: 9px 16px; cursor: pointer; font-weight: 600; font-size: var(--t-ui); }
+  .sp-input { width: 100%; box-sizing: border-box; resize: vertical; font-family: var(--mono); line-height: 1.5; }
+  .save { background: var(--accent); border: none; color: #fff; border-radius: var(--radius-8); padding: var(--space-9) var(--space-16); cursor: pointer; font-weight: 600; font-size: var(--t-ui); }
   .save:hover { background: var(--accent-d); }
   .status { color: var(--muted); font-size: var(--t-ui); }
-  .rc-list { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-direction: column; gap: 6px; }
-  .rc-row { display: flex; align-items: center; gap: 10px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
-  .rc-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .rc-list { list-style: none; padding: 0; margin: var(--space-14) 0 0; display: flex; flex-direction: column; gap: var(--space-6); }
+  .rc-row { display: flex; align-items: center; gap: var(--space-10); background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-8); padding: var(--space-8) var(--space-12); }
+  .rc-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--muted); }
   .rc-dot.on { background: #12b76a; }
   .rc-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-family: var(--mono, ui-monospace, monospace); }
   .rc-state { flex: 0 0 auto; color: var(--muted); font-size: var(--t-meta); }
-  .rc-rm { flex: 0 0 auto; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; font-size: var(--t-micro); }
+  .rc-rm { flex: 0 0 auto; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: var(--radius-6); width: 26px; height: 24px; cursor: pointer; font-size: var(--t-micro); }
   .rc-rm:hover { border-color: #f04438; color: #f04438; }
   .wt-row { flex-wrap: wrap; }
-  .wt-row .rc-state { display: flex; flex-wrap: wrap; gap: 4px; }
+  .wt-row .rc-state { display: flex; flex-wrap: wrap; gap: var(--space-4); }
   .wt-row .badge { margin-left: 0; text-decoration: none; }
-  .wt-branch { margin-left: 10px; color: var(--muted); }
-  .wt-instr { width: 100%; box-sizing: border-box; resize: vertical; font-family: inherit; margin-top: 2px; }
-  .badge { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 20px; font-size: var(--t-micro); font-weight: 600; background: var(--bg3); border: 1px solid var(--border); color: var(--muted); vertical-align: middle; }
+  .wt-branch { margin-left: var(--space-10); color: var(--muted); }
+  .wt-instr { width: 100%; box-sizing: border-box; resize: vertical; font-family: inherit; margin-top: var(--space-2); }
+  .badge { display: inline-block; margin-left: var(--space-6); padding: 1px var(--space-8); border-radius: var(--radius-20); font-size: var(--t-micro); font-weight: 600; background: var(--bg3); border: 1px solid var(--border); color: var(--muted); vertical-align: middle; }
   .badge.dirty { color: var(--accent-d); border-color: var(--accent); background: var(--accent-soft); }
   .chip.danger { color: #b42318; border-color: #f0a99f; background: #fef3f2; }
   .chip.danger:hover { border-color: #d92d20; }
   /* Filtre des modèles : une ligne par famille (libellé à gauche, pilules de versions à droite). */
-  .mf-row { display: flex; align-items: center; gap: 12px; padding: 6px 0; flex-wrap: wrap; }
+  .mf-row { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-6) 0; flex-wrap: wrap; }
   .mf-fam { flex: 0 0 70px; font-size: var(--t-meta); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
   /* Sous-sections de la carte « Visible models » : un bloc par provider (Claude Code, pi catalogue). */
-  .mf-sec { font-size: var(--t-meta); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 6px; }
-  .mf-sec:first-of-type { margin-top: 4px; }
+  .mf-sec { font-size: var(--t-meta); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: var(--space-16) 0 var(--space-6); }
+  .mf-sec:first-of-type { margin-top: var(--space-4); }
   /* Liste plate (pi n'a pas de familles) : les pilules occupent toute la largeur. */
-  .mf-flat { margin-top: 6px; }
+  .mf-flat { margin-top: var(--space-6); }
   /* La famille reste sur la même ligne que ses pilules, qui débordent en interne (Opus en a 8). */
   .mf-row .chips { flex: 1 1 0; min-width: 0; }
-  .mf-row .chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; }
+  .mf-row .chip { display: inline-flex; align-items: center; gap: var(--space-5); padding: var(--space-5) var(--space-12); }
   .mf-locked { cursor: default; color: var(--muted); opacity: .75; }
-  .check { display: flex; align-items: flex-start; gap: 10px; font-size: var(--t-ui); margin-bottom: 10px; cursor: pointer; }
+  .check { display: flex; align-items: flex-start; gap: var(--space-10); font-size: var(--t-ui); margin-bottom: var(--space-10); cursor: pointer; }
   .check:last-child { margin-bottom: 0; }
-  .check input { margin-top: 2px; }
-  .check code { font-size: var(--t-meta); background: var(--bg3); padding: 1px 5px; border-radius: 4px; }
-  .restart-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent-d); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; font-size: var(--t-ui); }
+  .check input { margin-top: var(--space-2); }
+  .check code { font-size: var(--t-meta); background: var(--bg3); padding: 1px var(--space-5); border-radius: var(--radius-4); }
+  .restart-notice { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent-d); border-radius: var(--radius-8); padding: var(--space-10) var(--space-12); margin-bottom: var(--space-14); font-size: var(--t-ui); }
   /* bouton œil (masquer/afficher) + lignes masquées + aperçus (sous-onglets & barre de statut). */
   .vis { font-size: var(--t-meta); }
   .vis.off { color: var(--muted); }
@@ -1108,19 +1129,19 @@
   .row-off { opacity: .55; }
   .row-off .ro-name { text-decoration: line-through; }
   /* Claude Code card: resolved binary path + running→installed version + wide restart button. */
-  .path { display: inline-block; margin-left: 8px; font-size: var(--t-micro); color: var(--muted); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .path { display: inline-block; margin-left: var(--space-8); font-size: var(--t-micro); color: var(--muted); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
   .ver { font-size: var(--t-meta); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .mini.wide { width: auto; padding: 0 12px; font-weight: 600; }
-  .mini.danger { width: auto; padding: 0 12px; font-weight: 600; color: #b42318; border-color: #f0a99f; background: #fef3f2; }
+  .mini.wide { width: auto; padding: 0 var(--space-12); font-weight: 600; }
+  .mini.danger { width: auto; padding: 0 var(--space-12); font-weight: 600; color: #b42318; border-color: #f0a99f; background: #fef3f2; }
   .mini.danger:hover:not(:disabled) { border-color: #d92d20; color: #b42318; }
 
-  .taglist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-  .taglist li { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: 1px solid var(--border); }
+  .taglist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .taglist li { display: flex; align-items: center; gap: var(--space-10); padding: var(--space-6) var(--space-4); border-bottom: 1px solid var(--border); }
   .taglist li:last-child { border-bottom: 0; }
   .taglist .pt-pill {
     font-family: var(--mono); font-size: var(--t-micro); font-weight: 600; line-height: 1.7;
     color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent);
-    border-radius: 6px; padding: 1px 8px;
+    border-radius: var(--radius-6); padding: 1px var(--space-8);
   }
   .dg-field { display: flex; align-items: center; gap: 8px; font-size: var(--t-ui); color: var(--muted); }
   .dg-sel { background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: var(--t-ui); font-family: inherit; }
@@ -1165,38 +1186,38 @@
   .ext-card :global(.mini) { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: 6px; width: 28px; height: 26px; cursor: pointer; font-size: var(--t-micro); }
   .ext-card :global(.mini:hover:not(:disabled)) { border-color: var(--accent); color: var(--accent-d); }
   .ext-card :global(.mini:disabled) { opacity: .35; cursor: default; }
-  .tl-actions { margin-left: auto; display: flex; gap: 6px; }
+  .tl-actions { margin-left: auto; display: flex; gap: var(--space-6); }
   .tl-empty { margin: 0; }
 
   /* Keyboard shortcuts */
-  .sc-section { font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 6px; }
+  .sc-section { font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: var(--space-14) 0 var(--space-6); }
   .sc-section:first-of-type { margin-top: 0; }
-  .sc-actions { display: flex; gap: 4px; align-items: center; }
+  .sc-actions { display: flex; gap: var(--space-4); align-items: center; }
   .sc-key {
-    display: inline-flex; align-items: center; gap: 4px;
+    display: inline-flex; align-items: center; gap: var(--space-4);
     font: 12px/1 var(--mono); color: var(--text);
-    background: var(--bg3); border: 1px solid var(--border); border-radius: 6px;
-    padding: 4px 10px; cursor: pointer; white-space: nowrap;
+    background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius-6);
+    padding: var(--space-4) var(--space-10); cursor: pointer; white-space: nowrap;
     transition: border-color .12s, background .12s;
   }
   .sc-key:hover { border-color: var(--accent); background: var(--accent-soft); }
   .sc-recording {
     display: inline-flex; align-items: center;
     font: 12px/1 var(--mono); color: var(--accent);
-    background: var(--accent-soft); border: 2px solid var(--accent); border-radius: 6px;
-    padding: 4px 10px; white-space: nowrap; outline: none;
+    background: var(--accent-soft); border: 2px solid var(--accent); border-radius: var(--radius-6);
+    padding: var(--space-4) var(--space-10); white-space: nowrap; outline: none;
     animation: sc-pulse 1s ease-in-out infinite;
   }
   @keyframes sc-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .6; } }
 
   /* Search: sticky so it stays reachable while scrolling; cards slide under its opaque background. */
-  .set-search { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 6px 0 14px; margin-bottom: 6px; }
+  .set-search { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: var(--space-6) 0 var(--space-14); margin-bottom: var(--space-6); }
   .set-search-box { position: relative; display: flex; align-items: center; }
   .set-search-icon { position: absolute; left: 12px; display: flex; color: var(--muted); pointer-events: none; }
-  .set-search input { width: 100%; box-sizing: border-box; padding: 9px 40px 9px 36px; border-radius: 10px; font-size: var(--t-body); }
+  .set-search input { width: 100%; box-sizing: border-box; padding: var(--space-9) var(--space-40) var(--space-9) var(--space-36); border-radius: var(--radius-10); font-size: var(--t-body); }
   .set-search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
-  .set-search-clear { position: absolute; right: 8px; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; }
+  .set-search-clear { position: absolute; right: 8px; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius-6); border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; }
   .set-search-clear:hover { border-color: var(--accent); color: var(--accent-d); }
-  .no-match { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 36px 24px; border: 1px dashed var(--border2); border-radius: 14px; color: var(--muted); text-align: center; }
+  .no-match { display: flex; flex-direction: column; align-items: center; gap: var(--space-10); padding: var(--space-36) var(--space-24); border: 1px dashed var(--border2); border-radius: var(--radius-14); color: var(--muted); text-align: center; }
   .no-match p { margin: 0; font-size: var(--t-body); }
 </style>

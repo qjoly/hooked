@@ -207,7 +207,7 @@
      une fenêtre minuscule. On force donc la bulle qui contient un terminal `!!` à occuper la largeur
      maximale d'une bulle, et PtyBlock la remplit. `:has()` parce que la contrainte est sur l'ANCÊTRE
      de l'élément concerné, et que le bloc est rendu deux composants plus bas (Markdown → PtyBlock). */
-  .bubble:has(:global(.pb)) { width: 85%; max-width: 85%; padding: 7px 8px; }
+  .bubble:has(:global(.pb)) { width: 85%; max-width: 85%; padding: var(--space-7) var(--space-8); }
   /* message long : replié sur ses 10 premières lignes, dégradé de sortie + bouton « Show more ».
      C'est une hauteur max, pas une coupe dans le texte — le markdown reste entier. */
   .md.clamped {
@@ -216,24 +216,24 @@
     mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
   }
   .more {
-    display: inline-flex; align-items: center; gap: 5px; margin-top: 6px;
+    display: inline-flex; align-items: center; gap: var(--space-5); margin-top: var(--space-6);
     font: inherit; font-size: var(--t-micro); font-weight: 700; line-height: 1.4; cursor: pointer;
     border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.12); color: inherit;
-    border-radius: 999px; padding: 2px 10px;
+    border-radius: var(--radius-pill); padding: var(--space-2) var(--space-10);
   }
   .more:hover:not(:disabled) { background: rgba(255,255,255,.24); border-color: #fff; }
   .more:disabled { opacity: .65; cursor: default; }
 
   /* ligne système sobre, centrée — notification de tâche de fond (queued_command) dans le fil. */
   .sysline {
-    display: flex; align-items: baseline; gap: 8px; justify-content: center;
-    margin: 4px auto; padding: 4px 12px; max-width: 90%;
+    display: flex; align-items: baseline; gap: var(--space-8); justify-content: center;
+    margin: var(--space-4) auto; padding: var(--space-4) var(--space-12); max-width: 90%;
     font-size: var(--t-meta); color: var(--muted); text-align: center;
   }
   .sysline.bg { color: var(--background); font-weight: 600; }
   .sysline .sys-txt {
     background: var(--bg2); border: 1px dashed var(--border);
-    border-radius: 999px; padding: 3px 12px;
+    border-radius: var(--radius-pill); padding: var(--space-3) var(--space-12);
   }
   .sysline .t { font-size: var(--t-micro); color: var(--muted); font-weight: 400; }
   /* message auto-repris (ScheduleWakeup) : l'en-tête le dit déjà en toutes lettres, la bulle prend
@@ -241,9 +241,9 @@
   .bubble.auto { background: var(--background); }
 
   /* Model reasoning, folded by default: one muted line with a peek at its first sentence. */
-  .thinking { margin: 2px 0 6px; color: var(--muted); }
+  .thinking { margin: var(--space-2) 0 var(--space-6); color: var(--muted); }
   .thinking summary {
-    display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none;
+    display: flex; align-items: center; gap: var(--space-6); cursor: pointer; list-style: none;
     font-size: var(--t-meta); min-width: 0;
   }
   .thinking summary::-webkit-details-marker { display: none; }
@@ -252,19 +252,19 @@
   .thinking[open] .th-peek { display: none; }
   .thinking summary:hover { color: var(--text); }
   .th-body {
-    margin: 4px 0 0; padding: 6px 8px; border-radius: 6px;
+    margin: var(--space-4) 0 0; padding: var(--space-6) var(--space-8); border-radius: var(--radius-6);
     background: var(--bg3); color: var(--muted);
     font: 11.5px/1.5 var(--mono); white-space: pre-wrap; max-height: 320px; overflow-y: auto;
   }
 
   /* run de tool calls replié : une ligne grise mono carrée + filet jusqu'au bord. */
   .tool-fold {
-    display: flex; align-items: center; gap: 10px; width: 100%; margin: 2px 0;
+    display: flex; align-items: center; gap: var(--space-10); width: 100%; margin: var(--space-2) 0;
     background: none; border: none; padding: 0; cursor: pointer; text-align: left;
   }
   .tf-chip {
     flex: 0 0 auto; font: 500 11px var(--mono); color: var(--muted);
-    border: 1px solid var(--border); background: var(--bg2); padding: 3px 7px; border-radius: 0;
+    border: 1px solid var(--border); background: var(--bg2); padding: var(--space-3) var(--space-7); border-radius: 0;
   }
   .tool-fold:hover .tf-chip { color: var(--text); border-color: var(--border2); }
   .tf-rule { flex: 1 1 auto; height: 1px; background: var(--border); }

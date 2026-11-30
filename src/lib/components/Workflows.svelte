@@ -15,5 +15,5 @@
 {/if}
 
 <style>
-  .wf-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px; }
+  .wf-list { display: flex; flex-direction: column; gap: var(--space-10); padding: var(--space-4) var(--space-2); }
 </style>

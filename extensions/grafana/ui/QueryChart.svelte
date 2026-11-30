@@ -140,29 +140,29 @@
 </div>
 
 <style>
-  .qc { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+  .qc { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-8); }
   .plot { position: relative; flex: 1 1 60%; min-height: 140px; }
   svg { position: absolute; inset: 0; display: block; }
   .grid { stroke: var(--border); stroke-width: 1; }
   .ax { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
   .cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
-  .tip { position: absolute; top: 8px; transform: translateX(12px); max-width: 60%; pointer-events: none; padding: 7px 9px; border-radius: 8px;
+  .tip { position: absolute; top: 8px; transform: translateX(12px); max-width: 60%; pointer-events: none; padding: var(--space-7) var(--space-9); border-radius: var(--radius-8);
     background: var(--bg2); border: 1px solid var(--border2); box-shadow: var(--shadow); font-size: var(--t-micro); z-index: 1; }
   .tip.flip { transform: translateX(calc(-100% - 12px)); }
-  .tip-t { color: var(--muted); margin-bottom: 4px; }
-  .tip-r { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .tip-t { color: var(--muted); margin-bottom: var(--space-4); }
+  .tip-r { display: flex; align-items: center; gap: var(--space-6); white-space: nowrap; }
   .tip-r span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
   .tip-r b { font-variant-numeric: tabular-nums; }
-  i { flex: none; width: 10px; height: 2px; border-radius: 1px; display: inline-block; }
+  i { flex: none; width: 10px; height: 2px; border-radius: var(--radius-1); display: inline-block; }
   .legend { flex: 0 1 40%; min-height: 60px; overflow: auto; }
   table { width: 100%; border-collapse: collapse; font-size: var(--t-micro); }
-  th { position: sticky; top: 0; background: var(--bg2); color: var(--muted); font-weight: 600; text-align: right; padding: 3px 6px; }
+  th { position: sticky; top: 0; background: var(--bg2); color: var(--muted); font-weight: 600; text-align: right; padding: var(--space-3) var(--space-6); }
   th:first-child { text-align: left; }
-  td { text-align: right; padding: 3px 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td { text-align: right; padding: var(--space-3) var(--space-6); font-variant-numeric: tabular-nums; white-space: nowrap; }
   tr { cursor: pointer; }
   tbody tr:hover { background: rgba(var(--ink-rgb), .04); }
   tr.off { opacity: .45; }
   td.nm { text-align: left; max-width: 0; width: 100%; }
-  td.nm div { display: flex; align-items: center; gap: 6px; }
+  td.nm div { display: flex; align-items: center; gap: var(--space-6); }
   td.nm span { overflow: hidden; text-overflow: ellipsis; }
 </style>

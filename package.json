@@ -26,21 +26,21 @@
   "devDependencies": {
     "@sveltejs/adapter-node": "^6.0.2",
     "@sveltejs/kit": "^3.2.0",
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "playwright-core": "^1.64.0",
-    "svelte": "^5.57.3",
-    "vite": "^8.3.8",
     "vitest": "^4.1.11"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.325",
     "@pierre/diffs": "^1.2.12",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "diff": "^9.0.0",
     "markdown-it": "^15.0.0",
     "markdown-it-task-lists": "^2.1.1",
     "mermaid": "^11.16.1",
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.1.0",
+    "svelte": "^5.57.3",
+    "vite": "^8.3.8"
   }
 }

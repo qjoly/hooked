@@ -9,7 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOOKED_DIR, LAUNCH_PERMISSION_MODES, isValidModelArg } from './config.js';
+import { HOME, HOOKED_DIR, LAUNCH_PERMISSION_MODES, isValidModelArg } from './config.js';
 import { EDITOR_KEYS, DEFAULT_EDITOR } from '../src/lib/editors.js';
 import { sanitizeProviders } from './providerConfig.js';
 import { sanitizeExtensions, EXTENSION_ID } from '../src/lib/extensions.js';
@@ -31,6 +31,7 @@ const STATUS_BAR_KEYS = [
 const FEATURE_FLAGS = [
   'dockActions', // session actions (group, tags, pin, incognito, snooze, archive) at the bottom of the context panel
   'showPanels', // show_panel MCP tool: sandboxed Luau panels in the Rune desktop app; applies from the next launch or resume
+  'sessionSchedules', // scheduled tasks inside a session: /later, the dock card and the agent's schedule tools
 ];
 
 const DEFAULTS = {
@@ -71,6 +72,9 @@ const DEFAULTS = {
   // un raccourci macOS (Quick Action) qui POST /api/launch avec seulement un prompt. '' = aucun ;
   // launchSession exige alors un cwd explicite comme avant.
   quickLaunchProject: '',
+  // Instructions added after the agent's own system prompt in every new session (Claude: the SDK's
+  // preset `append`; pi: --append-system-prompt). '' = none.
+  systemPromptAppend: '',
   // Provider used by launches that name none (macOS Quick Action, PR review…): any provider id.
   defaultProvider: 'claude',
   // Providers (cf. server/providerConfig.js, docs/providers.md). Keyed by id; a bare string is the
@@ -153,11 +157,20 @@ const DEFAULT_PAGES = ['deck', ...NAV_PAGES];
 const RETIRED_PAGES = ['search'];
 const maybeExtensionPage = (k) => typeof k === 'string' && !NAV_PAGES.includes(k) && !RETIRED_PAGES.includes(k) && EXTENSION_ID.test(k);
 
+// Learning used to hide behind the `learning` feature flag, and to be on once the flag was (unless
+// `modules` switched it off). It is now an extension that is off by default: until the extension's
+// own switch is set, that state carries over, and a `modules.learning` left true by the old
+// "on unless false" mirror no longer turns it on alone.
+function learningFromFlag(o) {
+  if (o.featureFlags?.learning === true) return { learning: o.modules?.learning !== false };
+  return o.modules?.learning === true ? { learning: false } : {};
+}
+
 // Ramène un objet arbitraire (fichier ou payload client) à des valeurs sûres et complètes.
 function sanitize(raw) {
   const o = raw && typeof raw === 'object' ? raw : {};
   // Settings written before extensions existed only have `modules`.
-  const extensions = sanitizeExtensions({ ...o.modules, ...o.extensions });
+  const extensions = sanitizeExtensions({ ...o.modules, ...learningFromFlag(o), ...o.extensions });
   // statusBar : objet key→boolean ; toute clé absente vaut true (forward-compatible).
   const rawSb = o.statusBar && typeof o.statusBar === 'object' ? o.statusBar : {};
   const statusBar = Object.fromEntries(STATUS_BAR_KEYS.map((k) => [k, rawSb[k] !== false]));
@@ -172,6 +185,7 @@ function sanitize(raw) {
     typeof o.quickLaunchProject === 'string' && o.quickLaunchProject.startsWith('/')
       ? o.quickLaunchProject.slice(0, 4096)
       : '';
+  const systemPromptAppend = typeof o.systemPromptAppend === 'string' ? o.systemPromptAppend.trim().slice(0, 20_000) : '';
   // providers: built-ins always present (bare mode string when not customised), custom entries
   // kept when they name an engine. defaultProvider: any configured id, else 'claude'.
   const providers = sanitizeProviders(o.providers);
@@ -282,6 +296,7 @@ function sanitize(raw) {
     defaultEffort,
     defaultMode,
     quickLaunchProject,
+    systemPromptAppend,
     defaultProvider,
     providers,
     defaultProfile,
@@ -312,6 +327,13 @@ function sanitize(raw) {
   };
 }
 
+// Where a session launched without a folder runs: the Default folder setting, else
+// HOOKED_WORKSPACE_DIR (the container image sets it), else ~/hooked-workspace. Not under ~/.claude:
+// Claude Code guards writes there.
+function workspaceDir(settings = readSettings()) {
+  return settings.quickLaunchProject || process.env.HOOKED_WORKSPACE_DIR || path.join(HOME, 'hooked-workspace');
+}
+
 // Lit les réglages (défauts si le fichier est absent/illisible). Pas de cache : lecture directe
 // à chaque appel — le fichier est minuscule et rarement lu (au chargement de page).
 function readSettings() {
@@ -337,4 +359,4 @@ function writeSettings(patch) {
   return merged;
 }
 
-export { SETTINGS_FILE, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings };
+export { SETTINGS_FILE, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings, workspaceDir };

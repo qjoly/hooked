@@ -50,19 +50,19 @@
 <style>
   /* grid (pas flex-wrap) : la largeur du dock est réglable, deux colonnes restent lisibles et
      ne dépendent pas d'un max-width qui basculait à une colonne selon la place restante. */
-  .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 2px 14px 11px; }
+  .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); padding: var(--space-2) var(--space-14) var(--space-11); }
   .shot {
-    padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg3);
+    padding: 0; border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg3);
     cursor: zoom-in; overflow: hidden; line-height: 0; min-width: 0;
   }
   .shot:hover { border-color: var(--accent); }
   .shot img { display: block; width: 100%; height: 74px; object-fit: cover; }
   .shot-name {
-    display: block; padding: 3px 5px; font: 10px var(--mono); color: var(--muted);
+    display: block; padding: var(--space-3) var(--space-5); font: 10px var(--mono); color: var(--muted);
     line-height: 1.3; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     direction: rtl;
   }
 
-  .lightbox-bar { font: 11px var(--mono); color: #ddd; display: flex; gap: 10px; align-items: center; }
+  .lightbox-bar { font: 11px var(--mono); color: #ddd; display: flex; gap: var(--space-10); align-items: center; }
   .lightbox-bar a { color: #9cf; }
 </style>

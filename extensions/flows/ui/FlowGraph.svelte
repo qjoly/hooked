@@ -114,8 +114,8 @@
   .edge.loop { stroke-dasharray: 5 4; color: var(--accent); stroke: var(--accent); }
   .loop-label { fill: var(--accent); font-size: 11px; font-weight: 600; }
   .card {
-    position: absolute; display: flex; align-items: center; gap: 10px; padding: 0 12px; text-align: left;
-    border: 1px solid var(--border); border-left-width: 4px; border-radius: 10px; background: var(--bg2); color: var(--text); cursor: pointer;
+    position: absolute; display: flex; align-items: center; gap: var(--space-10); padding: 0 var(--space-12); text-align: left;
+    border: 1px solid var(--border); border-left-width: 4px; border-radius: var(--radius-10); background: var(--bg2); color: var(--text); cursor: pointer;
   }
   .card:disabled { cursor: default; }
   .card:hover:not(:disabled) { border-color: var(--border2); }
@@ -123,10 +123,10 @@
   .ic { flex: none; display: inline-flex; }
   .ic.spin { animation: fg-spin 1s linear infinite; }
   @keyframes fg-spin { to { transform: rotate(360deg); } }
-  .txt { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-  .nm { font-weight: 600; font-size: var(--t-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+  .txt { min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+  .nm { font-weight: 600; font-size: var(--t-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: var(--space-6); }
   .sub { font-size: var(--t-ui); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tag { font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); background: var(--bg3); border-radius: 4px; padding: 1px 4px; }
+  .tag { font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); background: var(--bg3); border-radius: var(--radius-4); padding: 1px var(--space-4); }
   .t-ok { border-left-color: var(--success); } .t-ok .ic { color: var(--success); }
   .t-run { border-left-color: var(--warn); } .t-run .ic { color: var(--warn); }
   .t-warn { border-left-color: var(--danger); } .t-warn .ic { color: var(--danger); }

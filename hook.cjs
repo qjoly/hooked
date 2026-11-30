@@ -22,6 +22,8 @@
 // is the model of a pi session, not a session of its own: its hooks must not create one in the
 // dashboard. pi sets PI_CODING_AGENT=true for every child process.
 if (process.env.PI_CODING_AGENT) process.exit(0);
+// A side fork hooked runs on a live session (cf. sideFork in server/agent.js) is not a session either.
+if (process.env.HOOKED_SIDE_FORK) process.exit(0);
 
 const fs = require('fs');
 const path = require('path');

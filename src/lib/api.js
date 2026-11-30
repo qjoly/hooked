@@ -162,6 +162,8 @@ export const mcpAction = (body) => jpost('/api/mcp', body);
 // `profile`: the account of a connection profile that has one of its own (default: the main one).
 export const getAccount = (profile) => jget('/api/account' + (profile ? '?profile=' + encodeURIComponent(profile) : ''));
 export const accountAction = (body) => jpost('/api/account', body);
+export const getPiAccounts = (fresh = false) => jget('/api/pi-accounts' + (fresh ? '?fresh=1' : ''));
+export const piAccountAction = (body) => jpost('/api/pi-accounts', body);
 
 
 // GitHub page: marks notification threads as done. → { ok, data: { done: [threadId…], error } }.
@@ -278,11 +280,18 @@ export function connectSessionStream(id, onSnap) {
   return () => es.close();
 }
 
+// Where the user's theme.css lives, and whether it exists yet.
+export const getUserTheme = () => fetch('/api/theme.css', { cache: 'no-store' }).then((r) => ({
+  file: decodeURIComponent(r.headers.get('x-theme-file') || ''),
+  exists: r.headers.get('x-theme-exists') === '1',
+}));
+
 // Flux SSE : appelle onTick() à chaque « tick » poussé par le serveur.
-export function connectSSE({ onTick, onOpen, onError, onExtensionWindow, onExtensionsChanged }) {
+export function connectSSE({ onTick, onOpen, onError, onExtensionWindow, onExtensionsChanged, onUserTheme }) {
   const es = new EventSource('/api/stream');
   es.addEventListener('extensionsChanged', () => onExtensionsChanged?.());
   es.addEventListener('extensionWindow', (e) => { try { onExtensionWindow?.(JSON.parse(e.data)); } catch (_) {} });
+  es.addEventListener('userTheme', () => onUserTheme?.());
   es.onopen = () => onOpen && onOpen();
   es.onerror = () => onError && onError();
   es.onmessage = () => onTick && onTick();
