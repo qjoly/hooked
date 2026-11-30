@@ -109,6 +109,9 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   (`dirty`), `dg-field`, `dg-sel`, `sc-section`, `mini`. Use it for a setting the declarative types
   cannot express, or for keys that live in `settings.json` (below). The desktop app renders no
   section yet: a converted feature keeps its native desktop section, gated by `extension_on`.
+  A section that changes what the core's Worktrees card lists dispatches
+  `window.dispatchEvent(new CustomEvent('hooked:worktrees-changed'))`: the card rescans (Worktree
+  cleanup's Clean up now).
 - **Keys in `settings.json`.** An extension may read hooked's settings (`ctx.hookedSettings()`) and
   write a patch to them (`ctx.writeHookedSettings`, validated like `POST /api/settings`; the page
   uses `updateSettings`). That is for keys a converted feature owned before it became an extension,

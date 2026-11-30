@@ -21,9 +21,9 @@ const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_INFO = { name: 'hooked', version: '2.0.0' };
 
 // The CLI adds these to the system prompt of every session that loads this server, so every session
-// hooked drives (hookedMcpServer in server/agent.js). It is hooked's only way in: hooked passes no
-// `systemPrompt` (the SDK then runs a bare one), and `append` only exists on the claude_code preset,
-// which would swap that prompt for Claude Code's. The language must match CodeBlock.svelte's `runnable`.
+// hooked drives (hookedMcpServer in server/agent.js), whatever the user's `systemPromptAppend`, which
+// goes through `systemPrompt.append` and only when it is set. The language must match
+// CodeBlock.svelte's `runnable`.
 const INSTRUCTIONS =
   'This session is shown in hooked, a web dashboard. There, a fenced code block labelled `bash` gets a ' +
   "Run button: one click runs the whole block in the session's working directory and sends you its " +

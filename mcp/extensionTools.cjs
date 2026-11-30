@@ -9,8 +9,8 @@
 const fs = require('fs');
 const path = require('path');
 
-// tools.cjs is a factory `(h) => ({ tools })` (extension contract) or, for a legacy extension, the
-// `{ tools }` object itself.
+// tools.cjs is a factory `(h) => ({ tools })` (extension contract) or the older `{ tools }` form,
+// still accepted.
 function loadToolDefs(file, helpers) {
   const mod = require(file);
   const def = typeof mod === 'function' ? mod(helpers) : mod;
