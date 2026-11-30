@@ -477,6 +477,41 @@ The trap that shapes everything:
 - The user's `theme.css` is linked after `<body>`'s content in `app.html`, so it also follows Vite's
   dev `<style>` tags, and reloads live through the `userTheme` SSE event.
 
+## Pre-releases and updates (`.github/workflows/`, `server/updates.js`, `docs/updates.md`)
+
+`ci.yml` tests every pull request (server on Node 24 and 26; desktop and Android tests and the
+platform builds when their folders change). `prerelease.yml` builds every merge to `main` for every
+platform and moves the `edge` pre-release onto it. Full contract in `docs/updates.md`.
+
+- **The asset names and the manifest are a contract.** The service, the three apps and the install
+  one-liner in the README read `manifest.json` and the file names. Renaming one breaks every installed
+  app's updater, not just a download link.
+- **The build number is the commit count** (`git rev-list --count HEAD`): Android `versionCode`, iOS
+  `CFBundleVersion`, the manifest's `build`. It has to grow along `main`, which is why those two never
+  get a hand-written number. A development build (Android `versionCode` below 100, iOS build `1`) is
+  never offered an update.
+- **Apps ask their service, never GitHub's API.** `GET /api/updates` relays the manifest (1 h cache,
+  5 min back-off after a failure, forced refresh at most every 30 s) and compares it with the build
+  the service itself runs, which is how an app warns that the service is behind. The service drops
+  any asset that is not a download of its own repository's release, and the apps check the URL again.
+  A service whose build it cannot tell (an image made without `HOOKED_BUILD_COMMIT`) answers
+  `serverBehind: null`, which is no warning.
+- **The service's own build is the stamp when it runs `node build`**, which can lag behind HEAD (a
+  pull without a rebuild), and HEAD under Vite. Do not "simplify" this to `git rev-parse HEAD`.
+- **The Android pre-release key is a repository secret** (`ANDROID_KEYSTORE_BASE64`,
+  `ANDROID_KEYSTORE_PASSWORD`, alias `hooked`). Never commit it: Android only installs an update
+  signed with the installed app's key, so a lost or changed key costs an uninstall on every device.
+  Without the secrets the APK is signed with a throwaway key and the workflow warns.
+- **macOS builds are signed ad hoc** (no paid Apple account): a browser download is quarantined and
+  blocked, so the first install is the `curl` line of the README and updates come from the app, whose
+  download carries no quarantine. A notarised build would need a Developer ID.
+- `edge` is a pre-release, so it never takes `latest` from a future stable release; the tag is moved
+  and the assets replaced in place, so the links never 404 during a publish. Publishing only runs on
+  `main`.
+- `actionlint` is the check for these workflows (`mise x actionlint@latest -- actionlint
+  .github/workflows/*.yml`); a workflow cannot be run locally, and `workflow_dispatch` only exists
+  once the file is on `main`.
+
 ## Svelte 5
 
 - Reactivity trap: `if (term && x) …` short-circuits when `term` is null (it is created asynchronously), so the prop `x` is never read and therefore never tracked as a dependency. A change to `x` then does not re-run the effect. Read tracked dependencies before the guards.

@@ -34,3 +34,9 @@ hooked://connect?host=192.168.1.20&port=4123
 ```
 
 Add `&https=1` if hooked sits behind TLS. Plain HTTP is allowed on purpose (LAN / WireGuard, personal app).
+
+## Updates
+
+Every merge to `main` publishes a pre-release with an unsigned IPA (see `docs/updates.md`). The app asks its hooked service about it a few seconds after launch, every 6 hours while it is open, and from **Settings → Updates → Check now**. When the pre-release carries a newer iOS build than the one installed, a green dot appears on the top-left button of the sessions list, and the Updates section shows this build, the latest one and a link to the release page. A build run from Xcode (build number 1) never offers anything.
+
+The app cannot install the update: the IPA is unsigned, so it has to be signed again by the tool the app was installed with (AltStore, SideStore, Sideloadly, ios-keepalive). If the service runs an older build than the update, Settings also says to update the service first.

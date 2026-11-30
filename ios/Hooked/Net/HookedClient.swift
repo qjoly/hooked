@@ -85,6 +85,12 @@ extension HookedClient {
 
     func capabilities() async throws -> Capabilities { Capabilities(try await get("api/capabilities")) }
 
+    /// The newest pre-release and the build the service runs. `refresh` makes the service fetch
+    /// GitHub now instead of answering from its hourly cache, which may take a moment.
+    func updates(refresh: Bool = false) async throws -> UpdateInfo {
+        UpdateInfo(try await get("api/updates", query: refresh ? ["refresh": "1"] : [:], timeout: 30))
+    }
+
     func defaults() async throws -> Defaults {
         let j = try await get("api/defaults")
         return Defaults(model: j["model"].text, effort: j["effort"].text, mode: j["mode"].text, workspace: j["workspace"].text)

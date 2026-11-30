@@ -92,7 +92,7 @@ struct ConnectView: View {
     }
 }
 
-/// Every saved hooked: tap to switch, swipe to delete, Edit to rename or reorder.
+/// Settings: every saved hooked (tap to switch, swipe to delete, Edit to rename or reorder), then updates.
 struct ServersView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -124,13 +124,16 @@ struct ServersView: View {
                         }
                     }
                     .onMove { app.move(from: $0, to: $1) }
+                } header: {
+                    Text("Servers")
                 } footer: {
                     Text("Tap a server to switch to it. Swipe for Edit or Delete. The title of the sessions list switches too.")
                 }
+                UpdatesSection()
             }
             .scrollContentBackground(.hidden)
             .background(Theme.ground)
-            .navigationTitle("Servers")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }

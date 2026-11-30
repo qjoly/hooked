@@ -1,6 +1,8 @@
 package dev.qjoly.hooked.ui
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +49,7 @@ import dev.qjoly.hooked.data.NAV_PAGES
 import dev.qjoly.hooked.data.PermissionMode
 import dev.qjoly.hooked.data.SESSION_MENU
 import dev.qjoly.hooked.data.TAG_HUE_COUNT
+import dev.qjoly.hooked.data.UpdateStatus
 import dev.qjoly.hooked.data.WEEK_DAYS
 import dev.qjoly.hooked.data.arr
 import dev.qjoly.hooked.data.bool
@@ -57,6 +60,8 @@ import dev.qjoly.hooked.data.flatModels
 import dev.qjoly.hooked.data.get
 import dev.qjoly.hooked.data.hourLabel
 import dev.qjoly.hooked.data.int
+import dev.qjoly.hooked.data.latestLabel
+import dev.qjoly.hooked.data.ownVersionLabel
 import dev.qjoly.hooked.data.pullReport
 import dev.qjoly.hooked.data.rcStatus
 import dev.qjoly.hooked.data.remoteProjects
@@ -65,6 +70,7 @@ import dev.qjoly.hooked.data.strList
 import dev.qjoly.hooked.data.tagCounts
 import dev.qjoly.hooked.data.text
 import dev.qjoly.hooked.data.toggledDay
+import dev.qjoly.hooked.data.updatesHint
 import dev.qjoly.hooked.data.warmupHint
 import dev.qjoly.hooked.data.windowLabel
 import dev.qjoly.hooked.state.AppModel
@@ -97,6 +103,55 @@ private fun FieldSave(value: String, onChange: (String) -> Unit, placeholder: St
         KTextInput(value, onChange, placeholder, Modifier.weight(1f, fill = false).width(width), onSubmit = onSave)
         KButton("Save", onSave, variant = Variant.OUTLINE, size = Size.REGULAR)
     }
+}
+
+/** The app's own update: this build against the pre-release the service relays, and the APK link. */
+@Composable
+internal fun UpdatesCard(app: AppModel) {
+    val ctx = LocalContext.current
+    val status = app.updateStatus
+    SetCard("UPDATES") {
+        SetLine("This build") {
+            Text(ownVersionLabel(app.ownVersionName, app.ownBuild), style = k.ty.mono, color = k.c.muted, maxLines = 1)
+        }
+        SetLine("Latest build", updatesHint(app.updates, status, app.ownBuild, app.updatesError)) {
+            Text(latestLabel(app.updates?.latest), style = k.ty.mono, color = k.c.muted, maxLines = 1)
+        }
+        if (status is UpdateStatus.Available) {
+            status.warning?.let { UpdateWarning(it) }
+            // The browser downloads the APK and the system installer takes over: no install permission needed here.
+            SetLine("Download update", "Opens the APK in your browser. Android then asks to install it over this app.") {
+                KButton(
+                    "Download update",
+                    { if (!openDownload(ctx, status.apk.url)) app.say("✗ Could not open the download") },
+                    variant = Variant.CONTRAST, size = Size.REGULAR, icon = Lucide.ArrowUp,
+                )
+            }
+        }
+        SetLine("Check for updates", "The service looks for a new build on GitHub once an hour. This asks it to look now.") {
+            KButton(
+                if (app.updatesChecking) "Checking…" else "Check now",
+                { app.checkUpdatesNow() },
+                variant = Variant.OUTLINE, size = Size.REGULAR, icon = Lucide.Restart, enabled = !app.updatesChecking,
+            )
+        }
+    }
+}
+
+/** The service runs an older build than this app: the update is still offered, with this next to it. */
+@Composable
+private fun UpdateWarning(text: String) {
+    val shape = RoundedCornerShape(k.r.md)
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(shape).background(k.c.warning.bg).border(1.dp, k.c.warning.border, shape).padding(10.dp)) {
+        Text(text, style = k.ty.textSmall, color = k.c.warning.fg)
+    }
+}
+
+private fun openDownload(ctx: Context, url: String): Boolean = try {
+    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    true
+} catch (_: Exception) {
+    false
 }
 
 @Composable

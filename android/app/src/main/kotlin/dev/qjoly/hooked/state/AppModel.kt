@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.qjoly.hooked.AppPrefs
@@ -14,12 +15,16 @@ import dev.qjoly.hooked.data.Gauge
 import dev.qjoly.hooked.data.HookedClient
 import dev.qjoly.hooked.data.Meta
 import dev.qjoly.hooked.data.Session
+import dev.qjoly.hooked.data.UpdateStatus
+import dev.qjoly.hooked.data.UpdatesAnswer
 import dev.qjoly.hooked.data.arr
 import dev.qjoly.hooked.data.boolOr
 import dev.qjoly.hooked.data.get
 import dev.qjoly.hooked.data.int
 import dev.qjoly.hooked.data.sseFlow
 import dev.qjoly.hooked.data.str
+import dev.qjoly.hooked.data.updateStatusOf
+import dev.qjoly.hooked.data.updatesInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -43,6 +48,20 @@ sealed interface Page {
     data object Skills : Page
     data object Prompts : Page
     data object Settings : Page
+}
+
+/** The first update check comes this long after the app is connected, then one every 6 hours; a failed one is retried sooner. */
+private const val UPDATE_FIRST_CHECK_MS = 8_000L
+private const val UPDATE_EVERY_MS = 6 * 3_600_000L
+private const val UPDATE_RETRY_MS = 10 * 60_000L
+
+/** The app's own versionCode and versionName; 0 and "" when the system will not say, which never offers an update. */
+@Suppress("DEPRECATION")
+private fun readOwnVersion(app: Application): Pair<Long, String> = try {
+    val info = app.packageManager.getPackageInfo(app.packageName, 0)
+    PackageInfoCompat.getLongVersionCode(info) to (info.versionName ?: "")
+} catch (_: Exception) {
+    0L to ""
 }
 
 /** App-wide state, as desktop's `Hooked` holds it: the server, the lists, the prefs and the page. */
@@ -96,6 +115,24 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var now by mutableStateOf(System.currentTimeMillis())
         private set
 
+    /** This build's number and name, read once: what the pre-release's `build` is compared with. */
+    private val ownVersion = readOwnVersion(app)
+    val ownBuild: Long get() = ownVersion.first
+    val ownVersionName: String get() = ownVersion.second
+
+    /** What the service last said about the latest pre-release; null until a check has answered. */
+    var updates by mutableStateOf<UpdatesAnswer?>(null)
+        private set
+    var updatesChecking by mutableStateOf(false)
+        private set
+
+    /** Why the last check got no answer from the service, null when it answered. */
+    var updatesError by mutableStateOf<String?>(null)
+        private set
+
+    val updateStatus: UpdateStatus get() = updateStatusOf(updates, ownBuild)
+    private var updatesJob: Job? = null
+
     private var streamJob: Job? = null
     private var lastUsage = 0L
     private val ticks = MutableSharedFlow<kotlin.Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -142,6 +179,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun start() {
         val c = client ?: return
         if (streamJob != null) return
+        watchUpdates()
         streamJob = viewModelScope.launch {
             launch { runCatching { capabilities = c.capabilities() } }
             val settingsJob = launch { runCatching { settings = c.settings() } }
@@ -217,6 +255,53 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Not tied to the stream job, which stops with every `onStop`: the 6 hours would restart at each return to the app. */
+    private fun watchUpdates() {
+        if (updatesJob != null) return
+        updatesJob = viewModelScope.launch {
+            // The service is what answers, so wait until it does.
+            while (!connected) delay(2_000)
+            delay(UPDATE_FIRST_CHECK_MS)
+            while (isActive) {
+                val answered = checkUpdates(refresh = false)
+                delay(if (answered) UPDATE_EVERY_MS else UPDATE_RETRY_MS)
+            }
+        }
+    }
+
+    /** Asks the service for the latest pre-release; true when it answered (even with nothing new). */
+    suspend fun checkUpdates(refresh: Boolean): Boolean {
+        val c = client ?: return false
+        updatesChecking = true
+        return try {
+            updates = c.updatesInfo(refresh)
+            updatesError = null
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            updatesError = e.message ?: "Connection failed"
+            false
+        } finally {
+            updatesChecking = false
+        }
+    }
+
+    /** Settings' "Check now": makes the service fetch GitHub again and says what came out. */
+    fun checkUpdatesNow() {
+        viewModelScope.launch {
+            val answered = checkUpdates(refresh = true)
+            say(
+                when {
+                    !answered -> "✗ Update check: $updatesError"
+                    updates?.latest == null -> "✗ Update check: ${updates?.error ?: "the service could not reach GitHub"}"
+                    updateStatus is UpdateStatus.Available -> "✓ An update is available"
+                    else -> "✓ This build is up to date"
+                },
+            )
+        }
+    }
+
     /** Rereads the server settings after a page wrote one (the prompt library, say). */
     fun reloadSettings() {
         val c = client ?: return
@@ -234,6 +319,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             c.ping()
             cfg.save(getApplication())
             stop()
+            // Another service has its own build and its own answer.
+            updatesJob?.cancel()
+            updatesJob = null
+            updates = null
+            updatesError = null
             config = cfg
             client = c
             sessions = emptyList()

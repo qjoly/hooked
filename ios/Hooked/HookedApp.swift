@@ -33,8 +33,15 @@ struct RootView: View {
         }
         .tint(Theme.accent)
         .onChange(of: scenePhase) { _, phase in
-            // Streams die in the background anyway; reopen and refetch on return.
-            if phase == .background { app.sessions?.stop() } else if phase == .active { app.sessions?.start() }
+            // Streams die in the background anyway; reopen and refetch on return. The update check
+            // only runs while the app is in the foreground, so it stops and resumes the same way.
+            if phase == .background {
+                app.sessions?.stop()
+                app.updates.stop()
+            } else if phase == .active {
+                app.sessions?.start()
+                app.updates.start()
+            }
         }
     }
 }

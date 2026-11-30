@@ -208,6 +208,26 @@ pod with a persistent home. See [docs/kubernetes.md](docs/kubernetes.md).
 
 </details>
 
+## Pre-releases
+
+Every merge to `main` is built for every platform and published to the
+[`edge` pre-release](https://github.com/qjoly/hooked/releases/tag/edge): the desktop app (macOS on
+Apple silicon, Windows x64, Linux x64), the Android APK and an unsigned iOS IPA, which has to be signed
+again on install (see [ios/README.md](ios/README.md)). The container image `ghcr.io/qjoly/hooked:latest`
+follows `main` too.
+
+The apps ask the service whether a newer build exists and offer it, with a warning when the service
+itself is older than the build offered. Details in [docs/updates.md](docs/updates.md).
+
+On macOS, install the desktop app from a terminal: a download made in a browser is quarantined and
+Gatekeeper refuses an app that is only signed ad hoc, while `curl` leaves no such mark (the app then
+updates itself the same way).
+
+```sh
+curl -fsSL -o /tmp/hooked.zip https://github.com/qjoly/hooked/releases/download/edge/hooked-desktop-macos-arm64.zip
+ditto -xk /tmp/hooked.zip /Applications
+```
+
 ## Configuration
 
 Most settings live in the dashboard (`⌘,`): default model, effort and mode, shortcuts, theme,
@@ -219,6 +239,7 @@ notifications, auto-compact, which models appear in the pickers…
 | `HOST` | Listen address (default `127.0.0.1`; `0.0.0.0` exposes hooked on your network) |
 | `HOOKED_NO_RESUME=1` | Don't relaunch the driven sessions at startup |
 | `HOOKED_NO_CONTINUE=1` | Relaunch them, but don't send "Continue" to the ones cut off mid-turn |
+| `HOOKED_NO_UPDATE_CHECK=1` | Don't look for newer pre-release builds on GitHub (the apps then get no update offer) |
 
 Costs are estimates computed from the token counts in the transcripts. Prices live in
 `server/pricing.js`.
@@ -398,4 +419,6 @@ service.
 
 Nothing leaves your machine. `events.jsonl` only stores metadata (event, session, folder, tool
 name), never the content of your messages. The only outbound calls are the ones Claude Code itself
-makes, plus `gh` for the GitHub page and Anthropic's usage endpoint for the rate-limit gauges.
+makes, plus `gh` for the GitHub page, Anthropic's usage endpoint for the rate-limit gauges and, once
+an hour, a download of the pre-release manifest from github.com so the apps can offer updates
+(`HOOKED_NO_UPDATE_CHECK=1` turns it off).
