@@ -20,11 +20,11 @@ The launcher (`launcher/`) runs the same recipe (`scripts/install-app`) after it
 service to a branch: it rebuilds and reinstalls the app from that branch, and reopens it only if it
 was running.
 
-`pr-gate/` is the window a session must get through before it opens a pull request. `mise run
-pr-gate` builds it into `~/.claude/hooked/bin/pr-gate`; while that binary exists and the
-`prGate` setting is on, the hooked MCP server tells every session to call it before `gh pr
-create`. Its requests queue in `~/Library/Application Support/pr-gate`: one window serves every
-session and quits once the queue is empty.
+When a session asks to open a pull request (the `request_pr_approval` tool, with the `prGate`
+setting on), the app opens the pull request approval window (`src/prwin.rs`). The window stays on
+top and queues the requests of every session. It shows the changes of the branch and lets you edit
+the title and the description. The web dashboard shows the same request as a card, and the first
+answer wins.
 
 Ghostty's terminal core (`libghostty-vt`) is built from source with Zig; the mise tasks pull Zig
 0.17.1 along with Rust.

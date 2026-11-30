@@ -1821,7 +1821,7 @@ fn diff_is_tall(s: &Hooked, id: &str) -> bool {
         .is_some_and(|h| *h > INLINE_CLAMP_H + 8.0)
 }
 
-fn inline_diff(k: &Kit, diff: &serde_json::Value, split: bool) -> El {
+pub(crate) fn inline_diff(k: &Kit, diff: &serde_json::Value, split: bool) -> El {
     use rune_kit::diff::{FileDiff, LineKind};
     let name = diff["name"].as_str().unwrap_or("").to_string();
     let mut c = col().w_full().gap(6.0);

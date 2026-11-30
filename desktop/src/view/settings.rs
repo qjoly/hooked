@@ -803,7 +803,7 @@ fn sessions_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     .child(line(
         k,
         "PR approval gate",
-        "Claude asks in the pr-gate window before opening a pull request. Build it with `mise run pr-gate`.",
+        "Before it opens a pull request, the agent waits for your approval in a card and in the PR window.",
         toggle(k, "set-prgate", flag(v, "prGate"), |s| {
             let on = s.setting("prGate").as_bool().unwrap_or(true);
             s.save_setting("prGate", json!(!on));

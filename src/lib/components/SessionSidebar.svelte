@@ -178,10 +178,10 @@
   const hiddenCount = $derived(Math.max(0, shown.length - windowed.length));
 
   const isSnoozed = (s) => snoozeUntil(s.id) > nowMs;
-  $effect(() => { if (settings.featureFlags?.sessionSchedules) return watchSchedules(); });
+  $effect(() => { if (settings.sessionSchedules !== false) return watchSchedules(); });
   // The session's next scheduled task (the soonest active one, else a paused one), for the row mark.
   function nextSchedule(s) {
-    if (!settings.featureFlags?.sessionSchedules) return null;
+    if (!settings.sessionSchedules !== false) return null;
     const ts = tasksOf(s.id);
     if (!ts.length) return null;
     const active = ts.filter((t) => !t.paused).sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity));

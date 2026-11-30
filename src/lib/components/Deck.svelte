@@ -11,6 +11,7 @@
   import { multiProvider, providerEngine, providerColor, providerBadgeStyle, providerLabel, providerShort } from '#lib/providers.js';
   import Question from './Question.svelte';
   import Plan from './Plan.svelte';
+  import PrApproval from './PrApproval.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import FleetWheel from '#lib/components/FleetWheel.svelte';
 
@@ -34,10 +35,11 @@
 
   // ── decision queue ───────────────────────────────────────────────────────────────────────
   const kindOf = (s) =>
-    s.hasQuestion ? 'question' : s.hasPlan ? 'plan' : s.state === 'attention' ? 'permission' : 'waiting';
+    s.hasPr ? 'pr' : s.hasQuestion ? 'question' : s.hasPlan ? 'plan' : s.state === 'attention' ? 'permission' : 'waiting';
   const KIND_META = {
     question:   { label: 'Question',   cls: 'q' },
     plan:       { label: 'Plan',       cls: 'plan' },
+    pr:         { label: 'Pull request', cls: 'plan' },
     permission: { label: 'Permission', cls: 'perm' },
     waiting:    { label: 'Waiting',    cls: 'wait' },
   };
@@ -333,7 +335,9 @@
     {#if !folded}
       <div class="tbody-wrap" class:is-clamped={clamped[s.id]}>
         <div class="tbody tbody-clamp" class:is-clamped={clamped[s.id]} use:measureClamp={s.id}>
-          {#if kind === 'question' && s.question}
+          {#if kind === 'pr' && s.pr}
+            <PrApproval pr={s.pr} provider={s.provider || 'claude'} />
+          {:else if kind === 'question' && s.question}
             <Question id={s.id} pq={s.question} provider={s.provider || 'claude'} />
           {:else if kind === 'plan'}
             {#if planCache[s.id]?.pp}

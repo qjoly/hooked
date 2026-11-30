@@ -3319,9 +3319,17 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
             // The stream is tied to the address it was opened on: once Settings changes it, the
             // next event closes this one, and the loop opens another on the new address.
             let epoch = api::server_epoch();
+            crate::prwin::sync();
             let r = api::follow("/api/stream", |payload| {
                 if api::server_epoch() != epoch {
                     return false;
+                }
+                if payload.starts_with("{\"prApproval\"")
+                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
+                {
+                    crate::prwin::on_event(&v);
+                    let _ = tick.send(());
+                    return true;
                 }
                 if payload.starts_with("{\"panel\"")
                     && let Ok(mut v) = serde_json::from_str::<serde_json::Value>(payload)

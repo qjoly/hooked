@@ -731,11 +731,11 @@
 
     <div class="card" id="pset-prgate" data-sec>
       <h2>PR approval gate</h2>
-      <p class="hint">Before <code>gh pr create</code>, Claude opens the <code>pr-gate</code> window: you check the repo and branch, edit the title and description, then open, draft or deny the PR. One window queues the requests of every session. Needs the binary, built by <code>mise run pr-gate</code> (macOS). Applies from the next launch or resume.</p>
+      <p class="hint">Before <code>gh pr create</code>, the agent (Claude or Pi) asks for your approval. The request shows up as a card in its session and in the PR window of the desktop app: you check the repo, the branch and the changes, edit the title and the description, then open, draft or deny the PR. Applies from the next launch or resume.</p>
       <label class="check">
         <input type="checkbox" checked={settings.prGate !== false}
                onchange={(e) => updateSettings({ prGate: e.currentTarget.checked })} />
-        <span>Ask for approval before Claude opens a pull request</span>
+        <span>Ask for approval before the agent opens a pull request</span>
       </label>
     </div>
 
@@ -1344,8 +1344,8 @@
         <span>Learning: after some turns, a driven Claude session reviews itself and writes what it learned as skills in a library of hooked's own (never your existing skills). Adds the Learning module.</span>
       </label>
       <label class="check">
-        <input type="checkbox" checked={!!settings.featureFlags?.sessionSchedules}
-               onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, sessionSchedules: e.currentTarget.checked } })} />
+        <input type="checkbox" checked={settings.sessionSchedules !== false}
+               onchange={(e) => updateSettings({ sessionSchedules: e.currentTarget.checked })} />
         <span>Scheduled tasks in a session: <code>/later in 30m …</code>, <code>at 15:00</code>, <code>every 10m</code> or <code>cron …</code> sends a prompt into the same session, with its context, and resumes it if needed. Agent tools from the next launch or resume.</span>
       </label>
     </div>
