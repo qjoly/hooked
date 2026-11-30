@@ -131,6 +131,17 @@ pub fn parse_updates(v: &Value, platform: &str) -> Result<Option<Offer>, String>
     }))
 }
 
+/// A service from before this feature answers 404 to the question. `api::read` words that
+/// "HTTP 404", or the `error` of the body when there is one, which hooked's own 404 has ("not
+/// found"): both mean the route is missing.
+pub fn explain_error(e: String) -> String {
+    if e == "HTTP 404" || e.eq_ignore_ascii_case("not found") {
+        "this service is too old to report updates: update it first".into()
+    } else {
+        e
+    }
+}
+
 /// Newer than the running app: a different commit made later. A build from an older commit never
 /// offers a downgrade.
 pub fn newer(own_commit: &str, own_time: u64, offer: &Offer) -> bool {
@@ -469,12 +480,7 @@ impl Hooked {
                         }
                     }
                     Err(e) => {
-                        // A service from before this feature answers 404 to the question.
-                        let e = if e == "HTTP 404" {
-                            "this service is too old to report updates".to_string()
-                        } else {
-                            e
-                        };
+                        let e = explain_error(e);
                         s.upd.error = Some(e.clone());
                         if manual {
                             s.flash(format!("✗ Update check: {e}"), true);
@@ -651,6 +657,15 @@ mod tests {
             offer(&a, "linux-x64").warning(),
             Some(behind_warning("70aa759", "abc1234"))
         );
+    }
+
+    #[test]
+    fn a_missing_route_means_the_service_is_too_old() {
+        for e in ["HTTP 404", "not found", "Not Found"] {
+            assert!(explain_error(e.to_string()).contains("too old"), "{e}");
+        }
+        assert_eq!(explain_error("HTTP 500".into()), "HTTP 500");
+        assert_eq!(explain_error("connection refused".into()), "connection refused");
     }
 
     #[test]
