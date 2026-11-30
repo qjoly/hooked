@@ -366,8 +366,8 @@ impl Hooked {
                 let (w, r, c, p) = settings_extras(self.settings_extras_on());
                 let pd = &mut self.pages;
                 (pd.warmup, pd.rc) = (w, r);
-                pd.wt_cleanup = pd.wt_cleanup.take().or(c);
-                pd.wt_pull = pd.wt_pull.take().or(p);
+                pd.wt_cleanup = c.or(pd.wt_cleanup.take());
+                pd.wt_pull = p.or(pd.wt_pull.take());
                 self.caps = api::capabilities().unwrap_or_default();
                 self.preload_extension_settings();
             }
@@ -1136,7 +1136,7 @@ impl Hooked {
 
     /// Which settings sections that belong to an extension are on: (5-hour window, remote control,
     /// worktree cleanup, auto-pull), so an off one costs no request.
-    fn settings_extras_on(&self) -> [bool; 4] {
+    pub(crate) fn settings_extras_on(&self) -> [bool; 4] {
         ["warmup", "remote-control", "worktree-cleanup", "auto-pull"].map(|id| self.extension_on(id))
     }
 
@@ -1151,8 +1151,8 @@ impl Hooked {
                 s.pages.rc = r;
                 s.pages.warmup = w;
                 // The last pass the service ran, until "Clean up now" / "Pull now" shows a newer one.
-                s.pages.wt_cleanup = s.pages.wt_cleanup.take().or(cleanup);
-                s.pages.wt_pull = s.pages.wt_pull.take().or(pull);
+                s.pages.wt_cleanup = cleanup.or(s.pages.wt_cleanup.take());
+                s.pages.wt_pull = pull.or(s.pages.wt_pull.take());
             },
         );
     }

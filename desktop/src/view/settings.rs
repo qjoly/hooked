@@ -1602,7 +1602,11 @@ pub fn toc(s: &Hooked, k: &Kit) -> El {
                 .center_y()
                 .child(section_title(k, "ON THIS PAGE")),
         );
+    let rc_shown = s.providers.claude_account() && s.extension_on("remote-control");
     for (i, &(key, label, icon)) in SECTIONS.iter().enumerate() {
+        if key == "set-rc" && !rc_shown {
+            continue;
+        }
         sb = sb.child(
             SidebarRow::new(label)
                 .icon(icon)

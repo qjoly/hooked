@@ -666,6 +666,9 @@ fn prompt_pills(s: &Hooked, k: &Kit) -> El {
             s.new_prompt.focused = true;
         }));
     }
+    if !s.page_on(crate::app::Page::Prompts) {
+        return r;
+    }
     r.child(
         Button::new("Manage")
             .variant(ButtonVariant::GhostMuted)

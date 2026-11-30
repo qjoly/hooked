@@ -273,6 +273,7 @@ impl Hooked {
 
     fn apply_extensions(&mut self, v: &Value) {
         let before: HashMap<String, String> = self.ext.list.iter().map(|e| (e.id.clone(), e.hash.clone())).collect();
+        let extras_before = self.settings_extras_on();
         self.ext.apply(v);
         if let Some(page) = self.ext.resolve_pending_page(self.page) {
             self.go(page);
@@ -296,6 +297,10 @@ impl Hooked {
         }
         if self.ext.list.iter().any(|e| !e.settings.is_empty() && updated(e)) {
             self.load_extension_settings();
+        }
+        // The 5-hour window or Remote control switched on with Settings open: their cards need data.
+        if self.page == Page::Settings && self.settings_extras_on() != extras_before {
+            self.load_settings_extras();
         }
     }
 
