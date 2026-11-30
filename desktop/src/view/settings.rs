@@ -332,7 +332,7 @@ fn build_line(k: &Kit) -> El {
     )
 }
 
-/// The build the service holds for this app, when it is newer: the way to update from it.
+/// The latest pre-release build of this app, when it is newer: the way to update from it.
 fn update_line(s: &Hooked, k: &Kit) -> El {
     use crate::update::{Busy, PLATFORM};
     if PLATFORM.is_none() {
@@ -340,24 +340,34 @@ fn update_line(s: &Hooked, k: &Kit) -> El {
     }
     let u = &s.upd;
     let pending = u.pending();
-    let status = match (u.busy, pending, &u.error, &u.latest) {
+    let status = match (u.busy, pending, &u.error, u.checked) {
         (Busy::Installing, ..) => "Downloading and checking the update; the app restarts when it is done.".to_string(),
         (_, Some(o), ..) if o.sha256.is_none() => format!(
-            "Update available: {} · {}. The service holds no checksum for it, so it cannot be installed.",
+            "Update available: {} · {}. The pre-release lists no checksum for it, so it cannot be installed.",
             o.commit, o.date
         ),
         (_, Some(o), ..) => format!("Update available: {} · {}", o.commit, o.date),
         (_, None, Some(e), _) => format!("Could not check: {e}"),
         (Busy::Checking, ..) => "Checking…".to_string(),
-        (_, None, None, Some(_)) => "Up to date.".to_string(),
+        (_, None, None, true) => "Up to date.".to_string(),
         _ => "Not checked yet.".to_string(),
     };
     let idle = u.busy == Busy::Idle;
     let install = pending.is_some_and(|o| o.sha256.is_some()) && idle;
-    line(
+    // The update is still allowed: the app may well work against an older service.
+    let warning = pending.and_then(|o| o.warning()).map(|w| {
+        col().w_full().pb(10.0).child(
+            text(w)
+                .key("set-update-warning")
+                .font(k.ty.text_xsmall)
+                .color(k.c.warning.fg)
+                .wrap(),
+        )
+    });
+    let control = line(
         k,
         "Updates",
-        "The hooked service can hold a newer build of this app. The download is checked against the checksum the service published before it replaces this app, which then restarts.",
+        "The latest pre-release build of this app, as the hooked service reports it. The download comes from GitHub and is checked against the checksum the pre-release lists before it replaces this app, which then restarts.",
         row()
             .gap(8.0)
             .center_y()
@@ -384,7 +394,8 @@ fn update_line(s: &Hooked, k: &Kit) -> El {
                     .build(k)
                     .key("set-update-check"),
             ),
-    )
+    );
+    col().w_full().child(control).children(warning)
 }
 
 /// Where this app finds the hooked service. A pref of this app alone, and the way out when

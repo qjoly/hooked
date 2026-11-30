@@ -188,17 +188,22 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
         )
 }
 
-/// A newer build of this app is on the service: a small button that opens where it is installed.
+/// A newer build of this app is out: a small button that opens where it is installed.
 fn update_chip(s: &Hooked, k: &Kit) -> Option<El> {
     let offer = s.upd.pending().filter(|_| s.upd.busy == crate::update::Busy::Idle)?;
+    let mut help = format!(
+        "A newer build of this app is available ({}). Opens Settings → This app.",
+        offer.commit
+    );
+    if let Some(warning) = offer.warning() {
+        help.push_str("\n\n");
+        help.push_str(&warning);
+    }
     Some(
         Button::new("Update")
             .variant(ButtonVariant::Neutral)
             .control_size(ControlSize::Small)
-            .help(format!(
-                "A newer build of this app is on the service ({}). Opens Settings → This app.",
-                offer.commit
-            ))
+            .help(help)
             .on_press(|s: &mut Hooked| s.go(Page::Settings))
             .build(k)
             .key("tb-update"),

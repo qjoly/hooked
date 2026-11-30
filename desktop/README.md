@@ -180,23 +180,45 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   unreachable service. When `localhost:4123` is not where the service answers (WSL2 without localhost forwarding, or another machine), Settings → This app → Server takes its address (`HOOKED_URL` overrides it); the service must listen there, `HOST=0.0.0.0`. The session paths the service reports are WSL's (open in editor), and the
   incident.io binary is looked up at its macOS paths only.
 
-## Updating the app from the service (Windows)
+## Updating the app (macOS, Windows, Linux)
 
-The hooked service can hold a Windows build of this app and the app offers it when it is newer.
-`mise run desktop-windows-publish` builds the exe and writes it to the service's
-`desktop-builds/windows-x64/` folder (under the data dir, or `HOOKED_DESKTOP_BUILDS_DIR`): the exe, its
-`.sha256` and a `manifest.json` (`commit`, `builtAt`, `date`). `GET /api/desktop/latest?platform=windows-x64`
-describes it and `GET /api/desktop/download?platform=windows-x64[&part=sha256]` serves the files; nothing is
-served for a platform with no manifest and binary, and the checksum only when its file is there.
+Every merge to `main` is built and published to a rolling GitHub pre-release, `edge` (see
+`docs/updates.md`). The app asks its own service, not GitHub, what the latest build is
+(`GET /api/updates`, which relays the pre-release's `manifest.json`) and reads the asset for its
+platform: `macos-arm64`, `windows-x64` or `linux-x64`. A platform with no build (macOS on Intel) has no
+Updates line and no button.
 
-The app asks 8 s after it starts and every 6 h (Settings → This app → Updates has "Check now"). It offers
-a build whose commit differs and was made later than its own (`HOOKED_BUILD_TIME`), through a button in the
-top bar and the Updates line. "Update and restart" downloads to `hooked-rune.exe.new` beside the running
-exe, checks the SHA-256 against the one the service published (a build with no checksum is refused),
-renames the running exe to `.old`, puts the new one in its place and starts it. The new app waits for the
-old one to exit before it takes the single-instance name (`HOOKED_UPDATE_FROM`) and removes the leftovers.
-The checksum guards against a corrupt or truncated download; the service is trusted for what it serves, and
-hooked has no authentication, so only point the app at a service you trust.
+The app asks 8 s after it starts and every 6 h (Settings → This app → Updates has "Check now", which also
+makes the service look at GitHub again). It offers a build whose commit differs and was made later than
+its own (`HOOKED_BUILD_TIME`), through a button in the top bar and the Updates line. "Update and restart"
+downloads the asset from GitHub only (a URL that is not `https://github.com/…/releases/download/…` is
+refused, and nothing goes through the service), checks its SHA-256 against the one the pre-release lists
+(a build with no checksum is refused), puts it in place of the running app and starts it:
+
+- Windows: the bare exe is downloaded to `hooked-rune.exe.new` beside the running exe, which is renamed to
+  `.old`; the new one takes its place. The new app waits for the old one to exit before it takes the
+  single-instance name (`HOOKED_UPDATE_FROM`) and removes the leftovers.
+- macOS: the zip (`hooked.app`, signed ad hoc) is downloaded beside the running `.app`, unpacked with
+  `ditto -xk`, and swapped in with two renames (the old app is put back if the second fails), as
+  `scripts/install-app` does. The old bundle is removed on the next start. The app is opened again with
+  `open` once this one has quit. No `codesign` step, and no quarantine attribute, since this app did the
+  download. It has to run from an `.app` bundle: a `cargo run` build says so and refuses. The folder
+  holding the app must be writable (and macOS App Management must allow the change).
+- Linux: the `.tar.gz` holding `hooked-rune` is downloaded and unpacked (with `tar`) in a hidden folder
+  beside the running binary, which is replaced by a rename (mode 755) before the app starts again. The
+  binary's folder must be writable.
+
+When the service is older than the build on offer (`serverBehind` in the answer), the update is still
+offered, with a warning next to it in Settings and in the top-bar button's tooltip: "Your hooked service is
+behind this build (it runs …, this build is …). The app may rely on features the service does not have yet:
+update the service first."
+
+The checksum guards against a corrupt or truncated download. The manifest comes from the repository the
+service reads (`HOOKED_UPDATES_REPO`), through the service, so only point the app at a service you trust.
+
+`mise run desktop-windows-publish` and the service's `/api/desktop/latest` and `/api/desktop/download`
+(a build the service itself holds, `server/desktopUpdates.js`) are still served for apps that predate
+this; this app no longer uses them.
 
 ## Terminal: what is still missing
 
