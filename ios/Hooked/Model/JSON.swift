@@ -26,8 +26,55 @@ enum JSON: Sendable, Equatable {
     }
 
     static func parse(_ data: Data) -> JSON {
-        guard !data.isEmpty, let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return .null }
+        guard !data.isEmpty else { return .null }
+        if let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) { return JSON(any: obj) }
+        // hooked truncates strings with JS slice(), which can cut an emoji in half: the lone
+        // surrogate escape it leaves makes JSONSerialization reject the whole document.
+        guard let fixed = replacingLoneSurrogates(data),
+              let obj = try? JSONSerialization.jsonObject(with: fixed, options: [.fragmentsAllowed]) else { return .null }
         return JSON(any: obj)
+    }
+
+    /// Rewrites `\uD8xx` without its low half (and a low half on its own) as `\uFFFD`; nil when there is none.
+    static func replacingLoneSurrogates(_ data: Data) -> Data? {
+        let b = [UInt8](data)
+        var out = [UInt8]()
+        out.reserveCapacity(b.count)
+        var changed = false
+        func unit(at i: Int) -> UInt16? {
+            guard i + 5 < b.count, b[i] == 0x5C, b[i + 1] == 0x75 else { return nil }
+            var v: UInt16 = 0
+            for k in 2...5 {
+                guard let h = hexValue(b[i + k]) else { return nil }
+                v = v << 4 | h
+            }
+            return v
+        }
+        var i = 0
+        while i < b.count {
+            guard b[i] == 0x5C, i + 1 < b.count else { out.append(b[i]); i += 1; continue }
+            guard let u = unit(at: i) else {
+                // Any other escape: copy it whole, so an escaped backslash never starts a \u.
+                out.append(b[i]); out.append(b[i + 1]); i += 2; continue
+            }
+            if (0xD800...0xDBFF).contains(u), let low = unit(at: i + 6), (0xDC00...0xDFFF).contains(low) {
+                out.append(contentsOf: b[i..<(i + 12)]); i += 12
+            } else if (0xD800...0xDFFF).contains(u) {
+                out.append(contentsOf: Array(#"\ufffd"#.utf8)); i += 6; changed = true
+            } else {
+                out.append(contentsOf: b[i..<(i + 6)]); i += 6
+            }
+        }
+        return changed ? Data(out) : nil
+    }
+
+    private static func hexValue(_ c: UInt8) -> UInt16? {
+        switch c {
+        case 0x30...0x39: return UInt16(c - 0x30)
+        case 0x41...0x46: return UInt16(c - 0x37)
+        case 0x61...0x66: return UInt16(c - 0x57)
+        default: return nil
+        }
     }
 
     var any: Any {
