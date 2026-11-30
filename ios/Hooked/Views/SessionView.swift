@@ -55,7 +55,7 @@ struct SessionView: View {
                 }
                 .padding(12)
             }
-            .defaultScrollAnchor(.bottom)
+            .modifier(OpenAtBottom())
             .scrollDismissesKeyboard(.interactively)
             .background(Theme.ground)
             .onChange(of: scrollKey) {
@@ -276,5 +276,18 @@ struct SessionView: View {
         }
         .accessibilityLabel("Session controls")
         .onAppear { following = LiveActivities.isFollowing(store.id) }
+    }
+}
+
+/// Opens on the newest message. On iOS 18 the plain bottom anchor also pins the bottom on every
+/// content size change, so rows measured lazily while scrolling up made the view jump; following
+/// new messages at the bottom is done by hand (scrollKey).
+private struct OpenAtBottom: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .alignment)
+        } else {
+            content.defaultScrollAnchor(.bottom)
+        }
     }
 }
