@@ -1013,8 +1013,8 @@
         <span>Session actions in the context panel: group, tags, pin, incognito, snooze and archive as large buttons at the bottom right</span>
       </label>
       <label class="check">
-        <input type="checkbox" checked={!!settings.featureFlags?.sessionSchedules}
-               onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, sessionSchedules: e.currentTarget.checked } })} />
+        <input type="checkbox" checked={settings.sessionSchedules !== false}
+               onchange={(e) => updateSettings({ sessionSchedules: e.currentTarget.checked })} />
         <span>Scheduled tasks in a session: <code>/later in 30m …</code>, <code>at 15:00</code>, <code>every 10m</code> or <code>cron …</code> sends a prompt into the same session, with its context, and resumes it if needed. Agent tools from the next launch or resume.</span>
       </label>
     </div>

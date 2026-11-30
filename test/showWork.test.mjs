@@ -82,6 +82,7 @@ describe('MCP show tools and instructions (extensions show-work, pr-gate)', () =
     expect(rpc('initialize', {}).instructions).not.toContain('pr-gate');
   });
 });
+});
 
 describe('MCP server started by hand (no HOOKED_EXTENSION_TOOLS)', () => {
   const list = (settings) => {

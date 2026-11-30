@@ -277,7 +277,7 @@ touching the extension.
   process for that reason: Vite sets `NODE_ENV`, and resumed sessions inherited it.
 - `settings.modules` and `GET /api/modules` survive only as a mirror and an alias for Android.
 
-## Scheduled tasks in a session (`server/sessionSchedules.js`, flag `sessionSchedules`)
+## Scheduled tasks in a session (`server/sessionSchedules.js`, setting `sessionSchedules`, on by default)
 
 A prompt sent into an existing session, with its context: once (`in 30m`, `at 15:00`), every N, or on
 a cron schedule. The Cron extension starts a new session per run; this does not. After Hermes' `/loop`.

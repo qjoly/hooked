@@ -221,6 +221,11 @@ export const replyQuestion = (id, selections, note) => jpost('/api/reply', { id,
 // Act on a live ExitPlanMode plan: action ∈ approve | approve-auto | keep | keep-feedback.
 // `feedback` (bundled review comments) is required for keep-feedback. Drives the TUI approval menu.
 export const planAction = (id, action, feedback) => jpost('/api/plan', { id, action, feedback });
+// Pull request approvals (request_pr_approval tool): the decision, with the edited title and body.
+export const answerPrApproval = (id, decision, title, body, note = '') =>
+  jpost('/api/pr-approval', { op: 'answer', id, decision, title, body, note });
+// The branch's changes against its base, for the approval card.
+export const getPrApprovalChanges = (id) => jget('/api/pr-approval/changes?id=' + encodeURIComponent(id));
 export const uploadImage = (dataUrl) => jpost('/api/upload-image', { dataUrl });
 // URL to display an attached image (served from hooked's images dir) by its absolute path.
 export const imageUrl = (p) => '/api/image?path=' + encodeURIComponent(p);

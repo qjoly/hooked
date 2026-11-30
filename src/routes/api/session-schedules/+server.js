@@ -1,6 +1,6 @@
 // Scheduled tasks inside sessions (server/sessionSchedules.js). GET ?session= lists one session's
 // tasks (all without it). POST { op: 'add', session | launchKey, when, prompt, times? }, { op: 'list' }
-// or { op: 'pause' | 'resume' | 'cancel' | 'run', id }. Off with the `sessionSchedules` feature flag.
+// or { op: 'pause' | 'resume' | 'cancel' | 'run', id }. Off with the `sessionSchedules` setting.
 import { json } from '@sveltejs/kit';
 import { schedulesOn, listSchedules, addSchedule, updateSchedule, sessionForLaunchKey } from '#lib/server/core.js';
 import { ok, fail, readJson } from '#lib/server/respond.js';

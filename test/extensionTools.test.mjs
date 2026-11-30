@@ -5,7 +5,9 @@
  * (Claude, ACP) and for hooked's pi package. A tool that moved out of the core keeps its place
  * (`after`, mcp/extensionTools.cjs mergeTools). Same with the sessionSchedules flag on
  * (HOOKED_SESSION_SCHEDULES=1), whose schedule_* tools close the core list
- * (fixtures *-schedules.json, captured on origin/main after #211).
+ * (fixtures *-schedules.json, captured on origin/main after #211). And with main's defaults since
+ * #243 and #248, sessionSchedules and prGate on, where request_pr_approval comes just before the
+ * schedule tools (fixtures *-defaults.json, captured on origin/main after #248).
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
@@ -52,17 +54,19 @@ describe('tool invariance', () => {
     expect(registered).toEqual(fixture('pi.json'));
   });
 
-  // The MCP server builds TOOLS when it loads: load a fresh copy with the flag in its env.
-  const withSchedules = () => {
+  // The MCP server builds TOOLS when it loads: load a fresh copy with the flags in its env.
+  const withEnv = (env) => {
     const file = require.resolve('../mcp/server.cjs');
     const saved = require.cache[file];
     delete require.cache[file];
-    process.env.HOOKED_SESSION_SCHEDULES = '1';
+    Object.assign(process.env, env);
     try { return require(file); } finally {
-      delete process.env.HOOKED_SESSION_SCHEDULES;
+      for (const k of Object.keys(env)) delete process.env[k];
       require.cache[file] = saved;
     }
   };
+  const withSchedules = () => withEnv({ HOOKED_SESSION_SCHEDULES: '1' });
+  const withDefaults = () => withEnv({ HOOKED_SESSION_SCHEDULES: '1', HOOKED_PR_GATE: '1' });
 
   it('MCP with sessionSchedules on: schedule tools close the core list, same bytes', () => {
     const m = withSchedules();
@@ -79,6 +83,22 @@ describe('tool invariance', () => {
     expect(registered).toEqual(fixture('pi-schedules.json'));
   });
 
+  it('MCP with the default settings (schedules and PR gate on): same tools, same order, same bytes', () => {
+    const m = withDefaults();
+    const served = [...m.TOOLS, ...m.extensionTools(ext.sessionToolFiles('id').join(','))]
+      .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+    expect(JSON.stringify(served, null, 1) + '\n').toBe(fs.readFileSync(path.join(FX, 'mcp-defaults.json'), 'utf8'));
+  });
+
+  it('pi with the default settings (schedules and PR gate on): same tools, same order, same bytes', () => {
+    const m = withDefaults();
+    const registered = [];
+    const pi = { registerTool: (t) => registered.push({ name: t.name, label: t.label, description: t.description, parameters: t.parameters }) };
+    registerHookedTools(pi, m.TOOLS, m.resultFrom);
+    registerHookedTools(pi, m.extensionTools(ext.sessionToolFiles('page').join(',')), m.resultFrom);
+    expect(registered).toEqual(fixture('pi-defaults.json'));
+  });
+
   it('an extension tool never shadows a core tool', () => {
     const file = path.join(TMP, 'clash-tools.cjs');
     fs.writeFileSync(file, "module.exports = () => ({ tools: [{ name: 'list_sessions', description: 'x', inputSchema: { type: 'object' } }, { name: 'own_tool', description: 'y', inputSchema: { type: 'object' } }] });");
@@ -86,7 +106,7 @@ describe('tool invariance', () => {
     expect(mcp.extensionTools(`${file},${file}`).map((t) => t.name)).toEqual(['own_tool']);
   });
 
-    it('an extension switched off drops its tools from new sessions only', () => {
+  it('an extension switched off drops its tools from new sessions only', () => {
     const off = { extensions: { cron: false } };
     const names = mcp.extensionTools(ext.sessionToolFiles('id', off).join(',')).map((t) => t.name);
     expect(names).not.toContain('list_cron_tasks');

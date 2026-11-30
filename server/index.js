@@ -56,6 +56,7 @@ export * from './claudeUpdate.js';
 export * from './editor.js';
 export * from './trash.js';
 export * from './worktrees.js';
+export * from './prApprovals.js';
 export * from './pi.js';
 export * from './piAgent.js';
 export * from './piCommands.js';

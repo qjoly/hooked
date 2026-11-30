@@ -11,7 +11,7 @@ mod pages;
 mod palette;
 mod panel;
 mod querywin;
-mod session;
+pub(crate) mod session;
 mod settings;
 mod split;
 mod terminal;
