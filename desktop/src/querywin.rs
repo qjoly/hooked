@@ -123,7 +123,7 @@ impl Hooked {
         self.spawn(
             move || {
                 api::get(&format!(
-                    "/api/grafana/result?session={}&agent=&id={}",
+                    "/api/query-result?session={}&agent=&id={}",
                     api::enc(&session),
                     api::enc(&tool_id)
                 ))

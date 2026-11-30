@@ -1011,7 +1011,7 @@ impl Hooked {
                 args.get(i + 2).cloned().unwrap_or_default(),
             );
             let v = api::get(&format!(
-                "/api/grafana/result?session={}&agent=&id={}",
+                "/api/query-result?session={}&agent=&id={}",
                 api::enc(&session),
                 api::enc(&id)
             ))
