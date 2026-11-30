@@ -485,7 +485,7 @@ function hookedMcpServer(launchKey) {
   const settings = readSettings();
   if (settings.showWork) env.HOOKED_SHOW_WORK = '1';
   if (settings.featureFlags?.showPanels) env.HOOKED_SHOW_PANELS = '1';
-  if (settings.featureFlags?.sessionSchedules) env.HOOKED_SESSION_SCHEDULES = '1';
+  if (settings.sessionSchedules !== false) env.HOOKED_SESSION_SCHEDULES = '1';
   if (settings.prGate && statSafe(PR_GATE_BIN)?.isFile()) env.HOOKED_PR_GATE = PR_GATE_BIN;
   // The modules switched on (modules/index.js): the server only offers their tools.
   env.HOOKED_MODULES = enabledModuleIds().join(',');
