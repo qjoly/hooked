@@ -12,7 +12,7 @@ import { parseQueryResult } from './queryResult.js';
 let hookedDir = null;
 export function useGatewayDir(dir) { hookedDir = dir; }
 
-// Where the tokens always lived: HOOKED_DIR/grafana-gateway.json (mode 0600).
+// In HOOKED_DIR, not ctx.dataDir: existing installs keep their tokens.
 const store = () => path.join(hookedDir, 'grafana-gateway.json');
 const PROTOCOL = '2025-06-18';
 const g = (globalThis.__hookedGrafana ??= { pending: new Map(), session: null, rpcId: 0 });

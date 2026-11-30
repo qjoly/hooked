@@ -31,7 +31,7 @@ const WINDOW_MIN = 300;            // the 5h window, in minutes
 const TICK_MS = 60_000;
 const MIN_GAP_MS = 15 * 60_000;    // never two pings closer than this, whatever the usage data says
 const PING_TIMEOUT_MS = 120_000;
-// Where the state always lived: HOOKED_DIR/warmup.json (no data move with the extension).
+// In HOOKED_DIR, not ctx.dataDir: existing installs keep their state.
 const stateFile = () => path.join(ctx.hookedDir, 'warmup.json');
 let timer = null;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

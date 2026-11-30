@@ -70,7 +70,6 @@ pub enum Lens {
     Trace,
 }
 
-/// The extension a lens belongs to, if any.
 pub fn lens_extension(lens: Lens) -> Option<&'static str> {
     match lens {
         Lens::Trace => Some("trace"),

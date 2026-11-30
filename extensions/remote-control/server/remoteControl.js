@@ -33,8 +33,8 @@ import { spawn } from 'node:child_process';
 let ctx = null;
 function useRemoteControlContext(c) { ctx = c; }
 
-// PIDs of the running daemons, by project key → { pid, cwd, app, startedAt }. Where it always
-// lived: HOOKED_DIR/rc-daemons.json (no data move with the extension).
+// PIDs of the running daemons, by project key → { pid, cwd, app, startedAt }. In HOOKED_DIR, not
+// ctx.dataDir: daemons started before the update are still found.
 const daemonsFile = () => path.join(ctx.hookedDir, 'rc-daemons.json');
 
 // Short, stable discriminator from the absolute path → two projects with the same basename don't

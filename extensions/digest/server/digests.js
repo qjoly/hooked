@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process';
 // The core's facade (server/ext/context.js), handed over by the lifecycle and by api.js.
 let ctx = null;
 function useDigestContext(c) { ctx = c; }
-// Where the digests always lived: HOOKED_DIR/digests (no data move with the extension).
+// In HOOKED_DIR, not ctx.dataDir: existing installs keep their digests.
 const digestsDir = () => path.join(ctx.hookedDir, 'digests');
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_SESSIONS = 60;        // cap sessions fed to the model (busy days) — noted in the digest

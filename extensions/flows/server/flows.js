@@ -26,7 +26,7 @@ import {
   downstreamOf, stagePrompt, stageLoopPrompt, NUDGE_PROMPT,
 } from '../lib/flows.js';
 
-// Where they always lived: HOOKED_DIR (no data move with the extension).
+// In HOOKED_DIR, not ctx.dataDir: existing installs keep their templates and runs.
 const templatesFile = () => path.join(ctx.hookedDir, 'flow-templates.json');
 const runsFile = () => path.join(ctx.hookedDir, 'flow-runs.json');
 const FLOW_TAG = 'flow';

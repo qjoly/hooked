@@ -17,7 +17,7 @@ const CALL_TIMEOUT_MS = 90_000;
 // First activation must not tag the whole backlog, only what is still being worked on.
 const MAX_AGE_MS = 24 * 3600_000;
 const MAX_SUGGESTED = 3;
-// Where the claims always lived: HOOKED_DIR/auto-tagged.json.
+// In HOOKED_DIR, not ctx.dataDir: existing installs keep their claims.
 const doneFile = () => path.join(ctx.hookedDir, 'auto-tagged.json');
 
 // Status tags owned by other features (extension.json `contributes.tags` of every extension, e.g.

@@ -1,7 +1,7 @@
 /*
  * The auto-tags extension's lifecycle. The loop follows the `autoTags` setting: started with the
- * service (as the boot did), and on every settings write that touches it (every deployment, as
- * POST /api/settings did). `suggestTags` answers the core's manual suggestion (Edit tags → Suggest).
+ * service, and on every settings write that touches it (every deployment). `suggestTags` answers
+ * the core's manual suggestion (Edit tags → Suggest).
  */
 import { useAutoTagsContext, applyAutoTagSetting, autoTagSession } from './autoTags.js';
 
