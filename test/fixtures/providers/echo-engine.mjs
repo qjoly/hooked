@@ -35,6 +35,11 @@ export function createEngine(api) {
         if (typeof st.onTurnEnd === 'function') st.onTurnEnd();
         return Promise.resolve({ stopReason: 'end_turn' });
       },
+      // Bash mode (`!cmd`): kept in the journal as the user turn it stands for, no reply.
+      bash(st, command) {
+        st.echoJournal.user('ran: ' + command);
+        return Promise.resolve({ code: 0, output: 'ran ' + command, truncated: false });
+      },
       cancel: () => Promise.resolve(),
       kill(st) { st.ended = true; },
     },
