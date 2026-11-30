@@ -1,7 +1,8 @@
 /*
  * The tools and instructions that left the core (get_stats, get_digest, show_image/video/audio,
  * show_query, show_panel, the PR approval gate) against the core source from before they moved
- * (BASE, mcp/ of the last commit where they were core), with every setting that offers them on:
+ * (fixtures/extension-tools/history: mcp/ of the last commit where they were core), with every
+ * setting that offers them on, and with the sessionSchedules flag off and on:
  * same names, descriptions, schemas, order and instructions, byte for byte, for the MCP server and
  * for hooked's pi package. The fixtures of extensionTools.test.mjs cover the same lists with those
  * settings off; neither is ever recaptured.
@@ -13,7 +14,6 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
-const BASE = 'c467e07';
 const ROOT = path.join(import.meta.dirname, '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-tools-history-'));
 process.env.HOOKED_DATA_DIR = path.join(TMP, 'data');
@@ -28,18 +28,16 @@ const ext = await import('../server/extensions.js');
 const { readSettings } = await import('../server/settings.js');
 const mcp = require('../mcp/server.cjs');
 
-// The old mcp/ in a folder of its own, run with the env the old agent.js set.
-const OLD = path.join(TMP, 'old-mcp');
-fs.mkdirSync(OLD);
-for (const f of ['server.cjs', 'http.cjs', 'extensionTools.cjs']) {
-  fs.writeFileSync(path.join(OLD, f), execFileSync('git', ['show', `${BASE}:mcp/${f}`], { cwd: ROOT }));
-}
-function oldServer(files) {
+// The old mcp/, run with the env the old agent.js set.
+const OLD = path.join(ROOT, 'test', 'fixtures', 'extension-tools', 'history');
+function oldServer(files, schedules = false) {
   const script = `
     const m = require(${JSON.stringify(path.join(OLD, 'server.cjs'))});
     const pick = (t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema });
     process.stdout.write(JSON.stringify({ tools: [...m.TOOLS, ...m.extensionTools(process.env.HOOKED_EXTENSION_TOOLS)].map(pick), core: m.TOOLS.map(pick) }));`;
   const env = { ...process.env, HOOKED_SHOW_WORK: '1', HOOKED_SHOW_PANELS: '1', HOOKED_PR_GATE: GATE, HOOKED_EXTENSION_TOOLS: files };
+  if (schedules) env.HOOKED_SESSION_SCHEDULES = '1';
+  else delete env.HOOKED_SESSION_SCHEDULES;
   const out = JSON.parse(execFileSync('node', ['-e', script], { env }));
   const init = execFileSync('node', [path.join(OLD, 'server.cjs')], { env, input: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n' }).toString();
   return { ...out, instructions: JSON.parse(init.split('\n')[0]).result.instructions };
@@ -69,6 +67,28 @@ describe('tools that left the core keep their bytes and their place', () => {
     const now = mcp.servedToolList(ext.sessionToolFiles('page', ALL_ON()).join(',')).map(pick);
     // The old pi package registered the core list, then the extension tools in page order.
     expect(JSON.stringify(now)).toBe(JSON.stringify(before.tools));
+  });
+
+  // The MCP server builds its core list when it loads: a fresh copy with the flag in its env.
+  const withSchedules = () => {
+    const file = require.resolve('../mcp/server.cjs');
+    const saved = require.cache[file];
+    delete require.cache[file];
+    process.env.HOOKED_SESSION_SCHEDULES = '1';
+    try { return require(file); } finally {
+      delete process.env.HOOKED_SESSION_SCHEDULES;
+      require.cache[file] = saved;
+    }
+  };
+
+  it('MCP and pi with the sessionSchedules flag on: schedule_* still close the core list', () => {
+    const m = withSchedules();
+    for (const order of ['id', 'page']) {
+      const before = oldServer(legacyFiles(order), true);
+      const now = m.servedToolList(ext.sessionToolFiles(order, ALL_ON()).join(',')).map(pick);
+      expect(before.tools.map((t) => t.name)).toContain('schedule_in_session');
+      expect(JSON.stringify(now)).toBe(JSON.stringify(before.tools));
+    }
   });
 
   it('the MCP instructions, with the PR gate on and off', () => {

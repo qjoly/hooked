@@ -66,7 +66,7 @@ describe('tool invariance', () => {
 
   it('MCP with sessionSchedules on: schedule tools close the core list, same bytes', () => {
     const m = withSchedules();
-    const served = [...m.TOOLS, ...m.extensionTools(ext.sessionToolFiles('id').join(','))]
+    const served = m.servedToolList(ext.sessionToolFiles('id', AS_CAPTURED()).join(','))
       .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
     expect(JSON.stringify(served, null, 1) + '\n').toBe(fs.readFileSync(path.join(FX, 'mcp-schedules.json'), 'utf8'));
   });
@@ -75,8 +75,7 @@ describe('tool invariance', () => {
     const m = withSchedules();
     const registered = [];
     const pi = { registerTool: (t) => registered.push({ name: t.name, label: t.label, description: t.description, parameters: t.parameters }) };
-    registerHookedTools(pi, m.TOOLS, m.resultFrom);
-    registerHookedTools(pi, m.extensionTools(ext.sessionToolFiles('page').join(',')), m.resultFrom);
+    registerHookedTools(pi, m.servedToolList(ext.sessionToolFiles('page', AS_CAPTURED()).join(',')), m.resultFrom);
     expect(registered).toEqual(fixture('pi-schedules.json'));
   });
 
