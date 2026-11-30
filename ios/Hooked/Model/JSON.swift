@@ -127,3 +127,13 @@ extension JSON: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, Express
     init(arrayLiteral elements: JSON...) { self = .array(elements) }
     init(nilLiteral: ()) { self = .null }
 }
+
+extension JSON {
+    /// A copy with the value at `path` replaced, creating objects along the way.
+    func setting(_ path: ArraySlice<String>, _ value: JSON) -> JSON {
+        guard let key = path.first else { return value }
+        var o = object ?? [:]
+        o[key] = (o[key] ?? .null).setting(path.dropFirst(), value)
+        return .object(o)
+    }
+}

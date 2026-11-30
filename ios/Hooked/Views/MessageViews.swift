@@ -8,7 +8,8 @@ struct MessageRow: View, Equatable {
     var body: some View {
         switch message.role {
         case "user" where !message.auto:
-            UserBubble(text: message.text, truncated: message.truncated)
+            let split = MessageImages.split(message.text)
+            UserBubble(text: split.text, images: split.images, truncated: message.truncated)
         case "assistant":
             AssistantBubble(parts: message.renderParts, truncated: message.truncated, live: live)
         default:
@@ -24,17 +25,28 @@ private func bubbleShape(mine: Bool) -> UnevenRoundedRectangle {
 
 struct UserBubble: View {
     let text: String
+    var images: [String] = []
     var truncated = false
     var queued = false
 
     var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if !images.isEmpty { MessageThumbnails(paths: images) }
+            if !text.isEmpty || truncated || queued { bubble }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var bubble: some View {
         HStack {
             Spacer(minLength: 48)
             VStack(alignment: .trailing, spacing: 4) {
-                Text(text)
-                    .font(.system(size: 15))
-                    .foregroundStyle(queued ? Theme.ink : Theme.userText)
-                    .textSelection(.enabled)
+                if !text.isEmpty {
+                    Text(text)
+                        .font(.system(size: 15))
+                        .foregroundStyle(queued ? Theme.ink : Theme.userText)
+                        .textSelection(.enabled)
+                }
                 if truncated { TruncatedNote().foregroundStyle(Theme.userText.opacity(0.7)) }
                 if queued {
                     Text("Sending…").font(.system(size: 11, weight: .semibold)).foregroundStyle(StateStyle.of(.waiting).ink)
@@ -57,6 +69,7 @@ private enum TurnBlock {
     case text(String, final: Bool)
     case tool(Tool)
     case run([Tool])
+    case session(String, Tool)
 }
 
 /// Runs of 2+ consecutive tool calls fold into one line; text before the last one reads as reasoning.
@@ -70,6 +83,9 @@ private func turnBlocks(_ parts: [MessagePart]) -> [TurnBlock] {
     }
     for (i, p) in parts.enumerated() {
         switch p {
+        case .tool(let t) where t.launchedSession != nil:
+            flush()
+            out.append(.session(t.launchedSession!, t))
         case .tool(let t) where !handoffTools.contains(t.name):
             run.append(t)
         case .tool(let t):
@@ -86,6 +102,72 @@ private func turnBlocks(_ parts: [MessagePart]) -> [TurnBlock] {
     return out
 }
 
+/// Photos attached to a message, served by /api/image; a tap opens them full screen.
+struct MessageThumbnails: View {
+    let paths: [String]
+    @Environment(AppModel.self) private var app
+    @State private var zoomed: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(paths, id: \.self) { p in
+                Button { zoomed = p } label: {
+                    RemoteImage(url: app.client?.imageURL(p), contentMode: .fill)
+                        .frame(width: 96, height: 96)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Attached photo")
+            }
+        }
+        .fullScreenCover(item: Binding(get: { zoomed.map(ZoomTarget.init) }, set: { zoomed = $0?.id })) { t in
+            ImageViewer(url: app.client?.imageURL(t.id))
+        }
+    }
+
+    private struct ZoomTarget: Identifiable { let id: String }
+}
+
+struct RemoteImage: View {
+    let url: URL?
+    var contentMode: ContentMode = .fit
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let img): img.resizable().aspectRatio(contentMode: contentMode)
+            case .failure: Image(systemName: "photo").foregroundStyle(Theme.muted).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.panel)
+            default: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.panel)
+            }
+        }
+    }
+}
+
+/// Full-screen photo with pinch to zoom and double tap to reset.
+private struct ImageViewer: View {
+    let url: URL?
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @GestureState private var pinch: CGFloat = 1
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            RemoteImage(url: url)
+                .scaleEffect(scale * pinch)
+                .gesture(MagnifyGesture().updating($pinch) { v, st, _ in st = v.magnification }
+                    .onEnded { v in scale = min(max(scale * v.magnification, 1), 6) })
+                .onTapGesture(count: 2) { withAnimation { scale = scale > 1 ? 1 : 2.5 } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette).foregroundStyle(.white, .white.opacity(0.25))
+            }
+            .padding()
+            .accessibilityLabel("Close")
+        }
+    }
+}
+
 struct AssistantBubble: View {
     let parts: [MessagePart]
     var truncated = false
@@ -100,6 +182,7 @@ struct AssistantBubble: View {
                         if final { MarkdownText(text: t) } else { MarkdownText(text: t, color: Theme.muted) }
                     case .tool(let tool): ToolChip(tool: tool)
                     case .run(let tools): ToolRun(tools: tools)
+                    case .session(let id, let tool): SubSessionCard(id: id, tool: tool)
                     }
                 }
                 if truncated { TruncatedNote().foregroundStyle(Theme.muted) }
@@ -117,6 +200,42 @@ struct AssistantBubble: View {
             }
             Spacer(minLength: 16)
         }
+    }
+}
+
+/// A session this turn launched: its live title and state, opens it.
+struct SubSessionCard: View {
+    let id: String
+    let tool: Tool
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let s = app.sessions?.session(id)
+        let style = s.map { $0.needsYou ? StateStyle.decision : StateStyle.of($0.state) } ?? StateStyle.of(.unknown)
+        Button { app.path.append(id) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.turn.down.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s?.displayTitle ?? tool.detail ?? "Sub-session")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    HStack(spacing: 5) {
+                        StateDot(style: style, size: 6)
+                        Text(s == nil ? "Sub-session" : style.label).font(.system(size: 11)).foregroundStyle(style.ink)
+                    }
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open sub-session \(s?.displayTitle ?? tool.detail ?? "")")
     }
 }
 
