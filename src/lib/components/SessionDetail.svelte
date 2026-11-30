@@ -23,6 +23,7 @@
   import Composer from './Composer.svelte';
   import Review from './Review.svelte';
   import Dock from './Dock.svelte';
+  import { watchSchedules, tasksOf } from '#lib/sessionSchedules.svelte.js';
   import Terminal from './Terminal.svelte';
   import Mcp from './Mcp.svelte';
   import Trace from './Trace.svelte';
@@ -114,7 +115,10 @@
     (s.subSessions || []).length || (s.bgJobs || []).length ||
     (s.prLinks || []).length || (s.issueLinks || []).length || (s.screenshots || []).length
   ));
-  const showDock = $derived(!!s && (dockHasContent || !!settings.featureFlags?.dockActions));
+  // The Scheduled card only shows in a session that has a task (opt-in through /later or the agent).
+  const hasSchedules = $derived(!!settings.featureFlags?.sessionSchedules && !!s && tasksOf(s.id).length > 0);
+  $effect(() => { if (settings.featureFlags?.sessionSchedules) return watchSchedules(); });
+  const showDock = $derived(!!s && (dockHasContent || !!settings.featureFlags?.dockActions || hasSchedules));
 
   // Lentilles du workspace : Converse, Ship, Branch et MCP. Le panneau Shell (mirroir xterm d'un
   // pane tmux) a disparu avec la migration hors tmux : il n'y a plus de terminal à mirrorer, la
@@ -1033,6 +1037,12 @@
       </div>
       {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
       {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
+      {#if s.stuck}
+        <div class="stuck" role="status">
+          <Icon name="warning" size={15} />
+          <span><strong>Stopped: the agent was going in circles.</strong> <code>{s.stuck.tool}</code> failed {s.stuck.count} times in a row with the same input, so hooked interrupted the turn. Reply to steer it, or switch to a stronger model.</span>
+        </div>
+      {/if}
       {#if s.live}
         <!-- La carte de follow-up est rendue PAR le composer, dans son socle : elle ne défile plus
              avec le transcript. Elle n'existait de toute façon que pour une session pilotée
@@ -1129,6 +1139,8 @@
 
 <style>
   .detail-shell { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .stuck { display: flex; gap: var(--space-8); align-items: flex-start; margin: var(--space-8) var(--space-16); padding: var(--space-10) var(--space-12); border: 1px solid var(--attention); border-radius: var(--radius-10); background: var(--bg2); color: var(--text); font-size: var(--t-ui); line-height: 1.5; }
+  .stuck :global(svg) { flex: none; margin-top: var(--space-2); color: var(--attention); }
   /* split pane: the focused pane gets an accent rail. */
   .detail-shell.in-split.focused { box-shadow: inset 3px 0 0 var(--accent); }
   .detail-shell.in-split:not(.focused) { opacity: .92; }
@@ -1139,7 +1151,7 @@
   .hdr-more > summary {
     list-style: none; cursor: pointer; user-select: none;
     display: inline-flex; align-items: center; justify-content: center;
-    width: 30px; height: 28px; border: 1px solid var(--border2); border-radius: 8px;
+    width: 30px; height: 28px; border: 1px solid var(--border2); border-radius: var(--radius-8);
     color: var(--muted); background: transparent; font-size: var(--t-title); line-height: 1;
   }
   .hdr-more > summary::-webkit-details-marker { display: none; }
@@ -1147,14 +1159,14 @@
   .hdr-more[open] > summary { background: var(--bg3); color: var(--text); border-color: var(--accent); }
   .hdr-menu {
     position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
-    display: flex; flex-direction: column; gap: 4px; min-width: 240px; padding: 6px;
-    background: var(--surface); border: 1px solid var(--border2); border-radius: 12px;
+    display: flex; flex-direction: column; gap: var(--space-4); min-width: 240px; padding: var(--space-6);
+    background: var(--surface); border: 1px solid var(--border2); border-radius: var(--radius-12);
     box-shadow: var(--shadow);
   }
   /* En-tête compact sur une seule ligne : nom · repo/branche · état · actions à droite.
      Les réglages fréquents (modèle/effort + mode) vivent en PERMANENCE dans le menu ⋯. */
-  .head-line { display: flex; align-items: center; gap: 9px; min-width: 0; }
-  .hdr-menu-cmds { display: flex; flex-direction: column; gap: 8px; padding: 4px 6px 2px; }
+  .head-line { display: flex; align-items: center; gap: var(--space-9); min-width: 0; }
+  .hdr-menu-cmds { display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-4) var(--space-6) var(--space-2); }
   .hdr-menu-cmds .strip-modes.wrap { flex-wrap: wrap; }
   .cmds-div { display: block; }
   /* Le titre et son champ d'édition partagent EXACTEMENT la même boîte (flex, min-width, padding,
@@ -1170,7 +1182,7 @@
     flex: 1 1 auto; width: 0; min-width: 96px; max-width: none;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font: inherit; font-family: var(--font-display); font-size: 18px; line-height: var(--lh-title); font-weight: 700; letter-spacing: -.02em;
-    padding: 2px 6px; margin: -3px -6px; border: 1px solid transparent; border-radius: 7px;
+    padding: var(--space-2) var(--space-6); margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-6)); border: 1px solid transparent; border-radius: var(--radius-7);
     color: var(--text); text-align: left;
   }
   .sess-name { background: none; cursor: text; }
@@ -1181,24 +1193,24 @@
      bouton de restauration puisse se poser DANS le champ sans sortir du flux de la ligne. */
   .sess-rename-wrap { position: relative; display: flex; align-items: center; flex: 1 1 auto; width: 0; min-width: 96px; }
   .sess-rename-wrap .sess-rename-inline { flex: 1 1 auto; width: 100%; min-width: 0; }
-  .sess-rename-wrap.has-restore .sess-rename-inline { padding-right: 26px; }
+  .sess-rename-wrap.has-restore .sess-rename-inline { padding-right: var(--space-26); }
   .sess-restore {
     position: absolute; right: 0; display: inline-flex; align-items: center;
-    background: none; border: none; color: var(--muted); cursor: pointer; font-size: var(--t-meta); padding: 0 2px;
+    background: none; border: none; color: var(--muted); cursor: pointer; font-size: var(--t-meta); padding: 0 var(--space-2);
   }
   .sess-restore:hover { color: var(--text); }
   .head-meta {
     flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-family: var(--mono); font-size: var(--t-micro); color: var(--muted);
   }
-  .head-lot { display: var(--lot-display, inline-block); width: 14px; height: 7px; border-radius: 2px; background: var(--lot); margin-right: 6px; vertical-align: 1px; }
+  .head-lot { display: var(--lot-display, inline-block); width: 14px; height: 7px; border-radius: var(--radius-2); background: var(--lot); margin-right: var(--space-6); vertical-align: 1px; }
   /* tags de session dans l'en-tête : compacts, cliquables (→ éditeur de tags) */
   .head-tags {
-    flex: 0 1 auto; min-width: 0; display: inline-flex; gap: 4px; overflow: hidden;
+    flex: 0 1 auto; min-width: 0; display: inline-flex; gap: var(--space-4); overflow: hidden;
     background: none; border: none; padding: 0; cursor: pointer;
   }
   .head-tag {
-    font: 650 10.5px var(--font); line-height: 1.7; padding: 0 8px; border-radius: 999px;
+    font: 650 10.5px var(--font); line-height: 1.7; padding: 0 var(--space-8); border-radius: var(--radius-pill);
     color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); white-space: nowrap;
   }
   .head-tags:hover .head-tag { filter: brightness(1.15); }
@@ -1206,12 +1218,12 @@
      track + %), in a single-line version. `warn` (>=75%) and `crit` (>=90%) reuse the same
      thresholds, so one glance is enough to know whether it is time to compact. */
   .ctx-gauge {
-    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--space-5);
     font: 600 9.5px var(--mono); letter-spacing: .04em; color: var(--muted);
-    padding: 2px 7px; border: 1px solid var(--border2); border-radius: 999px;
+    padding: var(--space-2) var(--space-7); border: 1px solid var(--border2); border-radius: var(--radius-pill);
   }
   .ctx-lbl { opacity: .8; }
-  .ctx-track { width: 42px; height: 4px; border-radius: 999px; background: var(--bg3); overflow: hidden; }
+  .ctx-track { width: 42px; height: 4px; border-radius: var(--radius-pill); background: var(--bg3); overflow: hidden; }
   .ctx-fill { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
   .ctx-pct { color: var(--text); font-variant-numeric: tabular-nums; }
   .ctx-gauge.warn .ctx-fill { background: var(--warn); }
@@ -1222,14 +1234,14 @@
   .ctx-gauge.cold { opacity: .55; }
   /* Prompt-cache clock: same pill as the context gauge; warm = readable, cold = muted. */
   .cache-badge {
-    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--space-4);
     font: 600 9.5px var(--mono); letter-spacing: .04em; color: var(--muted); font-variant-numeric: tabular-nums;
-    padding: 2px 7px; border: 1px solid var(--border2); border-radius: 999px;
+    padding: var(--space-2) var(--space-7); border: 1px solid var(--border2); border-radius: var(--radius-pill);
   }
   .cache-badge.warm { color: var(--text); border-color: rgba(var(--warn-rgb), .45); }
-  .head-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+  .head-actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-8); flex: 0 0 auto; }
   .hdr-icon-btn {
-    width: 30px; height: 28px; border: 1px solid var(--border2); border-radius: 8px;
+    width: 30px; height: 28px; border: 1px solid var(--border2); border-radius: var(--radius-8);
     background: transparent; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; padding: 0;
     display: inline-flex; align-items: center; justify-content: center;
   }
@@ -1238,7 +1250,7 @@
   /* compact : moins de padding vertical, onglets serrés sous la ligne unique.
      container-type → les container queries plus bas mesurent la LARGEUR RÉELLE de l'en-tête
      (donc aussi celle d'un pane de split étroit, pas seulement le viewport). */
-  .pane-head { padding: 9px 18px 0; container-type: inline-size; }
+  .pane-head { padding: var(--space-9) var(--space-18) 0; container-type: inline-size; }
 
   /* Repli progressif de l'en-tête (du moins important au plus important) ;
      le TITRE de la session reste toujours lisible. */
@@ -1253,15 +1265,15 @@
   @container (max-width: 440px) {
     /* 3) Phone: the title gets its own row beside the back button; state, repo and actions share
        the row under it. Gauges and tags leave (the dock and the menu carry them). */
-    .head-line { flex-wrap: wrap; row-gap: 8px; }
+    .head-line { flex-wrap: wrap; row-gap: var(--space-8); }
     .sess-name, .sess-rename-wrap { flex: 1 1 calc(100% - 52px); }
     .s-badge { order: 2; margin-left: 0; }
     .head-meta { order: 3; flex: 1 1 0; }
     .head-actions { order: 4; }
     .head-tags, .ctx-gauge, .cache-badge { display: none; }
   }
-  .head-line + :global(.subtabs) { margin-top: 9px; }
-  .strip-modes { display: flex; gap: 4px; }
+  .head-line + :global(.subtabs) { margin-top: var(--space-9); }
+  .strip-modes { display: flex; gap: var(--space-4); }
   /* chip auto-approve : visuellement distinct des modes (c'est un interrupteur, pas un choix
      exclusif dans le cycle) → liseré en pointillés quand inactif. */
   /* Bulle du tour en cours : même forme qu'une bulle assistant, mais signalée comme provisoire
@@ -1274,16 +1286,16 @@
     background: #b8377f; box-shadow: none;
     border: 1px dashed rgba(255, 255, 255, .5);
   }
-  .bubble.user.command .who .t { font-weight: 600; opacity: .95; display: inline-flex; align-items: center; gap: 4px; }
+  .bubble.user.command .who .t { font-weight: 600; opacity: .95; display: inline-flex; align-items: center; gap: var(--space-4); }
   .bubble.user.command .md { font-family: var(--mono); font-size: var(--t-meta); }
   .sd-text { white-space: pre-wrap; }
   .sd-thinking {
-    margin: 0 0 8px; padding: 6px 8px; border-radius: 6px;
+    margin: 0 0 var(--space-8); padding: var(--space-6) var(--space-8); border-radius: var(--radius-6);
     background: var(--bg3); color: var(--muted);
     font: 11.5px/1.5 var(--mono); white-space: pre-wrap; max-height: 160px; overflow-y: auto;
   }
   .sd-dot {
-    display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+    display: inline-block; width: 6px; height: 6px; border-radius: var(--radius-round);
     background: var(--accent); animation: sd-pulse 1s ease-in-out infinite;
   }
   @keyframes sd-pulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
@@ -1298,28 +1310,28 @@
   .term-resize { position: absolute; top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; z-index: 6; }
   .term-resize:hover { background: var(--accent); opacity: .5; }
   .term-bar {
-    flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
-    padding: 4px 8px; border-bottom: 1px solid var(--border); background: var(--bg3);
+    flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-8);
+    padding: var(--space-4) var(--space-8); border-bottom: 1px solid var(--border); background: var(--bg3);
   }
-  .term-tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
-  .term-chip { display: inline-flex; align-items: center; background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .term-tabs { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center; min-width: 0; }
+  .term-chip { display: inline-flex; align-items: center; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-6); overflow: hidden; }
   .term-chip.active { border-color: var(--accent); }
   .term-chip.active .term-tab { color: var(--accent-d); }
   .term-chip.dead .term-tab { opacity: .55; }
   .term-tab {
-    background: none; border: none; color: var(--muted); padding: 3px 8px; cursor: pointer;
-    font-family: var(--mono); font-size: var(--t-micro); display: inline-flex; align-items: center; gap: 5px;
+    background: none; border: none; color: var(--muted); padding: var(--space-3) var(--space-8); cursor: pointer;
+    font-family: var(--mono); font-size: var(--t-micro); display: inline-flex; align-items: center; gap: var(--space-5);
   }
   .term-tab:hover { color: var(--text); }
-  .term-x { background: none; border: none; border-left: 1px solid var(--border); color: var(--muted); cursor: pointer; padding: 3px 5px; line-height: 1; }
+  .term-x { background: none; border: none; border-left: 1px solid var(--border); color: var(--muted); cursor: pointer; padding: var(--space-3) var(--space-5); line-height: 1; }
   .term-x:hover:not(:disabled) { color: var(--danger); background: rgba(var(--danger-rgb), .12); }
   .term-new {
     background: var(--bg2); border: 1px dashed var(--border2); color: var(--muted);
-    border-radius: 6px; padding: 3px 9px; cursor: pointer; line-height: 1;
+    border-radius: var(--radius-6); padding: var(--space-3) var(--space-9); cursor: pointer; line-height: 1;
   }
   .term-new:hover:not(:disabled) { color: var(--accent-d); border-color: var(--accent); }
   .term-new:disabled { opacity: .4; cursor: default; }
-  .term-close { margin-left: auto; flex: 0 0 auto; background: none; border: none; color: var(--muted); cursor: pointer; padding: 2px 4px; }
+  .term-close { margin-left: auto; flex: 0 0 auto; background: none; border: none; color: var(--muted); cursor: pointer; padding: var(--space-2) var(--space-4); }
   .term-close:hover { color: var(--text); }
   /* panneau ouvert sans terminal actif (le temps d'en créer un, ou après avoir fermé le dernier) */
   .term-void {
@@ -1329,8 +1341,8 @@
 
   /* tiroir sous la conversation : un clic ouvre le panneau (ou crée le premier shell) */
   .term-drawer {
-    flex: 0 0 auto; display: flex; align-items: center; gap: 9px;
-    margin: 0; padding: 6px 16px; width: 100%;
+    flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-9);
+    margin: 0; padding: var(--space-6) var(--space-16); width: 100%;
     background: var(--bg3); border: none; border-top: 1px solid var(--border);
     color: var(--muted); font-family: var(--mono); font-size: var(--t-micro); cursor: pointer; text-align: left;
   }
@@ -1338,8 +1350,8 @@
   .term-drawer:hover .td-open { color: var(--accent); }
   .td-name { color: var(--text); font-weight: 600; }
   .td-info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .td-open { margin-left: auto; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; }
-  .td-open kbd { font: 9px/1 var(--mono); border: 1px solid var(--border2); border-radius: 4px; padding: 1px 4px; }
+  .td-open { margin-left: auto; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--space-4); }
+  .td-open kbd { font: 9px/1 var(--mono); border: 1px solid var(--border2); border-radius: var(--radius-4); padding: 1px var(--space-4); }
 
   .auto-chip { border-style: dashed; }
   .auto-chip.active { border-style: solid; }
@@ -1360,8 +1372,8 @@
   /* badge clavier des lentilles (1-4) */
   .lens-kbd {
     font: 9px/1 var(--mono); color: var(--muted);
-    background: var(--bg3); border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px;
-    margin-left: 2px;
+    background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius-4); padding: 1px var(--space-4);
+    margin-left: var(--space-2);
   }
   .subtab.active .lens-kbd { color: inherit; background: transparent; border-color: currentColor; opacity: .7; }
 
@@ -1375,36 +1387,36 @@
   .pane-flush.active > :global(*) { flex: 1 1 auto; min-height: 0; min-width: 0; }
   /* dans le menu : boutons pleine largeur, alignés à gauche, sans bordure individuelle */
   .hdr-menu :global(.vscode-btn) {
-    display: flex; align-items: center; gap: 8px; width: 100%; justify-content: flex-start; text-align: left;
-    border: none; border-radius: 8px; padding: 7px 10px;
+    display: flex; align-items: center; gap: var(--space-8); width: 100%; justify-content: flex-start; text-align: left;
+    border: none; border-radius: var(--radius-8); padding: var(--space-7) var(--space-10);
   }
   /* bulle « lu dans le terminal » : introduction d'une question en attente, absente du transcript
      tant qu'on n'a pas répondu. Liseré pointillé = contenu volatile (relu dans la pane). */
   .bubble.leadin { border-style: dashed; max-width: 100%; }
-  .bubble.leadin .who .t { color: var(--success); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+  .bubble.leadin .who .t { color: var(--success); font-weight: 600; display: inline-flex; align-items: center; gap: var(--space-4); }
   .leadin-txt { margin: 0; white-space: pre-wrap; overflow-x: auto; font: 12px/1.55 var(--mono); }
 
   /* bouton « révéler les messages plus anciens » en tête du transcript fenêtré */
   .show-earlier {
-    display: block; margin: 4px auto 10px; padding: 5px 14px;
+    display: block; margin: var(--space-4) auto var(--space-10); padding: var(--space-5) var(--space-14);
     font-size: var(--t-ui); color: var(--muted); font-weight: 600;
-    background: var(--bg2); border: 1px dashed var(--border); border-radius: 999px;
+    background: var(--bg2); border: 1px dashed var(--border); border-radius: var(--radius-pill);
     cursor: pointer;
   }
   .show-earlier:hover { color: var(--text); background: var(--bg3); border-color: var(--accent); }
   /* indicateur « working » sous la dernière bulle : slim, discret, respire (couleur de statut) */
   .working-live {
-    display: flex; align-items: center; gap: 6px;
-    margin: 4px 2px 2px; padding: 2px 2px;
+    display: flex; align-items: center; gap: var(--space-6);
+    margin: var(--space-4) var(--space-2) var(--space-2); padding: var(--space-2) var(--space-2);
     font-size: var(--t-ui); color: var(--working); font-weight: 600;
   }
   .wl-verb { animation: act-pulse 1.6s ease-in-out infinite; }
   .wl-sep { opacity: .5; }
   .wl-time { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
   /* trois points qui rebondissent en cascade */
-  .wl-dots { display: inline-flex; gap: 3px; }
+  .wl-dots { display: inline-flex; gap: var(--space-3); }
   .wl-dots span {
-    width: 5px; height: 5px; border-radius: 50%; background: var(--working);
+    width: 5px; height: 5px; border-radius: var(--radius-round); background: var(--working);
     animation: wl-bounce 1.2s ease-in-out infinite;
   }
   .wl-dots span:nth-child(2) { animation-delay: .18s; }

@@ -92,19 +92,19 @@
   .fv { font-family: var(--mono); font-size: var(--t-meta); line-height: 1.55; background: var(--code-bg); color: var(--code-fg); }
   .fv-row { display: grid; grid-template-columns: 52px 1fr; align-items: stretch; }
   .fv-no {
-    text-align: right; padding: 0 8px; color: var(--code-dim); user-select: none;
+    text-align: right; padding: 0 var(--space-8); color: var(--code-dim); user-select: none;
     font-size: var(--t-micro); background: rgba(255,255,255,.02); white-space: nowrap;
   }
   /* même traitement que .dv-code : les longues lignes se replient, pas de scroll horizontal */
-  .fv-code { padding: 0 10px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; min-width: 0; }
+  .fv-code { padding: 0 var(--space-10) 0 var(--space-4); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; min-width: 0; }
   .fv-hit { background: rgba(var(--accent-rgb), .16); box-shadow: inset 3px 0 0 var(--accent); }
   .fv-hit .fv-no { color: var(--accent-d); font-weight: 700; }
   .fv.fv-mod .fv-code { cursor: pointer; }
   .fv-more {
-    display: flex; align-items: center; gap: 5px; width: 100%; padding: 3px 12px;
+    display: flex; align-items: center; gap: var(--space-5); width: 100%; padding: var(--space-3) var(--space-12);
     background: rgba(var(--accent-rgb), .05); border: none; border-block: 1px solid var(--border);
     color: var(--accent); font-family: inherit; font-size: var(--t-micro); cursor: pointer;
   }
   .fv-more:hover { background: rgba(var(--accent-rgb), .14); }
-  .fv-foot { padding: 2px 12px; font-size: var(--t-micro); color: var(--code-dim); text-align: right; }
+  .fv-foot { padding: var(--space-2) var(--space-12); font-size: var(--t-micro); color: var(--code-dim); text-align: right; }
 </style>

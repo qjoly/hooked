@@ -67,13 +67,13 @@
 
 <style>
   .win { position: fixed; z-index: 46; display: flex; flex-direction: column;
-    background: var(--bg2); border: 1px solid var(--border2); border-radius: 12px; box-shadow: var(--shadow); font-size: var(--t-ui); }
-  .bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--border); cursor: grab; user-select: none; touch-action: none; }
+    background: var(--bg2); border: 1px solid var(--border2); border-radius: var(--radius-12); box-shadow: var(--shadow); font-size: var(--t-ui); }
+  .bar { flex: none; display: flex; align-items: center; gap: var(--space-8); padding: var(--space-8) var(--space-8) var(--space-8) var(--space-12); border-bottom: 1px solid var(--border); cursor: grab; user-select: none; touch-action: none; }
   .bar.dragging { cursor: grabbing; }
-  .ttl { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-weight: 700; overflow: hidden; }
-  .close { flex: none; display: inline-flex; padding: 5px; border: none; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
+  .ttl { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-8); font-weight: 700; overflow: hidden; }
+  .close { flex: none; display: inline-flex; padding: var(--space-5); border: none; border-radius: var(--radius-7); background: none; color: var(--muted); cursor: pointer; }
   .close:hover { background: var(--bg3); color: var(--text); }
-  .body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 12px; border-radius: 0 0 12px 12px; }
+  .body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: var(--space-10); padding: var(--space-10) var(--space-12) var(--space-12); border-radius: 0 0 var(--radius-12) var(--radius-12); }
   .win.resizing { user-select: none; }
   .edge { position: absolute; z-index: 2; touch-action: none; }
   .edge.e, .edge.w { top: 12px; bottom: 12px; width: 8px; cursor: ew-resize; }
@@ -85,5 +85,5 @@
   .edge.sw { left: -4px; cursor: nesw-resize; }
   /* A visible grip, so the corner reads as resizable. */
   .edge.se::after { content: ''; position: absolute; right: 7px; bottom: 7px; width: 8px; height: 8px;
-    border-right: 2px solid var(--border2); border-bottom: 2px solid var(--border2); border-bottom-right-radius: 3px; }
+    border-right: 2px solid var(--border2); border-bottom: 2px solid var(--border2); border-bottom-right-radius: var(--radius-3); }
 </style>

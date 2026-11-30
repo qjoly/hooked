@@ -53,6 +53,7 @@ export * from './profileRemoval.js';
 export * from './mcpServers.js';
 export * from './images.js';
 export * from './userFiles.js';
+export * from './userTheme.js';
 export * from './screenshots.js';
 export * from './shutdown.js';
 export * from './status.js';
@@ -77,3 +78,5 @@ export * as searchIndex from './searchIndex.js';
 // noms trop génériques pour un `export *`, où une collision fait disparaître un symbole SANS
 // erreur — le barrel deviendrait faux en silence.
 export * as symbols from './symbols.js';
+export * from './sessionSchedules.js';
+export * from './piAccounts.js';

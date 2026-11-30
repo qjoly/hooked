@@ -21,8 +21,8 @@
 {/if}
 
 <style>
-  .module-off { margin: 12vh auto 0; max-width: 460px; text-align: center; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 6px; }
-  .module-off h2 { margin: 6px 0 0; color: var(--text); font-size: var(--t-title, 18px); }
+  .module-off { margin: 12vh auto 0; max-width: 460px; text-align: center; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: var(--space-6); }
+  .module-off h2 { margin: var(--space-6) 0 0; color: var(--text); font-size: var(--t-title, 18px); }
   .module-off p { margin: 0; line-height: 1.5; }
   .module-off a { color: var(--accent); }
 </style>

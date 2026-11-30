@@ -5,7 +5,8 @@
 import { engineOf } from './providers.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME, PI_AGENT_DIR } from './config.js';
+import { HOME, PI_AGENT_DIR, HOOKED_DIR } from './config.js';
+import { moduleEnabled } from './moduleState.js';
 
 const MAX_FILES = 200;
 
@@ -74,6 +75,15 @@ function pluginSkills() {
   return out;
 }
 
+// The Learning module's library: a plugin hooked passes to its own sessions (modules/learning), so it
+// is not in installed_plugins.json. Same path rule as modules/learning/server/library.js.
+function learnedSkills() {
+  if (!moduleEnabled('learning')) return [];
+  const root = path.join(process.env.HOOKED_LEARNED_DIR || path.join(HOOKED_DIR, 'learned'), 'skills');
+  return scanRoot(root, 'plugin', { plugin: 'hooked-learned', enabled: true })
+    .map((s) => ({ ...s, name: `hooked-learned:${s.name}` }));
+}
+
 // Racines skills de Mistral Pi (cf. piCommands.js + GLOBAL_SKILLS_DIR côté Pi) :
 // <cwd>/.pi/skills, <cwd>/.agents/skills, ~/.pi/skills, ~/.agents/skills.
 function piSkillRoots(cwds) {
@@ -115,6 +125,7 @@ export function listSkills(cwds = [], provider = undefined) {
     ...scanRoot(path.join(HOME, '.claude', 'skills'), 'user', { provider: 'claude' }),
     ...projects.flatMap((cwd) => scanRoot(path.join(cwd, '.claude', 'skills'), 'project', { project: cwd, provider: 'claude' })),
     ...pluginSkills(),
+    ...learnedSkills(),
   ];
   const all = provider === 'all' ? [...claude, ...listPiSkills(cwds)] : claude;
   // A session opened in the home directory would list the user skills a second time as project ones.

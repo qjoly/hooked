@@ -1,7 +1,7 @@
 import { promisify } from 'node:util';
 import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
-import { startDigestScheduler, startRemoteControl, readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startWarmupScheduler, startAutoCompactScheduler, applyGitSyncSetting, applyAutoTagSetting, startWorktreeCleanup, startAutoPull, loadExternalEngines, bootModules } from '#lib/server/core.js';
+import { startDigestScheduler, startRemoteControl, readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startWarmupScheduler, startAutoCompactScheduler, applyGitSyncSetting, applyAutoTagSetting, startWorktreeCleanup, startAutoPull, loadExternalEngines, bootModules, startSessionSchedules } from '#lib/server/core.js';
 
 const gzip = promisify(gzipCb);
 
@@ -51,6 +51,8 @@ startAutoCompactScheduler();
 // Cron scheduler, the Flows engine) only run in the service, by the same rule as the block above;
 // PR watches (GitHub) run everywhere, since they only wake the sessions of this process.
 bootModules({ service: !dev || !!process.env.HOOKED_MODE });
+// Scheduled tasks inside sessions: their extension everywhere, the firing loop in the service only.
+startSessionSchedules({ service: !dev || !!process.env.HOOKED_MODE });
 
 // adapter-node does not compress responses, and the dashboard polls JSON that is mostly repetitive
 // text (transcripts, file changes): gzip turns several MB per refresh into a few hundred KB, which

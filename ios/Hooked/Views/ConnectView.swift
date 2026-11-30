@@ -1,11 +1,15 @@
 import SwiftUI
 
+/// Adds a server, or edits `server`. Saving tests it, then switches to it.
 struct ConnectView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    /// True when opened from the sessions list to edit an existing connection.
-    var editing = false
+    /// nil adds a new server.
+    var server: ServerConfig? = nil
+    /// True when shown as a sheet (from the servers list), false as the first-run screen.
+    var presented = false
 
+    @State private var name = ""
     @State private var host = ""
     @State private var port = "4123"
     @State private var https = false
@@ -16,6 +20,8 @@ struct ConnectView: View {
         NavigationStack {
             Form {
                 Section {
+                    TextField("Name (optional)", text: $name)
+                        .textInputAutocapitalization(.words)
                     TextField("Host or IP", text: $host)
                         .textContentType(.URL)
                         .keyboardType(.URL)
@@ -27,7 +33,7 @@ struct ConnectView: View {
                 } header: {
                     Text("Server")
                 } footer: {
-                    Text("The machine running hooked, reachable from this phone (LAN or WireGuard).")
+                    Text("A machine running hooked, reachable from this phone (LAN, WireGuard, NetBird…).")
                 }
                 if let message {
                     Section {
@@ -50,10 +56,10 @@ struct ConnectView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.ground)
-            .navigationTitle(editing ? "Connection" : "Connect to hooked")
-            .navigationBarTitleDisplayMode(editing ? .inline : .large)
+            .navigationTitle(server != nil ? "Edit server" : presented ? "Add server" : "Connect to hooked")
+            .navigationBarTitleDisplayMode(presented ? .inline : .large)
             .toolbar {
-                if editing {
+                if presented {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 }
             }
@@ -62,23 +68,80 @@ struct ConnectView: View {
     }
 
     private func prefill() {
-        if let c = app.savedConfig {
-            host = c.host
-            port = String(c.port)
-            https = c.https
-        }
+        guard let c = server else { return }
+        name = c.name
+        host = c.host
+        port = String(c.port)
+        https = c.https
     }
 
     private func testAndSave() async {
-        let config = ServerConfig(host: ServerConfig.cleanHost(host), port: Int(port) ?? 4123, https: https)
+        let config = ServerConfig(
+            id: server?.id ?? UUID(),
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            host: ServerConfig.cleanHost(host), port: Int(port) ?? 4123, https: https)
         testing = true
         defer { testing = false }
         do {
             _ = try await HookedClient(config: config).get("api/sessions", timeout: 10)
             app.save(config)
-            if editing { dismiss() }
+            if presented { dismiss() }
         } catch {
             message = error.localizedDescription
+        }
+    }
+}
+
+/// Every saved hooked: tap to switch, swipe to delete, Edit to rename or reorder.
+struct ServersView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var editing: ServerConfig?
+    @State private var adding = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(app.servers) { s in
+                        Button {
+                            app.select(s.id)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(s.label).foregroundStyle(Theme.ink)
+                                    Text("\(s.https ? "https" : "http")://\(s.host):\(s.port)")
+                                        .font(.footnote).foregroundStyle(Theme.muted)
+                                }
+                                Spacer()
+                                if s.id == app.activeId { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) { app.remove(s.id) } label: { Label("Delete", systemImage: "trash") }
+                            Button { editing = s } label: { Label("Edit", systemImage: "pencil") }
+                        }
+                    }
+                    .onMove { app.move(from: $0, to: $1) }
+                } footer: {
+                    Text("Tap a server to switch to it. Swipe for Edit or Delete. The title of the sessions list switches too.")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.ground)
+            .navigationTitle("Servers")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { adding = true } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Add server")
+                }
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+            }
+            .sheet(item: $editing) { s in ConnectView(server: s, presented: true) }
+            .sheet(isPresented: $adding) { ConnectView(presented: true) }
         }
     }
 }

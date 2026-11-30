@@ -285,11 +285,13 @@ pub mod native {
                     }
                 }
                 None => {
-                    let built = TrayIconBuilder::new()
-                        .with_id("hooked")
-                        .with_icon(glyph(badge(s)))
-                        // Only macOS has template icons; the other platforms ignore the flag.
-                        .with_icon_as_template(true)
+                    let builder = TrayIconBuilder::new().with_id("hooked");
+                    // Only macOS has template icons, which it tints for the menu bar.
+                    #[cfg(target_os = "macos")]
+                    let builder = builder.with_icon_templated(glyph(badge(s)));
+                    #[cfg(not(target_os = "macos"))]
+                    let builder = builder.with_icon(glyph(badge(s)));
+                    let built = builder
                         // On Windows a left click opens the app and only the right click the menu;
                         // on macOS the menu bar item is its menu.
                         .with_menu_on_left_click(cfg!(not(windows)))
@@ -301,7 +303,7 @@ pub mod native {
                             super::trace("tray icon created");
                             tray.set_title(t.as_deref());
                             slot = Some((tray, sig));
-                            MenuEvent::set_event_handler(Some(on_menu));
+                            MenuEvent::set_event_handler(Some(std::sync::Arc::new(on_menu)));
                             if cfg!(windows) {
                                 TrayIconEvent::set_event_handler(Some(on_click));
                             }

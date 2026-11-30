@@ -13,9 +13,16 @@ const found = import.meta.glob('./*/manifest.js', { eager: true, import: 'defaul
 export const MODULES = Object.values(found).sort((a, b) => (a.order ?? 1000) - (b.order ?? 1000));
 export const MODULE_IDS = MODULES.map((m) => m.id);
 
-// A module is on unless settings.modules says otherwise: a module added later starts on.
+// A module is on unless settings.modules says otherwise: a module added later starts on. A module
+// whose manifest names a `flag` also needs that feature flag: until then it does not exist.
 export function moduleOn(settings, id) {
+  if (!moduleFlagOn(settings, id)) return false;
   return !(settings && settings.modules && settings.modules[id] === false);
+}
+
+export function moduleFlagOn(settings, id) {
+  const flag = MODULES.find((m) => m.id === id)?.flag;
+  return !flag || settings?.featureFlags?.[flag] === true;
 }
 
 // The module a nav page belongs to (null for a core page).

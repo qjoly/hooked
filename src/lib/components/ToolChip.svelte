@@ -171,35 +171,35 @@
 
 <style>
   /* TodoWrite: the list as a checklist (the same marks as the dock's Tasks card) */
-  .todo-list { display: flex; flex-direction: column; gap: 3px; }
-  .todo-item { display: flex; align-items: flex-start; gap: 6px; font-size: var(--t-ui); color: var(--text); }
+  .todo-list { display: flex; flex-direction: column; gap: var(--space-3); }
+  .todo-item { display: flex; align-items: flex-start; gap: var(--space-6); font-size: var(--t-ui); color: var(--text); }
   .todo-st { flex: none; display: inline-flex; color: var(--muted); margin-top: 1px; }
   .todo-item.cur .todo-st, .todo-item.cur .todo-txt { color: var(--accent-d); }
   .todo-item.cur .todo-txt { font-weight: 500; }
   .todo-item.done .todo-txt { color: var(--muted); text-decoration: line-through; }
 
   /* taille d'un gros diff replié (indice avant ouverture) */
-  .diff-size { font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); margin-left: 6px; }
+  .diff-size { font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); margin-left: var(--space-6); }
 
   /* SendUserFile : chip « envoyé » + miniatures images / liens fichiers */
-  .tool-send { display: flex; flex-direction: column; gap: 6px; }
+  .tool-send { display: flex; flex-direction: column; gap: var(--space-6); }
   .chip-send { align-self: flex-start; }
-  .chip-view { flex: none; display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgba(var(--accent-rgb), .3); background: var(--bg2); color: var(--accent-d); font: inherit; padding: 0 6px; border-radius: 5px; cursor: pointer; }
+  .chip-view { flex: none; display: inline-flex; align-items: center; gap: var(--space-4); border: 1px solid rgba(var(--accent-rgb), .3); background: var(--bg2); color: var(--accent-d); font: inherit; padding: 0 var(--space-6); border-radius: var(--radius-5); cursor: pointer; }
   .chip-view:hover { border-color: var(--accent); }
-  .send-files { display: flex; flex-wrap: wrap; gap: 8px; }
+  .send-files { display: flex; flex-wrap: wrap; gap: var(--space-8); }
   .send-img {
-    padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg2);
+    padding: 0; border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--bg2);
     cursor: zoom-in; overflow: hidden; line-height: 0; max-width: 220px;
   }
   .send-img:hover { border-color: var(--accent); }
   .send-img img { display: block; max-width: 220px; max-height: 160px; object-fit: contain; }
   .send-file {
-    display: inline-flex; align-items: center; gap: 6px; max-width: 260px;
-    padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
+    display: inline-flex; align-items: center; gap: var(--space-6); max-width: 260px;
+    padding: var(--space-6) var(--space-10); border: 1px solid var(--border); border-radius: var(--radius-8);
     background: var(--bg2); color: var(--text); text-decoration: none; font-size: var(--t-ui);
   }
   .send-file:hover { border-color: var(--accent); background: var(--bg3); }
   .sf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sf-open { color: var(--muted); margin-left: 2px; }
+  .sf-open { color: var(--muted); margin-left: var(--space-2); }
 
 </style>

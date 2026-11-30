@@ -10,6 +10,7 @@ its background work stops, its API answers 404, and new sessions no longer get i
 | incident.io | `modules/incidents` | Incidents from the incident.io desktop app: lists, detail, "Investigate in a session" |
 | Cron | `modules/cron` | Scheduled sessions: a prompt launched on a five-field cron schedule |
 | Flows | `modules/flows` | Pipelines of driven sessions, walked like a CI pipeline |
+| Learning | `modules/learning` | Driven sessions review themselves into a skill library of hooked's own (behind the `learning` feature flag) |
 
 Everything else (sessions, providers, the dock, Review, digest…) is the core.
 
@@ -55,7 +56,8 @@ exception kept pure: `server/autoTags.js` reads `modules/github/lib/reviewTags.j
 ## The switch
 
 - `settings.modules` is `{ id: boolean }`; a module the settings do not name is on
-  (`modules/index.js`: `moduleOn`, `sanitizeModules`). The web settings page, the desktop app and
+  (`modules/index.js`: `moduleOn`, `sanitizeModules`). A manifest with a `flag` also needs that feature flag
+  (`settings.featureFlags`): until then the module is off and absent from the Modules card. The web settings page, the desktop app and
   Android read the same key.
 - `GET /api/modules` lists the modules with `enabled` and `available`. `available` comes from the
   module's own `available()` hook: incident.io needs its desktop app on the machine hooked runs on,

@@ -17,7 +17,7 @@
 <style>
   .lightbox {
     position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 10px; background: rgba(0, 0, 0, 0.85); cursor: zoom-out; padding: 24px;
+    justify-content: center; gap: var(--space-10); background: rgba(0, 0, 0, 0.85); cursor: zoom-out; padding: var(--space-24);
   }
-  .lightbox-img { max-width: 94vw; max-height: 86vh; object-fit: contain; border-radius: 6px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); }
+  .lightbox-img { max-width: 94vw; max-height: 86vh; object-fit: contain; border-radius: var(--radius-6); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); }
 </style>

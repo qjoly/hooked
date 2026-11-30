@@ -65,13 +65,15 @@ describe('planProfileMove', () => {
   });
 });
 
+// vi.mock is hoisted above the imports and applies to the whole file; only findProfile is replaced.
+vi.mock('../server/profiles.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  const ACCOUNT = { id: 'lucca', kind: 'anthropic', env: {}, models: [], configDir: '/d/accounts/lucca' };
+  const SERVER = { id: 'lm', kind: 'compatible', env: { ANTHROPIC_BASE_URL: 'http://x' }, models: [{ id: 'qwen/a', label: 'a' }] };
+  return { ...actual, findProfile: (id) => (!id || id === 'default' ? actual.defaultProfile() : id === 'lucca' ? ACCOUNT : id === 'lm' ? SERVER : null) };
+});
+
 describe('moveSession — refusals, before anything is stopped', () => {
-  vi.mock('../server/profiles.js', async (importOriginal) => {
-    const actual = await importOriginal();
-    const ACCOUNT = { id: 'lucca', kind: 'anthropic', env: {}, models: [], configDir: '/d/accounts/lucca' };
-    const SERVER = { id: 'lm', kind: 'compatible', env: { ANTHROPIC_BASE_URL: 'http://x' }, models: [{ id: 'qwen/a', label: 'a' }] };
-    return { ...actual, findProfile: (id) => (!id || id === 'default' ? actual.defaultProfile() : id === 'lucca' ? ACCOUNT : id === 'lm' ? SERVER : null) };
-  });
   const move = async (id, opts) => {
     const { moveSession } = await import('../server/agent.js');
     return new Promise((res) => moveSession(id, opts, (err, info) => res({ err, info })));

@@ -279,6 +279,39 @@ struct Defaults: Equatable, Sendable {
     var model: String?
     var effort: String?
     var mode: String?
+    /// Where a session launched without a folder runs.
+    var workspace: String?
+}
+
+/// A provider hooked can launch (Claude, pi, a pi-based or ACP one…), from /api/sessions.
+struct Provider: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let engine: String
+    var isClaude: Bool { engine == "claude" }
+}
+
+/// Models, thinking levels and modes of a non-Claude provider (/api/provider-options).
+struct ProviderOptions: Equatable, Sendable {
+    struct Model: Identifiable, Equatable, Sendable { let id: String; let label: String }
+    struct Mode: Identifiable, Equatable, Sendable { let id: String; let label: String }
+    var models: [Model] = []
+    var thinkingLevels: [String] = []
+    var modes: [Mode] = []
+    var activeModel: String?
+    var defaultEffort: String?
+
+    init() {}
+    init(_ j: JSON) {
+        models = j["models"].array.compactMap { m in
+            guard let id = m["alias"].text ?? m["name"].text else { return nil }
+            return Model(id: id, label: m["label"].text ?? id)
+        }
+        thinkingLevels = j["thinkingLevels"].array.compactMap(\.text)
+        modes = j["modes"].array.compactMap { m in m["id"].text.map { Mode(id: $0, label: m["label"].text ?? $0) } }
+        activeModel = j["activeModel"].text
+        defaultEffort = j["defaultEffort"].text
+    }
 }
 
 enum PermissionMode {

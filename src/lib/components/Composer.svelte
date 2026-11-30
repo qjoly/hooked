@@ -4,6 +4,7 @@
   import { reply, interrupt, launch, getFiles, getCommands, uploadImage } from '#lib/api.js';
   import { loadSessions, ui, settings, wakeSession, data } from '#lib/state.svelte.js';
   import { agentName } from '#lib/format.js';
+  import { refreshSchedules } from '#lib/sessionSchedules.svelte.js';
   import { createSpeechToText } from '#lib/speech.svelte.js';
   import { prepareImage } from '#lib/imageResize.js';
 
@@ -349,6 +350,17 @@
         status = { text: (lc.code === 0 ? '✓' : '✗') + ' ' + lc.command.slice(0, 40) + ' → exit ' + lc.code, cls: lc.code === 0 ? 'ok' : 'err' };
         setTimeout(() => { status = { text: '', cls: '' }; }, 4000);
         setTimeout(() => { loadSessions(); ui.tick++; }, 300);
+        busy = false;
+        queueMicrotask(() => ta && ta.focus());
+        return;
+      }
+      // `/later …` (server/sessionSchedules.js): scheduled, nothing went to the model.
+      if (res.data.task || res.data.tasks) {
+        const tk = res.data.task;
+        status = { text: tk ? `✓ scheduled ${tk.label}` : `${res.data.tasks.length} scheduled task(s)`, cls: 'ok' };
+        setTimeout(() => { status = { text: '', cls: '' }; }, 4000);
+        refreshSchedules();
+        ui.tick++;
         busy = false;
         queueMicrotask(() => ta && ta.focus());
         return;
