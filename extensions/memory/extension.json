@@ -10,6 +10,7 @@
   "page": {
     "key": "memory",
     "order": 40,
+    "defaultNav": true,
     "tint": "var(--background)"
   }
 }

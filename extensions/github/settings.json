@@ -1,0 +1,4 @@
+{
+  "autoPrWatch": { "type": "bool", "default": false },
+  "autoPrReviewTag": { "type": "bool", "default": true }
+}

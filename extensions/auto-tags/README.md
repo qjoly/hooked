@@ -16,3 +16,7 @@ tags, never removing one, so a manual edit always wins.
 - **First activation does not tag the backlog**: only sessions active in the last 24 h. A session is
   claimed in `HOOKED_DIR/auto-tagged.json` before the call, so a failure never retries in a loop.
 - **When**: the loop starts with the service, and on any settings write that touches `autoTags`.
+- **Settings keys** (`autoTags`) are declared in this folder's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.

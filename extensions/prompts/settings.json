@@ -1,0 +1,14 @@
+{
+  "promptLibrary": {
+    "type": "list",
+    "items": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "trim": true, "notBlank": true, "maxLength": 80, "required": true },
+        "text": { "type": "string", "notBlank": true, "maxLength": 20000, "required": true }
+      }
+    },
+    "maxItems": 100,
+    "default": []
+  }
+}

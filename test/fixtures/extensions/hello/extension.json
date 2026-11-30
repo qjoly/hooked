@@ -7,10 +7,6 @@
   "icon": "zap",
   "default": true,
   "contributes": {
-    "settings": [
-      { "key": "loud", "type": "bool", "label": "Shout", "default": false },
-      { "key": "name", "type": "string", "label": "Who to greet", "default": "world", "placeholder": "world" }
-    ],
     "sessionMenu": [
       { "id": "say-hello", "label": "Say hello", "icon": "zap", "post": "say-hello", "when": "any" }
     ]

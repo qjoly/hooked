@@ -11,3 +11,5 @@ project, filtered by type and searchable.
   back into a path (a `-` in a folder name looks like a separator).
 - API: `GET /api/memory` → `{ projects, total, byType }` (`api.js`). The desktop and Android apps
   call it from their native Memory pages, which disappear when the extension is off.
+- **Default tab.** `page.defaultNav` puts the page in the navigation of a fresh install (`navTabs`
+  unset).

@@ -22,3 +22,7 @@ Claude app (claude.ai/code, mobile).
   apps edit them natively.
 - API: `GET /api/remote-control` → `{ projects: [{ project, name, exists, running, pid }] }`
   (`api.js`).
+- **Settings keys** (`remoteControlProjects`) are declared in this folder's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.

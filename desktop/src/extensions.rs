@@ -273,8 +273,14 @@ impl Hooked {
 
     fn apply_extensions(&mut self, v: &Value) {
         let before: HashMap<String, String> = self.ext.list.iter().map(|e| (e.id.clone(), e.hash.clone())).collect();
+        let enabled_before: HashMap<String, bool> = self.ext.list.iter().map(|e| (e.id.clone(), e.enabled)).collect();
         let extras_before = self.settings_extras_on();
         self.ext.apply(v);
+        // The settings carry the keys of the extensions that are on: a switch adds or removes some,
+        // and a save from a stale copy would write defaults over the values on disk.
+        if !enabled_before.is_empty() && self.ext.list.iter().any(|e| enabled_before.get(&e.id) != Some(&e.enabled)) {
+            self.reload_settings();
+        }
         if let Some(page) = self.ext.resolve_pending_page(self.page) {
             self.go(page);
         }

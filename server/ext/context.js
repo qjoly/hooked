@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOOKED_DIR, HOME, PROJECTS_DIR, PI_AGENT_DIR, LAUNCH_PERMISSION_MODES, DIGEST_PROMPT_PREFIX, isValidModelArg } from '../config.js';
-import { readSettings, writeSettings } from '../settings.js';
+import { readSettings, ownSettings, writeOwnSettings } from '../settings.js';
 import { launchSession, killSession, deliverReply, interruptSession, agentAlive, agentBusy, agentPendingAsk, agentLastProse, liveSessionCwds, liveSessionIds, agentSession, sideFork, loginEnv, sessionIdForLaunchKey, err400 } from '../agent.js';
 import { readTags, setTags } from '../tags.js';
 import { scanAllSessions, findSessionAny } from '../sessions.js';
@@ -36,10 +36,9 @@ import { broadcastEvent } from '../../src/lib/server/live.js';
 
 const EXTENSION_API = 1;
 
-// `settings` reads the extension's declarative values; the registry owns that file.
 // `reservedTags` lists the status tags features own (the registry's); `extensionActive(id)` says
 // whether another extension is loaded, switched on and running.
-function buildContext({ id, service, settings, reservedTags = () => ['incognito'], extensionActive = () => false }) {
+function buildContext({ id, service, reservedTags = () => ['incognito'], extensionActive = () => false }) {
   const dataDir = path.join(HOOKED_DIR, 'extension-data', id);
   return Object.freeze({
     id,
@@ -54,11 +53,12 @@ function buildContext({ id, service, settings, reservedTags = () => ['incognito'
       fs.mkdirSync(dataDir, { recursive: true });
       return dataDir;
     },
-    // Settings: the extension's declarative values, and hooked's own settings.json. Writing the
-    // latter (a patch, validated as POST /api/settings does) is for keys the extension owns there.
-    settings,
+    // Settings: the keys the extension declares in its settings.json, with their values; all of
+    // hooked's settings (read only); and a write of the extension's own keys, keyed as declared
+    // (`warmup`, `worktrees.cleanup`), validated as POST /api/settings does. Another key throws.
+    settings: () => ownSettings(id),
     hookedSettings: readSettings,
-    writeHookedSettings: writeSettings,
+    writeHookedSettings: (values) => writeOwnSettings(id, values),
     LAUNCH_PERMISSION_MODES,
     isValidModelArg,
     // Sessions.

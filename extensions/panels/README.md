@@ -16,3 +16,7 @@
 - Panels live in memory (`globalThis`, so a reload of the extension keeps them); a restart of
   hooked forgets them.
 - API: `GET /api/panels`, `POST /api/panels { op: show | close | send | error }` (`api.js`); `/api/panel` is a core forward for the desktop app.
+- **Settings keys** (`featureFlags.showPanels`, inside the core's `featureFlags`) are declared in this folder's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.

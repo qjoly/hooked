@@ -1,0 +1,9 @@
+{
+  "remoteControlProjects": {
+    "type": "list",
+    "items": { "type": "string", "pattern": "^/", "maxLength": 4096 },
+    "dedupe": true,
+    "maxItems": 32,
+    "default": []
+  }
+}

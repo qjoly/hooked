@@ -15,3 +15,7 @@ with what changed and a before/after when relevant.
   and its files are served by `/api/user-file`'s allowlist: a conversation keeps its cards whether
   the extension is on or not.
 - `tools.cjs` requires only `node:fs` and `node:path`.
+- **Settings keys** (`showWork`) are declared in this folder's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.

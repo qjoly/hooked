@@ -6,7 +6,7 @@ export default (ctx) => ({
   },
   'say-hello': {
     POST: () => {
-      const { loud, name } = ctx.settings();
+      const { 'hello.loud': loud, 'hello.name': name } = ctx.settings();
       const text = `Hello, ${name}!`;
       return ctx.json({ flash: loud ? text.toUpperCase() : text });
     },

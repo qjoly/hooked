@@ -251,12 +251,19 @@ touching the extension.
   (mapped to their extension, hidden by `extension_on` / `moduleOn` when it is off), and the core
   forwards (`callExtensionRoute`) of `/api/worktrees` (cleanup, pull), `/api/query-result`,
   `/api/session/trace`, `/api/panel`, `/api/pr-watch`.
-- **Settings keys never moved.** A converted feature keeps its keys in `settings.json`
-  (`warmup`, `digest`, `remoteControlProjects`, `autoPullProjects`, `worktrees.cleanup`,
-  `promptLibrary`, `showWork`, `prGate`, `autoTags`, `autoPrWatch`, `autoPrReviewTag`), read through
-  `ctx.hookedSettings()` and edited by the extension's settings section: the desktop and Android
-  apps edit them natively, so no migration. The extension switch brings the feature; the old key
-  still arms it.
+- **An extension's settings keys are declared in its own `settings.json`** (default + validation,
+  `server/settingsSchema.js`); `server/settings.js` names none. The core builds defaults and
+  validation from the extensions switched on, so an extension off has its keys absent from
+  `GET /api/settings`, ignored on write, and **kept on disk untouched** (also while not loaded yet,
+  or uninstalled). Never make `writeSettings` drop a key it does not own.
+- **Settings keys never moved.** A converted feature keeps its keys at the same place in
+  `settings.json` (`warmup`, `digest`, `remoteControlProjects`, `autoPullProjects`,
+  `worktrees.cleanup`, `promptLibrary`, `showWork`, `prGate`, `autoTags`, `autoPrWatch`,
+  `autoPrReviewTag`, `featureFlags.showPanels`), now declared by the extension, read through
+  `ctx.hookedSettings()` and edited by its settings section: the desktop and Android apps edit them
+  natively, so no migration. The extension switch brings the feature; the old key still arms it.
+  `test/extensionSettings.test.mjs` replays the old `sanitize` output for them (fixture captured
+  before the move, never recaptured).
 - **A tool that left the core keeps its place** (`after` in `tools.cjs`): `get_stats`,
   `get_digest`, `show_image/video/audio`, `show_query`, `show_panel` are served at their historical
   position inside the core list, by both engines, and only while their extension is on (and their

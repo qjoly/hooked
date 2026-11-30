@@ -46,7 +46,7 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 | Data | Where |
 |---|---|
 | On/off switch | `settings.json` → `extensions` (`{ id: bool }`, missing = the manifest's `default`) |
-| Declarative settings | `~/.claude/hooked/extension-settings/<id>.json` |
+| Settings (keys of its `settings.json`) | hooked's `settings.json`, at the keys it declares |
 | Extension data | `ctx.dataDir` = `~/.claude/hooked/extension-data/<id>/` |
 | Loaded copies and compiled pages | `~/.claude/hooked/extension-cache/<id>/` |
 
@@ -55,11 +55,12 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 ```text
 <id>/
   extension.json     id (= folder), label, version, api, description, icon, default,
-                     page { key, order, tint }, desktop { view },
-                     claudeAccount, toolsWhen, contributes { settings: [...], sessionMenu: [...],
+                     page { key, order, tint, defaultNav }, desktop { view },
+                     claudeAccount, toolsWhen, contributes { sessionMenu: [...],
                      settingsSection: { title, order, claudeAccount }, lens: { key, label, icon, kbd },
                      window: {}, toolChip: [...], codeBlock: [...], tags: [...] }
   README.md          rules and traps of the extension
+  settings.json      the keys it adds to hooked's settings: { "<key>": { type, default, … } }
   server/index.js    export default { start(ctx), stop(), applySettings(values), available(), on: { … },
                      afterResume(ctx), instructions(settings), suggestTags(sessionId), plugins(ctx) }
   api.js             export default (ctx) => ({ '<rest>': { GET?, POST?, … } })   → /api/<id>/<rest>
@@ -86,7 +87,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   `api`, `_ext`…) nor the page of an extension already loaded. Tool names follow the same rule: a
   tool named like a core tool or another extension's gets the extension rejected. `order` places the tab among the core pages (Sessions 10) and the other extensions (Stats 20, Digest 30,
   Memory 40, GitHub 50, incident.io 55, Skills 70, Cron 80, Flows 90, Prompts 100), `tint` colours
-  it when active.
+  it when active. `defaultNav: true` puts the tab in the navigation of a fresh install (`navTabs`
+  unset; Stats, Digest, Memory and GitHub), so the core's defaults name no extension page.
 - **`stop()` undoes `start()`.** The registry drops routes and listeners itself; timers, watchers and
   child processes are the extension's job. A hot update runs the new version right after.
 - **Core events** (`on`): `session:start`, `turn:end`, `session:end`, `session:archived`,
@@ -106,17 +108,12 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   `chunk-*.js` next to them). The card offers the classes of the core cards to the section, whose
   own styles are scoped: `h2`, `hint`, `check`, `cmd-row`, `cmd-input`, `save`, `status`, `rc-list`,
   `rc-row`, `rc-dot` (`on`, `err`), `rc-path`, `rc-state`, `rc-rm`, `wt-row`, `wt-branch`, `badge`
-  (`dirty`), `dg-field`, `dg-sel`, `sc-section`, `mini`. Use it for a setting the declarative types
-  cannot express, or for keys that live in `settings.json` (below). The desktop app renders no
+  (`dirty`), `dg-field`, `dg-sel`, `sc-section`, `mini`. Use it for a setting the automatic form
+  cannot render (below). The desktop app renders no
   section yet: a converted feature keeps its native desktop section, gated by `extension_on`.
   A section that changes what the core's Worktrees card lists dispatches
   `window.dispatchEvent(new CustomEvent('hooked:worktrees-changed'))`: the card rescans (Worktree
   cleanup's Clean up now).
-- **Keys in `settings.json`.** An extension may read hooked's settings (`ctx.hookedSettings()`) and
-  write a patch to them (`ctx.writeHookedSettings`, validated like `POST /api/settings`; the page
-  uses `updateSettings`). That is for keys a converted feature owned before it became an extension,
-  which the desktop and Android apps still edit natively: they stay where they are, with no
-  migration. A new extension keeps its settings in its own file (declarative settings).
 - **Session lens** (`contributes.lens: { key, label, icon, kbd }` + `ui/Lens.svelte`): a tab of the
   session workspace after the core's Converse (1), Review (3) and MCP (4). `key` and `kbd` (a digit
   2-9) may not be a core lens's. Props: `{ id, session, version, active }`: refetch only while
@@ -150,9 +147,6 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   suggestions leave them out (`ctx.reservedTags()`, with the core's `incognito`).
 - **`suggestTags(sessionId)`** (lifecycle): the core's Suggest (`POST /api/tags { suggest }`) asks
   the first active extension that has it; without one it answers `extension_off`.
-- **Declarative settings** (`contributes.settings`: `bool`, `number`, `string`, `select`, `list`):
-  validated against the schema, stored in their own file, handed to `applySettings(values)`, and
-  rendered by Settings → Extensions on the web and the desktop. No UI code in the extension.
 - **Session menu actions** (`contributes.sessionMenu`, `when`: `any`, `driven` or `live`): a click
   posts `{ sessionId }` to `/api/<id>/<post>`; the answer may carry `flash`, `error` or `open`
   (`{ session }` or `{ page, rest }`).
@@ -163,13 +157,77 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   `{ open: { session } }`, `{ open: { url } }`. A `post` answers `{ flash, error, errors, view }`
   (`view`: the path to show next). An unknown node renders as a notice.
 
+## Settings (`settings.json`)
+
+An extension that adds settings declares them in its folder's `settings.json`: each key with its
+default and its validation. The core reads the `settings.json` of every loaded extension
+(`server/settingsSchema.js`, registered by `server/extensions.js` into `server/settings.js`) and
+builds hooked's defaults and validation from those of the extensions **switched on**. Nothing in
+the core's settings code names an extension.
+
+```json
+{
+  "digest": {
+    "type": "object",
+    "properties": {
+      "auto": { "type": "bool", "default": true },
+      "hour": { "type": "integer", "min": 0, "max": 23, "default": 7 },
+      "model": { "type": "string", "format": "model", "allowEmpty": true, "default": "" }
+    }
+  }
+}
+```
+
+- **Keys.** `name`, or `parent.name` inside an object: the core's (`worktrees.cleanup`,
+  `featureFlags.showPanels`: they stay where they always were on disk) or the extension's own (the
+  fixture `hello` stores `hello.loud` and `hello.name` under `hello`; name a new extension's keys
+  after its id). A key of the core, inside a core map (`providers`, `extensions`, `modules`), or
+  overlapping another extension's gets the extension rejected, like a page or a tool name.
+- **Types** (a value that does not pass becomes the default; an invalid list item is dropped):
+  - `bool`: anything is read as true or false (`!!v`); missing → `default`. `strict`: only a
+    boolean, anything else → `default`.
+  - `integer`, `number`: `min`, `max` (outside → `default`), `clampMax` (above → lowered to it).
+  - `string`: `trim` (stored trimmed), `notBlank`, `pattern` (a regular expression), `format`
+    (`model`: a `--model` argument, `isValidModelArg`), `allowEmpty` (`''` passes the pattern and
+    format), `maxLength` (truncated).
+  - `select`: `options`, a list of values or `{ value, label }`.
+  - `list`: `items` (an entry), `dedupe`, `sort`, `maxItems` (truncated), `nonEmpty` (empty →
+    `default`). Not a list → `default`.
+  - `tuple`: `items` (one entry per position, extra elements dropped), `increasing`.
+  - `object`: `properties` (entries; their defaults make the object's). A property marked
+    `required` makes the whole object invalid when it fails: a list drops such an item
+    (`promptLibrary`).
+  - A top-level entry needs a `default` (an object's comes from its properties) that passes its own rules.
+- **Automatic form.** An entry with a `label` (types `bool`, `integer`, `number`, `string`, `select`,
+  `list` of strings; plus `placeholder`, `hint`) is rendered by Settings → Extensions on the web and
+  the desktop, which check it strictly (`must be true or false`…) before saving it. Anything else
+  is the job of the extension's settings section (`ui/Settings.svelte`, `updateSettings`).
+- **Reading.** `GET /api/settings`, `readSettings()` and `ctx.hookedSettings()` carry the keys of
+  the extensions that are on, with their defaults. `ctx.settings()` returns the extension's own keys
+  as declared (`{ 'worktrees.cleanup': {…} }`). `applySettings(values)` (same shape) is called
+  whenever a write changes them, whoever wrote it (web, form, desktop, Android).
+- **Writing.** `POST /api/settings` validates a patch (shallow, as before). `ctx.writeHookedSettings`
+  takes the extension's own keys as declared; any other key throws. A patch of a core object that
+  omits an extension's key inside it (`worktrees` without `cleanup`, from a client holding a view
+  from before the extension was on) keeps that key's value.
+- **Off, not loaded, uninstalled.** The keys are absent from the settings and **kept on disk,
+  untouched**: `writeSettings` writes the keys it owns and leaves every other top-level key, and
+  every unknown key inside a core object, as the file has it. `POST /api/settings` ignores a key
+  nobody owns (no write, listed in the response's `ignored`). Switched on again, the extension gets
+  its values back. Values never move: the desktop app, Android, `mcp/server.cjs` and the pi package
+  read the same keys at the same place.
+- **`navTabs`** is written only once set: unset, its default follows the extensions loaded
+  (`page.defaultNav`).
+- `contributes.settings` and `extension-settings/<id>.json` are gone: a manifest that still has
+  `contributes.settings` is rejected with a pointer here.
+
 ## The facades
 
 `ctx` (`server/ext/context.js`) and `@hooked/ext/ui` (`src/lib/ext/ui.js`) grow with the features
 that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs` pins both lists.
 
 - `ctx`: places (`hookedDir`, `home`, `projectsDir`, `piAgentDir`, `dataDir`); settings
-  (`settings`, `hookedSettings`, `writeHookedSettings`, `LAUNCH_PERMISSION_MODES`,
+  (`settings` (its own keys), `hookedSettings`, `writeHookedSettings` (its own keys only), `LAUNCH_PERMISSION_MODES`,
   `isValidModelArg`); sessions (`launchSession`, `killSession`, `deliverReply`,
   `interruptSession`, `agentAlive`, `agentBusy`, `agentPendingAsk`, `agentLastProse`,
   `liveSessionCwds`, `liveSessionIds`, `agentSession` (`{ engine, cwd }` or null), `sideFork`,
@@ -199,7 +257,7 @@ Not every feature can be switched off, and some cannot move yet. The reasons:
 | Feature | Why it stays |
 |---|---|
 | Sessions and their driving, providers and engines, list and conversation, Review, the dock, worktree creation, search, the MCP lens, tags, groups, incognito, trash, fork, accounts and usage gauges, auto-compact | the product itself (spec of the extensions) |
-| Settings and the extension registry | the infrastructure |
+| Settings and the extension registry | the infrastructure (the keys of an extension come from its `settings.json`) |
 | Terminal (the drawer, `!!cmd`) | its PTY layer also runs the composer's `!!cmd` (an interactive command in the conversation, core), it needs `node-pty`, a native npm module an extension may not import, and the drawer is not a lens |
 | Git sync of hooked's own checkout, Claude Code updates | they update hooked and its CLI; switching them off by mistake blocks updates |
 | The rendering of past tool calls (show_* media cards, PR links…) | the conversation is core: a transcript keeps its cards whatever is switched |
@@ -289,14 +347,14 @@ an installed one; it does not add new ones. An extension is installed by placing
 On an update, the launcher stages the folder as `<id>.next` with an `.origin.json` (repo, ref, path, commit),
 shows the source and commit for confirmation, moves it in place, calls
 `POST /api/extensions/reload`, checks `GET /api/extensions`, and puts the previous folder back on
-any failure. It never restarts the service. Uninstalling keeps the extension's data and settings
-files.
+any failure. It never restarts the service. Uninstalling keeps the extension's data and its
+values in `settings.json`.
 
 ## Adding a bundled extension
 
 1. Create `extensions/<id>/` with `extension.json` (`id` = folder name, `api: 1`) and `README.md`.
-2. Then whatever it contributes: `server/index.js`, `api.js`, `ui/Page.svelte`, `tools.cjs`,
-   `test/`. Nothing else to register: the navigation, the palette, Settings → Extensions, the
+2. Then whatever it contributes: `settings.json`, `server/index.js`, `api.js`, `ui/Page.svelte`,
+   `tools.cjs`, `test/`. Nothing else to register: the navigation, the palette, Settings → Extensions, the
    desktop app (declarative view, settings, session menu), the MCP server and pi find it.
 3. Android lists pages natively: an extension page it should show needs native code there, until
    Android renders declarative views. Its top bar hides a tab whose key is switched off in the

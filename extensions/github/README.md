@@ -37,3 +37,9 @@ Approving or closing a PR drops this extension's page caches through globalThis
   `/api/github/pr-watch` are this extension's. The dock's viewers (`/api/github/detail`, `diff`, `run`,
   `approve`, `close`, `review`) are core routes that share the prefix. `/api/pr-watch` is a core
   forward for sessions launched before the move.
+- **Settings keys** (`autoPrWatch`, `autoPrReviewTag`) are declared in this folder's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.
+- **Default tab.** `page.defaultNav` puts the page in the navigation of a fresh install (`navTabs`
+  unset).

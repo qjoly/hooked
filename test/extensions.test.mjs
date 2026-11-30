@@ -2,7 +2,7 @@
  * The extension registry at runtime (server/extensions.js): the fixture `hello` (no page) is
  * installed from a local git repo into a temporary HOOKED_EXTENSIONS_DIR, loaded into a running
  * registry, updated and removed, with no restart. Also the manifest / import checks, the route
- * dispatcher and the declarative settings.
+ * dispatcher and the settings an extension declares (settings.json).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -71,7 +71,7 @@ describe('installing, updating and removing an extension without a restart', () 
     expect(hello).toMatchObject({
       id: 'hello', source: 'installed', active: true, errors: [], tools: ['hello_count'], page: null,
       sessionMenu: [expect.objectContaining({ id: 'say-hello', post: 'say-hello' })],
-      settings: [expect.objectContaining({ key: 'loud', type: 'bool' }), expect.objectContaining({ key: 'name', type: 'string' })],
+      settings: [expect.objectContaining({ key: 'hello.loud', type: 'bool' }), expect.objectContaining({ key: 'hello.name', type: 'string' })],
       origin: expect.objectContaining({ commit: expect.stringMatching(/^[0-9a-f]{40}$/) }),
     });
     expect(ext.extensionToolFiles()).toEqual([{ id: 'hello', order: 1000, file: expect.stringContaining(path.join('extension-cache', 'hello')) }]);
@@ -82,9 +82,12 @@ describe('installing, updating and removing an extension without a restart', () 
     expect(await (await call('hello', 'count')).json()).toMatchObject({ turns: 2, version: 1 });
 
     expect(await (await call('hello', 'say-hello', 'POST')).json()).toEqual({ flash: 'Hello, world!' });
-    expect(ext.saveExtensionSettings('hello', { loud: 'yes' })).toEqual({ errors: { loud: 'must be true or false' } });
-    expect(ext.saveExtensionSettings('hello', { loud: true, name: 'hooked', bogus: 1 })).toEqual({ values: { loud: true, name: 'hooked' } });
-    expect(fs.statSync(path.join(DATA, 'extension-settings', 'hello.json')).mode & 0o777).toBe(0o600);
+    expect(readSettings().hello).toEqual({ loud: false, name: 'world' });
+    expect(ext.saveExtensionSettings('hello', { 'hello.loud': 'yes' })).toEqual({ errors: { 'hello.loud': 'must be true or false' } });
+    expect(ext.saveExtensionSettings('hello', { 'hello.loud': true, 'hello.name': 'hooked', bogus: 1 })).toEqual({ values: { 'hello.loud': true, 'hello.name': 'hooked' } });
+    // In hooked's settings.json, where the desktop and Android apps read settings.
+    expect(readSettings().hello).toEqual({ loud: true, name: 'hooked' });
+    expect(readSettings()).not.toHaveProperty('bogus');
     expect(await (await call('hello', 'say-hello', 'POST')).json()).toEqual({ flash: 'HELLO, HOOKED!' });
 
     await sleep(80);
@@ -111,6 +114,12 @@ describe('installing, updating and removing an extension without a restart', () 
   it('switching off gates the routes and stops the lifecycle, switching on starts it again', async () => {
     ext.applyExtensionSettings(writeSettings({ extensions: { hello: false } }));
     expect(readSettings().modules.hello).toBe(false); // mirrored for Android
+    // Off, its keys leave the settings but stay on disk, and a write cannot touch them.
+    const { SETTINGS_FILE } = await import('../server/settings.js');
+    const disk = () => JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    expect(readSettings()).not.toHaveProperty('hello');
+    expect(writeSettings({ hello: { loud: false, name: 'lost' }, speechLang: 'en-US' })).not.toHaveProperty('hello');
+    expect(disk().hello).toEqual({ loud: true, name: 'hooked' });
     const r = await call('hello', 'count');
     expect(r.status).toBe(404);
     expect(await r.json()).toMatchObject({ code: 'extension_off' });
@@ -119,10 +128,11 @@ describe('installing, updating and removing an extension without a restart', () 
     expect(probe()[2]).toBe(v2);
     ext.applyExtensionSettings(writeSettings({ modules: { hello: true } }));
     expect(ext.listExtensions().extensions[0]).toMatchObject({ enabled: true, active: true });
+    expect(readSettings().hello).toEqual({ loud: true, name: 'hooked' });
     expect((await call('hello', 'count')).status).toBe(200);
   });
 
-  it('uninstalling removes everything it registered and keeps its settings file', async () => {
+  it('uninstalling removes everything it registered and keeps its settings', async () => {
     fs.rmSync(path.join(INSTALLED, 'hello'), { recursive: true });
     expect(await ext.reloadExtension('hello')).toEqual({ id: 'hello', state: 'removed' });
     const v2 = probe()[2];
@@ -131,7 +141,10 @@ describe('installing, updating and removing an extension without a restart', () 
     expect(ext.listExtensions().extensions).toEqual([]);
     expect(await call('hello', 'count')).toBeNull();
     expect(ext.extensionToolFiles()).toEqual([]);
-    expect(fs.existsSync(path.join(DATA, 'extension-settings', 'hello.json'))).toBe(true);
+    expect(readSettings()).not.toHaveProperty('hello');
+    writeSettings({ speechLang: 'fr-FR' });
+    const { SETTINGS_FILE } = await import('../server/settings.js');
+    expect(JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')).hello).toEqual({ loud: true, name: 'hooked' });
   });
 
   it('reinstalling the same version starts from a fresh module state', async () => {
@@ -172,7 +185,16 @@ describe('what the registry refuses', () => {
     ['bad-npm', { 'extension.json': manifest('bad-npm'), 'tools.cjs': "require('lodash')" }, 'import not allowed (lodash)'],
     ['bad-page-import', { 'extension.json': manifest('bad-page-import'), 'ui/Page.svelte': "<script>import x from '#lib/state.svelte.js';</script>" }, 'import not allowed'],
     ['bad-new', { 'extension.json': manifest('bad-new', { page: { key: 'new' } }) }, 'page.key "new" is a core page'],
-    ['bad-select', { 'extension.json': manifest('bad-select', { contributes: { settings: [{ key: 'k', label: 'K', type: 'select', options: [{ value: 5, label: 'five' }] }] } }) }, 'select options need text values'],
+    ['bad-select', { 'extension.json': manifest('bad-select'), 'settings.json': { 'badSelect.k': { label: 'K', type: 'select', options: [{ value: 5, label: 'five' }], default: 5 } } }, 'select options need text values'],
+    ['old-settings', { 'extension.json': manifest('old-settings', { contributes: { settings: [{ key: 'k', label: 'K', type: 'bool' }] } }) }, 'contributes.settings is gone'],
+    ['bad-default', { 'extension.json': manifest('bad-default'), 'settings.json': { 'badDefault.n': { type: 'integer', min: 1, default: 0 } } }, 'default must be at least 1'],
+    ['no-default', { 'extension.json': manifest('no-default'), 'settings.json': { 'noDefault.s': { type: 'string' } } }, 'default missing'],
+    ['bad-format', { 'extension.json': manifest('bad-format'), 'settings.json': { 'badFormat.s': { type: 'string', format: 'email', default: '' } } }, 'format must be one of'],
+    ['bad-key', { 'extension.json': manifest('bad-key'), 'settings.json': { 'a.b.c': { type: 'bool', default: true } } }, 'is not a setting key'],
+    ['core-key', { 'extension.json': manifest('core-key'), 'settings.json': { speechLang: { type: 'string', default: 'x' } } }, `setting "speechLang" is one of hooked's`],
+    ['core-sub-key', { 'extension.json': manifest('core-sub-key'), 'settings.json': { 'worktrees.location': { type: 'string', default: '' } } }, `setting "worktrees.location" is one of hooked's`],
+    ['core-map', { 'extension.json': manifest('core-map'), 'settings.json': { 'providers.x': { type: 'string', default: '' } } }, `hooked's "providers" takes no extension key`],
+    ['form-tuple', { 'extension.json': manifest('form-tuple'), 'settings.json': { 'formTuple.t': { type: 'tuple', label: 'T', items: [{ type: 'bool' }], default: [true] } } }, 'has no automatic form'],
     ['bad-tool', { 'extension.json': manifest('bad-tool'), 'tools.cjs': "module.exports = () => ({ tools: [{ name: 'list_sessions', description: 'x', inputSchema: { type: 'object' } }] });" }, 'tool "list_sessions" is already provided by hooked'],
     ['bad-section', { 'extension.json': manifest('bad-section', { contributes: { settingsSection: { order: 1 } } }) }, 'settingsSection needs a title'],
     ['no-section-ui', { 'extension.json': manifest('no-section-ui', { contributes: { settingsSection: { title: 'X' } } }) }, 'settingsSection needs ui/Settings.svelte'],
@@ -208,12 +230,13 @@ describe('what the registry refuses', () => {
 
   it('an error is listed once, and a throwing available() only means unavailable', async () => {
     place('flaky', {
-      'extension.json': manifest('flaky', { contributes: { settings: [{ key: 'n', label: 'N', type: 'number' }] } }),
+      'extension.json': manifest('flaky'),
+      'settings.json': { 'flaky.n': { type: 'number', label: 'N', default: 0 } },
       'server/index.js': 'export default { applySettings() { throw new Error("bad"); } };',
     });
     await ext.reloadExtension('flaky');
-    ext.saveExtensionSettings('flaky', { n: 1 });
-    ext.saveExtensionSettings('flaky', { n: 2 });
+    ext.saveExtensionSettings('flaky', { 'flaky.n': 1 });
+    ext.saveExtensionSettings('flaky', { 'flaky.n': 2 });
     expect(ext.listExtensions().extensions.find((e) => e.id === 'flaky').errors).toEqual(['applySettings: bad']);
     place('flaky', { 'extension.json': manifest('flaky'), 'server/index.js': 'export default { available() { throw new Error("nope"); } };' });
     await ext.reloadExtension('flaky');
@@ -235,6 +258,49 @@ describe('what the registry refuses', () => {
     expect(rejection('pg-c')).toBe('tool "do_thing" is already provided by pg-a');
     for (const id of ['pg-a', 'pg-b', 'pg-c']) { fs.rmSync(path.join(INSTALLED, id), { recursive: true }); await ext.reloadExtension(id); }
   }, 30000);
+
+  it('two extensions cannot declare overlapping settings, and a rejected one owns none', async () => {
+    place('set-a', { 'extension.json': manifest('set-a'), 'settings.json': { shared: { type: 'object', properties: { x: { type: 'bool', default: true } } } } });
+    place('set-b', { 'extension.json': manifest('set-b'), 'settings.json': { 'shared.y': { type: 'bool', default: true } } });
+    expect(await ext.reloadExtension('set-a')).toEqual({ id: 'set-a', state: 'loaded' });
+    expect(await ext.reloadExtension('set-b')).toEqual({ id: 'set-b', state: 'rejected' });
+    expect(rejection('set-b')).toBe('setting "shared.y" overlaps "shared" of set-a');
+    expect(readSettings().shared).toEqual({ x: true });
+    for (const id of ['set-a', 'set-b']) { fs.rmSync(path.join(INSTALLED, id), { recursive: true }); await ext.reloadExtension(id); }
+    expect(readSettings()).not.toHaveProperty('shared');
+  });
+
+  it('an extension writes only the keys it declares, and its applySettings follows any write', async () => {
+    place('writer', {
+      'extension.json': manifest('writer'),
+      'settings.json': { 'writer.n': { type: 'integer', min: 0, max: 9, default: 1 }, 'worktrees.writerFlag': { type: 'bool', default: false } },
+      'server/index.js': 'export const seen = []; export default { start(ctx) { globalThis.__writerCtx = ctx; }, applySettings(v) { (globalThis.__writerSeen ??= []).push(v); } };',
+    });
+    await ext.reloadExtension('writer');
+    const ctx = globalThis.__writerCtx;
+    expect(ctx.settings()).toEqual({ 'writer.n': 1, 'worktrees.writerFlag': false });
+    expect(() => ctx.writeHookedSettings({ speechLang: 'en-US' })).toThrow('does not declare the setting speechLang');
+    ctx.writeHookedSettings({ 'writer.n': 5, 'worktrees.writerFlag': true });
+    expect(readSettings().writer).toEqual({ n: 5 });
+    expect(readSettings().worktrees).toMatchObject({ location: '', writerFlag: true });
+    // An invalid value falls back to the default, as POST /api/settings does.
+    ctx.writeHookedSettings({ 'writer.n': 42 });
+    expect(ctx.settings()['writer.n']).toBe(1);
+    // A core client that patches `worktrees` without the extension's key does not reset it.
+    writeSettings({ worktrees: { location: '/wt', autoName: true, nameInstructions: '' } });
+    expect(readSettings().worktrees).toMatchObject({ location: '/wt', writerFlag: true });
+    writeSettings({ speechLang: 'fr-FR' });
+    expect(globalThis.__writerSeen).toEqual([
+      { 'writer.n': 5, 'worktrees.writerFlag': true },
+      { 'writer.n': 1, 'worktrees.writerFlag': true },
+    ]);
+    fs.rmSync(path.join(INSTALLED, 'writer'), { recursive: true });
+    await ext.reloadExtension('writer');
+    expect(readSettings().worktrees).not.toHaveProperty('writerFlag');
+    writeSettings({ worktrees: { location: '', autoName: true, nameInstructions: '' } });
+    const { SETTINGS_FILE } = await import('../server/settings.js');
+    expect(JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')).worktrees).toMatchObject({ location: '', writerFlag: true });
+  });
 
   it('a rejected install keeps its origin, so it can be updated', async () => {
     place('bad-origin', { 'extension.json': manifest('bad-origin', { api: 2 }), '.origin.json': { repo: 'https://x/y.git', ref: 'main', path: '.', commit: 'abc' } });

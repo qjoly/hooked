@@ -21,3 +21,9 @@ its status (shipped, in review, blocked…), plus highlights, blockers and the o
 - **Tests stub the model** with `HOOKED_DIGEST_STUB` (a JSON string returned instead of calling it).
 - API: `GET /api/digest[?date=]`, `POST /api/digest { date?, force? }` (`api.js`). The desktop and
   Android apps call them from their native Digest pages, which disappear when the extension is off.
+- **Settings keys** (`digest`) are declared in this folder's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.
+- **Default tab.** `page.defaultNav` puts the page in the navigation of a fresh install (`navTabs`
+  unset).

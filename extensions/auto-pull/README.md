@@ -20,3 +20,7 @@ pingdotgg/t3code).
 - API: `GET /api/auto-pull` → `{ last }`, `POST /api/auto-pull` → runs now (`api.js`). The core's
   `POST /api/worktrees { action: 'pull' }` and the `autoPull` field of `GET /api/worktrees` forward
   here, for the Android app.
+- **Settings keys** (`autoPullProjects`) are declared in this folder's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.

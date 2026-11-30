@@ -14,3 +14,5 @@ day, model and project, plus the Usage block (the account's 5 h / 7 d limits, re
   that stylesheet.
 - API: `GET /api/stats?range=` (`api.js`). The desktop and Android apps call it from their native
   Stats pages, which disappear when the extension is off.
+- **Default tab.** `page.defaultNav` puts the page in the navigation of a fresh install (`navTabs`
+  unset).

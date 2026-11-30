@@ -1135,6 +1135,18 @@ impl Hooked {
         self.pages.settings = Some(v);
     }
 
+    /// The settings again from the server, whatever page is open.
+    pub(crate) fn reload_settings(&mut self) {
+        self.spawn(
+            || api::get("/api/settings"),
+            |s, r, _| {
+                if let Ok(v) = r {
+                    s.apply_settings(v);
+                }
+            },
+        );
+    }
+
     /// Which settings sections that belong to an extension are on: (5-hour window, remote control,
     /// worktree cleanup, auto-pull), so an off one costs no request.
     pub(crate) fn settings_extras_on(&self) -> [bool; 4] {

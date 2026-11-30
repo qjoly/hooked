@@ -588,42 +588,39 @@ export async function loadSessions() {
 // ─── Réglages persistants (settings.json côté serveur, partagés entre navigateurs) ───────────
 // Miroir réactif du store serveur. Chargé au démarrage (startLive) ; la page Réglages édite via
 // updateSettings (patch partiel → persiste → resync). Défauts alignés sur server/settings.js.
+// The keys of extensions are not here: the server sends those of the extensions that are on.
 export const settings = $state({
   speechLang: 'fr-FR',
   speechEnabled: true,
-  showWork: true, // cf. server/settings.js
-  prGate: true,
   statusBar: { permissionMode: true, modelEffort: true, focusBtn: true },
   defaultModel: '', defaultEffort: '', defaultMode: '',
   defaultProvider: 'claude', // cf. server/settings.js
   providers: { claude: 'auto', pi: 'auto' }, // override détection auto des providers, cf. server/providers.js
   defaultProfile: '', // cf. server/settings.js
-  remoteControlProjects: [],
   favoriteProjects: [],
-  promptLibrary: [], // cf. server/settings.js
-  digest: { auto: true, hour: 7, model: '' },
-  // Gestion de la fenêtre 5 h (cf. extensions/warmup) — défauts alignés sur server/settings.js.
-  warmup: {
-    enabled: false, mode: 'auto', at: '06:00', days: [1, 2, 3, 4, 5],
-    workHours: [['09:00', '12:00'], ['14:00', '18:00']], model: 'haiku', skipIfWeeklyOver: 90,
-  },
   autoCompact: { enabled: false, minContextK: 100 }, // cf. server/settings.js
   sidebarCache: { display: 'badge', windowMin: 15 }, // cf. server/settings.js
-  featureFlags: { dockActions: false, showPanels: false },
+  featureFlags: { dockActions: false },
   sessionSchedules: true, // cf. server/settings.js
   editor: 'vscode', // éditeur préféré (clé de src/lib/editors.js) pour les liens « open in editor »
   defaultPage: 'deck',
-  navTabs: ['sessions', 'stats', 'digest', 'memory', 'github'], // onglets de nav visibles (paramétrable)
+  navTabs: ['sessions'], // onglets de nav visibles (paramétrable ; the server adds the extensions' default ones)
   extensions: {}, // extensions switched on / off, id → on (docs/extensions.md)
   hiddenModels: [...DEFAULT_HIDDEN_MODELS], // versions de modèle masquées des sélecteurs (liste noire)
   hiddenPiModels: [...DEFAULT_HIDDEN_PI_MODELS], // idem pour le catalogue pi (liste noire)
 });
+// The server's object replaces the mirror: a key it no longer sends (its extension was switched
+// off) must not linger here.
+function setSettings(fresh) {
+  for (const k of Object.keys(settings)) if (!(k in fresh)) delete settings[k];
+  Object.assign(settings, fresh);
+}
 export async function loadSettings() {
-  try { Object.assign(settings, await getSettings()); } catch (_) {}
+  try { setSettings(await getSettings()); } catch (_) {}
 }
 export async function updateSettings(patch) {
   const res = await apiSaveSettings(patch);
-  if (res.ok && res.data.settings) Object.assign(settings, res.data.settings);
+  if (res.ok && res.data.settings) setSettings(res.data.settings);
   return res;
 }
 
@@ -681,7 +678,8 @@ export function startLive() {
   loadAccount();
   appVersion().then((v) => { loadedVersion = v; }); // version de référence (au chargement)
   connectSSE({
-    onExtensionsChanged: loadExtensions,
+    // A switch adds or removes an extension's keys from the settings.
+    onExtensionsChanged: () => { loadExtensions(); loadSettings(); },
     onOpen: async () => {
       ui.live = true;
       loadExtensions();

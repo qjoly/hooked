@@ -15,6 +15,9 @@ let readSettings, writeSettings, sanitizeSettings;
 beforeAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
   ({ readSettings, writeSettings, sanitizeSettings } = await import('../server/settings.js'));
+  // The keys of the bundled extensions (remoteControlProjects, digest…), as the registry hands them.
+  const { registerBundledSettings } = await import('./bundledSettings.mjs');
+  await registerBundledSettings();
 });
 
 describe('quickLaunchProject', () => {

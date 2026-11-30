@@ -6,5 +6,5 @@
   "description": "Usage over a range: cost, sessions, prompts, tokens, models, projects, plus the account's limits.",
   "icon": "stats",
   "default": true,
-  "page": { "key": "stats", "order": 20, "tint": "var(--success)" }
+  "page": { "key": "stats", "order": 20, "defaultNav": true, "tint": "var(--success)" }
 }

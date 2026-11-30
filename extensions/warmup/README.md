@@ -23,3 +23,7 @@ while you are away.
 - **Claude account only** (`"claudeAccount": true`).
 - API: `GET /api/warmup` → the day's plan and the scheduler's current decision; `POST /api/warmup`
   → pings now, bypassing the "window already open" guard (`api.js`).
+- **Settings keys** (`warmup`) are declared in this folder's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.

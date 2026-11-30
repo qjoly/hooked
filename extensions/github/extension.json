@@ -9,6 +9,7 @@
   "page": {
     "key": "github",
     "order": 50,
+    "defaultNav": true,
     "tint": "var(--danger)"
   },
   "contributes": {

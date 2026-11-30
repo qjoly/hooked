@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import {
-  answerPrApproval, extensionOffResponse, listPrApprovals, prDecisionText, readSettings, requestPrApproval, sessionIdForLaunchKey,
+  answerPrApproval, extensionOffResponse, extensionToolsOn, listPrApprovals, prDecisionText, requestPrApproval, sessionIdForLaunchKey,
 } from '#lib/server/core.js';
 
 // The wait lives in the core (server/prApprovals.js: it holds the session's pending ask), the
@@ -27,7 +27,8 @@ export async function POST({ request }) {
     return r.error ? json({ error: r.error }, { status: r.code }) : json({ ok: true });
   }
   if (body.op !== 'request') return json({ error: 'unknown op' }, { status: 400 });
-  if (!readSettings().prGate) return json({ error: 'the PR approval gate is off in hooked settings' }, { status: 403 });
+  // The extension's `toolsWhen` setting, which also decides whether sessions get the tool.
+  if (!extensionToolsOn('pr-gate')) return json({ error: 'the PR approval gate is off in hooked settings' }, { status: 403 });
   const session = sessionIdForLaunchKey(body.launchKey) || null;
   const r = await requestPrApproval({ sessionId: session, input: body.input, signal: request.signal });
   return json({ ...r, text: prDecisionText(r) });

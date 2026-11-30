@@ -6,7 +6,7 @@
   "description": "A daily AI recap of the previous day's sessions: what shipped, what is pending, what is blocked.",
   "icon": "digest",
   "default": true,
-  "page": { "key": "digest", "order": 30, "tint": "var(--warn)" },
+  "page": { "key": "digest", "order": 30, "defaultNav": true, "tint": "var(--warn)" },
   "contributes": {
     "settingsSection": { "title": "Daily digest", "order": 20, "claudeAccount": true }
   }

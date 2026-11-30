@@ -23,7 +23,8 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { HOOKED_DIR } from './config.js';
-import { readSettings } from './settings.js';
+import { readSettings, registerExtensionSettings, unregisterExtensionSettings, onSettingsWritten, ownSettings, writeOwnSettings } from './settings.js';
+import { settingsSchemaError, formEntries, checkSetting } from './settingsSchema.js';
 import { checkoutDir } from './checkout.js';
 import { onSessionArchived } from './sessionMeta.js';
 import { EXTENSION_API, buildContext } from './ext/context.js';
@@ -37,9 +38,7 @@ import { NAV_KEYS } from '../src/lib/nav.js';
 const nativeImport = (url) => import(/* @vite-ignore */ url);
 
 const CACHE_DIR = path.join(HOOKED_DIR, 'extension-cache');
-const SETTINGS_DIR = path.join(HOOKED_DIR, 'extension-settings');
 const RESERVED_PAGES = new Set([...NAV_KEYS, 'deck', 'settings', 'session', 'sessions', 'api', '_ext', 'board', 'render', 'new']);
-const SETTING_TYPES = ['bool', 'number', 'string', 'select', 'list'];
 const MENU_WHEN = ['any', 'driven', 'live'];
 // The session lenses of the core: an extension lens takes neither their key nor their key binding.
 const CORE_LENSES = { chat: '1', review: '3', mcp: '4' };
@@ -103,14 +102,6 @@ function folderHash(dir) {
 
 // ── Validation ────────────────────────────────────────────────────────────────────────────────
 
-function settingError(s) {
-  if (!s || typeof s.key !== 'string' || !s.key || typeof s.label !== 'string') return 'a setting needs key and label';
-  if (!SETTING_TYPES.includes(s.type)) return `setting ${s.key}: type must be one of ${SETTING_TYPES.join(', ')}`;
-  if (s.type === 'select' && !(Array.isArray(s.options) && s.options.length)) return `setting ${s.key}: select needs options`;
-  if (s.type === 'select' && !s.options.every((o) => o && typeof o.value === 'string')) return `setting ${s.key}: select options need text values`;
-  return null;
-}
-
 function manifestError(m, folder) {
   if (!m || typeof m !== 'object') return 'extension.json is not an object';
   if (m.id !== folder) return `id "${m.id}" differs from its folder "${folder}"`;
@@ -123,9 +114,10 @@ function manifestError(m, folder) {
   if (m.page != null) {
     if (typeof m.page.key !== 'string' || !EXTENSION_ID.test(m.page.key)) return 'page.key missing or invalid';
     if (RESERVED_PAGES.has(m.page.key)) return `page.key "${m.page.key}" is a core page`;
+    if (m.page.defaultNav != null && typeof m.page.defaultNav !== 'boolean') return 'page.defaultNav must be true or false';
   }
   const c = m.contributes || {};
-  for (const s of c.settings || []) { const e = settingError(s); if (e) return e; }
+  if (c.settings != null) return 'contributes.settings is gone: declare the settings in settings.json (docs/extensions.md)';
   if (c.settingsSection != null) {
     const sec = c.settingsSection;
     if (!sec || typeof sec.title !== 'string' || !sec.title) return 'settingsSection needs a title';
@@ -223,13 +215,24 @@ function readManifest(dir) {
   return JSON.parse(fs.readFileSync(path.join(dir, 'extension.json'), 'utf8'));
 }
 
+// settings.json: the keys the extension adds to hooked's settings ({} without the file).
+function readSettingsSpec(dir) {
+  const file = path.join(dir, 'settings.json');
+  if (!fs.existsSync(file)) return { spec: {} };
+  let spec;
+  try { spec = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { error: 'settings.json: ' + (e.message || e) }; }
+  const error = settingsSchemaError(spec);
+  return error ? { error } : { spec };
+}
+
 function scanFolder({ id, dir, source }) {
   let manifest;
   try { manifest = readManifest(dir); } catch (e) {
     return { id, dir, source, error: 'extension.json: ' + (e.message || e) };
   }
-  const error = manifestError(manifest, id) || importError(dir);
-  return error ? { id, dir, source, manifest, error } : { id, dir, source, manifest, hash: folderHash(dir) };
+  const { spec, error: specError } = readSettingsSpec(dir);
+  const error = manifestError(manifest, id) || specError || importError(dir);
+  return error ? { id, dir, source, manifest, error } : { id, dir, source, manifest, settingsSpec: spec, hash: folderHash(dir) };
 }
 
 // The folder that provides `id` now (bundled first), plus the installed duplicate it shadows.
@@ -239,50 +242,29 @@ function locate(id) {
   return { winner: found[0] || null, shadowed: found.slice(1) };
 }
 
-// ── Declarative settings ──────────────────────────────────────────────────────────────────────
+// ── Settings ──────────────────────────────────────────────────────────────────────────────────
 
-function coerceSetting(s, v) {
-  switch (s.type) {
-    case 'bool': return typeof v === 'boolean' ? [v] : [null, 'must be true or false'];
-    case 'number': {
-      if (typeof v !== 'number' || !Number.isFinite(v)) return [null, 'must be a number'];
-      if (s.min != null && v < s.min) return [null, `must be at least ${s.min}`];
-      if (s.max != null && v > s.max) return [null, `must be at most ${s.max}`];
-      return [v];
+// Hands the settings.json keys to the core's settings (server/settings.js): owned while the
+// extension is on. → null, or why they cannot be (a key of hooked's or of another extension).
+function registerSettings(scan) {
+  const page = scan.manifest.page;
+  return registerExtensionSettings(scan.id, {
+    on: scan.manifest.default,
+    spec: scan.settingsSpec || {},
+    nav: page?.defaultNav ? { key: page.key, order: page.order ?? 1000 } : null,
+  });
+}
+
+// applySettings(values) of a running extension whose own keys a write changed, whoever wrote them
+// (POST /api/settings, its form, the desktop or Android apps). Once per process, at the first load.
+function listenToSettings() {
+  REG.settingsListener ??= onSettingsWritten((before, after) => {
+    for (const entry of REG.loaded.values()) {
+      if (!entry.running || typeof entry.lifecycle.applySettings !== 'function' || !Object.keys(entry.settingsSpec || {}).length) continue;
+      const values = ownSettings(entry.id, after);
+      if (JSON.stringify(ownSettings(entry.id, before)) !== JSON.stringify(values)) guard(entry, 'applySettings', () => entry.lifecycle.applySettings(values));
     }
-    case 'string': return typeof v === 'string' ? [v.slice(0, 4000)] : [null, 'must be text'];
-    case 'select': return s.options.some((o) => o.value === v) ? [v] : [null, 'not one of the options'];
-    case 'list': return Array.isArray(v) && v.every((x) => typeof x === 'string') ? [v] : [null, 'must be a list of text'];
-    default: return [null, 'unknown type'];
-  }
-}
-
-// → { values, errors }: unknown keys dropped, each key checked against its schema entry.
-function validateSettings(schema, input) {
-  const values = {};
-  const errors = {};
-  for (const s of schema) {
-    if (!input || !(s.key in input)) continue;
-    const [v, err] = coerceSetting(s, input[s.key]);
-    if (err) errors[s.key] = err;
-    else values[s.key] = v;
-  }
-  return { values, errors };
-}
-
-function settingsFile(id) {
-  return path.join(SETTINGS_DIR, id + '.json');
-}
-
-function readExtensionSettings(id, schema) {
-  let stored = {};
-  try { stored = JSON.parse(fs.readFileSync(settingsFile(id), 'utf8')); } catch (_) { /* defaults */ }
-  const defaults = Object.fromEntries(schema.map((s) => [s.key, s.default]));
-  return { ...defaults, ...validateSettings(schema, stored).values };
-}
-
-function schemaOf(manifest) {
-  return manifest?.contributes?.settings || [];
+  });
 }
 
 // ── Load, start, stop ─────────────────────────────────────────────────────────────────────────
@@ -335,7 +317,6 @@ async function loadExtension(scan) {
   const srcDir = snapshot(scan);
   const has = (rel) => fs.existsSync(path.join(srcDir, rel));
   const importFrom = async (rel) => (has(rel) ? (await nativeImport(pathToFileURL(path.join(srcDir, rel)).href)).default : null);
-  const schema = schemaOf(scan.manifest);
   const entry = {
     ...scan,
     srcDir,
@@ -347,7 +328,7 @@ async function loadExtension(scan) {
     page: null,
   };
   entry.ctx = buildContext({
-    id: scan.id, service: REG.service, settings: () => readExtensionSettings(scan.id, schema), reservedTags,
+    id: scan.id, service: REG.service, reservedTags,
     extensionActive: (other) => { const e = REG.loaded.get(other); return !!e && isActive(e, readSettings()); },
   });
   const apiFactory = await importFrom('api.js');
@@ -435,6 +416,7 @@ function serial(task) {
 }
 
 async function reloadNow(id) {
+  listenToSettings();
   for (const [dir, r] of REG.rejected) if (r.id === id) REG.rejected.delete(dir);
   const old = REG.loaded.get(id);
   const { winner, shadowed } = locate(id);
@@ -445,6 +427,8 @@ async function reloadNow(id) {
   if (scan && !scan.error && old && old.hash === scan.hash && old.dir === scan.dir) return { id, state: 'unchanged' };
 
   let next = null;
+  // Its settings first: the API factory and start() may read them.
+  if (scan && !scan.error) scan.error = registerSettings(scan);
   if (scan && !scan.error) {
     try { next = await loadExtension(scan); } catch (e) { scan.error = 'load: ' + (e?.message || e); }
     if (next) { scan.error = toolClash(next); if (scan.error) next = null; }
@@ -452,6 +436,8 @@ async function reloadNow(id) {
   // The new version is fully loaded (page compiled) before the old one stops: the gap is a few ms.
   if (old) deactivate(old);
   REG.loaded.delete(id);
+  // Not loaded: its keys are nobody's, so they leave the settings and stay on disk as they are.
+  if (!next) unregisterExtensionSettings(id);
   if (scan?.error) {
     REG.rejected.set(scan.dir, { id, dir: scan.dir, source: scan.source, error: scan.error });
     console.error(`[hooked] extension ${id}: rejected: ${scan.error}`);
@@ -578,7 +564,7 @@ function describe(entry, settings) {
     toolChip: m.contributes?.toolChip || [],
     codeBlock: m.contributes?.codeBlock || [],
     desktop: m.desktop || null,
-    settings: schemaOf(m),
+    settings: formEntries(entry.settingsSpec),
     sessionMenu: m.contributes?.sessionMenu || [],
     source: entry.source, legacy: false, origin: readOrigin(entry.dir), hash: entry.hash,
     enabled: enabled(entry, settings), available: available(entry), active: isActive(entry, settings),
@@ -730,33 +716,43 @@ async function callExtensionRoute(id, rest, { method = 'GET', body, search = '' 
   return { status: res.status, data };
 }
 
+// The automatic form of one extension (the settings.json keys with a label) and its values.
 function getExtensionSettings(id) {
   const entry = REG.loaded.get(id);
   if (!entry) return null;
-  const schema = schemaOf(entry.manifest);
-  return { schema, values: readExtensionSettings(id, schema) };
+  return { schema: formEntries(entry.settingsSpec), values: ownSettings(id) };
 }
 
-// → { values } or { errors } (per key). Written atomically, then handed to the extension.
+// The form's save: → { values } or { errors } (per key). Keys outside the form are dropped; the
+// values land in hooked's settings.json, and applySettings follows from the write.
 function saveExtensionSettings(id, input) {
   const entry = REG.loaded.get(id);
   if (!entry) return { errors: { _: 'unknown extension' } };
-  const schema = schemaOf(entry.manifest);
-  const { values: patch, errors } = validateSettings(schema, input);
+  const form = new Set(formEntries(entry.settingsSpec).map((f) => f.key));
+  const values = {};
+  const errors = {};
+  for (const [key, v] of Object.entries(input && typeof input === 'object' ? input : {})) {
+    if (!form.has(key)) continue;
+    const err = checkSetting(entry.settingsSpec[key], v);
+    if (err) errors[key] = err;
+    else values[key] = v;
+  }
   if (Object.keys(errors).length) return { errors };
-  const values = { ...readExtensionSettings(id, schema), ...patch };
-  fs.mkdirSync(SETTINGS_DIR, { recursive: true });
-  const tmp = settingsFile(id) + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(values, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(tmp, settingsFile(id));
-  if (entry.running) guard(entry, 'applySettings', () => entry.lifecycle.applySettings?.(values));
+  if (Object.keys(values).length) writeOwnSettings(id, values);
   notify();
-  return { values };
+  return { values: ownSettings(id) };
+}
+
+// Whether an extension's `toolsWhen` setting lets its tools be offered now: the core's routes that
+// stay with a feature of an extension (/api/pr-approval) answer with it.
+function extensionToolsOn(id, settings = readSettings()) {
+  const entry = REG.loaded.get(id);
+  return !!entry && enabled(entry, settings) && toolsWanted(entry, settings);
 }
 
 export {
   bootExtensions, extensionsBooting, extensionsReady, extensionsAfterResume, reloadExtension, applyExtensionSettings, listExtensions, extensionEnabled,
   enabledExtensionIds, extensionAvailability, extensionToolFiles, sessionToolFiles, sessionInstructions, reservedTags, suggestSessionTags, extensionLabel, dispatchExtensionRoute, callExtensionRoute, extensionOffResponse,
-  getExtensionSettings, saveExtensionSettings, setExtensionsNotifier, emitExtensionEvent,
+  getExtensionSettings, saveExtensionSettings, extensionToolsOn, setExtensionsNotifier, emitExtensionEvent,
   extensionPageFile,
 };

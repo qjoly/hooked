@@ -1,0 +1,4 @@
+{
+  "hello.loud": { "type": "bool", "strict": true, "label": "Shout", "default": false },
+  "hello.name": { "type": "string", "label": "Who to greet", "maxLength": 4000, "default": "world", "placeholder": "world" }
+}

@@ -20,3 +20,7 @@ worktree is archived, or nothing happened in it for N days.
 - API: `GET /api/worktree-cleanup` → `{ last }`, `POST /api/worktree-cleanup` → runs now
   (`api.js`). The core's `POST /api/worktrees { action: 'cleanup' }` and the `cleanup` field of
   `GET /api/worktrees` forward here, for the Android app.
+- **Settings keys** (`worktrees.cleanup`, inside the core's `worktrees`) are declared in this folder's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.
