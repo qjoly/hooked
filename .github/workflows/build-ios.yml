@@ -37,3 +37,5 @@ jobs:
           name: ios
           path: hooked-ios-unsigned.ipa
           if-no-files-found: error
+          # A rerun of every job uploads the same name again.
+          overwrite: true

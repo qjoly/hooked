@@ -71,3 +71,5 @@ jobs:
           name: desktop-${{ matrix.name }}
           path: hooked-desktop-*
           if-no-files-found: error
+          # A rerun of every job uploads the same name again.
+          overwrite: true
