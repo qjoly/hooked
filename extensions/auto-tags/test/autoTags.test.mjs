@@ -3,7 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.HOOKED_DATA_DIR = path.join(os.tmpdir(), 'hooked-autotags-test-' + process.pid);
-const { parseSuggestion, vocabulary } = await import('../server/autoTags.js');
+const { parseSuggestion, vocabulary, useAutoTagsContext } = await import('../server/autoTags.js');
+const { modelJson } = await import('../../../server/claudeJson.js');
+// GitHub's review tags and the core's `incognito`, as the registry lists them (ctx.reservedTags).
+useAutoTagsContext({ modelJson, reservedTags: () => ['incognito', 'pr-approved', 'pr-changes-requested'] });
 
 const envelope = (text) => JSON.stringify([{ type: 'system' }, { type: 'result', result: text }]);
 

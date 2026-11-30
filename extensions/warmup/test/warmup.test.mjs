@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { warmupSlots, warmupPlan, warmupAnchor, warmupDecision, parsePingOutput } from '../server/warmup.js';
+import { warmupSlots, warmupPlan, warmupAnchor, warmupDecision, parsePingOutput, useWarmupContext } from '../server/warmup.js';
+import { accountLimit } from '../../../server/utilization.js';
+import { resultEnvelope } from '../../../server/claudeJson.js';
+
+// The pure parts only need these two from the core's facade.
+useWarmupContext({ accountLimit, resultEnvelope });
 
 const DAY = [['09:00', '12:00'], ['14:00', '18:00']];
 const SLOTS = warmupSlots(DAY);

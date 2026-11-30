@@ -1,5 +1,5 @@
 /*
- * Auto-pull of main checkouts (server/autoPull.js) against a local bare "remote": no network.
+ * Auto-pull of main checkouts (extensions/auto-pull/server/autoPull.js) against a local bare "remote": no network.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
@@ -35,6 +35,8 @@ beforeAll(async () => {
   git(OTHER, 'checkout', '-q', '-b', 'main');
   pushUpstream('init.txt');
   ap = await import('../server/autoPull.js');
+  const { buildContext } = await import('../../../server/ext/context.js');
+  ap.useAutoPullContext(buildContext({ id: 'auto-pull', service: false, settings: () => ({}) }));
 });
 
 describe('pullCheckout', () => {

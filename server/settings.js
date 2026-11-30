@@ -50,7 +50,7 @@ const DEFAULTS = {
   // watched, and is woken when its checks fail or pass, a conflict appears or someone comments.
   // Off by default: each wake is a turn.
   autoPrWatch: false,
-  // Background loop (server/autoTags.js): one Haiku call per new session suggests 1-3 tags, merged once.
+  // Background loop (extensions/auto-tags): one Haiku call per new session suggests 1-3 tags, merged once.
   autoTags: true,
   // Après un pull qui change package-lock.json : redémarrer le service (→ run-dev.sh relance npm ci).
   gitAutoRestartOnLock: false,
@@ -85,14 +85,14 @@ const DEFAULTS = {
   defaultProfile: '',
   // Projets pour lesquels le serveur hooked maintient un démon `claude remote-control` (mode serveur :
   // le projet devient un ENVIRONNEMENT lançable depuis l'app Claude). Liste de chemins absolus ; le serveur
-  // réconcilie les process démons à cette liste (cf. server/remoteControl.js). [] = aucun.
+  // réconcilie les process démons à cette liste (cf. extensions/remote-control). [] = aucun.
   remoteControlProjects: [],
   // Projets épinglés en favori (cwd absolus) : remontés en tête du sélecteur de la Nouvelle session.
   // Même forme que remoteControlProjects (liste de chemins absolus, dédupée/bornée). [] = aucun.
   favoriteProjects: [],
   // Reusable prompts offered on the New session page: [{ name, text }].
   promptLibrary: [],
-  // Digest quotidien (onglet Digest / server/digests.js). auto : génère le digest de la veille
+  // Digest quotidien (onglet Digest / extensions/digest). auto : génère le digest de la veille
   // chaque jour à `hour` (heure locale) ; model : modèle passé à `claude -p` ('' = hérite du défaut
   // Claude Code). Remplace les anciennes variables d'env HOOKED_DIGEST_*.
   digest: { auto: true, hour: 7, model: '' },
@@ -117,7 +117,7 @@ const DEFAULTS = {
   // Same, for the pi provider's catalogue (`pi --list-models mistral`). Empty by default: pi's list
   // is short and versioned by the catalog itself, there is no legacy generation to retire.
   hiddenPiModels: [...DEFAULT_HIDDEN_PI_MODELS],
-  // 5-hour window management (cf. server/warmup.js). Claude's usage window is anchored to your
+  // 5-hour window management (cf. extensions/warmup). Claude's usage window is anchored to your
   // first message and lasts 5h, so the day's first prompt decides where every later boundary
   // falls. `workHours` is the only thing worth setting: in 'auto' mode the anchor is derived from
   // it (the split that maximises the smallest window's share of work). 'fixed' pins `at` instead.
@@ -217,7 +217,7 @@ function sanitize(raw) {
   const hiddenPiModels = o.hiddenPiModels === undefined
     ? [...DEFAULT_HIDDEN_PI_MODELS]
     : (Array.isArray(o.hiddenPiModels) ? [...new Set(o.hiddenPiModels.filter(isHideablePiModel))].slice(0, 128) : []);
-  // warmup : cf. server/warmup.js. workHours = paires ["HH:MM","HH:MM"] (comparaison de chaînes
+  // warmup : cf. extensions/warmup. workHours = paires ["HH:MM","HH:MM"] (comparaison de chaînes
   // valide car zero-paddées). `model` est interpolé dans une commande shell → même filtre que
   // digest.model, jamais de valeur brute.
   const rawWu = o.warmup && typeof o.warmup === 'object' ? o.warmup : {};

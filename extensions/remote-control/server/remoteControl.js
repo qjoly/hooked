@@ -14,23 +14,28 @@
  * two jobs without requiring tmux to be installed at all.
  *
  * The project list lives in settings.json (`remoteControlProjects`). We reconcile the running
- * daemons to that list on boot (prod, src/hooks.server.js) and on every settings write
- * (applyRemoteControlSetting, mirrored on applyGitSyncSetting): start daemons for newly-added
- * projects, kill daemons for removed ones. There is no periodic poll — the shell wrapper covers
- * crash recovery; boot reconcile covers a machine reboot.
+ * daemons to that list when the extension starts (service only) and on every settings write (its
+ * `settings:changed` listener): start daemons for newly-added projects, kill daemons for removed
+ * ones. There is no periodic poll — the shell wrapper covers crash recovery; the start reconcile
+ * covers a machine reboot.
  *
  * These daemon sessions are hidden from the dashboard (they are infrastructure, not sessions you
  * drive from hooked): the daemons run with HOOKED_RC=1 in their environment, hook.cjs copies that
- * onto every event it writes, and buildSessions filters out any session id carrying the flag.
+ * onto every event it writes, and buildSessions (core) filters out any session id carrying the
+ * flag, whether this extension is on or not.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { HOOKED_DIR } from './config.js';
 
-// PID des démons en cours, indexés par clé de projet → { pid, cwd, app, startedAt }.
-const RC_DAEMONS_FILE = path.join(HOOKED_DIR, 'rc-daemons.json');
+// The core's facade (server/ext/context.js), handed over by the lifecycle and by api.js.
+let ctx = null;
+function useRemoteControlContext(c) { ctx = c; }
+
+// PIDs of the running daemons, by project key → { pid, cwd, app, startedAt }. Where it always
+// lived: HOOKED_DIR/rc-daemons.json (no data move with the extension).
+const daemonsFile = () => path.join(ctx.hookedDir, 'rc-daemons.json');
 
 // Short, stable discriminator from the absolute path → two projects with the same basename don't
 // collide (neither in the daemon key nor in the app-visible remote-control name).
@@ -43,7 +48,7 @@ function projectBase(cwd) {
   return path.basename(cwd).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 24) || 'project';
 }
 
-// Clé déterministe d'un projet → sert d'index dans le fichier de PID.
+// A project's stable key: its index in the PID file.
 function rcKey(cwd) {
   return `${projectBase(cwd)}-${projectHash(cwd)}`;
 }
@@ -77,15 +82,15 @@ function desiredProjects(settings) {
 // ── Registre de PID ──────────────────────────────────────────────────────────────────────────────
 function readDaemons() {
   try {
-    const j = JSON.parse(fs.readFileSync(RC_DAEMONS_FILE, 'utf8'));
+    const j = JSON.parse(fs.readFileSync(daemonsFile(), 'utf8'));
     return j && typeof j === 'object' ? j : {};
   } catch (_) { return {}; }
 }
 
 function writeDaemons(map) {
   try {
-    fs.mkdirSync(HOOKED_DIR, { recursive: true });
-    fs.writeFileSync(RC_DAEMONS_FILE, JSON.stringify(map, null, 2) + '\n');
+    fs.mkdirSync(ctx.hookedDir, { recursive: true });
+    fs.writeFileSync(daemonsFile(), JSON.stringify(map, null, 2) + '\n');
   } catch (_) {}
 }
 
@@ -97,7 +102,7 @@ function pidAlive(pid) {
   catch (e) { return e && e.code === 'EPERM'; }
 }
 
-// Démons du registre encore vivants, PID morts purgés au passage (self-healing du fichier).
+// The registered daemons still alive; dead PIDs are purged on the way (the file heals itself).
 function runningDaemons() {
   const map = readDaemons();
   const alive = {};
@@ -110,12 +115,11 @@ function runningDaemons() {
   return alive;
 }
 
-// ── Cycle de vie d'un démon ──────────────────────────────────────────────────────────────────────
-// Lancé dans un shell de LOGIN interactif (`-l -i -c`) : c'est là que les package managers (brew,
-// asdf, nvm…) publient leur PATH, donc un hooked démarré avec un PATH minimal (launchd, systemd)
-// retrouve quand même `claude`. Le `while true` relance claude s'il sort. `detached: true` + un
-// nouveau groupe de process → le démon survit à l'arrêt de hooked ; `stdio: 'ignore'` + `unref()`
-// pour ne rien retenir de l'event loop.
+// ── A daemon's life ─────────────────────────────────────────────────────────────────────────────
+// Run in an interactive LOGIN shell (`-l -i -c`): that is where package managers (brew, asdf,
+// nvm…) publish their PATH, so a hooked started with a minimal PATH (launchd, systemd) still finds
+// `claude`. The `while true` relaunches claude when it exits. `detached: true` and a new process
+// group → the daemon outlives hooked; `stdio: 'ignore'` and `unref()` hold nothing of the event loop.
 function spawnDaemon({ cwd, key, app }, cb = () => {}) {
   const shell = process.env.SHELL || '/bin/zsh';
   const inner = `while true; do claude remote-control --name ${app}; sleep 5; done`;
@@ -125,7 +129,7 @@ function spawnDaemon({ cwd, key, app }, cb = () => {}) {
       cwd,
       detached: true,
       stdio: 'ignore',
-      // HOOKED_RC : recopié par hook.cjs sur chaque évènement → masque ces sessions du dashboard.
+      // HOOKED_RC: copied by hook.cjs onto every event, which hides these sessions from the dashboard.
       env: { ...process.env, HOOKED_RC: '1' },
     });
     child.unref();
@@ -140,9 +144,8 @@ function spawnDaemon({ cwd, key, app }, cb = () => {}) {
   cb(null);
 }
 
-// Tue le groupe de process du démon (`-pid`), pas seulement le shell : sans ça, le `claude` que le
-// wrapper a lancé survivrait à son parent. `detached: true` au spawn est ce qui rend le groupe
-// adressable de cette façon.
+// Kills the daemon's process group (`-pid`), not only the shell: otherwise the `claude` the wrapper
+// launched would outlive it. `detached: true` at spawn is what makes the group addressable so.
 function killDaemon(key, cb = () => {}) {
   const map = readDaemons();
   const d = map[key];
@@ -169,18 +172,10 @@ function reconcileRemoteControl(settings, cb = () => {}) {
   cb(null, { started: toStart.length, stopped: toKill.length });
 }
 
-// Idempotent settings hook (called from the /api/settings endpoint on GET+POST, mirroring
-// applyGitSyncSetting): reconcile daemons to the freshly-read/written settings.
-function applyRemoteControlSetting(settings) {
-  reconcileRemoteControl(settings);
-}
-
-// Boot entry point (prod only, src/hooks.server.js): reconcile once against the persisted settings.
-function startRemoteControl(settings) {
-  const STARTED = Symbol.for('hooked.remoteControl.started');
-  if (globalThis[STARTED]) return; // idempotent across HMR / repeated imports
-  globalThis[STARTED] = true;
-  reconcileRemoteControl(settings);
+// Stops every daemon: the extension was switched off. Not on a mere reload of the extension, whose
+// start() recognizes the running daemons from the PID file instead of doubling them.
+function stopAllDaemons() {
+  for (const key of Object.keys(runningDaemons())) killDaemon(key);
 }
 
 // Per-project daemon status for the settings UI: is the daemon process up?
@@ -201,11 +196,11 @@ function remoteControlStatus(settings, cb) {
 }
 
 export {
+  useRemoteControlContext,
   rcKey,
   rcAppName,
   reconcileRemoteControl,
-  applyRemoteControlSetting,
-  startRemoteControl,
+  stopAllDaemons,
   remoteControlStatus,
   runningDaemons,
   pidAlive,

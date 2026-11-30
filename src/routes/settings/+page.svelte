@@ -1,8 +1,8 @@
 <script>
-  import { untrack, onMount } from 'svelte';
+  import { untrack, onMount, tick } from 'svelte';
   import { data, ui, settings, updateSettings, openModal, setTheme, setScheme, setCorners, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
   import { tagColor } from '#lib/format.js';
-  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, pickFolder, getRemoteControl, getCapabilities, getPiOptions, getWarmup, runWarmup, listWorktrees, removeWorktree, cleanupWorktrees, pullCheckouts } from '#lib/api.js';
+  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, pickFolder, getCapabilities, getPiOptions, listWorktrees, removeWorktree } from '#lib/api.js';
   import { COMPACT_LEAD_MS, CACHED_READ_SHARE } from '#lib/promptCache.js';
   import { isHideableModel, isHideablePiModel } from '#lib/models.js';
   import { knownProjects } from '#lib/projects.js';
@@ -10,6 +10,7 @@
   import { navTabsWith, pageAvailable } from '#lib/nav.js';
   import { extensions, extensionTabs } from '#lib/extensions.svelte.js';
   import ExtensionSettings from '#lib/components/ExtensionSettings.svelte';
+  import ExtensionSection from '#lib/components/ExtensionSection.svelte';
   import ModelEffort from '#lib/components/ModelEffort.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import ProvidersSettings from '#lib/components/ProvidersSettings.svelte';
@@ -26,13 +27,8 @@
     { id: 'pset-editor', label: 'Editor' },
     { id: 'pset-speech', label: 'Voice dictation' },
     { id: 'pset-new', label: 'New session defaults' },
-    { id: 'pset-showwork', label: 'Show your work' },
-    { id: 'pset-prgate', label: 'PR approval gate' },
     { id: 'pset-models', label: 'Models' },
     { id: 'pset-project', label: 'Default project' },
-    { id: 'pset-remote-control', label: 'Remote control' },
-    { id: 'pset-digest', label: 'Daily digest' },
-    { id: 'pset-warmup', label: '5-hour window' },
     { id: 'pset-autocompact', label: 'Auto-compact' },
     { id: 'pset-prwatch', label: 'Pull request watch' },
     { id: 'pset-live', label: 'Live state' },
@@ -59,22 +55,23 @@
     { key: 'nl-NL', label: 'Nederlands' },
   ];
   let activeSec = $state(NAV[0].id);
-  // Claude-only cards (remote-control, 5 h window, Claude Code section) are hidden when nothing
+  // Claude-only cards (Claude Code, auto-compact…, and the sections of extensions marked
+  // `claudeAccount`: Remote control, 5-hour window, Daily digest) are hidden when nothing
   // uses the Claude account — pi-only install. Claude through pi still does (the bridge runs Claude
   // Code on that account), with the claude provider off.
   const hasClaude = $derived(!!data.providers?.claude);
   const claudeAccount = $derived(usesClaudeAccount(data.providers, data.providerList));
-  const CLAUDE_ONLY_SECS = new Set(['pset-remote-control', 'pset-warmup', 'pset-claude']);
-  const navVisible = $derived(claudeAccount ? NAV : NAV.filter((n) => !CLAUDE_ONLY_SECS.has(n.id)));
+  const CLAUDE_ONLY_SECS = new Set(['pset-claude']);
+  // Settings sections of the active extensions (contributes.settingsSection), after the default
+  // project card, by `order`. Their card id is `pset-<id>`.
+  const extSections = $derived(extensions.list.filter((e) => e.active && e.settingsModule && (claudeAccount || !(e.claudeAccount || e.settingsSection.claudeAccount)))
+    .sort((a, b) => (a.settingsSection.order ?? 1000) - (b.settingsSection.order ?? 1000) || a.id.localeCompare(b.id)));
+  const navAll = $derived.by(() => {
+    const at = NAV.findIndex((n) => n.id === 'pset-project') + 1;
+    return [...NAV.slice(0, at), ...extSections.map((e) => ({ id: 'pset-' + e.id, label: e.settingsSection.title })), ...NAV.slice(at)];
+  });
+  const navVisible = $derived(claudeAccount ? navAll : navAll.filter((n) => !CLAUDE_ONLY_SECS.has(n.id)));
 
-  // ─── 5-hour window ───────────────────────────────────────────────────────────────────────
-  // The plan (anchor + the day's windows) is computed server-side and refetched after every edit:
-  // the anchor is derived from the working hours, so it must never be guessed twice.
-  const DAY_LABELS = [['Mon', 1], ['Tue', 2], ['Wed', 3], ['Thu', 4], ['Fri', 5], ['Sat', 6], ['Sun', 0]];
-  let warmupPlan = $state(null);
-  let warmupPinging = $state(false);
-  let warmupStatusMsg = $state('');
-  const wu = $derived(settings.warmup || {});
   // Auto-compact (cf. server/agent.js → shouldAutoCompact); the figures come from the cache model.
   const ac = $derived(settings.autoCompact || {});
   const saveAutoCompact = (patch) => updateSettings({ autoCompact: { ...settings.autoCompact, ...patch } });
@@ -87,7 +84,7 @@
   let wtStatus = $state('');
   async function scanWorktrees() {
     wtScanning = true;
-    try { const r = await listWorktrees(); wtList = r.worktrees; wtLocation = r.location; wtReport ??= r.cleanup; pullReport ??= r.autoPull; }
+    try { const r = await listWorktrees(); wtList = r.worktrees; wtLocation = r.location; }
     catch (e) { wtStatus = '✗ ' + e.message; }
     wtScanning = false;
   }
@@ -101,69 +98,15 @@
     else wtStatus = '✗ ' + (res.data.error || 'failed');
   }
   const wtShort = (p) => p.replace(/^\/Users\/[^/]+|^\/home\/[^/]+/, '~');
-  const wtClean = $derived(wtSet.cleanup || {});
-  const wtCleanOn = $derived(!!wtClean.onArchive || wtClean.inactiveDays > 0);
-  const saveCleanup = (patch) => saveWorktrees({ cleanup: { ...wtSet.cleanup, ...patch } });
-  let wtCleaning = $state(false);
-  let wtReport = $state(null);
-  async function runCleanup() {
-    wtCleaning = true;
-    const res = await cleanupWorktrees().catch((e) => ({ ok: false, data: { error: e.message } }));
-    wtCleaning = false;
-    if (!res.ok) { wtStatus = '✗ ' + (res.data.error || 'failed'); return; }
-    wtReport = res.data;
-    if (wtList) scanWorktrees();
-  }
-  let pulling = $state(false);
-  let pullReport = $state(null);
-  const pullShown = $derived(pullReport ? pullReport.checkouts.filter((c) => c.result !== 'up to date') : []);
-  async function runPull() {
-    pulling = true;
-    const res = await pullCheckouts().catch((e) => ({ ok: false, data: { error: e.message } }));
-    pulling = false;
-    if (res.ok) pullReport = res.data;
-    else wtStatus = '✗ ' + (res.data.error || 'failed');
-  }
+  // An extension that removed worktrees (worktree-cleanup) says so: a list on screen is rescanned.
+  onMount(() => {
+    const rescan = () => { if (wtList) scanWorktrees(); };
+    window.addEventListener('hooked:worktrees-changed', rescan);
+    return () => window.removeEventListener('hooked:worktrees-changed', rescan);
+  });
   const saveSidebarCache = (patch) => updateSettings({ sidebarCache: { ...settings.sidebarCache, ...patch } });
   const AC_LEAD_MIN = Math.round(COMPACT_LEAD_MS / 60000);
   const AC_READ_PCT = Math.round(CACHED_READ_SHARE * 100);
-  async function loadWarmupPlan() {
-    try { warmupPlan = await getWarmup(); } catch (_) {}
-  }
-  async function saveWarmup(patch) {
-    await updateSettings({ warmup: { ...settings.warmup, ...patch } });
-    loadWarmupPlan();
-  }
-  function setSlot(i, edge, value) {
-    const slots = (wu.workHours || []).map((s) => [...s]);
-    if (!slots[i]) return;
-    slots[i][edge] = value;
-    if (slots[i][0] >= slots[i][1]) return; // rejected by the server anyway — don't round-trip it
-    saveWarmup({ workHours: slots });
-  }
-  function addSlot() {
-    saveWarmup({ workHours: [...(wu.workHours || []), ['14:00', '18:00']] });
-  }
-  function removeSlot(i) {
-    saveWarmup({ workHours: (wu.workHours || []).filter((_, j) => j !== i) });
-  }
-  function toggleDay(d) {
-    const days = new Set(wu.days || []);
-    if (days.has(d)) days.delete(d); else days.add(d);
-    saveWarmup({ days: [...days].sort() });
-  }
-  async function pingNow() {
-    warmupPinging = true;
-    warmupStatusMsg = '';
-    const res = await runWarmup();
-    warmupPinging = false;
-    const r = res.data?.result;
-    warmupStatusMsg = r?.ok
-      ? 'Ping sent — the 5h gauge picks up the new window within a minute.'
-      : 'Failed: ' + (r?.error || res.data?.error || 'unknown error');
-    loadWarmupPlan();
-  }
-  const fmtWork = (min) => (min % 60 === 0 ? `${min / 60} h` : `${Math.floor(min / 60)} h ${min % 60}`);
   // Tag deletion is two-click (arm → confirm) to avoid removing a tag from every session by mistake.
   let confirmTag = $state(null);
   function removeTag(tag) {
@@ -182,13 +125,17 @@
   onMount(() => {
     const root = document.getElementById('view-settings');
     if (!root) return;
-    const secs = [...root.querySelectorAll('[data-sec]')];
-    const io = new IntersectionObserver((entries) => {
+    spy = new IntersectionObserver((entries) => {
       for (const e of entries) if (e.isIntersecting) activeSec = e.target.id;
     }, { root, rootMargin: '-8% 0px -80% 0px', threshold: 0 });
-    secs.forEach((s) => io.observe(s));
-    loadWarmupPlan();
-    return () => io.disconnect();
+    root.querySelectorAll('[data-sec]').forEach((s) => spy.observe(s));
+    return () => spy.disconnect();
+  });
+  let spy = null;
+  // Extension sections come and go with the list: observe the cards they add.
+  $effect(() => {
+    extSections;
+    tick().then(() => document.getElementById('view-settings')?.querySelectorAll('[data-sec]').forEach((s) => spy?.observe(s)));
   });
 
   // ── Search ────────────────────────────────────────────────────────────────────────────────────
@@ -206,7 +153,7 @@
   let matchSecs = $state.raw(null);   // null = no filter ; Set<section id> with ≥1 visible card
   let matchCount = $state(0);
   const termsOf = (q) => fold(q).split(/\s+/).filter(Boolean);
-  const NAV_LABEL = Object.fromEntries(NAV.map((n) => [n.id, fold(n.label)]));
+  const NAV_LABEL = $derived(Object.fromEntries(navAll.map((n) => [n.id, fold(n.label)])));
   function applyFilter() {
     if (!cardsEl) return;
     const cards = [...cardsEl.querySelectorAll('.card')];
@@ -356,42 +303,6 @@
       picking = false;
     }
   }
-
-  // ── Remote control ────────────────────────────────────────────────────────────────────────────
-  // Projects the hooked server keeps a `claude --remote-control` daemon alive for → start sessions
-  // on them from the Claude app. The list lives in settings.remoteControlProjects; the server
-  // reconciles the detached daemon processes on every write. We poll /api/remote-control for the
-  // per-project daemon status (up / down / missing path).
-  const rcProjects = $derived(settings.remoteControlProjects || []);
-  let rcStatus = $state([]);          // [{ project, name, running, exists }]
-  let rcPicking = $state(false);
-  const rcStatusFor = (p) => rcStatus.find((r) => r.project === p) || null;
-  async function loadRcStatus() {
-    try { rcStatus = (await getRemoteControl()).projects || []; } catch (_) { rcStatus = []; }
-  }
-  function addRcProject(cwd) {
-    if (!cwd || rcProjects.includes(cwd)) return;
-    updateSettings({ remoteControlProjects: [...rcProjects, cwd] }).then(loadRcStatus);
-  }
-  function removeRcProject(cwd) {
-    updateSettings({ remoteControlProjects: rcProjects.filter((p) => p !== cwd) }).then(loadRcStatus);
-  }
-  async function browseRcProject() {
-    if (rcPicking) return;
-    rcPicking = true;
-    try {
-      const r = await pickFolder();
-      if (r.ok && r.data?.dir) addRcProject(r.data.dir);
-    } finally {
-      rcPicking = false;
-    }
-  }
-  onMount(() => {
-    loadRcStatus();
-    // Le démon peut mettre un instant à monter après un ajout → rafraîchit périodiquement le statut.
-    const t = setInterval(loadRcStatus, 4000);
-    return () => clearInterval(t);
-  });
 
   // ⋯ menu controls: read / toggle one entry.
   const sbOn = (k) => settings.statusBar?.[k] !== false;
@@ -711,26 +622,6 @@
       <ModelEffort showMode allowInherit bind:model={defModel} bind:effort={defEffort} bind:mode={defMode} onchange={saveDefaults} />
     </div>
 
-    <div class="card" id="pset-showwork" data-sec>
-      <h2>Show your work</h2>
-      <p class="hint">Gives sessions the <code>show_image</code>, <code>show_video</code> and <code>show_audio</code> tools: after visual or audio work, Claude screenshots, records or plays it back and the result shows up in the conversation, with what changed and a before/after when relevant. Applies from the next launch or resume.</p>
-      <label class="check">
-        <input type="checkbox" checked={settings.showWork !== false}
-               onchange={(e) => updateSettings({ showWork: e.currentTarget.checked })} />
-        <span>Let Claude show screenshots and recordings in the conversation</span>
-      </label>
-    </div>
-
-    <div class="card" id="pset-prgate" data-sec>
-      <h2>PR approval gate</h2>
-      <p class="hint">Before <code>gh pr create</code>, Claude opens the <code>pr-gate</code> window: you check the repo and branch, edit the title and description, then open, draft or deny the PR. One window queues the requests of every session. Needs the binary, built by <code>mise run pr-gate</code> (macOS). Applies from the next launch or resume.</p>
-      <label class="check">
-        <input type="checkbox" checked={settings.prGate !== false}
-               onchange={(e) => updateSettings({ prGate: e.currentTarget.checked })} />
-        <span>Ask for approval before Claude opens a pull request</span>
-      </label>
-    </div>
-
     <div class="card" id="pset-models" data-sec>
       <h2>Visible models</h2>
       <p class="hint">Which models appear in the model selectors (new session, resume, and the live switch in a session header). Each provider's list comes from the installed binary — this only <strong>hides</strong> entries, so a model shipped by a future update shows up on its own. Hiding is cosmetic: a hidden model stays valid, and a session already running on one keeps showing it. Family defaults (<em>Opus</em>, <em>Sonnet</em>…) are never hidden on the Claude side. (Shared setting.)</p>
@@ -795,140 +686,11 @@
       <ProvidersSettings />
     </div>
 
+    {#each extSections as e (e.id)}
+      <div class="card ext-card" id="pset-{e.id}" data-sec><ExtensionSection ext={e} /></div>
+    {/each}
+
     {#if claudeAccount}
-    <div class="card" id="pset-remote-control" data-sec>
-      <h2>Remote control</h2>
-      <p class="hint">Projects the hooked server keeps a <code>claude remote-control</code> server running for, so each shows up as a launchable <strong>environment</strong> in the Claude app (start new sessions on it from claude.ai/code or mobile). Each daemon runs as a detached process (supervised by a restart loop, so it self-heals if it exits) and is hidden from the dashboard. Removing a project stops its daemon.</p>
-      <div class="cmd-row">
-        <select class="cmd-input" value="" onchange={(e) => { addRcProject(e.currentTarget.value); e.currentTarget.value = ''; }}>
-          <option value="">— Add a project… —</option>
-          {#each projs as [cwd, name] (cwd)}
-            {#if !rcProjects.includes(cwd)}
-              <option value={cwd}>{name} — {cwd}</option>
-            {/if}
-          {/each}
-        </select>
-        <button class="save" onclick={browseRcProject} disabled={rcPicking}>{#if rcPicking}<Icon name="queued" size={14} />{:else}<Icon name="folder-open" size={14} />{/if} Browse…</button>
-      </div>
-      {#if rcProjects.length}
-        <ul class="rc-list">
-          {#each rcProjects as cwd (cwd)}
-            {@const st = rcStatusFor(cwd)}
-            <li class="rc-row">
-              <span class="rc-dot" class:on={st?.running} class:err={st && !st.exists} title={st ? (!st.exists ? 'Path is not a directory' : st.running ? 'Daemon running' : 'Daemon down') : 'Unknown'}></span>
-              <span class="rc-path" title={cwd}>{cwd}</span>
-              <span class="rc-state">{st ? (!st.exists ? 'missing path' : st.running ? 'running' : 'starting…') : ''}</span>
-              <button class="rc-rm" onclick={() => removeRcProject(cwd)} title="Stop daemon & remove" aria-label="Stop daemon & remove"><Icon name="close" size={13} /></button>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="hint" style="margin-top:8px">No projects yet — add one to expose it to the Claude app.</p>
-      {/if}
-    </div>
-
-    <div class="card" id="pset-digest" data-sec>
-      <h2>Daily digest</h2>
-      <p class="hint">Generate an AI recap of the previous day's sessions each morning — see the <strong>Digest</strong> tab. Runs a headless <code>claude -p</code> pass. Manual generation from the tab always works, even with auto off.</p>
-      <label class="check">
-        <input type="checkbox" checked={settings.digest?.auto ?? true}
-               onchange={(e) => updateSettings({ digest: { ...settings.digest, auto: e.currentTarget.checked } })} />
-        <span>Generate yesterday's digest automatically each day</span>
-      </label>
-      <div class="cmd-row" style="margin-top:6px">
-        <label class="dg-field">At
-          <select class="dg-sel" value={String(settings.digest?.hour ?? 7)} disabled={!(settings.digest?.auto ?? true)}
-                  onchange={(e) => updateSettings({ digest: { ...settings.digest, hour: parseInt(e.currentTarget.value, 10) } })}>
-            {#each Array.from({ length: 24 }, (_, h) => h) as h}<option value={String(h)}>{String(h).padStart(2, '0')}:00</option>{/each}
-          </select>
-          local time
-        </label>
-        <label class="dg-field">Model
-          <select class="dg-sel" value={settings.digest?.model ?? ''}
-                  onchange={(e) => updateSettings({ digest: { ...settings.digest, model: e.currentTarget.value } })}>
-            <option value="">Inherit (your default)</option>
-            <option value="haiku">haiku</option>
-            <option value="sonnet">sonnet</option>
-            <option value="opus">opus</option>
-          </select>
-        </label>
-      </div>
-      <p class="hint" style="margin:12px 0 0">A cheaper model (e.g. <code>haiku</code>/<code>sonnet</code>) keeps daily cost low on busy days.</p>
-    </div>
-
-    {/if}
-    {#if claudeAccount}
-    <div class="card" id="pset-warmup" data-sec>
-      <h2>5-hour window</h2>
-      <p class="hint">Claude's usage window is anchored to your <strong>first message</strong> and lasts 5 hours — it is not aligned on round hours, so the first prompt of the day decides where every later boundary, and every fresh budget, falls. hooked opens one with a throwaway <code>claude -p</code> ping before you start, then reopens one whenever a boundary passes while you are away from the keyboard.</p>
-      <label class="check">
-        <input type="checkbox" checked={!!wu.enabled}
-               onchange={(e) => saveWarmup({ enabled: e.currentTarget.checked })} />
-        <span>Keep a 5-hour window open across my working hours</span>
-      </label>
-
-      <p class="hint" style="margin:14px 0 6px">Working hours — the anchor is derived from them, so this is the only thing worth tuning.</p>
-      {#each wu.workHours || [] as slot, i}
-        <div class="cmd-row" style="margin-bottom:6px">
-          <input type="time" class="dg-sel" value={slot[0]} aria-label="Start of working slot"
-                 onchange={(e) => setSlot(i, 0, e.currentTarget.value)} />
-          <span class="status">to</span>
-          <input type="time" class="dg-sel" value={slot[1]} aria-label="End of working slot"
-                 onchange={(e) => setSlot(i, 1, e.currentTarget.value)} />
-          {#if (wu.workHours || []).length > 1}
-            <button class="rc-rm" onclick={() => removeSlot(i)} title="Remove this slot" aria-label="Remove this slot"><Icon name="close" size={13} /></button>
-          {/if}
-        </div>
-      {/each}
-      <div class="cmd-row">
-        <button class="save" onclick={addSlot}>Add a slot</button>
-        <div class="wu-days">
-          {#each DAY_LABELS as [label, d] (d)}
-            <button class="wu-day" class:on={(wu.days || []).includes(d)} onclick={() => toggleDay(d)}>{label}</button>
-          {/each}
-        </div>
-      </div>
-
-      {#if warmupPlan?.windows?.length}
-        <div class="wu-plan">
-          <div class="wu-head">First prompt at <strong>{warmupPlan.anchor}</strong> — {warmupPlan.windows.length} window{warmupPlan.windows.length > 1 ? 's' : ''} covering your day</div>
-          {#each warmupPlan.windows as w (w.start)}
-            <div class="wu-row">
-              <span class="wu-span">{w.start} → {w.end}</span>
-              <span class="wu-bar"><span class="wu-fill" style="width:{Math.round((w.workMin / 300) * 100)}%"></span></span>
-              <span class="wu-work">{fmtWork(w.workMin)}</span>
-            </div>
-          {/each}
-        </div>
-      {/if}
-
-      <div class="cmd-row" style="margin-top:12px">
-        <label class="dg-field">Ping model
-          <select class="dg-sel" value={wu.model ?? 'haiku'}
-                  onchange={(e) => saveWarmup({ model: e.currentTarget.value })}>
-            <option value="haiku">haiku</option>
-            <option value="sonnet">sonnet</option>
-            <option value="opus">opus</option>
-          </select>
-        </label>
-        <label class="dg-field">Skip above
-          <select class="dg-sel" value={String(wu.skipIfWeeklyOver ?? 90)}
-                  onchange={(e) => saveWarmup({ skipIfWeeklyOver: parseInt(e.currentTarget.value, 10) })}>
-            {#each [0, 70, 80, 85, 90, 95] as p}<option value={String(p)}>{p === 0 ? 'never skip' : p + '% weekly'}</option>{/each}
-          </select>
-        </label>
-      </div>
-      <p class="hint" style="margin:8px 0 0">The ping has to stay tiny — it spends the very budget it just unlocked. The weekly guard matters more than it looks: once the 7-day budget is the binding limit, opening extra 5-hour windows only helps you exhaust it sooner.</p>
-
-      <div class="cmd-row" style="margin-top:12px">
-        <button class="save" onclick={pingNow} disabled={warmupPinging}>{#if warmupPinging}<Icon name="queued" size={14} /> Pinging…{:else}<Icon name="refresh" size={14} /> Ping now{/if}</button>
-        {#if warmupStatusMsg}<span class="status">{warmupStatusMsg}</span>{/if}
-      </div>
-      {#if warmupPlan?.decision}
-        <p class="hint" style="margin:8px 0 0">Scheduler right now: <strong>{warmupPlan.decision.act ? 'ping due' : warmupPlan.decision.reason}</strong>{#if warmupPlan.fiveHour} · window open until {warmupPlan.fiveHour.at} ({warmupPlan.fiveHour.pct}% used){/if}</p>
-      {/if}
-    </div>
-
     <div class="card" id="pset-autocompact" data-sec>
       <h2>Auto-compact</h2>
       <p class="hint">Anthropic caches a session's conversation for <strong>1 hour</strong> after each request. Past that, the next message re-writes all of it at the cache-write rate (2× input) — whether the session stayed open or is resumed. On a subscription, one cold prompt on a large session has been measured at ~20 % of a 5-hour window.</p>
@@ -1116,64 +878,6 @@
       <textarea class="cmd-input wt-instr" rows="2" placeholder="Extra naming instructions, e.g. “prefix with the Jira key when the prompt has one”" disabled={wtSet.autoName === false}
                 value={wtSet.nameInstructions || ''} onchange={(e) => saveWorktrees({ nameInstructions: e.currentTarget.value })}></textarea>
 
-      <h3 class="sc-section" style="margin-top:16px">Automatic cleanup</h3>
-      <label class="check">
-        <input type="checkbox" checked={!!wtClean.onArchive} onchange={(e) => saveCleanup({ onArchive: e.currentTarget.checked })} />
-        <span>Remove a worktree once every session in it is archived (checked a few seconds after you archive one, then hourly)</span>
-      </label>
-      <div class="cmd-row">
-        <label class="dg-field">Also remove worktrees idle for
-          <select class="dg-sel" value={String(wtClean.inactiveDays || 0)} onchange={(e) => saveCleanup({ inactiveDays: parseInt(e.currentTarget.value, 10) })}>
-            {#each [0, 3, 7, 14, 30, 90] as d}<option value={String(d)}>{d === 0 ? 'never' : d + ' days'}</option>{/each}
-          </select>
-        </label>
-        <button class="save" onclick={runCleanup} disabled={wtCleaning || !wtCleanOn}>{#if wtCleaning}<Icon name="queued" size={14} />{:else}<Icon name="trash" size={14} />{/if} Clean up now</button>
-      </div>
-      <p class="hint" style="margin:6px 0 0">Only worktrees hooked created. A worktree with uncommitted or untracked files, or with a running session, is kept; ignored files (<code>.env</code>, build output) go with it. The branch stays unless it is merged, and resuming one of its sessions checks the worktree out again.</p>
-      {#if wtReport}
-        {#if !wtReport.removed.length && !wtReport.kept.length && !wtReport.failed.length}
-          <p class="hint" style="margin-top:8px">Nothing to clean up.</p>
-        {:else}
-          <ul class="rc-list">
-            {#each wtReport.removed as x (x.path)}
-              <li class="rc-row wt-row"><span class="rc-path" title={x.path}>{wtShort(x.path)}<span class="wt-branch">{x.branch || ''}</span></span>
-                <span class="rc-state"><span class="badge">removed · {x.reason}</span>{#if x.branchDeleted}<span class="badge">branch deleted</span>{/if}</span></li>
-            {/each}
-            {#each wtReport.kept as x (x.path)}
-              <li class="rc-row wt-row"><span class="rc-path" title={x.path}>{wtShort(x.path)}<span class="wt-branch">{x.branch || ''}</span></span>
-                <span class="rc-state"><span class="badge dirty">kept · {x.why}</span></span></li>
-            {/each}
-            {#each wtReport.failed as x (x.path)}
-              <li class="rc-row wt-row"><span class="rc-path" title={x.path}>{wtShort(x.path)}<span class="wt-branch">{x.branch || ''}</span></span>
-                <span class="rc-state"><span class="badge dirty">failed · {x.error}</span></span></li>
-            {/each}
-          </ul>
-        {/if}
-      {/if}
-
-      <h3 class="sc-section" style="margin-top:16px">Main checkouts</h3>
-      <label class="check">
-        <input type="checkbox" checked={!!settings.autoPullProjects} onchange={(e) => updateSettings({ autoPullProjects: e.currentTarget.checked })} />
-        <span>Keep the main checkout of each repository up to date (fast-forward from its upstream every 10 minutes)</span>
-      </label>
-      <div class="cmd-row">
-        <button class="save" onclick={runPull} disabled={pulling}>{#if pulling}<Icon name="queued" size={14} />{:else}<Icon name="git-branch" size={14} />{/if} Pull now</button>
-      </div>
-      <p class="hint" style="margin:6px 0 0">Repositories of the sessions of the last 30 days. Only a checkout on its default branch with no changed or untracked file, no local commit and no running session is pulled; anything else is left alone.</p>
-      {#if pullReport}
-        {#if !pullShown.length}
-          <p class="hint" style="margin-top:8px">{pullReport.checkouts.length} checkout{pullReport.checkouts.length === 1 ? '' : 's'} up to date.</p>
-        {:else}
-          <ul class="rc-list">
-            {#each pullShown as c (c.path)}
-              <li class="rc-row wt-row"><span class="rc-path" title={c.path}>{wtShort(c.path)}<span class="wt-branch">{c.branch || ''}</span></span>
-                <span class="rc-state"><span class="badge" class:dirty={c.result !== 'pulled'}>{c.result === 'pulled' ? `pulled ${c.commits} commit${c.commits === 1 ? '' : 's'}` : `${c.result} · ${c.why}`}</span></span></li>
-            {/each}
-          </ul>
-          {#if pullReport.checkouts.length > pullShown.length}<p class="hint" style="margin-top:4px">{pullReport.checkouts.length - pullShown.length} more up to date.</p>{/if}
-        {/if}
-      {/if}
-
       <div class="cmd-row" style="margin-top:14px">
         <button class="save" onclick={scanWorktrees} disabled={wtScanning}>{#if wtScanning}<Icon name="queued" size={14} />{:else}<Icon name="search" size={14} />{/if} {wtList ? 'Rescan' : 'Scan worktrees'}</button>
         {#if wtStatus}<span class="status">{wtStatus}</span>{/if}
@@ -1221,10 +925,6 @@
       <label class="check">
         <input type="checkbox" checked={settings.autoPrReviewTag} onchange={(e) => updateSettings({ autoPrReviewTag: e.currentTarget.checked })} />
         <span>Auto-tag a session <code>pr-approved</code> / <code>pr-changes-requested</code> when its most recent linked PR gets reviewed on GitHub (read-only, checked every minute for active PRs and less often for quiet ones)</span>
-      </label>
-      <label class="check">
-        <input type="checkbox" checked={settings.autoTags} onchange={(e) => updateSettings({ autoTags: e.currentTarget.checked })} />
-        <span>Auto-tag new sessions from their content (one Haiku call per session after its first turn; existing tags are kept)</span>
       </label>
       <p class="hint">Tags live only through the sessions that carry them — deleting one removes it from every session and clears it from any active filter. This can't be undone.</p>
       {#if allTags().length}
@@ -1371,7 +1071,6 @@
   .rc-row { display: flex; align-items: center; gap: 10px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
   .rc-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
   .rc-dot.on { background: #12b76a; }
-  .rc-dot.err { background: #f04438; }
   .rc-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-family: var(--mono, ui-monospace, monospace); }
   .rc-state { flex: 0 0 auto; color: var(--muted); font-size: var(--t-meta); }
   .rc-rm { flex: 0 0 auto; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; font-size: var(--t-micro); }
@@ -1423,21 +1122,49 @@
     color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent);
     border-radius: 6px; padding: 1px 8px;
   }
-  .wu-days { display: flex; gap: 4px; margin-left: auto; }
-  .wu-day { background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 6px; padding: 5px 8px; font-size: var(--t-meta); font-family: inherit; cursor: pointer; }
-  .wu-day.on { border-color: var(--accent); color: var(--text); }
-  .wu-plan { margin-top: 14px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
-  .wu-head { font-size: var(--t-ui); color: var(--muted); margin-bottom: 8px; }
-  .wu-row { display: flex; align-items: center; gap: 10px; padding: 3px 0; }
-  .wu-span { flex: 0 0 auto; width: 110px; font-size: var(--t-ui); font-family: var(--mono, ui-monospace, monospace); }
-  .wu-bar { flex: 1; min-width: 0; height: 6px; background: var(--surface); border-radius: 3px; overflow: hidden; }
-  .wu-fill { display: block; height: 100%; background: var(--accent); }
-  .wu-work { flex: 0 0 auto; width: 56px; text-align: right; color: var(--muted); font-size: var(--t-meta); }
   .dg-field { display: flex; align-items: center; gap: 8px; font-size: var(--t-ui); color: var(--muted); }
   .dg-sel { background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: var(--t-ui); font-family: inherit; }
   .dg-sel:focus { outline: none; border-color: var(--accent); }
   .dg-sel:disabled { opacity: .5; }
   .tl-count { color: var(--muted); font-size: var(--t-meta); }
+
+  /* The settings kit of extension sections (docs/extensions.md, "Settings section"): the classes of
+     the core cards, offered to an extension's ui/Settings.svelte, whose own styles are scoped. */
+  .ext-card :global(h2) { font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; margin: 0 0 4px; }
+  .ext-card :global(.hint) { color: var(--muted); font-size: var(--t-ui); margin: 0 0 14px; }
+  .ext-card :global(.check) { display: flex; align-items: flex-start; gap: 10px; font-size: var(--t-ui); margin-bottom: 10px; cursor: pointer; }
+  .ext-card :global(.check:last-child) { margin-bottom: 0; }
+  .ext-card :global(.check input) { margin-top: 2px; }
+  .ext-card :global(.check code) { font-size: var(--t-meta); background: var(--bg3); padding: 1px 5px; border-radius: 4px; }
+  .ext-card :global(.cmd-row) { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ext-card :global(.cmd-input) { flex: 1; min-width: 240px; background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 9px 12px; color: var(--text); font-size: var(--t-ui); font-family: inherit; }
+  .ext-card :global(.cmd-input:focus) { outline: none; border-color: var(--accent); }
+  .ext-card :global(.save) { background: var(--accent); border: none; color: #fff; border-radius: 8px; padding: 9px 16px; cursor: pointer; font-weight: 600; font-size: var(--t-ui); }
+  .ext-card :global(.save:hover) { background: var(--accent-d); }
+  .ext-card :global(.status) { color: var(--muted); font-size: var(--t-ui); }
+  .ext-card :global(.rc-list) { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-direction: column; gap: 6px; }
+  .ext-card :global(.rc-row) { display: flex; align-items: center; gap: 10px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+  .ext-card :global(.rc-dot) { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .ext-card :global(.rc-dot.on) { background: #12b76a; }
+  .ext-card :global(.rc-dot.err) { background: #f04438; }
+  .ext-card :global(.rc-path) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-family: var(--mono, ui-monospace, monospace); }
+  .ext-card :global(.rc-state) { flex: 0 0 auto; color: var(--muted); font-size: var(--t-meta); }
+  .ext-card :global(.rc-rm) { flex: 0 0 auto; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; font-size: var(--t-micro); }
+  .ext-card :global(.rc-rm:hover) { border-color: #f04438; color: #f04438; }
+  .ext-card :global(.wt-row) { flex-wrap: wrap; }
+  .ext-card :global(.wt-row .rc-state) { display: flex; flex-wrap: wrap; gap: 4px; }
+  .ext-card :global(.wt-row .badge) { margin-left: 0; text-decoration: none; }
+  .ext-card :global(.wt-branch) { margin-left: 10px; color: var(--muted); }
+  .ext-card :global(.badge) { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 20px; font-size: var(--t-micro); font-weight: 600; background: var(--bg3); border: 1px solid var(--border); color: var(--muted); vertical-align: middle; }
+  .ext-card :global(.badge.dirty) { color: var(--accent-d); border-color: var(--accent); background: var(--accent-soft); }
+  .ext-card :global(.dg-field) { display: flex; align-items: center; gap: 8px; font-size: var(--t-ui); color: var(--muted); }
+  .ext-card :global(.dg-sel) { background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 7px 10px; color: var(--text); font-size: var(--t-ui); font-family: inherit; }
+  .ext-card :global(.dg-sel:focus) { outline: none; border-color: var(--accent); }
+  .ext-card :global(.dg-sel:disabled) { opacity: .5; }
+  .ext-card :global(.sc-section) { font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 6px; }
+  .ext-card :global(.mini) { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: 6px; width: 28px; height: 26px; cursor: pointer; font-size: var(--t-micro); }
+  .ext-card :global(.mini:hover:not(:disabled)) { border-color: var(--accent); color: var(--accent-d); }
+  .ext-card :global(.mini:disabled) { opacity: .35; cursor: default; }
   .tl-actions { margin-left: auto; display: flex; gap: 6px; }
   .tl-empty { margin: 0; }
 

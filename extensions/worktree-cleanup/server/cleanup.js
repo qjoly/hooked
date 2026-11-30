@@ -1,14 +1,14 @@
-import { scanAllSessions } from './sessions.js';
 /*
  * Automatic removal of the worktrees hooked created (settings → worktrees.cleanup). Two rules:
  * every session that used the worktree is archived, or nothing happened in it for N days.
  * Runs hourly, shortly after an archive, and on demand. Branches stay (removeWorktree only deletes
- * a merged one) and resuming a session checks its worktree out again (restoreWorktree).
+ * a merged one) and resuming a session checks its worktree out again (restoreWorktree, core).
  */
 import fs from 'node:fs';
-import { readSettings } from './settings.js';
-import { readSessionMeta, onSessionArchived } from './sessionMeta.js';
-import { readWorktreeRegistry, removeWorktree, isInsidePath } from './worktrees.js';
+
+// The core's facade (server/ext/context.js), handed over by the lifecycle and by api.js.
+let ctx = null;
+function useCleanupContext(c) { ctx = c; }
 
 const DAY_MS = 86_400_000;
 const TICK_MS = 3_600_000;
@@ -25,7 +25,7 @@ function planWorktreeCleanup({ registry, sessions, meta, liveCwds, rules, now })
   const out = [];
   for (const [wtPath, e] of Object.entries(registry)) {
     if (!e || e.removedAt) continue;
-    const users = sessions.filter((s) => s.project && isInsidePath(s.project, wtPath));
+    const users = sessions.filter((s) => s.project && ctx.isInsidePath(s.project, wtPath));
     const createdAt = Date.parse(e.createdAt) || 0;
     const lastActive = Math.max(createdAt, ...users.map((s) => Date.parse(s.lastTs) || 0));
     let reason = null;
@@ -33,23 +33,23 @@ function planWorktreeCleanup({ registry, sessions, meta, liveCwds, rules, now })
     else if (rules.onArchive && !users.length && e.sessions?.length && now - createdAt > ORPHAN_GRACE_MS) reason = 'sessions deleted';
     else if (rules.inactiveDays > 0 && now - lastActive > rules.inactiveDays * DAY_MS) reason = `inactive for ${rules.inactiveDays} days`;
     if (!reason) continue;
-    out.push({ path: wtPath, branch: e.branch || null, reason, live: liveCwds.some((c) => c && isInsidePath(c, wtPath)) });
+    out.push({ path: wtPath, branch: e.branch || null, reason, live: liveCwds.some((c) => c && ctx.isInsidePath(c, wtPath)) });
   }
   return out;
 }
 
 async function runWorktreeCleanup({ rules, sessions, meta, liveCwds, now = Date.now() } = {}) {
-  rules ??= readSettings().worktrees.cleanup;
-  sessions ??= scanAllSessions();
-  meta ??= readSessionMeta();
-  liveCwds ??= (await import('./agent.js')).liveSessionCwds();
-  const plan = planWorktreeCleanup({ registry: readWorktreeRegistry(), sessions, meta, liveCwds, rules, now });
+  rules ??= ctx.hookedSettings().worktrees.cleanup;
+  sessions ??= ctx.scanAllSessions();
+  meta ??= ctx.readSessionMeta();
+  liveCwds ??= ctx.liveSessionCwds();
+  const plan = planWorktreeCleanup({ registry: ctx.readWorktreeRegistry(), sessions, meta, liveCwds, rules, now });
   const report = { at: new Date(now).toISOString(), removed: [], kept: [], failed: [] };
   for (const { live, ...c } of plan) {
     if (!fs.existsSync(c.path)) continue;
     if (live) { report.kept.push({ ...c, why: 'a session is running in it' }); continue; }
     try {
-      const r = await removeWorktree(c.path, { liveCwds });
+      const r = await ctx.removeWorktree(c.path, { liveCwds });
       report.removed.push({ ...c, branch: r.branch || c.branch, branchDeleted: !!r.branchDeleted });
     } catch (e) {
       if (e.dirty) report.kept.push({ ...c, why: e.message });
@@ -59,10 +59,10 @@ async function runWorktreeCleanup({ rules, sessions, meta, liveCwds, now = Date.
   return report;
 }
 
-function handle() {
-  globalThis.__hookedWorktreeCleanup ??= { timer: null, soon: null, running: null, last: null };
-  return globalThis.__hookedWorktreeCleanup;
-}
+// Timers, the run in flight and the last report. A new version of the extension starts afresh;
+// stop() clears the timers.
+const state = { timer: null, soon: null, running: null, last: null };
+const handle = () => state;
 
 function cleanupWorktreesNow() {
   const h = handle();
@@ -78,7 +78,7 @@ function cleanupWorktreesNow() {
 }
 
 function tick() {
-  if (!rulesEnabled(readSettings().worktrees.cleanup)) return;
+  if (!rulesEnabled(ctx.hookedSettings().worktrees.cleanup)) return;
   cleanupWorktreesNow().catch((e) => console.warn('[hooked] worktree cleanup:', e?.message || e));
 }
 
@@ -89,10 +89,12 @@ function scheduleWorktreeCleanup(delay = AFTER_ARCHIVE_MS) {
   h.soon.unref?.();
 }
 
+// The lifecycle's `session:archived` listener (every archive path goes through onSessionArchived).
+function onArchived() {
+  if (state.timer && ctx.hookedSettings().worktrees.cleanup.onArchive) scheduleWorktreeCleanup();
+}
+
 function startWorktreeCleanup() {
-  onSessionArchived('worktreeCleanup', () => {
-    if (readSettings().worktrees.cleanup.onArchive) scheduleWorktreeCleanup();
-  });
   const h = handle();
   if (h.timer) return;
   scheduleWorktreeCleanup(FIRST_TICK_MS);
@@ -100,6 +102,15 @@ function startWorktreeCleanup() {
   h.timer.unref?.();
 }
 
+function stopWorktreeCleanup() {
+  clearTimeout(state.soon);
+  clearInterval(state.timer);
+  state.soon = state.timer = null;
+}
+
 const lastWorktreeCleanup = () => handle().last;
 
-export { planWorktreeCleanup, runWorktreeCleanup, cleanupWorktreesNow, scheduleWorktreeCleanup, startWorktreeCleanup, lastWorktreeCleanup };
+export {
+  useCleanupContext, planWorktreeCleanup, runWorktreeCleanup, cleanupWorktreesNow, scheduleWorktreeCleanup,
+  startWorktreeCleanup, stopWorktreeCleanup, onArchived, lastWorktreeCleanup,
+};

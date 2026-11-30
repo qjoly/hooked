@@ -1,5 +1,5 @@
 /*
- * Remote-control daemon helpers (server/remoteControl.js). Spawning a real daemon needs a real
+ * Remote-control daemon helpers (extensions/remote-control/server/remoteControl.js). Spawning a real daemon needs a real
  * `claude` binary, so that path isn't unit-tested; this covers the pure derivations (project key /
  * app name) and the PID registry (rc-daemons.json) on a throwaway HOOKED_DATA_DIR.
  *
@@ -20,6 +20,7 @@ let rc;
 beforeAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
   rc = await import('../server/remoteControl.js');
+  rc.useRemoteControlContext({ hookedDir: TMP });
 });
 
 describe('names', () => {

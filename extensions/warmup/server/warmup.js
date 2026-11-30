@@ -22,18 +22,18 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOOKED_DIR, isValidModelArg } from './config.js';
-import { resultEnvelope } from './claudeJson.js';
-import { readSettings } from './settings.js';
-import { currentUtilization, accountLimit } from './utilization.js';
-import { setSessionMeta } from './sessionMeta.js';
+
+// The core's facade (server/ext/context.js), handed over by the lifecycle and by api.js.
+let ctx = null;
+function useWarmupContext(c) { ctx = c; }
 
 const WINDOW_MIN = 300;            // the 5h window, in minutes
 const TICK_MS = 60_000;
 const MIN_GAP_MS = 15 * 60_000;    // never two pings closer than this, whatever the usage data says
 const PING_TIMEOUT_MS = 120_000;
-const STATE_FILE = path.join(HOOKED_DIR, 'warmup.json');
-const TIMER = Symbol.for('hooked.warmup.timer');
+// Where the state always lived: HOOKED_DIR/warmup.json (no data move with the extension).
+const stateFile = () => path.join(ctx.hookedDir, 'warmup.json');
+let timer = null;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const PING_PROMPT = 'Reply with exactly: ok';
 
@@ -119,13 +119,13 @@ function warmupAnchor(slots, step = 5) {
 // ---------- state ----------
 
 function cfg() {
-  const c = readSettings().warmup;
+  const c = ctx.hookedSettings().warmup;
   return c && typeof c === 'object' ? c : null;
 }
 
 function readState() {
   try {
-    const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    const s = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
     return s && typeof s === 'object' ? s : {};
   } catch (_) {
     return {};
@@ -135,8 +135,8 @@ function readState() {
 function writeState(patch) {
   const next = { ...readState(), ...patch };
   try {
-    fs.mkdirSync(HOOKED_DIR, { recursive: true });
-    fs.writeFileSync(STATE_FILE, JSON.stringify(next, null, 2) + '\n');
+    fs.mkdirSync(ctx.hookedDir, { recursive: true });
+    fs.writeFileSync(stateFile(), JSON.stringify(next, null, 2) + '\n');
   } catch (_) {}
   return next;
 }
@@ -176,12 +176,12 @@ function warmupDecision(c, now, util, state) {
   if (since < MIN_GAP_MS) return { act: false, reason: `pinged ${Math.round(since / 60000)} min ago` };
 
   const ms = now.getTime();
-  const five = accountLimit('session', util, ms);
+  const five = ctx.accountLimit('session', util, ms);
   // An open window needs no help: the next prompt of the day will chain onto its boundary anyway.
   if (five && five.resetsAt && five.resetsAt > ms) {
     return { act: false, reason: `window already open until ${hmOf(five.resetsAt)}` };
   }
-  const weekly = accountLimit('weekly_all', util, ms);
+  const weekly = ctx.accountLimit('weekly_all', util, ms);
   const guard = Number(c.skipIfWeeklyOver) || 0;
   if (guard > 0 && weekly && weekly.pct != null && weekly.pct >= guard) {
     return { act: false, reason: `weekly budget at ${weekly.pct}% (guard at ${guard}%)` };
@@ -200,7 +200,7 @@ function warmupDecision(c, now, util, state) {
 // throwaway ping session comes for free from the same parse — no need to correlate by prompt text
 // or timestamp. Pure so it's unit-testable without spawning a process.
 function parsePingOutput(stdout) {
-  const j = resultEnvelope(stdout);
+  const j = ctx.resultEnvelope(stdout);
   return {
     cost: typeof j?.total_cost_usd === 'number' ? j.total_cost_usd : null,
     sessionId: typeof j?.session_id === 'string' && j.session_id ? j.session_id : null,
@@ -208,11 +208,11 @@ function parsePingOutput(stdout) {
 }
 
 // One throwaway `claude -p`, wrapped in a login+interactive shell for PATH parity with
-// server/digests.js — a hooked started from launchd/systemd otherwise does not find `claude`.
+// the Digest extension — a hooked started from launchd/systemd otherwise does not find `claude`.
 function runPing(model) {
   return new Promise((resolve) => {
     const shell = process.env.SHELL || '/bin/zsh';
-    const flag = model && isValidModelArg(model) ? ` --model ${model}` : '';
+    const flag = model && ctx.isValidModelArg(model) ? ` --model ${model}` : '';
     const cmd = `claude -p --output-format json${flag}`;
     const child = spawn(shell, ['-l', '-i', '-c', cmd], { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
@@ -244,7 +244,7 @@ let inflight = false;
 async function tick(now = new Date(), { force = false } = {}) {
   if (inflight) return { act: false, reason: 'a ping is already in flight' };
   const c = cfg();
-  const util = currentUtilization(now.getTime());
+  const util = ctx.currentUtilization(now.getTime());
   const decision = force
     ? { act: true, reason: 'manual run' }
     : warmupDecision(c, now, util, readState());
@@ -260,7 +260,7 @@ async function tick(now = new Date(), { force = false } = {}) {
   // so it doesn't clutter the active list. Best-effort: a write failure here must not lose the
   // ping's own outcome below.
   if (res.ok && res.sessionId) {
-    try { setSessionMeta(res.sessionId, { archived: true }); } catch (_) {}
+    try { ctx.setSessionMeta(res.sessionId, { archived: true }); } catch (_) {}
   }
   writeState({
     lastPingAt: now.getTime(),
@@ -276,30 +276,29 @@ async function tick(now = new Date(), { force = false } = {}) {
 
 // ---------- public surface ----------
 
-// The timer runs unconditionally (like the digest one): the config is re-read at every tick, so
-// toggling the feature on takes effect live, without a restart. Ticking on wall-clock time rather
-// than sleeping until the anchor is deliberate — Node timers are monotonic and do NOT advance
-// while a laptop sleeps, so a timer armed at midnight for 06:00 would fire hours late.
+// The timer runs while the extension is on, in every deployment (an ad hoc `npm run live`
+// included): the config is re-read at every tick, so toggling `warmup.enabled` takes effect live.
+// Ticking on wall-clock time rather than sleeping until the anchor is deliberate — Node timers are
+// monotonic and do NOT advance while a laptop sleeps, so a timer armed at midnight for 06:00 would
+// fire hours late.
 function startWarmupScheduler() {
-  if (globalThis[TIMER]) return;
-  const t = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
-  if (typeof t.unref === 'function') t.unref();
-  globalThis[TIMER] = t;
+  if (timer) return;
+  timer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
+  timer.unref?.();
   tick().catch(() => {}); // immediate pass: catches up a boot or a wake that missed the anchor
 }
 
-// Same entry point, called from /api/settings so the scheduler also runs under `npm run live`,
-// where src/hooks.server.js skips its prod-only boot block.
-function applyWarmupSetting() {
-  startWarmupScheduler();
+function stopWarmupScheduler() {
+  clearInterval(timer);
+  timer = null;
 }
 
 function warmupStatus(now = new Date()) {
   const c = cfg();
   const slots = warmupSlots(c && c.workHours);
   const anchor = slots.length ? anchorFor(c, slots) : null;
-  const util = currentUtilization(now.getTime());
-  const five = accountLimit('session', util, now.getTime());
+  const util = ctx.currentUtilization(now.getTime());
+  const five = ctx.accountLimit('session', util, now.getTime());
   const decision = warmupDecision(c, now, util, readState());
   return {
     enabled: !!(c && c.enabled),
@@ -319,8 +318,9 @@ function warmupStatus(now = new Date()) {
 const runWarmupNow = () => tick(new Date(), { force: true });
 
 export {
+  useWarmupContext,
   startWarmupScheduler,
-  applyWarmupSetting,
+  stopWarmupScheduler,
   warmupStatus,
   runWarmupNow,
   warmupSlots,
