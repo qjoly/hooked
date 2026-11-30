@@ -57,8 +57,17 @@ fn is_chore(subject: &str) -> bool {
     subject.strip_prefix("chore").is_some_and(|rest| rest.starts_with(['(', ':', '!']))
 }
 
-/// `main` first, then the unmerged branches whose tip is not a chore, newest first. The running
-/// branch stays listed even once merged or a chore, so the list always says what runs.
+/// Renovate's dependency bumps: its `renovate/` branches, or a tip its bot authored (a custom
+/// `branchPrefix`). Its subjects ("Update dependency x to v2") are not chores, so `is_chore` misses
+/// them. The bot commits as `renovate[bot]` from the GitHub app, as `Renovate Bot` self-hosted.
+fn is_renovate(b: &Branch) -> bool {
+    let author = b.author.trim().to_ascii_lowercase();
+    b.name.starts_with("renovate/")
+        || ["renovate[bot]", "renovate bot", "renovate-bot"].contains(&author.as_str())
+}
+
+/// `main` first, then the unmerged branches that are neither a chore nor Renovate's, newest first.
+/// The running branch stays listed whatever it is, so the list always says what runs.
 /// `behind(commit, tip)` says whether `tip` descends from `commit` (git merge-base --is-ancestor).
 pub fn rows(
     all: Vec<Branch>,
@@ -74,7 +83,9 @@ pub fn rows(
     let mut rows: Vec<Row> = all
         .into_iter()
         .filter(|b| {
-            b.name == MAIN || is_running(b) || (unmerged.contains(&b.name) && !is_chore(&b.subject))
+            b.name == MAIN
+                || is_running(b)
+                || (unmerged.contains(&b.name) && !is_chore(&b.subject) && !is_renovate(b))
         })
         .map(|b| {
             let running_here = is_running(&b);
@@ -164,6 +175,33 @@ mod tests {
             .map(|r| r.branch.name)
             .collect();
         assert_eq!(names, ["main", "feat/x", "feat/chores", "chore/running"]);
+    }
+
+    #[test]
+    fn hides_renovate_branches_unless_they_run() {
+        let by = |name: &str, author: &str, subject: &str| Branch {
+            author: author.into(),
+            subject: subject.into(),
+            ..branch(name, name, 1)
+        };
+        // As `git for-each-ref` shows them on origin: the subject is no chore.
+        let all = vec![
+            branch("main", "0", 5),
+            by("renovate/vitest-5.x", "renovate[bot]", "Update dependency vitest to v5"),
+            by("renovate/lock-file-maintenance", "Ada", "fix the lockfile by hand"),
+            by("deps/mermaid", "renovate[bot]", "Update dependency mermaid to v12"),
+            by("deps/gradle", " Renovate Bot ", "Update dependency gradle to v9"),
+            by("feat/renovate-config", "Ada", "feat(ci): renovate config"),
+            by("fix/renovated", "renovate-fan", "fix: x"),
+            by("renovate/running", "renovate[bot]", "Update dependency x"),
+        ];
+        let unmerged: Vec<String> = all[1..].iter().map(|b| b.name.clone()).collect();
+        let running = Running { branch: Some("renovate/running".into()), commit: None };
+        let names: Vec<_> = rows(all, &unmerged, &running, |_, _| false)
+            .into_iter()
+            .map(|r| r.branch.name)
+            .collect();
+        assert_eq!(names, ["main", "feat/renovate-config", "fix/renovated", "renovate/running"]);
     }
 
     #[test]

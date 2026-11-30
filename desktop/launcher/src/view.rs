@@ -13,6 +13,8 @@ use crate::flow::Step;
 use crate::{GitForm, Kind, Rollback, Run, State, Status};
 
 const LOG_TAIL_LINES: usize = 30;
+/// The log tail scrolls on its own past this height, inside the run page that scrolls too.
+const LOG_MAX_H: f32 = 240.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = theme::kit(s.theme.dark(cx.system_dark()));
@@ -95,16 +97,7 @@ fn list(s: &State, k: &Kit) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         );
-    let mut out = col()
-        .key("branches")
-        .w_full()
-        .grow(1.0)
-        .shrink()
-        .min_h(0.0)
-        .padding(12.0)
-        .gap(2.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(heading);
+    let mut out = col().w_full().gap(2.0).child(heading);
     if let Some(e) = &s.list_error {
         out = out.child(callout(k, &k.c.danger, e.clone()));
     }
@@ -118,10 +111,11 @@ fn list(s: &State, k: &Kit) -> El {
     for r in &s.rows {
         out = out.child(branch_row(r, now, k));
     }
-    extensions(s, k, out)
+    let (out, actions) = extensions(s, k, out);
+    page("branches", out.padding(12.0), actions, PageEnd::Top, k)
 }
 
-fn extensions(s: &State, k: &Kit, mut out: El) -> El {
+fn extensions(s: &State, k: &Kit, mut out: El) -> (El, Vec<El>) {
     out = out.child(row().w_full().px(10.0).pt(18.0).pb(6.0).child(section_title(k, "EXTENSIONS")));
     if !s.exts_live && !s.exts.is_empty() {
         out = out.child(callout(k, &k.c.warning, "The service is unreachable: read from disk, switches disabled."));
@@ -135,25 +129,73 @@ fn extensions(s: &State, k: &Kit, mut out: El) -> El {
     for e in &s.exts {
         out = out.child(extension_row(s, e, k));
     }
-    out = out.child(
-        row()
-            .px(10.0)
-            .pt(8.0)
-            .gap(8.0)
-            .child(small_button(k, "Add from catalog…", "add-catalog", |s| s.toggle_catalog()))
-            .child(small_button(k, "Add from git…", "add-git", |s| s.toggle_git_form())),
-    );
+    // Pinned under the list; what they open lands at its end, scrolled into view.
+    let actions = vec![
+        small_button(k, "Add from catalog…", "add-catalog", |s, tx| {
+            s.toggle_catalog();
+            tx.scroll_into_view("catalog");
+        }),
+        small_button(k, "Add from git…", "add-git", |s, tx| {
+            s.toggle_git_form();
+            tx.scroll_into_view("git-form");
+        }),
+    ];
     if let Some(catalog) = &s.catalog {
         out = out.child(catalog_panel(s, catalog.as_ref(), k));
     }
     if let Some(form) = &s.git_form {
         out = out.child(git_form(form, k));
     }
-    out
+    (out, actions)
 }
 
-fn small_button(k: &Kit, label: &str, key: &str, press: impl Fn(&mut State) + 'static) -> El {
-    Button::new(label).control_size(ControlSize::Small).on_press(press).build(k).key(key.to_string())
+/// Where a page's scroll stays when its content grows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageEnd {
+    /// The rows in view stay put when rows are added or removed above them (a refresh).
+    Top,
+    /// Follows the end while it is in view: a run's latest step, outcome and log.
+    Bottom,
+}
+
+/// A page under the top bar: `content` scrolls, and `actions` sit in a bar pinned under it, so
+/// they stay in the window however long the content and however small the window.
+///
+/// The viewport itself has no padding: Rune leaves a viewport's bottom padding out of its scroll
+/// range, so the last row (or a button under it) ended flush with the window's bottom edge, as if
+/// cut. `content` carries its own padding, which scrolls with it.
+fn page(key: &str, content: El, actions: Vec<El>, end: PageEnd, k: &Kit) -> El {
+    let mut viewport = col()
+        .key(key.to_string())
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: end == PageEnd::Bottom })
+        .child(content.w_full());
+    if end == PageEnd::Top {
+        viewport = viewport.scroll_anchor();
+    }
+    let out = col().w_full().grow(1.0).shrink().min_h(0.0).child(viewport);
+    if actions.is_empty() {
+        return out;
+    }
+    out.child(
+        row()
+            .key(format!("{key}-actions"))
+            .w_full()
+            .px(20.0)
+            .py(10.0)
+            .gap(8.0)
+            .center_y()
+            .fill(k.c.bg_deep)
+            .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak)
+            .children(actions),
+    )
+}
+
+fn small_button(k: &Kit, label: &str, key: &str, press: impl Fn(&mut State, &mut rune::Tx) + 'static) -> El {
+    Button::new(label).control_size(ControlSize::Small).on_press_tx(press).build(k).key(key.to_string())
 }
 
 fn catalog_panel(s: &State, catalog: Option<&Result<Vec<Entry>, String>>, k: &Kit) -> El {
@@ -336,11 +378,7 @@ fn run_panel(run: &Run, k: &Kit) -> El {
         steps = steps.child(step_line(*step, *status, run, k));
     }
     let mut panel = col()
-        .key("run")
         .w_full()
-        .grow(1.0)
-        .shrink()
-        .min_h(0.0)
         .padding(20.0)
         .gap(14.0)
         .child(
@@ -349,8 +387,10 @@ fn run_panel(run: &Run, k: &Kit) -> El {
             ),
         )
         .child(steps);
+    let mut actions = Vec::new();
     if let Some(msg) = &run.confirm {
-        panel = panel.child(confirmation(run, msg, k));
+        panel = panel.child(callout(k, &k.c.warning, msg.to_string()));
+        actions.extend(confirmation(run, k));
     }
     for note in &run.notes {
         panel = panel.child(callout(k, &k.c.warning, note.clone()));
@@ -361,33 +401,21 @@ fn run_panel(run: &Run, k: &Kit) -> El {
     if let Some(n) = run.busy {
         let control = run.control.clone();
         let cancel = run.control.clone();
-        panel = panel.child(
-            col()
-                .gap(8.0)
-                .child(callout(k, &k.c.warning, format!("{n} session(s) mid-turn: the restart waits for them.")))
-                .child(
-                    row()
-                        .gap(8.0)
-                        .child(
-                            Button::new("Restart anyway")
-                                .variant(ButtonVariant::Warning)
-                                .control_size(ControlSize::Small)
-                                .on_press(move |_: &mut State| {
-                                    control.restart_anyway.store(true, std::sync::atomic::Ordering::Relaxed)
-                                })
-                                .build(k)
-                                .key("restart-anyway"),
-                        )
-                        .child(
-                            Button::new("Cancel")
-                                .control_size(ControlSize::Small)
-                                .on_press(move |_: &mut State| {
-                                    cancel.cancel.store(true, std::sync::atomic::Ordering::Relaxed)
-                                })
-                                .build(k)
-                                .key("cancel"),
-                        ),
-                ),
+        panel = panel.child(callout(k, &k.c.warning, format!("{n} session(s) mid-turn: the restart waits for them.")));
+        actions.push(
+            Button::new("Restart anyway")
+                .variant(ButtonVariant::Warning)
+                .control_size(ControlSize::Small)
+                .on_press(move |_: &mut State| control.restart_anyway.store(true, std::sync::atomic::Ordering::Relaxed))
+                .build(k)
+                .key("restart-anyway"),
+        );
+        actions.push(
+            Button::new("Cancel")
+                .control_size(ControlSize::Small)
+                .on_press(move |_: &mut State| cancel.cancel.store(true, std::sync::atomic::Ordering::Relaxed))
+                .build(k)
+                .key("cancel"),
         );
     }
     if run.verified() {
@@ -399,9 +427,8 @@ fn run_panel(run: &Run, k: &Kit) -> El {
     if let Some(f) = &run.failure {
         panel = panel.child(failure(f, run.kind, k));
     }
-    let mut actions = row().gap(8.0);
     if run.finished() {
-        actions = actions.child(
+        actions.push(
             Button::new("Back")
                 .icon(&icons::ARROW_LEFT)
                 .control_size(ControlSize::Small)
@@ -417,7 +444,7 @@ fn run_panel(run: &Run, k: &Kit) -> El {
         (None, None) => None,
     };
     if let Some(full_log) = full_log {
-        actions = actions.child(
+        actions.push(
             Button::new("Copy log")
                 .icon(&icons::COPY)
                 .control_size(ControlSize::Small)
@@ -426,7 +453,7 @@ fn run_panel(run: &Run, k: &Kit) -> El {
                 .key("copy-log"),
         );
     }
-    panel.child(actions)
+    page("run", panel, actions, PageEnd::Bottom, k)
 }
 
 fn heading(kind: Kind) -> &'static str {
@@ -447,35 +474,26 @@ fn success(run: &Run) -> String {
 }
 
 /// The extension flow stops here until the user accepts the source it shows.
-fn confirmation(run: &Run, msg: &str, k: &Kit) -> El {
+fn confirmation(run: &Run, k: &Kit) -> [El; 2] {
     let (accept, cancel) = (run.control.clone(), run.control.clone());
     let verb = match run.kind {
         Kind::Uninstall => "Uninstall",
         Kind::Update => "Update",
         _ => "Install",
     };
-    col()
-        .gap(8.0)
-        .child(callout(k, &k.c.warning, msg.to_string()))
-        .child(
-            row()
-                .gap(8.0)
-                .child(
-                    Button::new(verb)
-                        .variant(ButtonVariant::Warning)
-                        .control_size(ControlSize::Small)
-                        .on_press(move |_: &mut State| accept.confirm.store(true, std::sync::atomic::Ordering::Relaxed))
-                        .build(k)
-                        .key("confirm"),
-                )
-                .child(
-                    Button::new("Cancel")
-                        .control_size(ControlSize::Small)
-                        .on_press(move |_: &mut State| cancel.cancel.store(true, std::sync::atomic::Ordering::Relaxed))
-                        .build(k)
-                        .key("cancel"),
-                ),
-        )
+    [
+        Button::new(verb)
+            .variant(ButtonVariant::Warning)
+            .control_size(ControlSize::Small)
+            .on_press(move |_: &mut State| accept.confirm.store(true, std::sync::atomic::Ordering::Relaxed))
+            .build(k)
+            .key("confirm"),
+        Button::new("Cancel")
+            .control_size(ControlSize::Small)
+            .on_press(move |_: &mut State| cancel.cancel.store(true, std::sync::atomic::Ordering::Relaxed))
+            .build(k)
+            .key("cancel"),
+    ]
 }
 
 fn step_line(step: Step, status: Status, run: &Run, k: &Kit) -> El {
@@ -516,9 +534,6 @@ fn failure(f: &crate::Failure, kind: Kind, k: &Kit) -> El {
     };
     let out = col()
         .gap(10.0)
-        .grow(1.0)
-        .shrink()
-        .min_h(0.0)
         .child(callout(k, &k.c.danger, format!("{} failed: {}", f.step.label(), f.error)))
         .child(undo);
     with_log_tail(out, &f.log, k)
@@ -529,7 +544,7 @@ fn app_failure(f: &crate::AppFailure, k: &Kit) -> El {
         "The desktop app was not updated: {}. The previous version is still installed.",
         f.error.trim_end_matches('.')
     );
-    let out = col().gap(10.0).grow(1.0).shrink().min_h(0.0).child(callout(k, &k.c.warning, msg));
+    let out = col().gap(10.0).child(callout(k, &k.c.warning, msg));
     with_log_tail(out, &f.log, k)
 }
 
@@ -542,9 +557,7 @@ fn with_log_tail(out: El, log: &str, k: &Kit) -> El {
         col()
             .key("log")
             .w_full()
-            .grow(1.0)
-            .shrink()
-            .min_h(80.0)
+            .max_h(LOG_MAX_H)
             .padding(10.0)
             .radius(k.radius.md)
             .fill(k.c.layer_01)
@@ -552,4 +565,220 @@ fn with_log_tail(out: El, log: &str, k: &Kit) -> El {
             .scroll(ScrollSpec { stick_bottom: true })
             .child(text(tail.join("\n")).font(k.ty.mono).color(k.c.text_muted).w_full().wrap().selectable(true)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use rune::{Env, Runtime};
+
+    use super::*;
+    use crate::branches::Branch;
+    use crate::runner::Control;
+    use crate::{Failure, Rollback};
+
+    const TOP: f32 = hooked_ui::widgets::TOPBAR_H;
+
+    fn row(i: usize) -> Row {
+        let branch = Branch {
+            name: format!("feat/branch-{i}"),
+            sha: i.to_string(),
+            subject: format!("feat: change {i}"),
+            author: "Ada".into(),
+            time: 1_700_000_000 - i as i64,
+        };
+        Row { branch, running: false, update: false }
+    }
+
+    fn state(rows: usize) -> State {
+        State {
+            repo: "/tmp/hooked".into(),
+            rows: (0..rows).map(row).collect(),
+            loading: false,
+            list_error: None,
+            stale: None,
+            reachable: Some(true),
+            run: None,
+            exts: Vec::new(),
+            exts_live: true,
+            ext_busy: None,
+            ext_error: None,
+            ext_api: Some(1),
+            catalog: None,
+            git_form: None,
+            theme: hooked_ui::theme::Theme::Dark,
+            logo: None,
+            images: None,
+            minute: 0,
+        }
+    }
+
+    fn runtime(s: State, size: (f32, f32)) -> Runtime<State> {
+        let mut rt = Runtime::new(s, view, size, Env::new(true, 2.0));
+        rt.frame(0.0);
+        rt
+    }
+
+    /// Where `key` is drawn: x, y, width, height.
+    fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("{key} is not drawn"))
+            .rect
+    }
+
+    fn bottom(r: [f32; 4]) -> f32 {
+        r[1] + r[3]
+    }
+
+    /// Fully inside the window, under the top bar.
+    fn assert_in_window(rt: &Runtime<State>, key: &str) {
+        let r = rect(rt, key);
+        let (_, h) = rt.window_viewport();
+        assert!(r[1] >= TOP - 0.5 && bottom(r) <= h + 0.5, "{key} at {r:?} leaves the window (0..{h})");
+    }
+
+    fn settle(rt: &mut Runtime<State>) {
+        for _ in 0..120 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn scroll_to_end(rt: &mut Runtime<State>) {
+        let (w, h) = rt.window_viewport();
+        rt.wheel(w / 2.0, (TOP + h) / 2.0, -1.0e6);
+        settle(rt);
+    }
+
+    fn ext(i: usize) -> Ext {
+        Ext {
+            id: format!("ext-{i}"),
+            label: format!("Extension {i}"),
+            description: "Does something useful for the test.".into(),
+            source: "installed".into(),
+            version: Some("1.0.0".into()),
+            commit: None,
+            from: None,
+            enabled: true,
+            active: true,
+            errors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_add_buttons_stay_in_a_small_window_with_many_branches_and_extensions() {
+        let mut s = state(40);
+        s.exts = (0..6).map(ext).collect();
+        let mut rt = runtime(s, (520.0, 360.0));
+        settle(&mut rt);
+        assert_in_window(&rt, "add-catalog");
+        assert_in_window(&rt, "add-git");
+        // Still there at the end of the list, under the last extension.
+        scroll_to_end(&mut rt);
+        assert_in_window(&rt, "add-catalog");
+        assert_in_window(&rt, "add-git");
+        assert!(bottom(rect(&rt, "add-git")) <= rt.window_viewport().1 + 0.5);
+    }
+
+    /// 40 branches, then one extension: the list's last row.
+    fn listed() -> (State, String) {
+        let mut s = state(40);
+        s.exts = vec![ext(0)];
+        (s, "ext-ext-0".into())
+    }
+
+    /// Where the scrolling list ends: the top of the action bar pinned under it.
+    fn list_end(rt: &Runtime<State>) -> f32 {
+        rect(rt, "branches-actions")[1]
+    }
+
+    #[test]
+    fn the_last_row_scrolls_fully_into_view_with_its_margin() {
+        for size in [(640.0, 600.0), (520.0, 360.0)] {
+            let (s, last) = listed();
+            let mut rt = runtime(s, size);
+            scroll_to_end(&mut rt);
+            assert_in_window(&rt, &last);
+            // The content's bottom padding scrolls into view too: the row does not end flush with
+            // the action bar, as when the padding sat on the viewport.
+            assert!((list_end(&rt) - bottom(rect(&rt, &last)) - 12.0).abs() < 0.5, "at {size:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_grown_after_scrolling_to_the_end_shows_no_blank_below_the_list() {
+        let (s, last) = listed();
+        let mut rt = runtime(s, (640.0, 400.0));
+        scroll_to_end(&mut rt);
+        rt.set_viewport((640.0, 1400.0), 2.0);
+        settle(&mut rt);
+        assert!((list_end(&rt) - bottom(rect(&rt, &last)) - 12.0).abs() < 0.5);
+        // Shrunk again, the rows at the top stay; the scroll range follows, down to the last row.
+        rt.set_viewport((520.0, 360.0), 2.0);
+        settle(&mut rt);
+        scroll_to_end(&mut rt);
+        assert_in_window(&rt, &last);
+    }
+
+    #[test]
+    fn a_refresh_with_fewer_branches_while_scrolled_brings_the_list_back_in_view() {
+        let mut rt = runtime(state(40), (640.0, 600.0));
+        scroll_to_end(&mut rt);
+        rt.update(|s, _| s.rows.truncate(3));
+        settle(&mut rt);
+        for i in 0..3 {
+            assert_in_window(&rt, &format!("branch-feat/branch-{i}"));
+        }
+    }
+
+    #[test]
+    fn a_branch_added_above_keeps_the_rows_in_view_in_place() {
+        let mut rt = runtime(state(40), (640.0, 600.0));
+        rt.wheel(320.0, 300.0, -400.0);
+        settle(&mut rt);
+        let before = rect(&rt, "branch-feat/branch-20");
+        rt.update(|s, _| s.rows.insert(1, row(99)));
+        settle(&mut rt);
+        assert!((rect(&rt, "branch-feat/branch-20")[1] - before[1]).abs() < 0.5);
+    }
+
+    fn failed_run(log_lines: usize) -> Run {
+        let mut run = Run::new("feat/x".into(), true, Arc::new(Control::default()));
+        let log = (0..log_lines).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        run.failure = Some(Failure {
+            step: Step::Build,
+            error: "vite build failed with a long message that wraps on a narrow window".into(),
+            log,
+            rollback: Rollback::Done(Ok(())),
+            undo_log: String::new(),
+        });
+        run
+    }
+
+    #[test]
+    fn a_finished_run_keeps_its_buttons_in_a_small_window() {
+        let mut s = state(3);
+        s.run = Some(failed_run(200));
+        let mut rt = runtime(s, (520.0, 360.0));
+        settle(&mut rt);
+        assert_in_window(&rt, "back");
+        assert_in_window(&rt, "copy-log");
+        // The page scrolls to the failure and its log instead of pushing the buttons out.
+        scroll_to_end(&mut rt);
+        assert_in_window(&rt, "back");
+        assert!(rect(&rt, "log")[3] <= LOG_MAX_H + 0.5);
+    }
+
+    #[test]
+    fn a_run_waiting_for_turns_keeps_restart_and_cancel_in_a_small_window() {
+        let mut s = state(3);
+        let mut run = Run::new("feat/x".into(), true, Arc::new(Control::default()));
+        run.busy = Some(2);
+        s.run = Some(run);
+        let rt = runtime(s, (520.0, 360.0));
+        assert_in_window(&rt, "restart-anyway");
+        assert_in_window(&rt, "cancel");
+    }
 }
