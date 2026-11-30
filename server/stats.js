@@ -18,7 +18,7 @@ import { buildFileChanges } from './changes.js';
 import { todoSummary } from './todos.js';
 import { buildBackgroundJobs, jobStatus, jobLabel } from './background.js';
 import { readSessionMeta, groupInfo } from './sessionMeta.js';
-import { DIGEST_PROMPT_PREFIX } from './digests.js';
+import { DIGEST_PROMPT_PREFIX } from './config.js';
 import { withSharedRows } from './transcriptCache.js';
 
 
@@ -137,12 +137,12 @@ function buildSessions() {
   const questions = liveQuestionBySession(); // une passe (vs liveQuestionForSession par session)
   const plans = livePlanBySession();         // idem pour les plans ExitPlanMode
   // Démons remote-control : masqués de la liste — c'est de l'infra, pas des sessions qu'on pilote.
-  // Reconnus par le drapeau `rc` que hook.cjs recopie depuis HOOKED_RC (cf. server/remoteControl.js).
+  // Reconnus par le drapeau `rc` que hook.cjs recopie depuis HOOKED_RC (cf. extensions/remote-control).
   const hiddenRc = rcSessionIdsFromEvents();
   const visible = sessions.filter((s) => {
     if (hiddenRc.has(s.id)) return false;
     // Nos propres runs `claude -p` de génération de digest sont enregistrés comme des sessions ;
-    // on les masque de la liste (infra, pas des sessions qu'on pilote) — cf. server/digests.js.
+    // on les masque de la liste (infra, pas des sessions qu'on pilote) — cf. extensions/digest/server/digests.js.
     if (typeof s.firstPrompt === 'string' && s.firstPrompt.startsWith(DIGEST_PROMPT_PREFIX)) return false;
     return true;
   });

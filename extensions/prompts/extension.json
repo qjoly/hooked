@@ -1,0 +1,10 @@
+{
+  "id": "prompts",
+  "label": "Prompts",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A library of reusable prompts, offered on the New session page.",
+  "icon": "note",
+  "default": true,
+  "page": { "key": "prompts", "order": 100, "tint": "var(--info)" }
+}

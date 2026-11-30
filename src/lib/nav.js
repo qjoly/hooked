@@ -7,11 +7,6 @@
 // by `order` at runtime.
 const CORE_TABS = [
   { key: 'sessions', label: 'Sessions', icon: 'sessions', href: '/sessions', tint: 'var(--info)', order: 10 },
-  { key: 'stats',    label: 'Stats',    icon: 'stats', href: '/stats', tint: 'var(--success)', order: 20 },
-  { key: 'digest',   label: 'Digest',   icon: 'digest', href: '/digest', tint: 'var(--warn)', order: 30 },
-  { key: 'memory',   label: 'Memory',   icon: 'memory', href: '/memory', tint: 'var(--background)', order: 40 },
-  { key: 'skills',   label: 'Skills',   icon: 'zap', href: '/skills', tint: 'var(--accent)', order: 70 },
-  { key: 'prompts',  label: 'Prompts',  icon: 'note', href: '/prompts', tint: 'var(--info)', order: 100 },
 ];
 export const NAV_TABS = CORE_TABS;
 export const NAV_KEYS = NAV_TABS.map((t) => t.key);
