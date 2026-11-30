@@ -1,0 +1,157 @@
+/*
+ * The contributions added for the features that became extensions: a settings section
+ * (`contributes.settingsSection`, ui/Settings.svelte compiled next to the page), the
+ * `claudeAccount` flag, and the core's compatibility forward to an extension route.
+ */
+import { describe, it, expect, beforeAll } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-ext-slots-'));
+const INSTALLED = path.join(TMP, 'installed');
+process.env.HOOKED_DATA_DIR = path.join(TMP, 'data');
+process.env.HOOKED_EXTENSIONS_DIR = INSTALLED;
+process.env.HOOKED_BUNDLED_EXTENSIONS_DIR = path.join(TMP, 'bundled');
+for (const d of [process.env.HOOKED_DATA_DIR, INSTALLED, process.env.HOOKED_BUNDLED_EXTENSIONS_DIR]) fs.mkdirSync(d, { recursive: true });
+
+const ext = await import('../server/extensions.js');
+const { compileExtensionPage, extensionPageFile } = await import('../server/extensionPages.js');
+const { writeSettings, readSettings } = await import('../server/settings.js');
+
+const place = (id, files) => {
+  const dir = path.join(INSTALLED, id);
+  for (const [rel, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), typeof content === 'string' ? content : JSON.stringify(content));
+  }
+  return dir;
+};
+
+const SECTION = '<script>import { settings } from \'@hooked/ext/ui\'; import { shared } from \'./shared.js\';</script><h2>{shared} {settings.speechLang}</h2>';
+const PAGE = '<script>let { rest } = $props(); import { shared } from \'./shared.js\';</script><p>{shared} {rest}</p>';
+
+beforeAll(async () => {
+  place('slotted', {
+    'extension.json': { id: 'slotted', label: 'Slotted', api: 1, claudeAccount: true, page: { key: 'slotted', order: 5 }, contributes: { settingsSection: { title: 'Slotted', order: 3 } } },
+    'ui/Page.svelte': PAGE,
+    'ui/Settings.svelte': SECTION,
+    'ui/shared.js': "export const shared = 'S';",
+    'api.js': "export default (ctx) => ({ '': { GET: () => ctx.json({ last: 42 }), POST: async (r) => ctx.json({ got: await ctx.readJson(r) }) } });",
+  });
+  place('section-only', {
+    'extension.json': { id: 'section-only', label: 'Section only', api: 1, contributes: { settingsSection: { title: 'Only' } } },
+    'ui/Settings.svelte': '<p>only</p>',
+  });
+  await ext.bootExtensions({ service: false });
+}, 60000);
+
+describe('settings section', () => {
+  it('compiles ui/Settings.svelte next to the page, with their shared code in a chunk', () => {
+    const e = ext.listExtensions().extensions.find((x) => x.id === 'slotted');
+    expect(e).toMatchObject({ active: true, errors: [], claudeAccount: true, settingsSection: { title: 'Slotted', order: 3 } });
+    expect(e.pageModule).toMatch(/^\/_ext\/slotted\/[0-9a-f]{16}\/page\.js$/);
+    expect(e.settingsModule).toBe(e.pageModule.replace('page.js', 'settings.js'));
+    const dir = path.dirname(extensionPageFile(e.settingsModule.slice('/_ext/'.length)));
+    for (const f of fs.readdirSync(dir)) {
+      expect(extensionPageFile(`slotted/${path.basename(dir)}/${f}`)).toBe(path.join(dir, f));
+      const src = fs.readFileSync(path.join(dir, f), 'utf8');
+      // Only the shared runtime and the sibling chunk: nothing else is imported.
+      for (const m of src.matchAll(/\bfrom\s*['"]([^'"]+)['"]/g)) expect(m[1]).toMatch(/^\.\/chunk-[\w-]+\.js$/);
+    }
+  });
+
+  it('an extension may have a settings section and no page', () => {
+    const e = ext.listExtensions().extensions.find((x) => x.id === 'section-only');
+    expect(e).toMatchObject({ active: true, page: null, pageModule: null, claudeAccount: false });
+    expect(e.settingsModule).toMatch(/\/settings\.js$/);
+  });
+
+  it('reuses a compiled section after a restart', async () => {
+    const dir = path.join(INSTALLED, 'section-only');
+    await expect(compileExtensionPage({ id: 'section-only', hash: 'fixed', srcDir: dir, page: false, settings: true })).resolves.toMatchObject({ cached: false, url: null });
+    await expect(compileExtensionPage({ id: 'section-only', hash: 'fixed', srcDir: dir, page: false, settings: true })).resolves.toMatchObject({ cached: true });
+  }, 30000);
+});
+
+describe('compatibility forward (callExtensionRoute)', () => {
+  it('calls the route with its method and body, and reads its JSON', async () => {
+    expect(await ext.callExtensionRoute('slotted', '')).toEqual({ status: 200, data: { last: 42 } });
+    expect(await ext.callExtensionRoute('slotted', '', { method: 'POST', body: { a: 1 } })).toEqual({ status: 200, data: { got: { a: 1 } } });
+  });
+
+  it('answers extension_off for a switched-off extension, null for an unknown one', async () => {
+    writeSettings({ extensions: { slotted: false } });
+    ext.applyExtensionSettings();
+    expect(await ext.callExtensionRoute('slotted', '')).toMatchObject({ status: 404, data: { code: 'extension_off' } });
+    writeSettings({ extensions: { slotted: true } });
+    ext.applyExtensionSettings();
+    expect(await ext.callExtensionRoute('nope', '')).toBeNull();
+  });
+});
+
+describe('lens, window, tool chips, code blocks, tools, instructions, phases, tags', () => {
+  beforeAll(async () => {
+    place('slots-all', {
+      'extension.json': {
+        id: 'slots-all', label: 'All slots', api: 1, toolsWhen: 'featureFlags.dockActions',
+        contributes: {
+          lens: { key: 'x-ray', label: 'X-ray', kbd: '7' }, window: { title: 'W' }, tags: ['x-done'],
+          toolChip: [{ match: '__x_query$', label: 'View' }], codeBlock: [{ lang: '^xql$', label: 'Run', needsMeta: '^db$' }],
+        },
+      },
+      'ui/Lens.svelte': "<script>let { id, active } = $props();</script><p>{id} {active}</p>",
+      'ui/Window.svelte': "<script>let { props, onclose } = $props();</script><button onclick={onclose}>{props.q}</button>",
+      // A description quoting require("…") is text, not an import.
+      'tools.cjs': "module.exports = () => ({ tools: [{ name: 'x_tool', after: 'search_sessions', description: 'call require(\"@rune/ui\") in Luau', inputSchema: { type: 'object' } }] });",
+      'server/index.js': `
+        const seen = (globalThis[Symbol.for('hooked.test.slots')] ??= []);
+        export default {
+          afterResume: () => seen.push('afterResume'),
+          instructions: (settings) => (settings.prGate ? 'Mind the X-ray.' : null),
+          suggestTags: async (id) => ['x-' + id],
+        };`,
+    });
+    await ext.reloadExtension('slots-all');
+  }, 60000);
+
+  it('lists and compiles every slot', () => {
+    const e = ext.listExtensions().extensions.find((x) => x.id === 'slots-all');
+    expect(e).toMatchObject({ active: true, errors: [], lens: { key: 'x-ray', kbd: '7' }, toolChip: [{ label: 'View' }], codeBlock: [{ label: 'Run' }] });
+    expect(e.lensModule).toMatch(/\/lens\.js$/);
+    expect(e.windowModule).toMatch(/\/window\.js$/);
+    expect(e.tools).toEqual(['x_tool']);
+    expect(ext.reservedTags()).toContain('x-done');
+  });
+
+  it('offers the tools only while their setting is on', () => {
+    const files = (on) => ext.sessionToolFiles('id', { ...readSettings(), featureFlags: { dockActions: on } }).filter((f) => f.includes('slots-all'));
+    expect(files(false)).toEqual([]);
+    expect(files(true)).toHaveLength(1);
+  });
+
+  it('joins the instructions of the active extensions, given the launch settings', () => {
+    expect(ext.sessionInstructions({ ...readSettings(), prGate: true })).toContain('Mind the X-ray.');
+    expect(ext.sessionInstructions({ ...readSettings(), prGate: false })).not.toContain('Mind the X-ray.');
+  });
+
+  it('runs afterResume once the boot resumed, and at the start of an extension started later', () => {
+    const seen = globalThis[Symbol.for('hooked.test.slots')];
+    expect(seen).toEqual([]);
+    ext.extensionsAfterResume();
+    ext.extensionsAfterResume();
+    expect(seen).toEqual(['afterResume']);
+    writeSettings({ extensions: { 'slots-all': false } });
+    ext.applyExtensionSettings();
+    writeSettings({ extensions: { 'slots-all': true } });
+    ext.applyExtensionSettings();
+    expect(seen).toEqual(['afterResume', 'afterResume']);
+  });
+
+  it('asks the first active extension with suggestTags', async () => {
+    expect(await ext.suggestSessionTags('s1')).toEqual({ tags: ['x-s1'] });
+    writeSettings({ extensions: { 'slots-all': false } });
+    expect(await ext.suggestSessionTags('s1', { ...readSettings(), extensions: { 'slots-all': false } })).toBeNull();
+    writeSettings({ extensions: { 'slots-all': true } });
+  });
+});

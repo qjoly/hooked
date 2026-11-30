@@ -15,7 +15,7 @@
   import CommandPalette from '#lib/components/CommandPalette.svelte';
   import Companion from '#lib/components/Companion.svelte';
   import GhRunWindow from '#lib/components/GhRunWindow.svelte';
-  import QueryWindow from '#lib/components/QueryWindow.svelte';
+  import ExtensionWindow from '#lib/components/ExtensionWindow.svelte';
   import { floating } from '#lib/floating.svelte.js';
   import TopBar from '#lib/components/TopBar.svelte';
   import Icon from '#lib/components/Icon.svelte';
@@ -151,7 +151,7 @@
 <CommandPalette bind:this={palette} />
 {#if ui.companion}<Companion />{/if}
 {#key floating.run}{#if floating.run}<GhRunWindow url={floating.run} onclose={() => (floating.run = null)} />{/if}{/key}
-{#key floating.query}{#if floating.query}<QueryWindow q={floating.query} onclose={() => (floating.query = null)} />{/if}{/key}
+{#key floating.ext}{#if floating.ext}<ExtensionWindow id={floating.ext.id} props={floating.ext.props} onclose={() => (floating.ext = null)} />{/if}{/key}
 {#if flashMessage.text}<div class="flash" class:error={flashMessage.error} role="status">{flashMessage.text}</div>{/if}
 
 <style>

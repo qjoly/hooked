@@ -1,7 +1,7 @@
 import { promisify } from 'node:util';
 import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
-import { startDigestScheduler, startRemoteControl, readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startWarmupScheduler, startAutoCompactScheduler, applyGitSyncSetting, applyAutoTagSetting, startWorktreeCleanup, startAutoPull, loadExternalEngines, bootExtensions, setExtensionsNotifier } from '#lib/server/core.js';
+import { readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startAutoCompactScheduler, applyGitSyncSetting, loadExternalEngines, bootExtensions, extensionsAfterResume, setExtensionsNotifier } from '#lib/server/core.js';
 import { broadcastEvent } from '#lib/server/live.js';
 
 const gzip = promisify(gzipCb);
@@ -34,28 +34,24 @@ const extensionsReady = bootExtensions({ service: !dev || !!process.env.HOOKED_M
 
 if (!dev || process.env.HOOKED_MODE) {
   const settings = readSettings();
-  startDigestScheduler();
-  startRemoteControl(settings);
   // Settings-driven background loops (git sync of hooked's own checkout, auto tags). They used
   // to start from GET /api/settings, i.e. only once a browser had loaded the page — a service nobody
   // opened a browser on never ran them. Idempotent; POST /api/settings re-applies them on change.
   applyGitSyncSetting(settings);
-  applyAutoTagSetting(settings);
   // Sessions live in this process, so a restart kills them all. Bring back the ones that were being
   // driven when we last stopped, then keep the snapshot current for the next restart. They are
   // resumed once engines and extensions are loaded: an external provider needs its engine module,
   // and the tools a session gets are decided at its launch.
-  Promise.all([enginesReady, extensionsReady]).finally(() => resumeDrivenSessions());
+  // Then the extensions' afterResume (Flows adopts its runs once their sessions are back).
+  Promise.all([enginesReady, extensionsReady]).finally(() => resumeDrivenSessions(() => extensionsAfterResume()));
   startDrivenSnapshot();
-  startWorktreeCleanup();
-  startAutoPull();
 }
+// A bare `npm run live` resumes nothing: the extensions' afterResume runs once they are loaded.
+else extensionsReady.finally(() => extensionsAfterResume());
 
-// The 5h-window scheduler runs whatever the deployment (an ad hoc `npm run live` included): it is
-// a no-op until the feature is switched on, and every tick re-reads the setting. POST /api/settings
-// re-plans it immediately on change.
-startWarmupScheduler();
-// Same reasons for auto-compact (settings → autoCompact): every tick reads the setting.
+// The auto-compact scheduler runs whatever the deployment (an ad hoc `npm run live` included): it
+// is a no-op until the feature is switched on, and every tick reads the setting (settings →
+// autoCompact).
 startAutoCompactScheduler();
 
 // adapter-node does not compress responses, and the dashboard polls JSON that is mostly repetitive

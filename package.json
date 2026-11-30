@@ -6,8 +6,7 @@
   "type": "module",
   "imports": {
     "#lib/*": "./src/lib/*",
-    "#server/*": "./server/*",
-    "#extensions/*": "./extensions/*"
+    "#server/*": "./server/*"
   },
   "engines": {
     "node": ">=24"

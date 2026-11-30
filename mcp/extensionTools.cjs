@@ -47,4 +47,37 @@ function toolFilesOnDisk(checkout, installedDir) {
   return [...byId.keys()].sort().map((id) => byId.get(id));
 }
 
-module.exports = { loadToolDefs, parseToolFiles, toolsFromFiles, toolFilesOnDisk };
+// Where each extension tool goes in a session's list. A tool may name `after`: a tool name, or a list
+// of them, the first one present wins. It is then served right after that tool, inside the core's
+// list, so a tool that moved out of the core keeps its historical place, and the bytes of the list
+// with the extension on stay those of before. A name in `after` that is another extension tool
+// waits for that tool to be placed. Tools anchored to the same tool keep their relative order.
+// A tool with no `after`, or none of whose anchors is offered, goes after the core list, in the
+// order the files came (the engine's historical order).
+function mergeTools(core, extension) {
+  const out = [...core];
+  const anchorOf = new Map();
+  const names = (t) => (Array.isArray(t.after) ? t.after : t.after ? [t.after] : []);
+  let pending = extension.filter((t) => names(t).length);
+  for (let progress = true; pending.length && progress; ) {
+    progress = false;
+    const waiting = new Set(pending.map((t) => t.name));
+    const next = [];
+    for (const t of pending) {
+      const anchor = names(t).find((n) => out.some((x) => x.name === n) || (waiting.has(n) && n !== t.name));
+      if (!anchor) { waiting.delete(t.name); progress = true; continue; }
+      if (waiting.has(anchor) && !out.some((x) => x.name === anchor)) { next.push(t); continue; }
+      let at = out.findIndex((x) => x.name === anchor) + 1;
+      while (at < out.length && anchorOf.get(out[at].name) === anchor) at++;
+      out.splice(at, 0, t);
+      anchorOf.set(t.name, anchor);
+      waiting.delete(t.name);
+      progress = true;
+    }
+    pending = next;
+  }
+  // The rest (no anchor offered, or a cycle of anchors) after the core list, in file order.
+  return [...out, ...extension.filter((t) => !out.includes(t))];
+}
+
+module.exports = { loadToolDefs, parseToolFiles, toolsFromFiles, toolFilesOnDisk, mergeTools };

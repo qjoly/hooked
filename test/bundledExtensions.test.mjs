@@ -1,6 +1,6 @@
 /*
- * The extensions bundled with hooked (extensions/*): what makes a folder valid, the shims a legacy
- * extension still needs, the tools the MCP server serves, the registry's handling of legacy
+ * The extensions bundled with hooked (extensions/*): what makes a folder valid, that none is
+ * compiled into the build any more, the tools the MCP server serves, the registry's handling of
  * lifecycles, and the settings migration from `modules`. Nothing here names an extension except
  * Cron, the pilot of the full contract: one added or removed needs no change in this file.
  */
@@ -19,7 +19,6 @@ afterAll(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
 
 const FOLDERS = fs.readdirSync(DIR).filter((d) => fs.existsSync(path.join(DIR, d, 'extension.json'))).sort();
 const MANIFESTS = FOLDERS.map((id) => JSON.parse(fs.readFileSync(path.join(DIR, id, 'extension.json'), 'utf8')));
-const LEGACY = MANIFESTS.filter((m) => m.legacy);
 const exists = (...p) => fs.existsSync(path.join(ROOT, ...p));
 const apiShims = (id) => fs.readdirSync(path.join(ROOT, 'src', 'routes', 'api'), { recursive: true })
   .filter((f) => f.endsWith('+server.js'))
@@ -38,21 +37,29 @@ describe('bundled extensions', () => {
     expect(new Set(MANIFESTS.filter((m) => m.page).map((m) => m.page.key)).size).toBe(MANIFESTS.filter((m) => m.page).length);
   });
 
-  it('a legacy extension keeps its page shim behind ExtensionGate, its API shims and a lifecycle', () => {
-    expect(LEGACY.length).toBeGreaterThan(0);
-    for (const m of LEGACY) {
-      const page = path.join('src', 'routes', m.page.key, '+page.svelte');
-      expect(fs.readFileSync(path.join(ROOT, page), 'utf8'), page).toContain(`<ExtensionGate id="${m.id}">`);
-      expect(exists('extensions', m.id, 'server', 'index.js')).toBe(true);
-      if (exists('extensions', m.id, 'api.js')) expect(apiShims(m.id).length, `an API route re-exporting extensions/${m.id}/api.js`).toBeGreaterThan(0);
-    }
+  it('no extension is legacy any more: none is compiled into the build', () => {
+    expect(MANIFESTS.filter((m) => 'legacy' in m)).toEqual([]);
+    expect(exists('src', 'lib', 'server', 'extensions.js')).toBe(false);
+    expect(fs.readFileSync(path.join(ROOT, 'server', 'extensions.js'), 'utf8')).not.toMatch(/import\.meta\.glob/);
+    expect(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).imports).not.toHaveProperty('#extensions/*');
   });
 
-  it('Cron follows the full contract: not legacy, no shim', () => {
-    const cron = MANIFESTS.find((m) => m.id === 'cron');
-    expect(cron.legacy).toBeUndefined();
-    expect(exists('src', 'routes', 'cron')).toBe(false);
-    expect(apiShims('cron')).toEqual([]);
+  // Every extension: no static route shadows its page or its API root (the catch-all routes serve
+  // them), and no core server module is left behind for it. GitHub's PR viewers of the session dock
+  // (/api/github/detail, diff, run…) are core routes that only share its URL prefix.
+  it.each(MANIFESTS.map((m) => m.id))('%s follows the full contract: no shim', (id) => {
+    const m = MANIFESTS.find((x) => x.id === id);
+    if (m.page) expect(exists('src', 'routes', m.page.key)).toBe(false);
+    expect(exists('src', 'routes', 'api', id, '+server.js')).toBe(false);
+    expect(apiShims(id)).toEqual([]);
+    if (m.contributes?.settingsSection) expect(exists('extensions', id, 'ui', 'Settings.svelte')).toBe(true);
+  });
+
+  it('the features that became extensions left no module in the core', () => {
+    for (const f of ['memory', 'skills', 'digests', 'digestScheduler', 'warmup', 'remoteControl', 'autoPull', 'worktreeCleanup', 'autoTags', 'panels', 'grafanaGateway', 'queryResult']) {
+      expect(exists('server', f + '.js'), `server/${f}.js`).toBe(false);
+    }
+    for (const c of ['Memory', 'Skills', 'Prompts', 'Digest', 'Stats', 'Trace', 'QueryWindow', 'QueryChart']) expect(exists('src', 'lib', 'components', c + '.svelte'), c).toBe(false);
   });
 });
 
@@ -76,55 +83,26 @@ describe('extension tools', () => {
   });
 });
 
-describe('legacy lifecycle in the registry', () => {
-  it('starts a legacy extension that is on, hands it the settings, stops it when switched off', async () => {
+describe('the bundled extensions in the registry', () => {
+  it('all load at runtime, with no error, and give no tool twice', async () => {
     vi.resetModules();
     process.env.HOOKED_DATA_DIR = TMP;
     process.env.HOOKED_EXTENSIONS_DIR = path.join(TMP, 'installed');
     delete process.env.HOOKED_BUNDLED_EXTENSIONS_DIR;
-    const [a, ...rest] = LEGACY.map((m) => m.id);
-    const calls = [];
-    vi.doMock(`../extensions/${a}/server/index.js`, () => ({ default: {
-      start: (arg) => calls.push(['start', arg.service, typeof arg.settings]),
-      stop: () => calls.push(['stop']),
-      applySettings: () => calls.push(['apply']),
-    } }));
-    // the other legacy extensions' loops stay off during the test
-    for (const id of rest) vi.doMock(`../extensions/${id}/server/index.js`, () => ({ default: {} }));
     delete globalThis[Symbol.for('hooked.extensions')];
     const ext = await import('../server/extensions.js');
-    await ext.bootExtensions({ service: true });
-    ext.applyExtensionSettings({ extensions: { [a]: true } });
-    ext.applyExtensionSettings({ extensions: { [a]: false } });
-    ext.applyExtensionSettings({ extensions: { [a]: false } });
-    ext.applyExtensionSettings({ extensions: {} });
-    expect(calls).toEqual([['start', true, 'object'], ['apply'], ['stop'], ['start', true, 'object']]);
-
+    await ext.bootExtensions({ service: false });
     const listed = ext.listExtensions({ extensions: {} });
     expect(listed.rejected).toEqual([]);
     expect(listed.extensions.map((e) => e.id)).toEqual(FOLDERS);
-    for (const id of LEGACY.map((m) => m.id)) {
-      expect(listed.extensions.find((e) => e.id === id)).toMatchObject({ legacy: true, source: 'bundled', pageModule: null });
-    }
-    expect(listed.extensions.find((e) => e.id === 'cron')).toMatchObject({ legacy: false });
+    for (const e of listed.extensions) expect(e, e.id).toMatchObject({ legacy: false, source: 'bundled', errors: [] });
+    expect(ext.reservedTags()).toEqual(['incognito', 'pr-approved', 'pr-changes-requested']);
+    const tools = listed.extensions.flatMap((e) => e.tools);
+    expect(new Set(tools).size).toBe(tools.length);
+    delete globalThis[Symbol.for('hooked.extensions')];
+  }, 60000);
 
-    for (const id of LEGACY.map((m) => m.id)) vi.doUnmock(`../extensions/${id}/server/index.js`);
-  }, 30000);
-
-  it('a legacy API answers extension_off while its extension is off', async () => {
-    const { writeSettings } = await import('../server/settings.js');
-    const { gated } = await import('../src/lib/server/extensions.js');
-    const [a] = LEGACY.map((m) => m.id);
-    const handler = gated(a, () => new Response('on'));
-    writeSettings({ extensions: { [a]: false } });
-    const off = await handler({});
-    expect(off.status).toBe(404);
-    expect(await off.json()).toMatchObject({ code: 'extension_off' });
-    writeSettings({ extensions: { [a]: true } });
-    expect(await (await handler({})).text()).toBe('on');
-  });
-
-  it('an installed folder cannot claim to be legacy', async () => {
+  it('a folder that still says legacy is rejected', async () => {
     vi.resetModules();
     const installed = path.join(TMP, 'installed2');
     fs.mkdirSync(path.join(installed, 'sneaky'), { recursive: true });

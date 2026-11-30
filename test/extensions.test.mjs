@@ -174,6 +174,19 @@ describe('what the registry refuses', () => {
     ['bad-new', { 'extension.json': manifest('bad-new', { page: { key: 'new' } }) }, 'page.key "new" is a core page'],
     ['bad-select', { 'extension.json': manifest('bad-select', { contributes: { settings: [{ key: 'k', label: 'K', type: 'select', options: [{ value: 5, label: 'five' }] }] } }) }, 'select options need text values'],
     ['bad-tool', { 'extension.json': manifest('bad-tool'), 'tools.cjs': "module.exports = () => ({ tools: [{ name: 'list_sessions', description: 'x', inputSchema: { type: 'object' } }] });" }, 'tool "list_sessions" is already provided by hooked'],
+    ['bad-section', { 'extension.json': manifest('bad-section', { contributes: { settingsSection: { order: 1 } } }) }, 'settingsSection needs a title'],
+    ['no-section-ui', { 'extension.json': manifest('no-section-ui', { contributes: { settingsSection: { title: 'X' } } }) }, 'settingsSection needs ui/Settings.svelte'],
+    ['bad-claude', { 'extension.json': manifest('bad-claude', { claudeAccount: 'yes' }) }, 'claudeAccount must be true or false'],
+    ['bad-lens', { 'extension.json': manifest('bad-lens', { contributes: { lens: { key: 'review', label: 'R' } } }) }, 'is a core lens'],
+    ['bad-kbd', { 'extension.json': manifest('bad-kbd', { contributes: { lens: { key: 'x-ray', label: 'X', kbd: '3' } } }) }, 'is taken or not a digit'],
+    ['no-lens-ui', { 'extension.json': manifest('no-lens-ui', { contributes: { lens: { key: 'x-ray', label: 'X' } } }) }, 'lens needs ui/Lens.svelte'],
+    ['chip-no-window', { 'extension.json': manifest('chip-no-window', { contributes: { toolChip: [{ match: 'x$', label: 'V' }] } }) }, 'contributes.window is missing'],
+    ['bad-chip', { 'extension.json': manifest('bad-chip', { contributes: { window: {}, toolChip: [{ match: '(', label: 'V' }] } }) }, 'not a regular expression'],
+    ['bad-block', { 'extension.json': manifest('bad-block', { contributes: { window: {}, codeBlock: [{ lang: 'sql', label: 'V', needsMeta: '[' }] } }) }, 'not a regular expression'],
+    ['no-window-ui', { 'extension.json': manifest('no-window-ui', { contributes: { window: {} } }) }, 'window needs ui/Window.svelte'],
+    ['bad-when', { 'extension.json': manifest('bad-when', { toolsWhen: 'a b' }) }, 'toolsWhen must name a setting'],
+    ['bad-tags', { 'extension.json': manifest('bad-tags', { contributes: { tags: ['Not A Tag'] } }) }, 'tags must be a list of tag names'],
+    ['hidden-import', { 'extension.json': manifest('hidden-import'), 'server/index.js': "const r = /^[\"']/; import x from '#server/agent.js';" }, 'import not allowed (#server/agent.js)'],
   ])('%s', async (id, files, error) => {
     place(id, files);
     expect(await ext.reloadExtension(id)).toEqual({ id, state: 'rejected' });

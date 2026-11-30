@@ -76,9 +76,17 @@ describe('facades (EXTENSION_API ' + 1 + ')', () => {
   it('ctx', () => {
     expect(EXTENSION_API).toBe(1);
     expect(Object.keys(buildContext({ id: 'x', service: false, settings: () => ({}) })).sort()).toEqual([
-      'LAUNCH_PERMISSION_MODES', 'agentAlive', 'agentBusy', 'agentPendingAsk', 'api', 'dataDir', 'deliverReply',
-      'err400', 'fail', 'hookedDir', 'hookedSettings', 'id', 'json', 'killSession', 'launchSession', 'log', 'ok',
-      'readJson', 'readTags', 'service', 'setTags', 'settings', 'toPromise',
+      'DIGEST_PROMPT_PREFIX', 'LAUNCH_PERMISSION_MODES', 'accountLimit', 'agentAlive', 'agentBusy', 'agentLastProse',
+      'agentPendingAsk', 'agentTranscriptPath', 'api', 'attachWorktreeSession', 'autoNameBranch', 'broadcast',
+      'buildConversation', 'buildStats', 'createWorktree', 'currentUtilization', 'dataDir', 'deliverReply',
+      'engineForSession', 'engineOf', 'err400', 'fail', 'findGitConfig', 'findSessionAny', 'ghGraphql', 'ghRest',
+      'ghViewMany', 'headChecks', 'home', 'hookedDir', 'hookedSettings', 'id', 'interruptSession', 'isInsidePath',
+      'isValidModelArg', 'json', 'killSession', 'launchSession', 'liveSessionCwds', 'log', 'loginEnv', 'modelJson',
+      'objFromBraces', 'ok', 'openWindow', 'parseItemUrl', 'piAgentDir', 'projectsDir', 'readJson',
+      'readSessionMeta', 'readTags', 'readWorktreeRegistry', 'removeWorktree', 'renameGroup', 'reservedTags',
+      'resolveClaudeBin', 'resultEnvelope', 'runClaude', 'runPiHeadless', 'scanAllSessions', 'service',
+      'sessionIdForLaunchKey', 'sessionTranscriptPath', 'setSessionMeta', 'setTags', 'settings',
+      'sweepStaleTmpPacks', 'toPromise', 'worktreeOf', 'writeHookedSettings',
     ]);
   });
 

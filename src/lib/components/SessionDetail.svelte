@@ -10,7 +10,8 @@
   import { copyText } from '#lib/clipboard.js';
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
-  import { sessionMenuActions, runSessionAction } from '#lib/extensions.svelte.js';
+  import { extensions, sessionMenuActions, runSessionAction } from '#lib/extensions.svelte.js';
+  import ExtensionLens from './ExtensionLens.svelte';
   import { ui, data, settings, loadSessions, openModal, sessionTitle, sessionTags, renameSession, toggleFocus, splitWithMostRecent, canSplit, toggleArchive, isArchived, unarchive } from '#lib/state.svelte.js';
   import { getSessionDelta, setMode, setModelEffort, setAutoApprove, openInEditor, openInGhostty, fork, launch, deleteSession, removeWorktree, restartClaudeSession, connectSessionStream, listTerminals, openTerminal, killTerminal, getProviderOptions } from '#lib/api.js';
   import { promptCacheState } from '#lib/promptCache.js';
@@ -26,7 +27,6 @@
   import Dock from './Dock.svelte';
   import Terminal from './Terminal.svelte';
   import Mcp from './Mcp.svelte';
-  import Trace from './Trace.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import { editorFor } from '#lib/editors.js';
   import { providerInfo, providerEngine, can } from '#lib/providers.js';
@@ -122,12 +122,16 @@
   // session est pilotée en processus par l'Agent SDK et tout son fil passe par Converse.
   // MCP était une page de nav avec son propre sélecteur de projet : les scopes MCP étant
   // par-répertoire, la lentille prend le projet de la session et le sélecteur disparaît.
-  const LENSES = [
+  // Then the lenses of the active extensions (contributes.lens: Trace…), by key.
+  const CORE_LENSES = [
     { key: 'chat', icon: 'converse', label: 'Converse', kbd: '1' },
     { key: 'review', icon: 'ship', label: 'Review', kbd: '3' },
     { key: 'mcp', icon: 'mcp', label: 'MCP', kbd: '4' },
-    { key: 'trace', icon: 'activity', label: 'Trace', kbd: '5' },
   ];
+  const extLenses = $derived(extensions.list.filter((e) => e.active && e.lensModule)
+    .map((e) => ({ key: e.lens.key, icon: e.lens.icon || e.icon, label: e.lens.label, kbd: e.lens.kbd || '', ext: e }))
+    .sort((a, b) => a.key.localeCompare(b.key)));
+  const LENSES = $derived([...CORE_LENSES, ...extLenses]);
   const lensCount = $derived({
     chat: (s?.messages || []).length,
     review: (s?.changes || []).length,
@@ -136,6 +140,8 @@
   // session avec un autre ?lens= bascule la lentille sans remount. `?lens=ship` / `?lens=branch`
   // (the two lenses Review replaced) still land on Review; an unknown key leaves the lens alone.
   const LENS_ALIAS = { ship: 'review', branch: 'review' };
+  // The lens of an extension switched off (or uninstalled) goes back to Converse.
+  $effect(() => { if (extensions.loaded && !LENSES.some((l) => l.key === tab)) untrack(() => { tab = 'chat'; }); });
   $effect(() => {
     const raw = page.url.searchParams.get('lens');
     const lens = LENS_ALIAS[raw] || raw;
@@ -401,7 +407,7 @@
   //  • 1, 3, 4, 5 (hors saisie) : bascule de lentille (Converse / Review / MCP / Trace) ;
   //  • Échap dans la vue chat (hors textarea — le composer gère lui-même quand il a le focus) :
   //    interrompt Claude et recharge le dernier prompt pour l'éditer, comme dans le CLI.
-  const LENS_KEYS = { 1: 'chat', 3: 'review', 4: 'mcp', 5: 'trace' };
+  const LENS_KEYS = $derived(Object.fromEntries(LENSES.filter((l) => l.kbd).map((l) => [l.kbd, l.key])));
   function onWindowKey(e) {
     if (ui.modal) return;
     if (inSplit && !focused) return; // in split, only the focused pane reacts to keys
@@ -954,10 +960,10 @@
     <div class="subtabs lenses">
       {#each LENSES as l (l.key)}
         <button class="subtab" class:active={tab === l.key} onclick={() => { tab = l.key; }}
-                title="{l.label} — key {l.kbd}">
+                title={l.kbd ? `${l.label} — key ${l.kbd}` : l.label}>
           <Icon name={l.icon} size={14} /> {l.label}
           {#if lensCount[l.key]}<span class="count">{lensCount[l.key]}</span>{/if}
-          <kbd class="lens-kbd">{l.kbd}</kbd>
+          {#if l.kbd}<kbd class="lens-kbd">{l.kbd}</kbd>{/if}
         </button>
       {/each}
     </div>
@@ -1062,12 +1068,14 @@
       {/if}
     </div>
 
-    <!-- Trace lens: tool calls as a timed waterfall, input/output on click. -->
-    <div class="pane" class:active={tab === 'trace'}>
-      {#if seen.trace}
-        <Trace {id} version={s.lastActivity} active={tab === 'trace'} />
-      {/if}
-    </div>
+    <!-- Extension lenses (Trace: tool calls as a timed waterfall, input/output on click). -->
+    {#each extLenses as l (l.key)}
+      <div class="pane" class:active={tab === l.key}>
+        {#if seen[l.key]}
+          <ExtensionLens ext={l.ext} {id} session={s} version={s.lastActivity} active={tab === l.key} />
+        {/if}
+      </div>
+    {/each}
 
   </div>
 

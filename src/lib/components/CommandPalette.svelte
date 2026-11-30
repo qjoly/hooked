@@ -32,10 +32,10 @@
     { id: 'nav:deck', label: 'Go to Deck', section: 'Navigation', icon: 'deck', action: () => goto('/') },
     { id: 'nav:sessions', label: 'Go to Sessions', section: 'Navigation', icon: 'sessions', action: () => goto('/sessions') },
     { id: 'nav:new', label: 'New session', section: 'Navigation', icon: 'plus', action: () => goto('/new') },
-    // One per page of the navigation, extensions included (src/lib/nav.js). Mémoire = ~/.claude
-    // (Claude-only) : absente de la palette quand aucun binaire claude.
+    // One per page of the navigation, extensions included (src/lib/nav.js). A page about the Claude
+    // account (extension.json `claudeAccount`, e.g. Memory) is left out when nothing uses it.
     ...navTabsWith(extensionTabs())
-      .filter((t) => t.key !== 'sessions' && (t.key !== 'memory' || usesClaudeAccount(data.providers, data.providerList)))
+      .filter((t) => t.key !== 'sessions' && (!t.claudeAccount || usesClaudeAccount(data.providers, data.providerList)))
       .map((t) => ({ id: 'nav:' + t.key, label: 'Go to ' + t.label, section: 'Navigation', icon: t.icon, action: () => goto(t.href) })),
     { id: 'nav:settings', label: 'Go to Settings', section: 'Navigation', icon: 'settings', action: () => goto('/settings') },
   ]);

@@ -14,10 +14,8 @@
  * Every hook an extension exposes (start, stop, applySettings, available, listeners, handlers) is
  * wrapped: an exception lands in the extension's `errors` and the log, never in the core.
  *
- * A *legacy* extension (bundled, `"legacy": true`: Flows, GitHub, incident.io) predates the
- * contract: it imports the core through #server/* and #lib/*, keeps its route shims in src/routes
- * and is compiled into the service build. It gets the same switch, listing and tools; only its code
- * is not hot-loaded.
+ * Every extension, bundled or installed, follows the same contract: nothing of one is compiled
+ * into hooked's build.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,15 +34,14 @@ import { NAV_KEYS } from '../src/lib/nav.js';
 
 // Left to the runtime: the bundler must not try to resolve an extension at build time.
 const nativeImport = (url) => import(/* @vite-ignore */ url);
-// Legacy lifecycles are part of the build. Lazy: only the ids whose manifest says `legacy` are
-// imported, so Cron's copy here is never run.
-const LEGACY_LIFECYCLES = import.meta.glob('../extensions/*/server/index.js', { import: 'default' });
 
 const CACHE_DIR = path.join(HOOKED_DIR, 'extension-cache');
 const SETTINGS_DIR = path.join(HOOKED_DIR, 'extension-settings');
 const RESERVED_PAGES = new Set([...NAV_KEYS, 'deck', 'settings', 'session', 'sessions', 'api', '_ext', 'board', 'render', 'new']);
 const SETTING_TYPES = ['bool', 'number', 'string', 'select', 'list'];
 const MENU_WHEN = ['any', 'driven', 'live'];
+// The session lenses of the core: an extension lens takes neither their key nor their key binding.
+const CORE_LENSES = { chat: '1', review: '3', mcp: '4' };
 const SKIPPED_ENTRIES = new Set(['test', 'node_modules', '.origin.json']);
 
 // Pinned on globalThis: Vite re-executes this file after a change in `npm run live`, and the
@@ -117,13 +114,39 @@ function manifestError(m, folder) {
   if (!EXTENSION_ID.test(m.id)) return `invalid id "${m.id}"`;
   if (typeof m.label !== 'string' || !m.label) return 'label missing';
   if (m.api !== EXTENSION_API) return `api ${m.api}, hooked offers ${EXTENSION_API}`;
-  if (m.legacy != null && typeof m.legacy !== 'boolean') return 'legacy must be true or false';
+  if (m.legacy) return 'legacy extensions are no longer supported: follow the contract (docs/extensions.md)';
+  if (m.claudeAccount != null && typeof m.claudeAccount !== 'boolean') return 'claudeAccount must be true or false';
+  if (m.toolsWhen != null && !(typeof m.toolsWhen === 'string' && /^[A-Za-z]\w*(\.\w+)*$/.test(m.toolsWhen))) return 'toolsWhen must name a setting (a.b.c)';
   if (m.page != null) {
     if (typeof m.page.key !== 'string' || !EXTENSION_ID.test(m.page.key)) return 'page.key missing or invalid';
     if (RESERVED_PAGES.has(m.page.key)) return `page.key "${m.page.key}" is a core page`;
   }
   const c = m.contributes || {};
   for (const s of c.settings || []) { const e = settingError(s); if (e) return e; }
+  if (c.settingsSection != null) {
+    const sec = c.settingsSection;
+    if (!sec || typeof sec.title !== 'string' || !sec.title) return 'settingsSection needs a title';
+    if (sec.order != null && typeof sec.order !== 'number') return 'settingsSection.order must be a number';
+    if (sec.claudeAccount != null && typeof sec.claudeAccount !== 'boolean') return 'settingsSection.claudeAccount must be true or false';
+  }
+  if (c.window != null && (typeof c.window !== 'object' || Array.isArray(c.window))) return 'window must be an object';
+  if (c.lens != null) {
+    const l = c.lens;
+    if (!l || !EXTENSION_ID.test(String(l.key || '')) || typeof l.label !== 'string') return 'lens needs a key and a label';
+    if (l.key in CORE_LENSES) return `lens.key "${l.key}" is a core lens`;
+    if (l.kbd != null && !(/^[2-9]$/.test(l.kbd) && !Object.values(CORE_LENSES).includes(l.kbd))) return `lens.kbd "${l.kbd}" is taken or not a digit`;
+  }
+  for (const chip of c.toolChip || []) {
+    if (!chip || typeof chip.match !== 'string' || typeof chip.label !== 'string') return 'a toolChip entry needs match and label';
+    try { new RegExp(chip.match); } catch (_) { return `toolChip ${chip.label}: match is not a regular expression`; }
+    if (!c.window) return 'toolChip opens the window: contributes.window is missing';
+  }
+  for (const b of c.codeBlock || []) {
+    if (!b || typeof b.lang !== 'string' || typeof b.label !== 'string') return 'a codeBlock entry needs lang and label';
+    try { new RegExp(b.lang); if (b.needsMeta != null) new RegExp(b.needsMeta); } catch (_) { return `codeBlock ${b.label}: not a regular expression`; }
+    if (!c.window) return 'codeBlock opens the window: contributes.window is missing';
+  }
+  if (c.tags != null && !(Array.isArray(c.tags) && c.tags.every((t) => typeof t === 'string' && /^[a-z0-9][a-z0-9-]{0,23}$/.test(t)))) return 'tags must be a list of tag names';
   for (const a of c.sessionMenu || []) {
     if (!a || typeof a.id !== 'string' || typeof a.label !== 'string' || typeof a.post !== 'string') return 'a sessionMenu entry needs id, label and post';
     if (a.when != null && !MENU_WHEN.includes(a.when)) return `sessionMenu ${a.id}: when must be one of ${MENU_WHEN.join(', ')}`;
@@ -131,7 +154,43 @@ function manifestError(m, folder) {
   return null;
 }
 
-const IMPORT_RE = /\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s+['"]([^'"]+)['"]/gm;
+// The modules a source file names: `from '…'`, `import '…'`, `import('…')`, `require('…')`, read in
+// code only. Strings and comments are skipped, so a tool description quoting `require("x")` (the
+// Luau example of show_panel) is not taken for an import.
+const SPEC_AT = /^(?:from|import|require)\s*\(?\s*(['"])/;
+function importSpecs(src) {
+  const out = [];
+  for (let i = 0; i < src.length; ) {
+    const c = src[i];
+    if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); if (i < 0) break; continue; }
+    if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i + 2); if (i < 0) break; i += 2; continue; }
+    if (c === '/' && /[(,=:[!&|?{};+\-*%<>~^]$|^$/.test(src.slice(0, i).trimEnd().slice(-1))) {
+      // A regex literal (a quote in it must not open a string).
+      for (i++; i < src.length && src[i] !== '/' && src[i] !== '\n'; i++) {
+        if (src[i] === '\\') i++;
+        else if (src[i] === '[') while (++i < src.length && src[i] !== ']') if (src[i] === '\\') i++;
+      }
+      i++;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++;
+      i++;
+      continue;
+    }
+    const m = /[\w$.]/.test(src[i - 1] || '') ? null : SPEC_AT.exec(src.slice(i, i + 40));
+    if (m) {
+      const start = i + m[0].length;
+      const end = src.indexOf(m[1], start);
+      if (end < 0) break;
+      out.push(src.slice(start, end));
+      i = end + 1;
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
 
 // Server code may only name node:* built-ins, the page only the shared runtime; nothing may leave
 // the folder. The page compiler enforces the page rule again on what it actually bundles.
@@ -139,9 +198,10 @@ function importError(dir) {
   for (const rel of walkFiles(dir)) {
     if (!/\.(m?js|cjs|svelte)$/.test(rel)) continue;
     const isPage = rel.startsWith('ui/');
-    const src = fs.readFileSync(path.join(dir, rel), 'utf8');
-    for (const m of src.matchAll(IMPORT_RE)) {
-      const spec = m[1] || m[2] || m[3] || m[4];
+    let src = fs.readFileSync(path.join(dir, rel), 'utf8');
+    // In a component, only its scripts import; the markup is text.
+    if (rel.endsWith('.svelte')) src = [...src.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
+    for (const spec of importSpecs(src)) {
       if (spec.startsWith('.')) {
         const target = path.resolve(path.dirname(path.join(dir, rel)), spec);
         if (!target.startsWith(dir + path.sep)) return `${rel}: import leaves the extension folder (${spec})`;
@@ -162,8 +222,7 @@ function scanFolder({ id, dir, source }) {
   try { manifest = readManifest(dir); } catch (e) {
     return { id, dir, source, error: 'extension.json: ' + (e.message || e) };
   }
-  const legacyError = manifest?.legacy && source !== 'bundled' ? 'legacy is for extensions bundled with hooked' : null;
-  const error = manifestError(manifest, id) || legacyError || (manifest.legacy ? null : importError(dir));
+  const error = manifestError(manifest, id) || importError(dir);
   return error ? { id, dir, source, manifest, error } : { id, dir, source, manifest, hash: folderHash(dir) };
 }
 
@@ -266,25 +325,7 @@ function pageClash(scan) {
   return other ? `page.key "${key}" is already used by ${other.id}` : null;
 }
 
-async function loadLegacyExtension(scan) {
-  const lifecycle = LEGACY_LIFECYCLES[`../extensions/${scan.id}/server/index.js`];
-  const tools = path.join(scan.dir, 'tools.cjs');
-  return {
-    ...scan,
-    srcDir: scan.dir,
-    legacy: true,
-    lifecycle: (await lifecycle?.()) || {},
-    routes: {},
-    running: false,
-    errors: [],
-    tools: fs.existsSync(tools) ? loadToolDefs(tools, STUB_HELPERS).map((t) => t.name) : [],
-    page: null,
-    ctx: null,
-  };
-}
-
 async function loadExtension(scan) {
-  if (scan.manifest.legacy) return loadLegacyExtension(scan);
   const srcDir = snapshot(scan);
   const has = (rel) => fs.existsSync(path.join(srcDir, rel));
   const importFrom = async (rel) => (has(rel) ? (await nativeImport(pathToFileURL(path.join(srcDir, rel)).href)).default : null);
@@ -295,15 +336,22 @@ async function loadExtension(scan) {
     lifecycle: (await importFrom('server/index.js')) || {},
     routes: {},
     running: false,
-    legacy: false,
     errors: [],
     tools: has('tools.cjs') ? loadToolDefs(path.join(srcDir, 'tools.cjs'), STUB_HELPERS).map((t) => t.name) : [],
     page: null,
   };
-  entry.ctx = buildContext({ id: scan.id, service: REG.service, settings: () => readExtensionSettings(scan.id, schema) });
+  entry.ctx = buildContext({ id: scan.id, service: REG.service, settings: () => readExtensionSettings(scan.id, schema), reservedTags });
   const apiFactory = await importFrom('api.js');
   if (apiFactory) entry.routes = apiFactory(entry.ctx) || {};
-  if (scan.manifest.page) entry.page = await compileExtensionPage({ id: scan.id, hash: scan.hash, srcDir });
+  const section = !!scan.manifest.contributes?.settingsSection;
+  const window = !!scan.manifest.contributes?.window;
+  const lens = !!scan.manifest.contributes?.lens;
+  if (section && !has('ui/Settings.svelte')) throw new Error('settingsSection needs ui/Settings.svelte');
+  if (lens && !has('ui/Lens.svelte')) throw new Error('lens needs ui/Lens.svelte');
+  if (window && !has('ui/Window.svelte')) throw new Error('window needs ui/Window.svelte');
+  if (scan.manifest.page || section || window || lens) {
+    entry.page = await compileExtensionPage({ id: scan.id, hash: scan.hash, srcDir, page: !!scan.manifest.page, settings: section, window, lens });
+  }
   return entry;
 }
 
@@ -330,10 +378,21 @@ function activate(entry) {
   if (entry.running) return;
   entry.errors = [];
   entry.running = true;
-  // A legacy lifecycle gets { service, settings }, not ctx: GitHub, Flows and incident.io read that.
-  const arg = entry.legacy ? { service: REG.service, settings: readSettings() } : entry.ctx;
-  guard(entry, 'start', () => entry.lifecycle.start?.(arg));
+  guard(entry, 'start', () => entry.lifecycle.start?.(entry.ctx));
   subscribeExtension(entry.id, entry.lifecycle.on);
+  // Started after the boot's resume of driven sessions: its afterResume runs now.
+  if (REG.resumed) guard(entry, 'afterResume', () => entry.lifecycle.afterResume?.(entry.ctx));
+}
+
+// The boot resumed the driven sessions (or had none to resume): every running extension's
+// `afterResume(ctx)` runs once, now; one started later runs it at its start. That is where an
+// extension adopts work that needs the sessions back (Flows' runs).
+function extensionsAfterResume() {
+  if (REG.resumed) return;
+  REG.resumed = true;
+  for (const entry of REG.loaded.values()) {
+    if (entry.running) guard(entry, 'afterResume', () => entry.lifecycle.afterResume?.(entry.ctx));
+  }
 }
 
 function deactivate(entry) {
@@ -379,7 +438,7 @@ async function reloadNow(id) {
   if (next) {
     REG.loaded.set(id, next);
     if (enabled(next) && available(next)) activate(next);
-    console.log(`[hooked] extension ${id}: loaded ${next.hash} (${next.source})${next.page ? `, page ${next.page.cached ? 'cached' : `compiled in ${next.page.ms} ms`}` : ''}`);
+    console.log(`[hooked] extension ${id}: loaded ${next.hash} (${next.source})${next.page ? `, UI ${next.page.cached ? 'cached' : `compiled in ${next.page.ms} ms`}` : ''}`);
   } else if (old && !scan) {
     console.log(`[hooked] extension ${id}: unloaded`);
   }
@@ -400,23 +459,16 @@ async function bootExtensions({ service = false, watch = false } = {}) {
   REG.service = !!service;
   REG.booted = true;
   onSessionArchived('extensions', (sessionId) => emitExtensionEvent('session:archived', { sessionId }));
-  // Legacy extensions first: they load in a few ms, while a page compile can take seconds, and
-  // their static API routes answer `extension_off` until they are loaded.
-  const ids = [...new Set([...idsOnDisk(), ...REG.loaded.keys()])];
-  const legacy = (id) => { try { return readManifest(locate(id).winner.dir).legacy === true; } catch (_) { return false; } };
-  for (const id of [...ids.filter(legacy), ...ids.filter((id) => !legacy(id))]) await reloadExtension(id);
+  for (const id of [...new Set([...idsOnDisk(), ...REG.loaded.keys()])]) await reloadExtension(id);
   if (watch) watchRoots();
 }
 
-// Starts the extensions switched on, stops the ones switched off. No restart. A legacy extension
-// that stays on gets hooked's settings: GitHub's PR review tags follow them.
+// Starts the extensions switched on, stops the ones switched off. No restart.
 function applyExtensionSettings(settings = readSettings()) {
   if (!REG.booted) return;
   for (const entry of REG.loaded.values()) {
-    const wasRunning = entry.running;
     if (enabled(entry, settings) && available(entry)) activate(entry);
     else deactivate(entry);
-    if (wasRunning && entry.running && entry.legacy) guard(entry, 'applySettings', () => entry.lifecycle.applySettings?.(settings));
   }
   notify();
 }
@@ -430,8 +482,7 @@ function watchRoots() {
       fs.mkdirSync(root.dir, { recursive: true });
       const w = fs.watch(root.dir, { recursive: true }, (_ev, file) => {
         const id = String(file || '').split(path.sep)[0];
-        // Vite reloads a legacy extension's code itself; restarting its loops on every edit would not.
-        if (!EXTENSION_ID.test(id) || REG.loaded.get(id)?.legacy) return;
+        if (!EXTENSION_ID.test(id)) return;
         clearTimeout(timers.get(id));
         timers.set(id, setTimeout(() => { timers.delete(id); reloadExtension(id).catch(() => {}); }, 300));
       });
@@ -456,11 +507,20 @@ function describe(entry, settings) {
   return {
     id: entry.id, label: m.label, version: m.version || '', description: m.description || '', icon: m.icon || 'package',
     page: m.page || null,
+    claudeAccount: m.claudeAccount === true,
     pageModule: entry.page?.url || null,
+    settingsSection: m.contributes?.settingsSection || null,
+    settingsModule: entry.page?.settingsUrl || null,
+    window: m.contributes?.window || null,
+    windowModule: entry.page?.windowUrl || null,
+    lens: m.contributes?.lens || null,
+    lensModule: entry.page?.lensUrl || null,
+    toolChip: m.contributes?.toolChip || [],
+    codeBlock: m.contributes?.codeBlock || [],
     desktop: m.desktop || null,
     settings: schemaOf(m),
     sessionMenu: m.contributes?.sessionMenu || [],
-    source: entry.source, legacy: entry.legacy, origin: readOrigin(entry.dir), hash: entry.hash,
+    source: entry.source, legacy: false, origin: readOrigin(entry.dir), hash: entry.hash,
     enabled: enabled(entry, settings), available: available(entry), active: isActive(entry, settings),
     tools: entry.tools,
     errors: entry.errors,
@@ -478,7 +538,7 @@ function pendingOnDisk() {
     const e = REG.loaded.get(f.id);
     if (REG.rejected.has(f.dir)) continue;
     if (!e) { if (locate(f.id).winner?.dir === f.dir) out.push({ id: f.id, dir: f.dir, state: 'on disk, not loaded yet' }); continue; }
-    if (!e.legacy && e.dir === f.dir && folderHash(f.dir) !== e.hash) out.push({ id: f.id, dir: f.dir, state: 'changed on disk, not reloaded yet' });
+    if (e.dir === f.dir && folderHash(f.dir) !== e.hash) out.push({ id: f.id, dir: f.dir, state: 'changed on disk, not reloaded yet' });
   }
   for (const e of REG.loaded.values()) {
     if (!fs.existsSync(path.join(e.dir, 'extension.json'))) out.push({ id: e.id, dir: e.dir, state: 'removed from disk, still loaded' });
@@ -509,9 +569,17 @@ function extensionAvailability() {
   return Object.fromEntries([...REG.loaded.values()].map((e) => [e.id, available(e)]));
 }
 
+// `toolsWhen` names a key of hooked's settings (dotted path) that must be true at launch for the
+// extension's tools to be offered: a feature whose tools always depended on a setting
+// (Show your work → showWork) keeps that behaviour.
+function toolsWanted(entry, settings) {
+  const key = entry.manifest.toolsWhen;
+  return !key || key.split('.').reduce((o, k) => (o == null ? o : o[k]), settings) === true;
+}
+
 function extensionToolFiles(settings = readSettings()) {
   return [...REG.loaded.values()]
-    .filter((e) => isActive(e, settings) && e.tools.length)
+    .filter((e) => isActive(e, settings) && e.tools.length && toolsWanted(e, settings))
     .sort((a, b) => a.id.localeCompare(b.id))
     .map((e) => ({ id: e.id, order: e.manifest.page?.order ?? 1000, file: path.join(e.srcDir, 'tools.cjs') }));
 }
@@ -523,6 +591,33 @@ function sessionToolFiles(order = 'id', settings = readSettings()) {
   const files = extensionToolFiles(settings);
   if (order === 'page') files.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   return files.map((x) => x.file);
+}
+
+// Text the active extensions add to the MCP server's instructions (lifecycle
+// `instructions(settings)` with hooked's settings at launch, a string or nothing), by id, joined by a blank line. Decided at launch, like the tools; it is part
+// of the prompt prefix of the sessions launched afterwards.
+function sessionInstructions(settings = readSettings()) {
+  return [...REG.loaded.values()]
+    .filter((e) => isActive(e, settings) && typeof e.lifecycle.instructions === 'function')
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((e) => guard(e, 'instructions', () => e.lifecycle.instructions(settings)))
+    .filter((t) => typeof t === 'string' && t)
+    .join('\n\n');
+}
+
+// Status tags some feature owns (`incognito`, and extension.json `contributes.tags`: GitHub's
+// pr-approved…): tag suggestions leave them out. Listed for every loaded extension, on or off: the
+// tags stay on sessions after it is switched off.
+function reservedTags() {
+  return [...new Set(['incognito', ...[...REG.loaded.values()].flatMap((e) => e.manifest.contributes?.tags || [])])].sort();
+}
+
+// A manual "Suggest tags" (POST /api/tags { suggest }): asked to the first active extension, by id,
+// whose lifecycle has `suggestTags(sessionId)` (→ the session's tags). null when none does.
+async function suggestSessionTags(sessionId, settings = readSettings()) {
+  const entry = [...REG.loaded.values()].sort((a, b) => a.id.localeCompare(b.id))
+    .find((e) => isActive(e, settings) && typeof e.lifecycle.suggestTags === 'function');
+  return entry ? { tags: await entry.lifecycle.suggestTags(sessionId) } : null;
 }
 
 function extensionLabel(id) {
@@ -550,6 +645,19 @@ async function dispatchExtensionRoute(id, rest, request) {
   }
 }
 
+// Calls an extension's route from the core, for a client that still uses a core URL (a
+// compatibility forward, removed once that client moves). `search` is the query string (`?a=b`).
+// → { status, data }, or null when no
+// extension has that id. An extension switched off answers 404 `extension_off`, as its own URL does.
+async function callExtensionRoute(id, rest, { method = 'GET', body, search = '' } = {}) {
+  const init = body === undefined ? { method } : { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } };
+  const res = await dispatchExtensionRoute(id, rest, new Request(`http://hooked.local/api/${id}${rest ? '/' + rest : ''}${search}`, init));
+  if (!res) return null;
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* not JSON */ }
+  return { status: res.status, data };
+}
+
 function getExtensionSettings(id) {
   const entry = REG.loaded.get(id);
   if (!entry) return null;
@@ -575,8 +683,8 @@ function saveExtensionSettings(id, input) {
 }
 
 export {
-  bootExtensions, reloadExtension, applyExtensionSettings, listExtensions, extensionEnabled,
-  enabledExtensionIds, extensionAvailability, extensionToolFiles, sessionToolFiles, extensionLabel, dispatchExtensionRoute,
+  bootExtensions, extensionsAfterResume, reloadExtension, applyExtensionSettings, listExtensions, extensionEnabled,
+  enabledExtensionIds, extensionAvailability, extensionToolFiles, sessionToolFiles, sessionInstructions, reservedTags, suggestSessionTags, extensionLabel, dispatchExtensionRoute, callExtensionRoute,
   getExtensionSettings, saveExtensionSettings, setExtensionsNotifier, emitExtensionEvent,
   extensionPageFile,
 };

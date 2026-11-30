@@ -26,7 +26,7 @@
   // (Claude through pi-claude-bridge: same subscription, same 5h / 7d quotas).
   const hasClaude = $derived(usesClaudeAccount(data.providers, data.providerList));
   // A switched-off extension's page is gone from both (Settings → Extensions).
-  const pages = $derived(navTabsWith(extensionTabs()).filter((t) => pageAvailable(t.key, extensions.list) && (t.key !== 'memory' || hasClaude)));
+  const pages = $derived(navTabsWith(extensionTabs()).filter((t) => pageAvailable(t.key, extensions.list) && (!t.claudeAccount || hasClaude)));
   const tabs = $derived(pages.filter((t) => (settings.navTabs || NAV_KEYS).includes(t.key)));
   const hiddenTabs = $derived(pages.filter((t) => !tabs.includes(t)));
   // On a hidden page, the More button wears that page's name so the bar still says where you are.

@@ -1,5 +1,7 @@
-// Compiles one extension page; run by server/extensionPages.js as a child process, with
-// `node compilePage.mjs <json>` where json = { srcDir, outDir, shared, uiExports }.
+// Compiles the web UI of one extension (its page and its settings section); run by
+// server/extensionPages.js as a child process, with `node compilePage.mjs <json>` where
+// json = { srcDir, outDir, shared, uiExports, entries } and entries maps an output name to a file
+// of ui/ (`{ page: 'Page.svelte', settings: 'Settings.svelte' }`).
 //
 // A process of its own because vite.build() sets process.env.NODE_ENV for its run: inside the
 // service, every session spawned meanwhile inherited NODE_ENV=production (and an `npm ci` run by
@@ -11,7 +13,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 const VIRTUAL = '\0hooked-ext:';
-const { srcDir, outDir, shared, uiExports } = JSON.parse(process.argv[2]);
+const { srcDir, outDir, shared, uiExports, entries } = JSON.parse(process.argv[2]);
 const req = createRequire(path.join(process.cwd(), 'package.json'));
 const load = (spec) => import(pathToFileURL(req.resolve(spec)).href);
 // Imported by compiled components for their side effect only; importing them here would run
@@ -79,7 +81,13 @@ try {
     css: { postcss: {} },
     plugins: [svelte({ configFile: false, compilerOptions: { css: 'injected', runes: true } }), sharedRuntimePlugin(names)],
     build: {
-      lib: { entry: path.join(srcDir, 'ui', 'Page.svelte'), formats: ['es'], fileName: () => 'page.js' },
+      lib: {
+        entry: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, path.join(srcDir, 'ui', file)])),
+        formats: ['es'],
+        fileName: (_format, name) => `${name}.js`,
+      },
+      // Code both entries share lands in a chunk next to them, imported by a relative path.
+      rollupOptions: { output: { chunkFileNames: 'chunk-[hash].js' } },
       outDir,
       emptyOutDir: true,
       copyPublicDir: false,

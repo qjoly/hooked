@@ -600,7 +600,7 @@ export const settings = $state({
   favoriteProjects: [],
   promptLibrary: [], // cf. server/settings.js
   digest: { auto: true, hour: 7, model: '' },
-  // Gestion de la fenêtre 5 h (cf. server/warmup.js) — défauts alignés sur server/settings.js.
+  // Gestion de la fenêtre 5 h (cf. extensions/warmup) — défauts alignés sur server/settings.js.
   warmup: {
     enabled: false, mode: 'auto', at: '06:00', days: [1, 2, 3, 4, 5],
     workHours: [['09:00', '12:00'], ['14:00', '18:00']], model: 'haiku', skipIfWeeklyOver: 90,
@@ -688,10 +688,12 @@ export function startLive() {
     },
     onError: () => { ui.live = false; },
     onTick: scheduleRefresh,
-    // A chart Claude opened with show_query. In incognito, only for a session that is on screen.
-    onShowQuery: ({ spec, session }) => {
-      if (ui.incognito && !data.sessions.some((x) => x.id === session)) return;
-      floating.query = { spec, session };
+    // A window an extension opened (ctx.openWindow: Grafana's show_query…). In incognito, only
+    // for a session that is on screen.
+    onExtensionWindow: ({ extension, props, session }) => {
+      if (session && ui.incognito && !data.sessions.some((x) => x.id === session)) return;
+      if (ui.incognito && !session) return;
+      floating.ext = { id: extension, props };
     },
   });
   // filet : rafraîchit la liste régulièrement même sans évènement
