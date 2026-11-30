@@ -24,7 +24,7 @@ struct RootView: View {
                 NavigationStack(path: $app.path) {
                     SessionsListView(store: sessions)
                         .navigationDestination(for: String.self) { id in
-                            SessionView(id: id, sessions: sessions)
+                            if id == ScheduledView.route { ScheduledView(store: sessions) } else { SessionView(id: id, sessions: sessions) }
                         }
                 }
             } else {
