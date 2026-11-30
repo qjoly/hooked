@@ -92,30 +92,30 @@
 </div>
 
 <style>
-  .gpk-head { margin-bottom: 14px; padding-right: 24px; }
+  .gpk-head { margin-bottom: var(--space-14); padding-right: var(--space-24); }
   .gpk-title { font-size: var(--t-title); line-height: var(--lh-title); font-weight: 800; }
-  .gpk-sub { font-size: var(--t-ui); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  .gpk-sub { font-size: var(--t-ui); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: var(--space-2); }
   .gpk-q {
-    width: 100%; box-sizing: border-box; background: var(--input); border: 1px solid var(--border); border-radius: 9px;
-    padding: 9px 12px; font: inherit; font-size: var(--t-ui); color: var(--text); margin-bottom: 10px;
+    width: 100%; box-sizing: border-box; background: var(--input); border: 1px solid var(--border); border-radius: var(--radius-9);
+    padding: var(--space-9) var(--space-12); font: inherit; font-size: var(--t-ui); color: var(--text); margin-bottom: var(--space-10);
   }
   .gpk-q:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-  .gpk-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-  .gpk-empty { color: var(--muted); font-size: var(--t-ui); padding: 10px 2px; }
+  .gpk-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); }
+  .gpk-empty { color: var(--muted); font-size: var(--t-ui); padding: var(--space-10) var(--space-2); }
   .gpk-row {
-    display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; min-width: 0;
-    background: var(--bg2); border: 1px solid var(--border); border-radius: 10px; color: var(--text);
-    padding: 8px 11px; cursor: pointer; font: inherit; font-size: var(--t-ui);
+    display: flex; align-items: center; gap: var(--space-9); width: 100%; text-align: left; min-width: 0;
+    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-10); color: var(--text);
+    padding: var(--space-8) var(--space-11); cursor: pointer; font: inherit; font-size: var(--t-ui);
   }
   .gpk-row:hover { border-color: var(--accent); background: var(--accent-soft); }
   .gpk-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .gpk-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta); color: var(--muted); }
   .gpk-n { flex: 0 0 auto; font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .gpk-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .gpk-foot { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
   .gpk-detach, .gpk-done {
-    background: var(--chip); color: var(--text); border: 1px solid var(--border); border-radius: 9px;
-    padding: 8px 14px; font: inherit; font-size: var(--t-ui); font-weight: 600; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--chip); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-9);
+    padding: var(--space-8) var(--space-14); font: inherit; font-size: var(--t-ui); font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: var(--space-6);
   }
   .gpk-detach { margin-right: auto; }
   .gpk-detach:hover, .gpk-done:hover { background: var(--hover); }

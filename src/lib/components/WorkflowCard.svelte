@@ -165,10 +165,10 @@
 <style>
   .wf {
     border: 1px solid color-mix(in srgb, var(--background) 42%, var(--border));
-    border-radius: 10px; background: var(--panel); padding: 9px 11px;
+    border-radius: var(--radius-10); background: var(--panel); padding: var(--space-9) var(--space-11);
   }
   .wf-head {
-    display: flex; align-items: baseline; gap: 7px; width: 100%; text-align: left;
+    display: flex; align-items: baseline; gap: var(--space-7); width: 100%; text-align: left;
     background: none; border: none; padding: 0; cursor: pointer; font: inherit; color: var(--text);
   }
   .wf-arrow { color: var(--muted); align-self: center; display: flex; flex: 0 0 auto; }
@@ -181,31 +181,31 @@
   .wf-status {
     flex: 0 0 auto;
     font-size: var(--t-micro); font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase;
-    border: 1px solid var(--muted); border-radius: 999px; padding: 1px 6px; line-height: 1.5;
+    border: 1px solid var(--muted); border-radius: var(--radius-pill); padding: 1px var(--space-6); line-height: 1.5;
     white-space: nowrap;
   }
-  .wf-sum { margin-top: 4px; font-size: var(--t-ui); color: var(--text); }
+  .wf-sum { margin-top: var(--space-4); font-size: var(--t-ui); color: var(--text); }
   /* replié : deux lignes de résumé suffisent à identifier le run sans manger la colonne. */
   .wf-sum.clamp { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   /* jauge d'avancement : agents terminés / agents lancés */
-  .wf-bar { margin-top: 7px; height: 3px; border-radius: 2px; background: var(--bg3); overflow: hidden; }
+  .wf-bar { margin-top: var(--space-7); height: 3px; border-radius: var(--radius-2); background: var(--bg3); overflow: hidden; }
   .wf-bar i { display: block; height: 100%; background: var(--background); transition: width .3s; }
   .wf-stats {
-    margin-top: 6px; display: flex; gap: 8px; flex-wrap: wrap;
+    margin-top: var(--space-6); display: flex; gap: var(--space-8); flex-wrap: wrap;
     font-size: var(--t-micro); color: var(--muted); font-family: var(--mono);
   }
   .wf-ago { margin-left: auto; }
 
   .wf-sec {
-    margin: 12px 0 5px; font-size: var(--t-micro); font-weight: 700; letter-spacing: .05em;
+    margin: var(--space-12) 0 var(--space-5); font-size: var(--t-micro); font-weight: 700; letter-spacing: .05em;
     text-transform: uppercase; color: var(--muted);
   }
-  .wf-note { text-transform: none; letter-spacing: 0; font-weight: 400; font-style: italic; margin-left: 6px; }
+  .wf-note { text-transform: none; letter-spacing: 0; font-weight: 400; font-style: italic; margin-left: var(--space-6); }
 
-  .wf-phases { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .wf-phases { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .wf-phases li {
-    display: flex; align-items: baseline; gap: 7px; padding: 3px 6px;
-    border-radius: 6px; font-size: var(--t-ui);
+    display: flex; align-items: baseline; gap: var(--space-7); padding: var(--space-3) var(--space-6);
+    border-radius: var(--radius-6); font-size: var(--t-ui);
   }
   .wf-phases li.cur { background: var(--bg3); }
   .wf-phases li.cur .wf-pt { font-weight: 700; }
@@ -215,22 +215,22 @@
   }
   .wf-pc {
     font-family: var(--mono); font-size: var(--t-micro); color: var(--muted);
-    background: var(--bg3); border-radius: 5px; padding: 0 5px;
+    background: var(--bg3); border-radius: var(--radius-5); padding: 0 var(--space-5);
   }
   .wf-pd { font-size: var(--t-micro); color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .wf-group {
-    margin: 8px 0 3px; font-size: var(--t-micro); font-weight: 600; color: var(--muted); font-family: var(--mono);
+    margin: var(--space-8) 0 var(--space-3); font-size: var(--t-micro); font-weight: 600; color: var(--muted); font-family: var(--mono);
   }
 
   .wa { border-top: 1px solid var(--border); }
   .wa:first-of-type { border-top: none; }
   .wa > summary {
-    display: flex; align-items: center; gap: 7px; cursor: pointer; padding: 5px 2px;
+    display: flex; align-items: center; gap: var(--space-7); cursor: pointer; padding: var(--space-5) var(--space-2);
     list-style: none; font-size: var(--t-ui);
   }
   .wa > summary::-webkit-details-marker { display: none; }
-  .wa > summary:hover { background: var(--bg3); border-radius: 6px; }
+  .wa > summary:hover { background: var(--bg3); border-radius: var(--radius-6); }
   .wa-st { align-self: center; display: flex; flex: 0 0 auto; }
   /* label et compteurs EMPILÉS : sur ~280 px de dock, « fix:backup-restore · opus-5 · 30.6k tok ·
      1m 2s » sur une ligne casse le label lettre à lettre et pousse les chiffres hors de la carte. */
@@ -245,23 +245,23 @@
   }
   .wa-i {
     flex: 0 0 auto; font-family: var(--mono); font-size: var(--t-micro); color: var(--muted);
-    background: var(--bg3); border-radius: 5px; padding: 0 4px; align-self: center;
+    background: var(--bg3); border-radius: var(--radius-5); padding: 0 var(--space-4); align-self: center;
   }
   .wa-tool {
-    padding: 0 2px 5px 40px; font-size: var(--t-micro); color: var(--muted); font-family: var(--mono);
-    display: flex; align-items: baseline; gap: 5px;
+    padding: 0 var(--space-2) var(--space-5) var(--space-40); font-size: var(--t-micro); color: var(--muted); font-family: var(--mono);
+    display: flex; align-items: baseline; gap: var(--space-5);
   }
   .wa-tool span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* colonne étroite : un chemin ou un identifiant long dans le prompt/résultat doit se couper
      plutôt que pousser la carte hors du dock. */
-  .wa-block { padding: 4px 2px 8px 40px; min-width: 0; overflow-wrap: anywhere; }
+  .wa-block { padding: var(--space-4) var(--space-2) var(--space-8) var(--space-40); min-width: 0; overflow-wrap: anywhere; }
   .wa-block :global(pre) { white-space: pre-wrap; word-break: break-word; }
   .wa-lab {
-    display: flex; align-items: center; gap: 5px; font-size: var(--t-micro); font-weight: 700;
-    letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px;
+    display: flex; align-items: center; gap: var(--space-5); font-size: var(--t-micro); font-weight: 700;
+    letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin-bottom: var(--space-4);
   }
 
   .wf-logs {
-    margin: 0; padding-left: 18px; font-size: var(--t-meta); color: var(--muted); font-family: var(--mono);
+    margin: 0; padding-left: var(--space-18); font-size: var(--t-meta); color: var(--muted); font-family: var(--mono);
   }
 </style>

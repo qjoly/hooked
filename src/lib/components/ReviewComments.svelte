@@ -158,34 +158,34 @@
 <style>
   .rc { border-bottom: 1px solid var(--border); }
   .rc-toggle {
-    display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: none;
+    display: flex; align-items: center; gap: var(--space-6); width: 100%; background: none; border: none;
     color: var(--muted); font: inherit; font-size: var(--t-meta); font-weight: 700; text-align: left;
-    padding: 9px 14px; cursor: pointer;
+    padding: var(--space-9) var(--space-14); cursor: pointer;
   }
   .rc-toggle:hover { color: var(--text); background: var(--hover); }
   .rc-sub { margin-left: auto; font-family: var(--mono); font-size: var(--t-micro); font-weight: 600; opacity: .8; }
 
-  .rc-list { max-height: 320px; overflow-y: auto; padding-bottom: 6px; }
+  .rc-list { max-height: 320px; overflow-y: auto; padding-bottom: var(--space-6); }
   .rc-file {
     position: sticky; top: 0; z-index: 1; background: var(--bg2);
     font-family: var(--mono); font-size: var(--t-micro); font-weight: 700; letter-spacing: .04em;
-    color: var(--muted); padding: 5px 14px 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--muted); padding: var(--space-5) var(--space-14) var(--space-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .rc-row { display: flex; align-items: flex-start; gap: 4px; padding: 0 8px 0 14px; }
+  .rc-row { display: flex; align-items: flex-start; gap: var(--space-4); padding: 0 var(--space-8) 0 var(--space-14); }
   .rc-row:hover { background: var(--hover); }
   .rc-row.archived { opacity: .6; }
   /* the row you last jumped from, so a list of near-identical comments stays navigable */
   .rc-row.picked { background: rgba(var(--accent-rgb), .09); box-shadow: inset 2px 0 0 var(--accent); }
   .rc-main {
-    flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+    flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2);
     background: none; border: none; color: var(--text); font: inherit; text-align: left;
-    padding: 4px 0; cursor: pointer;
+    padding: var(--space-4) 0; cursor: pointer;
   }
   .rc-main.dead { cursor: default; }
-  .rc-meta { display: flex; align-items: center; gap: 6px; }
+  .rc-meta { display: flex; align-items: center; gap: var(--space-6); }
   .rc-anchor { font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); }
   .rc-tag {
-    display: inline-flex; align-items: center; gap: 3px; border-radius: 999px; padding: 0 6px;
+    display: inline-flex; align-items: center; gap: var(--space-3); border-radius: var(--radius-pill); padding: 0 var(--space-6);
     font-family: var(--mono); font-size: var(--t-micro); font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
   }
   .rc-tag.pending { background: rgba(var(--waiting-rgb), .16); color: var(--waiting); }
@@ -199,19 +199,19 @@
 
   /* Row actions stay invisible until the row is hovered or focused: two icons on every row of a
      30-comment list is noise, and the destructive one should not be the first thing you see. */
-  .rc-acts { flex: 0 0 auto; display: flex; align-items: center; gap: 1px; margin-top: 3px; }
+  .rc-acts { flex: 0 0 auto; display: flex; align-items: center; gap: 1px; margin-top: var(--space-3); }
   .rc-act {
-    background: none; border: none; border-radius: 6px; color: var(--muted); padding: 3px;
+    background: none; border: none; border-radius: var(--radius-6); color: var(--muted); padding: var(--space-3);
     cursor: pointer; opacity: 0;
   }
   .rc-row:hover .rc-act, .rc-act:focus-visible { opacity: 1; }
   .rc-act:hover { color: var(--text); background: var(--input); }
   .rc-act.del:hover { color: var(--danger); }
-  .rc-confirm { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; margin-top: 3px; }
+  .rc-confirm { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
   .rc-yes {
-    background: var(--danger); color: #fff; border: none; border-radius: 6px;
-    font: inherit; font-size: var(--t-micro); font-weight: 800; padding: 3px 7px; cursor: pointer;
+    background: var(--danger); color: #fff; border: none; border-radius: var(--radius-6);
+    font: inherit; font-size: var(--t-micro); font-weight: 800; padding: var(--space-3) var(--space-7); cursor: pointer;
   }
-  .rc-no { background: none; border: none; color: var(--muted); padding: 3px; cursor: pointer; border-radius: 6px; }
+  .rc-no { background: none; border: none; color: var(--muted); padding: var(--space-3); cursor: pointer; border-radius: var(--radius-6); }
   .rc-no:hover { color: var(--text); background: var(--input); }
 </style>

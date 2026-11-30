@@ -30,7 +30,8 @@ kubectl -n hooked port-forward svc/hooked 4123:4123
 
 - **`/home/hooked` is the persistent volume** (`persistence.*`): `~/.claude` (hooked's state,
   transcripts, Claude's credentials, `settings.json` with hooked's hooks, re-applied at each start)
-  and `~/work`, where projects go. The PVC is kept when the release is deleted.
+  and `~/work`, where projects go and where a session launched without a folder runs
+  (`HOOKED_WORKSPACE_DIR`, or Settings → Default folder). The PVC is kept when the release is deleted.
 - **One replica, `Recreate`**: sessions live in the process. A restart resumes the driven sessions
   from their snapshot, like `mise run deploy` on a workstation; the pod gets 30 s to save it.
 - **`claude`** in the image is the binary the Agent SDK ships, so the CLI and the driven sessions are

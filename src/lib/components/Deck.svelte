@@ -479,14 +479,14 @@
 {/snippet}
 
 <style>
-  .deck { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 18px 22px 40px; }
+  .deck { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-18) var(--space-22) var(--space-40); }
 
-  .deck-cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .9fr); gap: 22px; }
+  .deck-cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .9fr); gap: var(--space-22); }
   /* minmax(0, …): a bare 1fr track grows to its widest unbreakable line (a path in a reply), which
      pushed every card past the right edge of a phone. */
   @media (max-width: 1080px) { .deck-cols { grid-template-columns: minmax(0, 1fr); } }
 
-  .colhead { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 14px; }
+  .colhead { display: flex; align-items: baseline; gap: var(--space-10); margin: var(--space-4) 0 var(--space-14); }
   .colhead h2 {
     font-family: var(--font-display); font-size: 25px; line-height: var(--lh-head); font-weight: 750;
     letter-spacing: -.025em; margin: 0; font-variation-settings: "opsz" 36;
@@ -495,24 +495,24 @@
   .colhead .ghost-btn, .colhead .fleet-q, .colhead .viewseg { align-self: center; }
   .ghost-btn {
     margin-left: auto; background: none; border: none; color: var(--muted); cursor: pointer;
-    font: inherit; font-size: var(--t-meta); font-weight: 600; padding: 4px 8px; border-radius: 7px;
+    font: inherit; font-size: var(--t-meta); font-weight: 600; padding: var(--space-4) var(--space-8); border-radius: var(--radius-7);
   }
   .ghost-btn:hover { background: var(--hover); color: var(--text); }
 
   /* triage cards */
   .triage-empty {
-    border: 1px solid var(--border); border-radius: 16px; padding: 34px 16px;
+    border: 1px solid var(--border); border-radius: var(--radius-16); padding: var(--space-34) var(--space-16);
     background: color-mix(in srgb, var(--bg2) 55%, transparent);
     text-align: center; color: var(--muted); font-size: var(--t-ui);
   }
-  .te-ico { margin-bottom: 6px; }
+  .te-ico { margin-bottom: var(--space-6); }
   /* Inbox zero is the one empty state that is good news: the cup, steam rising. */
   .te-cup { color: var(--ended); }
   .te-cup .steam { animation: steam 2.4s ease-in-out infinite; }
   .te-cup .steam:nth-child(2) { animation-delay: .4s; }
   .te-cup .steam:nth-child(3) { animation-delay: .8s; }
   @keyframes steam { 0%, 100% { opacity: .2; transform: translateY(1px); } 50% { opacity: 1; transform: translateY(-1px); } }
-  .te-sub { font-size: var(--t-meta); margin-top: 8px; color: var(--muted); }
+  .te-sub { font-size: var(--t-meta); margin-top: var(--space-8); color: var(--muted); }
   /* Un état vide qui ne propose rien est une impasse. La sortie est un lien, pas un bouton :
      elle accompagne une phrase, elle ne réclame pas le regard. */
   .te-link {
@@ -521,8 +521,8 @@
   }
   .te-link:hover { color: var(--accent); }
   .tcard {
-    border: 1px solid var(--border); border-radius: 16px; background: var(--bg2);
-    box-shadow: var(--shadow); margin-bottom: 14px; overflow: hidden;
+    border: 1px solid var(--border); border-radius: var(--radius-16); background: var(--bg2);
+    box-shadow: var(--shadow); margin-bottom: var(--space-14); overflow: hidden;
   }
   /* L'état se lit à deux distances : de près par la pastille pleine de l'en-tête, de loin par
      l'anneau teinté de la carte. Rien entre les deux — pas de tranche gauche, pas de bandeau
@@ -535,7 +535,7 @@
     border-color: color-mix(in srgb, var(--tk) 55%, var(--border));
   }
   .tcard-head {
-    display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    display: flex; align-items: center; gap: var(--space-10); padding: var(--space-12) var(--space-16);
     border-bottom: 1px solid var(--border); background: transparent; min-width: 0;
   }
   /* Un point qui clignote n'attire l'œil que s'il est le seul à bouger. Sur quarante sessions,
@@ -550,13 +550,13 @@
      d'être franc — et du blanc sur l'encre est plus net qu'une encre sur un lavis de sa teinte. */
   /* The kind pill: label + the family's shape (diamond = blocks Claude, disc = your turn) + its hue. */
   .tkind {
-    display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+    display: inline-flex; align-items: center; gap: var(--space-6); flex: 0 0 auto;
     font-size: var(--t-micro); font-weight: 750; letter-spacing: .07em; text-transform: uppercase;
-    padding: 3px 9px 3px 8px; border-radius: 999px;
+    padding: var(--space-3) var(--space-9) var(--space-3) var(--space-8); border-radius: var(--radius-pill);
     color: var(--tk-ink); background: color-mix(in srgb, var(--tk) 14%, transparent);
   }
-  .tkind::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--tk); flex: 0 0 auto; }
-  .tkind.tk-q::before, .tkind.tk-plan::before, .tkind.tk-perm::before { border-radius: 1px; transform: rotate(45deg) scale(.9); }
+  .tkind::before { content: ""; width: 7px; height: 7px; border-radius: var(--radius-round); background: var(--tk); flex: 0 0 auto; }
+  .tkind.tk-q::before, .tkind.tk-plan::before, .tkind.tk-perm::before { border-radius: var(--radius-1); transform: rotate(45deg) scale(.9); }
   .ttitle {
     background: none; border: none; padding: 0; font: inherit; font-size: var(--t-body); font-weight: 700; text-align: left;
     color: var(--text); cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -564,17 +564,17 @@
   .ttitle:hover { color: var(--accent-d); }
   .tmeta { font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* provider badge beside the repo — same look as the sidebar (.ssb-prov) */
-  .tprov { font-family: var(--mono); font-size: 9px; line-height: 1; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 2px 3px; margin: 0 4px; text-transform: lowercase; }
+  .tprov { font-family: var(--mono); font-size: 9px; line-height: 1; color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-4); padding: var(--space-2) var(--space-3); margin: 0 var(--space-4); text-transform: lowercase; }
   .tprov.pi { color: var(--accent, var(--muted)); border-color: var(--accent, var(--border)); }
   .tprov.colored { color: var(--prov); border-color: var(--prov); }
-  .tro { display: flex; align-items: center; gap: 5px; margin: 4px 16px 0; font-size: var(--t-meta); color: var(--muted); }
+  .tro { display: flex; align-items: center; gap: var(--space-5); margin: var(--space-4) var(--space-16) 0; font-size: var(--t-meta); color: var(--muted); }
   .tago { font-size: var(--t-meta); color: var(--muted); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
-  .tbody { padding: 6px 16px; }
+  .tbody { padding: var(--space-6) var(--space-16); }
   /* Project lot: one square per repo, identical wherever the repo shows up. */
-  .lot { display: var(--lot-display, inline-block); width: 14px; height: 7px; border-radius: 2px; background: var(--lot); margin-right: 6px; vertical-align: 1px; flex: 0 0 auto; }
+  .lot { display: var(--lot-display, inline-block); width: 14px; height: 7px; border-radius: var(--radius-2); background: var(--lot); margin-right: var(--space-6); vertical-align: 1px; flex: 0 0 auto; }
   .wheel-card {
-    background: var(--bg2); border: 1px solid var(--border); border-radius: 16px;
-    padding: 16px 18px; margin-bottom: 20px; box-shadow: var(--shadow-sm);
+    background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-16);
+    padding: var(--space-16) var(--space-18); margin-bottom: var(--space-20); box-shadow: var(--shadow-sm);
   }
   /* Deck decision cards stay scannable: cap the body height, fade the overflow, and surface a
      "see more" that opens the full session (where the plan/question is fully actionable). */
@@ -590,21 +590,21 @@
   }
   .tsee-more {
     display: block; width: 100%; background: none; border: none; border-top: 1px dashed var(--border2);
-    color: var(--accent-d); font: inherit; font-size: var(--t-meta); font-weight: 700; cursor: pointer; padding: 8px;
+    color: var(--accent-d); font: inherit; font-size: var(--t-meta); font-weight: 700; cursor: pointer; padding: var(--space-8);
   }
   .tsee-more:hover { background: var(--hover); }
   /* the embedded Question/Plan cards already carry their own chrome — flatten it inside a tcard */
-  .tbody :global(.question), .tbody :global(.plan) { margin: 8px 0; }
-  .tload { padding: 12px 2px; font-size: var(--t-ui); color: var(--muted); }
-  .tperm { padding: 10px 2px 2px; font-size: var(--t-ui); font-weight: 600; color: var(--attention-ink); }
-  .twait { padding: 10px 2px 2px; font-size: var(--t-ui); font-weight: 600; color: var(--waiting-ink); }
+  .tbody :global(.question), .tbody :global(.plan) { margin: var(--space-8) 0; }
+  .tload { padding: var(--space-12) var(--space-2); font-size: var(--t-ui); color: var(--muted); }
+  .tperm { padding: var(--space-10) var(--space-2) var(--space-2); font-size: var(--t-ui); font-weight: 600; color: var(--attention-ink); }
+  .twait { padding: var(--space-10) var(--space-2) var(--space-2); font-size: var(--t-ui); font-weight: 600; color: var(--waiting-ink); }
   .tsnip {
-    padding: 4px 2px 10px; font-size: var(--t-meta); color: var(--muted);
+    padding: var(--space-4) var(--space-2) var(--space-10); font-size: var(--t-meta); color: var(--muted);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .tfollow {
-    display: flex; flex-direction: column; align-items: flex-start; gap: 7px; margin: 2px 0 10px; padding: 9px 11px;
-    background: var(--accent-soft); border: 1px solid rgba(var(--accent-rgb), .3); border-radius: 10px;
+    display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-7); margin: var(--space-2) 0 var(--space-10); padding: var(--space-9) var(--space-11);
+    background: var(--accent-soft); border: 1px solid rgba(var(--accent-rgb), .3); border-radius: var(--radius-10);
   }
   .tfollow-head { font-family: var(--mono); font-size: var(--t-micro); font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--accent-d); }
   .tfollow-text {
@@ -612,17 +612,17 @@
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
   }
   .tfollow-send {
-    background: var(--accent); border: none; color: var(--accent-fg); border-radius: 8px;
-    padding: 5px 12px; font: inherit; font-size: var(--t-meta); font-weight: 700; cursor: pointer;
+    background: var(--accent); border: none; color: var(--accent-fg); border-radius: var(--radius-8);
+    padding: var(--space-5) var(--space-12); font: inherit; font-size: var(--t-meta); font-weight: 700; cursor: pointer;
   }
   .tfollow-send:hover:not(:disabled) { background: var(--accent-d); }
   .tfollow-send:disabled { opacity: .6; cursor: default; }
   .tfollow-sent { font-size: var(--t-meta); font-weight: 700; color: var(--success-ink); }
-  .tfoot { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--border); }
+  .tfoot { display: flex; gap: var(--space-8); align-items: center; padding: var(--space-12) var(--space-16); border-top: 1px solid var(--border); }
   .tbtn {
-    display: inline-flex; align-items: center; gap: 5px;
+    display: inline-flex; align-items: center; gap: var(--space-5);
     background: var(--bg2); border: 1px solid var(--border2); color: var(--text);
-    border-radius: 999px; padding: 6px 14px; font: inherit; font-size: var(--t-ui); font-weight: 650; cursor: pointer;
+    border-radius: var(--radius-pill); padding: var(--space-6) var(--space-14); font: inherit; font-size: var(--t-ui); font-weight: 650; cursor: pointer;
     transition: background .12s, border-color .12s;
   }
   .tbtn:hover { background: var(--hover); }
@@ -639,68 +639,68 @@
 
   /* triage folded by session group: finished children sit inside the mother card as tree rows,
      children with a decision hang under it through a left rail */
-  .tunit { margin-bottom: 14px; }
+  .tunit { margin-bottom: var(--space-14); }
   .tunit > .tcard { margin-bottom: 0; }
-  .tunit.has-kids > .tcard { margin-bottom: 6px; }
-  .tunit-head { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px 6px; border: 1px solid var(--border); border-radius: 14px; background: color-mix(in srgb, var(--bg2) 55%, transparent); }
-  .tunit.has-kids > .tunit-head { margin-bottom: 6px; }
+  .tunit.has-kids > .tcard { margin-bottom: var(--space-6); }
+  .tunit-head { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4) var(--space-6) var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-14); background: color-mix(in srgb, var(--bg2) 55%, transparent); }
+  .tunit.has-kids > .tunit-head { margin-bottom: var(--space-6); }
   .tunit-open {
-    display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 4px 6px;
-    border: none; border-radius: 7px; background: none; cursor: pointer;
+    display: flex; align-items: center; gap: var(--space-7); width: 100%; min-width: 0; padding: var(--space-4) var(--space-6);
+    border: none; border-radius: var(--radius-7); background: none; cursor: pointer;
     font: inherit; font-size: var(--t-ui); font-weight: 700; color: var(--text); text-align: left;
   }
   .tunit-open:hover { background: var(--hover); }
-  .ttree { padding: 0 14px 10px; }
+  .ttree { padding: 0 var(--space-14) var(--space-10); }
   .tunit-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tkids { display: flex; flex-direction: column; gap: 6px; margin-left: 12px; padding-left: 10px; border-left: 1px solid var(--border2); }
-  .tcard.child { margin-bottom: 0; border-radius: 10px; box-shadow: none; }
-  .tcard.child .tcard-head { padding: 6px 10px; border-bottom: 0; }
+  .tkids { display: flex; flex-direction: column; gap: var(--space-6); margin-left: var(--space-12); padding-left: var(--space-10); border-left: 1px solid var(--border2); }
+  .tcard.child { margin-bottom: 0; border-radius: var(--radius-10); box-shadow: none; }
+  .tcard.child .tcard-head { padding: var(--space-6) var(--space-10); border-bottom: 0; }
   .tcard.child .ttitle { font-size: var(--t-meta); }
   .tfold {
     display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; flex: 0 0 auto;
-    background: none; border: none; border-radius: 6px; color: var(--muted); cursor: pointer; padding: 0;
+    background: none; border: none; border-radius: var(--radius-6); color: var(--muted); cursor: pointer; padding: 0;
   }
   .tfold:hover { background: var(--hover); color: var(--text); }
 
   /* fleet */
   .fleet-q {
     margin-left: auto; width: 130px; background: var(--input); border: 1px solid var(--border);
-    border-radius: 8px; padding: 5px 10px; font: inherit; font-size: var(--t-meta); color: var(--text);
+    border-radius: var(--radius-8); padding: var(--space-5) var(--space-10); font: inherit; font-size: var(--t-meta); color: var(--text);
   }
   .fleet-q:focus { outline: none; border-color: var(--accent); }
-  .arch-group { margin-top: 4px; }
+  .arch-group { margin-top: var(--space-4); }
   .arch-head {
-    display: flex; align-items: center; gap: 7px; width: 100%; background: none; border: none;
+    display: flex; align-items: center; gap: var(--space-7); width: 100%; background: none; border: none;
     color: var(--muted); font: inherit; font-family: var(--mono); font-size: var(--t-micro); font-weight: 700;
-    letter-spacing: .04em; padding: 6px 4px; cursor: pointer; margin-bottom: 6px;
+    letter-spacing: .04em; padding: var(--space-6) var(--space-4); cursor: pointer; margin-bottom: var(--space-6);
   }
   .arch-head:hover { color: var(--text); }
   .arch-chev { transition: transform .12s; display: inline-block; }
   .arch-chev.open { transform: rotate(90deg); }
-  .viewseg { display: flex; gap: 2px; background: var(--input); border-radius: 8px; padding: 2px; }
+  .viewseg { display: flex; gap: var(--space-2); background: var(--input); border-radius: var(--radius-8); padding: var(--space-2); }
   .viewseg button {
-    background: transparent; border: none; border-radius: 6px; color: var(--muted);
-    font-size: var(--t-ui); padding: 3px 9px; cursor: pointer;
+    background: transparent; border: none; border-radius: var(--radius-6); color: var(--muted);
+    font-size: var(--t-ui); padding: var(--space-3) var(--space-9); cursor: pointer;
   }
   .viewseg button.on { background: var(--accent-soft); color: var(--accent); }
-  .repo-group { margin-bottom: 18px; }
-  .repo-head { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }
-  .repo-head .repo-n { margin-left: 6px; }
+  .repo-group { margin-bottom: var(--space-18); }
+  .repo-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-8); }
+  .repo-head .repo-n { margin-left: var(--space-6); }
   .repo-name { font-size: var(--t-ui); font-weight: 700; color: var(--text); letter-spacing: -.005em; }
-  .repo-n { font-size: var(--t-micro); color: var(--muted); background: var(--chip); border-radius: 20px; padding: 1px 7px; }
+  .repo-n { font-size: var(--t-micro); color: var(--muted); background: var(--chip); border-radius: var(--radius-20); padding: 1px var(--space-7); }
   .repo-plus {
     margin-left: auto; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
-    border-radius: 6px; color: var(--muted); text-decoration: none;
+    border-radius: var(--radius-6); color: var(--muted); text-decoration: none;
     opacity: 0; transition: opacity .12s, background .12s, color .12s;
   }
   .repo-head:hover .repo-plus { opacity: 1; }
   .repo-plus:hover { background: var(--accent-soft); color: var(--accent); }
-  .fleet { display: flex; flex-direction: column; gap: 8px; }
+  .fleet { display: flex; flex-direction: column; gap: var(--space-8); }
   /* align-items: start — a tall group card must not stretch its whole grid row */
   .fleet.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); align-items: start; }
   .fcard {
-    position: relative; display: flex; flex-direction: column; gap: 6px; padding: 11px 14px; text-align: left;
-    border-radius: 14px; border: 1px solid var(--border); background: var(--bg2);
+    position: relative; display: flex; flex-direction: column; gap: var(--space-6); padding: var(--space-11) var(--space-14); text-align: left;
+    border-radius: var(--radius-14); border: 1px solid var(--border); background: var(--bg2);
     font: inherit; cursor: pointer; min-width: 0; transition: border-color .12s, box-shadow .12s, opacity .12s;
   }
   .fcard:hover { border-color: var(--border2); box-shadow: var(--shadow-sm); }
@@ -712,20 +712,20 @@
   .fcard.archived { border-style: dashed; }
   .fcard-act {
     position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center;
-    border: 1px solid var(--border); background: var(--bg2); border-radius: 6px; color: var(--muted);
+    border: 1px solid var(--border); background: var(--bg2); border-radius: var(--radius-6); color: var(--muted);
     font-size: var(--t-micro); cursor: pointer; padding: 0; opacity: 0; transition: opacity .12s, background .12s, color .12s;
   }
   .fcard:hover .fcard-act { opacity: 1; }
   .fcard-act:hover { background: var(--accent-soft); color: var(--accent-d); }
-  .frow1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .frow1 { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
   .ft { font-size: var(--t-ui); font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   .fago { margin-left: auto; font-size: var(--t-micro); color: var(--muted); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
   /* session groups: member count on the head, the other members listed inside the card */
-  .fgn { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); flex: 0 0 auto; }
-  .fkids { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-left: 3px; }
+  .fgn { display: inline-flex; align-items: center; gap: var(--space-3); font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); flex: 0 0 auto; }
+  .fkids { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding-left: var(--space-3); }
   .fkid {
-    position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: 11px;
-    padding: 2px 6px; border-radius: 7px; font-size: var(--t-meta); color: var(--text); cursor: pointer;
+    position: relative; display: flex; align-items: center; gap: var(--space-6); min-width: 0; margin-left: var(--space-11);
+    padding: var(--space-2) var(--space-6); border-radius: var(--radius-7); font-size: var(--t-meta); color: var(--text); cursor: pointer;
   }
   .fkid:hover { background: var(--hover); }
   /* tree connectors (├ / └) tying each child to the mother above */
@@ -736,40 +736,40 @@
   button.fkid { background: none; border: none; font: inherit; text-align: left; }
   .fkid-more { color: var(--muted); }
   .fkid-more .fkid-t { font-family: var(--mono); font-size: var(--t-micro); }
-  .fkid-dots { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+  .fkid-dots { display: flex; flex-wrap: wrap; gap: var(--space-3); min-width: 0; }
   .fkid .fdot, .fkid-dots .fdot { width: 6px; height: 6px; }
   .fkid-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .fkid-a { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--t-micro); }
   .fkid-ago { margin-left: auto; font-size: var(--t-micro); color: var(--muted); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
   .fcard:global(.drop-over) { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-  .repo-head:global(.drop-over) { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 8px; }
+  .repo-head:global(.drop-over) { box-shadow: inset 0 0 0 2px var(--accent); border-radius: var(--radius-8); }
   .fcard:global(.dragging), .fkid:global(.dragging) { opacity: .4; }
   .tgroup {
-    display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; max-width: 30%;
-    font-size: var(--t-micro); font-weight: 600; color: var(--muted); padding: 1px 6px; border-radius: 6px;
+    display: inline-flex; align-items: center; gap: var(--space-3); flex: 0 1 auto; min-width: 0; max-width: 30%;
+    font-size: var(--t-micro); font-weight: 600; color: var(--muted); padding: 1px var(--space-6); border-radius: var(--radius-6);
     background: var(--chip); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .fact { font-size: var(--t-micro); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fact.working { color: var(--working-ink); font-style: italic; }
   /* last exchange preview: the user's message aligned right, Claude's reply left, both clamped. */
-  .fconv { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .tbody .fconv { margin: 6px 0 10px; }
+  .fconv { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+  .tbody .fconv { margin: var(--space-6) 0 var(--space-10); }
   /* The bubble pads, the inner text clamps: clamping the padded box let the third line's
      ascenders show through the bottom padding. */
-  .fmsg { display: block; max-width: 88%; font-size: var(--t-micro); line-height: 1.4; border-radius: 9px; padding: 4px 8px; word-break: break-word; }
+  .fmsg { display: block; max-width: 88%; font-size: var(--t-micro); line-height: 1.4; border-radius: var(--radius-9); padding: var(--space-4) var(--space-8); word-break: break-word; }
   .fmsg-t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .fmsg.me { align-self: flex-end; background: var(--accent-soft); color: var(--accent-d); border-bottom-right-radius: 3px; }
-  .fmsg.ai { align-self: flex-start; background: var(--bg3); color: var(--muted); border-bottom-left-radius: 3px; }
-  .fpills { display: flex; flex-wrap: wrap; gap: 4px; }
+  .fmsg.me { align-self: flex-end; background: var(--accent-soft); color: var(--accent-d); border-bottom-right-radius: var(--radius-3); }
+  .fmsg.ai { align-self: flex-start; background: var(--bg3); color: var(--muted); border-bottom-left-radius: var(--radius-3); }
+  .fpills { display: flex; flex-wrap: wrap; gap: var(--space-4); }
   .fmore {
-    background: none; border: 1px dashed var(--border2); border-radius: 10px; color: var(--muted);
-    font: inherit; font-size: var(--t-micro); font-weight: 600; cursor: pointer; padding: 8px;
+    background: none; border: 1px dashed var(--border2); border-radius: var(--radius-10); color: var(--muted);
+    font: inherit; font-size: var(--t-micro); font-weight: 600; cursor: pointer; padding: var(--space-8);
   }
   .fmore:hover { color: var(--text); border-color: var(--accent); }
   .fpill {
     font-family: var(--mono); font-size: var(--t-micro); font-weight: 600; line-height: 1.6;
     color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent);
-    border-radius: 6px; padding: 0 6px;
+    border-radius: var(--radius-6); padding: 0 var(--space-6);
   }
   /* Cells that only the datadog scheme uses (it lays the fleet out as a table — see app.css).
      Markup is not scopable per palette, so they are emitted for everyone and hidden here;
@@ -780,41 +780,41 @@
      Everything here is layout only — one column, headers allowed to wrap, hover-only
      affordances made permanent (there is no hover on a touch screen). */
   @media (max-width: 640px) {
-    .deck { padding: 12px 12px 28px; }
-    .deck-cols { gap: 16px; }
+    .deck { padding: var(--space-12) var(--space-12) var(--space-28); }
+    .deck-cols { gap: var(--space-16); }
 
-    .colhead { flex-wrap: wrap; row-gap: 6px; gap: 8px; }
+    .colhead { flex-wrap: wrap; row-gap: var(--space-6); gap: var(--space-8); }
     .colhead h2 { font-size: var(--t-body); }
     .ghost-btn { margin-left: auto; }
     .fleet-q { order: 3; flex: 1 1 100%; width: auto; margin-left: 0; }
     .viewseg { margin-left: auto; }
 
     /* decision cards */
-    .tcard-head { flex-wrap: wrap; row-gap: 3px; padding: 9px 11px; }
+    .tcard-head { flex-wrap: wrap; row-gap: var(--space-3); padding: var(--space-9) var(--space-11); }
     .ttitle { flex: 1 1 auto; }
     .tago { margin-left: auto; }
     .tmeta { order: 5; flex: 1 1 100%; }
     .tgroup { max-width: 100%; }
-    .tbody { padding: 4px 11px; }
+    .tbody { padding: var(--space-4) var(--space-11); }
     .tbody-clamp.is-clamped { max-height: 260px; }
     /* Thumb band: the expected action spans the card, the others share the row under it, all
        above the 44px floor. */
-    .tfoot { flex-wrap: wrap; gap: 8px; padding: 10px 11px 12px; }
-    .tfoot > .tbtn { flex: 1 1 auto; justify-content: center; min-height: 44px; padding: 8px 12px; white-space: nowrap; }
+    .tfoot { flex-wrap: wrap; gap: var(--space-8); padding: var(--space-10) var(--space-11) var(--space-12); }
+    .tfoot > .tbtn { flex: 1 1 auto; justify-content: center; min-height: 44px; padding: var(--space-8) var(--space-12); white-space: nowrap; }
     .tfoot > .tbtn:first-child { flex-basis: 100%; }
-    .wheel-card { padding: 12px; }
+    .wheel-card { padding: var(--space-12); }
 
     /* fleet: single column, and the archive / new-session buttons stay reachable */
     .fleet.grid { grid-template-columns: 1fr; }
-    .fcard { padding: 11px 12px; }
+    .fcard { padding: var(--space-11) var(--space-12); }
     /* Sans survol, ces deux-là doivent être visibles en permanence — mais à demi-opacité le
        glyphe tombait à 2,0:1, sous le plancher de contraste non-textuel. Ils s'affichent en
        entier et c'est le ton, pas la transparence, qui les tient au second plan. */
     .fcard-act, .repo-plus { opacity: 1; color: var(--muted); }
     /* The archive action stays visible on touch: give it a real target and keep the age clear of it. */
     .fcard-act { width: 32px; height: 32px; top: 5px; right: 5px; }
-    .fcard:has(.fcard-act) .frow1 { padding-right: 34px; }
+    .fcard:has(.fcard-act) .frow1 { padding-right: var(--space-34); }
     .fmsg { max-width: 100%; }
-    .triage-empty { padding: 26px 12px; }
+    .triage-empty { padding: var(--space-26) var(--space-12); }
   }
 </style>

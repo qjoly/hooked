@@ -21,9 +21,12 @@ import crypto from 'node:crypto';
 import { scanPiSessions } from './pi.js';
 import { providerEnv, modelMatches } from './providerConfig.js';
 import { piCatalog } from './piCatalog.js';
-import { PI_SESSIONS_DIR } from './config.js';
+import { PI_SESSIONS_DIR, PI_AGENT_DIR } from './config.js';
+import { syncCommonMcpToPi } from './piCommonMcp.js';
 import { hookedPiPackage, hookedPackageEnabled, hookedPackageEnv, handleUiRequest } from './piHooked.js';
 import { modulePiPackages } from './moduleState.js';
+import { readSettings } from './settings.js';
+import { toolSignature } from '../src/lib/loopGuard.js';
 import { suggestFollowup } from './piFollowup.js';
 
 // Follow-up suggestions at the end of a turn (server/piFollowup.js); HOOKED_PI_FOLLOWUPS=0 turns them off.
@@ -208,6 +211,7 @@ function handleEvent(st, rec) {
       st.stream = st.stream || { text: '', thinking: '', tool: null, types: {} };
       st.stream.tool = rec.toolName || null;
       st.stream.toolCall = { id: rec.toolCallId, name: rec.toolName, status: 'running', input: rec.args };
+      (st.piToolSigs ??= new Map()).set(rec.toolCallId, { name: rec.toolName, sig: toolSignature(rec.toolName, rec.args) });
       dirty = true;
       break;
     }
@@ -215,6 +219,13 @@ function handleEvent(st, rec) {
       if (st.stream?.toolCall?.id === rec.toolCallId) {
         st.stream.toolCall.status = rec.isError ? 'error' : 'done';
         st.stream.toolCall.result = textOfToolResult(rec.result);
+      }
+      {
+        const t = st.piToolSigs && st.piToolSigs.get(rec.toolCallId);
+        if (t) {
+          st.piToolSigs.delete(rec.toolCallId);
+          if (typeof st.onToolResult === 'function') st.onToolResult({ ...t, isError: !!rec.isError });
+        }
       }
       st.activity = null;
       dirty = true;
@@ -381,6 +392,9 @@ function piArgsFor(st, { resumeId, model, effort, name }, provider) {
   const eff = effort || (!resumeId && provider && provider.defaultEffort) || null;
   if (eff) args.push('--thinking', eff);
   if (name) args.push('--name', name);
+  // Settings → System prompt, after pi's own (same text on every launch, so a resume keeps it).
+  const append = readSettings().systemPromptAppend;
+  if (append) args.push('--append-system-prompt', append);
   const extra = provider && Array.isArray(provider.args) ? [...provider.args] : [];
   // hooked's own package: tools, permission / question / plan cards, quotas (cf. pi-package/).
   if (hookedPackageEnabled(provider)) {
@@ -407,6 +421,11 @@ async function piStart(st, opts, ctx) {
     ...piEnvFor(opts.env || process.env, provider),
     ...(withPackage ? hookedPackageEnv(st, ctx.hookedMcp ? ctx.hookedMcp() : null) : {}),
   };
+  // The common MCP servers (mcp-common.json) reach pi through its own mcp.json.
+  try {
+    const sync = syncCommonMcpToPi(env.PI_CODING_AGENT_DIR || PI_AGENT_DIR);
+    for (const w of sync.warnings) console.log('[hooked] pi mcp: ' + w);
+  } catch (e) { console.log('[hooked] pi mcp: ' + (e.message || e)); }
   const args = piArgsFor(st, opts, provider);
   const client = new PiRpcClient(args, { cwd: st.cwd, env, bin: piBin(provider) });
   st.pi = client;

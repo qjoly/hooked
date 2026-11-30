@@ -124,49 +124,49 @@
 </div>
 
 <style>
-  .bg-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px; }
-  .bg-hint { font-size: var(--t-ui); color: var(--muted); margin: 0 0 4px; }
+  .bg-list { display: flex; flex-direction: column; gap: var(--space-10); padding: var(--space-4) var(--space-2); }
+  .bg-hint { font-size: var(--t-ui); color: var(--muted); margin: 0 0 var(--space-4); }
   .bg-item {
     border: 1px solid color-mix(in srgb, var(--background) 42%, var(--border));
-    border-radius: 10px; background: var(--panel); padding: 10px 12px;
+    border-radius: var(--radius-10); background: var(--panel); padding: var(--space-10) var(--space-12);
   }
-  .bg-top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .bg-top { display: flex; align-items: baseline; gap: var(--space-8); flex-wrap: wrap; }
   .bg-kind { font-weight: 700; font-size: var(--t-ui); color: var(--text); }
-  .bg-id { font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); background: var(--bg3); border-radius: 6px; padding: 0 6px; }
+  .bg-id { font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); background: var(--bg3); border-radius: var(--radius-6); padding: 0 var(--space-6); }
   /* pastille de statut : couleur d'état (var passée en inline style) sur fond transparent.
      Classe dédiée (pas `.badge`) pour n'hériter NI du `.badge { margin-left:auto }` global ni des
      `.s-<state> .badge { background }` (app.css) — sinon la couleur d'état de la SESSION bavait sur
      la pastille du job et le `margin-left:auto` la décalait au milieu de .bg-top. */
   .bg-status {
     font-size: var(--t-micro); font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase;
-    border: 1px solid var(--muted); border-radius: 999px; padding: 1px 7px; line-height: 1.5;
+    border: 1px solid var(--muted); border-radius: var(--radius-pill); padding: 1px var(--space-7); line-height: 1.5;
   }
-  .bg-finished { margin-top: 6px; }
+  .bg-finished { margin-top: var(--space-6); }
   .bg-finished > summary {
     cursor: pointer; font-size: var(--t-ui); font-weight: 600; color: var(--muted);
-    padding: 4px 2px; list-style-position: inside;
+    padding: var(--space-4) var(--space-2); list-style-position: inside;
   }
   .bg-finished > summary:hover { color: var(--text); }
-  .bg-finished[open] > summary { margin-bottom: 8px; }
-  .bg-finished .bg-item { margin-bottom: 8px; }
+  .bg-finished[open] > summary { margin-bottom: var(--space-8); }
+  .bg-finished .bg-item { margin-bottom: var(--space-8); }
   .bg-finished .bg-item:last-child { margin-bottom: 0; }
   .bg-ago { margin-left: auto; font-size: var(--t-micro); color: var(--muted); }
-  .bg-desc { margin-top: 6px; font-size: var(--t-ui); color: var(--text); }
+  .bg-desc { margin-top: var(--space-6); font-size: var(--t-ui); color: var(--text); }
   .bg-cmd {
-    margin: 6px 0 0; padding: 8px 10px; background: var(--bg2); border: 1px solid var(--border);
-    border-radius: 8px; font-family: var(--mono); font-size: var(--t-meta); color: var(--muted);
+    margin: var(--space-6) 0 0; padding: var(--space-8) var(--space-10); background: var(--bg2); border: 1px solid var(--border);
+    border-radius: var(--radius-8); font-family: var(--mono); font-size: var(--t-meta); color: var(--muted);
     white-space: pre-wrap; word-break: break-word; overflow-x: auto;
   }
   .bg-log-toggle {
-    margin-top: 8px; background: none; border: none; padding: 0; cursor: pointer;
+    margin-top: var(--space-8); background: none; border: none; padding: 0; cursor: pointer;
     font-size: var(--t-meta); font-weight: 600; color: var(--background); font-family: inherit;
   }
   .bg-log-toggle:hover { text-decoration: underline; }
-  .bg-nolog { margin-top: 8px; font-size: var(--t-meta); color: var(--muted); font-style: italic; }
+  .bg-nolog { margin-top: var(--space-8); font-size: var(--t-meta); color: var(--muted); font-style: italic; }
   /* mini-terminal : le tail live du .output */
   .bg-log {
-    margin: 8px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto;
-    background: var(--code-surface); color: var(--code-fg); border: 1px solid var(--border); border-radius: 8px;
+    margin: var(--space-8) 0 0; padding: var(--space-8) var(--space-10); max-height: 320px; overflow: auto;
+    background: var(--code-surface); color: var(--code-fg); border: 1px solid var(--border); border-radius: var(--radius-8);
     font-family: var(--mono); font-size: var(--t-meta); line-height: 1.45;
     white-space: pre-wrap; word-break: break-word;
   }
