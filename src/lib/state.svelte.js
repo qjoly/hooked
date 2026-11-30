@@ -472,6 +472,15 @@ export function setInterface(v) {
   applyInterface();
 }
 
+// `ui` is built at the top of this module, before the *_KEY / *_ORDER constants above exist: the
+// read* calls in its initializer hit their temporal dead zone, fall into the catch and return the
+// default. The attributes on <html> were right (app.html sets them), but the Settings chips and the
+// theme cycle started from the default. Read the stored choices again now that the constants exist.
+ui.theme = readTheme();
+ui.scheme = readScheme();
+ui.corners = readCorners();
+ui.iface = readInterface();
+
 // Liste des sessions. `raw` porte ce que renvoie le serveur ; `data.sessions` est la vue que
 // lisent TOUS les panneaux — d'où le filtre incognito ici, en un seul point, plutôt que répété
 // dans la sidebar, le Deck, les splits, le sélecteur de groupe…
