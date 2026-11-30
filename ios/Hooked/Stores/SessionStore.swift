@@ -22,6 +22,9 @@ final class SessionStore {
     /// Sent text not yet seen in the transcript, shown as a queued bubble.
     private(set) var outgoing: String?
     var attachments: [Attachment] = []
+    /// The composer's text, so a follow-up suggestion can be edited before sending.
+    var draft = ""
+    private(set) var dismissedFollowup: String?
     /// Set when the server holds a model switch because the prompt cache is warm.
     var heldSwitch: (model: String?, effort: String?, impact: JSON)?
 
@@ -33,6 +36,25 @@ final class SessionStore {
     init(id: String, client: HookedClient) {
         self.id = id
         self.client = client
+        dismissedFollowup = (UserDefaults.standard.dictionary(forKey: Self.dismissedKey) as? [String: String])?[id]
+    }
+
+    private static let dismissedKey = "dismissedFollowups"
+
+    /// The suggested next prompt, while the session waits on nothing else.
+    var followup: String? {
+        guard let d = detail, d.session.live, !isBusy, !d.hasPending, outgoing == nil,
+              let f = d.session.followup, f != dismissedFollowup else { return nil }
+        return f
+    }
+
+    func dismissFollowup() {
+        guard let f = followup else { return }
+        dismissedFollowup = f
+        var all = UserDefaults.standard.dictionary(forKey: Self.dismissedKey) as? [String: String] ?? [:]
+        if all.count > 200 { all.removeAll() }
+        all[id] = f
+        UserDefaults.standard.set(all, forKey: Self.dismissedKey)
     }
 
     var session: Session? { detail?.session }
@@ -173,6 +195,12 @@ final class SessionStore {
         sending = true
         defer { sending = false }
         if await run({ try await client.plan(id, action: action, feedback: feedback) }) { await load() }
+    }
+
+    func answerPr(_ pr: PendingPr, decision: String, title: String, body: String, note: String) async {
+        sending = true
+        defer { sending = false }
+        if await run({ try await client.answerPr(pr.id, decision: decision, title: title, body: body, note: note) }) { await load() }
     }
 
     func interrupt() async {

@@ -2,14 +2,12 @@ import PhotosUI
 import SwiftUI
 
 struct ComposerView: View {
-    let store: SessionStore
+    @Bindable var store: SessionStore
     var answering = false
-
-    @State private var text = ""
     @State private var items: [PhotosPickerItem] = []
 
     private var hasContent: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.attachments.contains { $0.path != nil }
+        !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.attachments.contains { $0.path != nil }
     }
 
     var body: some View {
@@ -24,7 +22,7 @@ struct ComposerView: View {
                 .foregroundStyle(Theme.muted)
                 .accessibilityLabel("Attach photos")
 
-                TextField(answering ? "Type your own answer…" : "Message Claude", text: $text, axis: .vertical)
+                TextField(answering ? "Type your own answer…" : "Message Claude", text: $store.draft, axis: .vertical)
                     .font(.system(size: 15))
                     .lineLimit(1...6)
                     .padding(.horizontal, 12)
@@ -37,7 +35,7 @@ struct ComposerView: View {
                 }
                 if hasContent || !store.isBusy {
                     roundButton(store.sending ? "ellipsis" : "arrow.up", label: "Send", filled: true) {
-                        Task { if await store.send(text) { text = "" } }
+                        Task { if await store.send(store.draft) { store.draft = "" } }
                     }
                     .disabled(!hasContent || store.sending)
                 }

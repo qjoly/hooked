@@ -220,6 +220,7 @@ struct SessionRow: View {
         if session.hasPlan { return (.decision, "Plan") }
         if let q = session.question { return (.decision, q.isPermission ? "Permission" : "Question") }
         if session.hasQuestion { return (.decision, "Question") }
+        if session.hasPr { return (.decision, "Pull request") }
         return (StateStyle.of(session.state), nil)
     }
 

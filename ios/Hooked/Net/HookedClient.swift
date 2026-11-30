@@ -133,6 +133,16 @@ extension HookedClient {
         _ = try await post("api/plan", ["id": JSON(id), "action": JSON(action), "feedback": JSON(feedback)])
     }
 
+    /// `decision` is open, draft or denied; title and body replace the requested ones.
+    func answerPr(_ id: String, decision: String, title: String, body: String, note: String) async throws {
+        _ = try await post("api/pr-approval", ["op": "answer", "id": JSON(id), "decision": JSON(decision),
+                                               "title": JSON(title), "body": JSON(body), "note": JSON(note)])
+    }
+
+    func prChanges(_ id: String) async throws -> PrChanges {
+        PrChanges(try await get("api/pr-approval/changes", query: ["id": id], timeout: 60))
+    }
+
     func interrupt(_ id: String) async throws { _ = try await post("api/interrupt", ["id": JSON(id)]) }
 
     func kill(_ id: String) async throws { _ = try await post("api/kill", ["id": JSON(id)]) }

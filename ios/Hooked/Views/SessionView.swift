@@ -18,7 +18,14 @@ struct SessionView: View {
     private var summary: Session? { store.session ?? sessions.session(store.id) }
 
     private var scrollKey: String {
-        "\(store.detail?.messages.count ?? 0)|\(store.snapshot?.text.count ?? -1)|\(store.outgoing ?? "")|\(store.detail?.pendingLeadIn?.count ?? 0)"
+        let d = store.detail
+        return "\(d?.messages.count ?? 0)|\(d?.messages.last?.renderParts.count ?? 0)|\(store.snapshot?.text.count ?? -1)|\(store.outgoing ?? "")|\(d?.pendingLeadIn?.count ?? 0)"
+    }
+
+    /// The live turn joins the last assistant bubble, so one turn stays one bubble.
+    private var liveInLastTurn: Bool {
+        guard let snap = store.snapshot, snap.busy, store.outgoing == nil, store.detail?.pendingLeadIn == nil else { return false }
+        return store.detail?.messages.last?.role == "assistant"
     }
 
     var body: some View {
@@ -27,7 +34,10 @@ struct SessionView: View {
                 LazyVStack(spacing: 12) {
                     if let d = store.detail {
                         if d.messages.isEmpty { SystemLine(text: "Empty conversation") }
-                        ForEach(d.messages) { MessageRow(message: $0).equatable() }
+                        let liveLast = liveInLastTurn
+                        ForEach(d.messages) { m in
+                            MessageRow(message: m, live: liveLast && m.id == d.messages.last?.id ? store.snapshot : nil).equatable()
+                        }
                         if let leadIn = d.pendingLeadIn, d.session.live { AssistantBubble(parts: [.text(leadIn)]) }
                     } else if let err = store.loadError {
                         SystemLine(text: err)
@@ -35,7 +45,7 @@ struct SessionView: View {
                         ProgressView().padding(.top, 40)
                     }
                     if let o = store.outgoing { UserBubble(text: o, queued: true) }
-                    if let snap = store.snapshot, snap.busy { LiveBubble(snapshot: snap) }
+                    if let snap = store.snapshot, snap.busy, !liveInLastTurn { LiveBubble(snapshot: snap) }
                     Color.clear.frame(height: 1).id("bottom")
                         .onAppear { atBottom = true }
                         .onDisappear { atBottom = false }
@@ -132,11 +142,19 @@ struct SessionView: View {
 
     @ViewBuilder private var bottomBar: some View {
         VStack(spacing: 6) {
-            if let d = store.detail, d.session.live, d.pendingPlan != nil || d.pendingQuestion != nil {
+            if let d = store.detail, d.session.live, let stuck = d.stuck { StuckBanner(stuck: stuck) }
+            if let todos = store.detail?.todos, todos.contains(where: { !$0.done }) { TodoStrip(todos: todos) }
+            if let d = store.detail, d.session.live, d.hasPending {
                 ScrollView { PendingCard(store: store, detail: d) }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(maxHeight: 420)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let f = store.followup {
+                FollowupCard(text: f,
+                             send: { Task { _ = await store.send(f) } },
+                             edit: { store.draft = f; store.dismissFollowup() },
+                             dismiss: { withAnimation { store.dismissFollowup() } })
             }
             if store.detail != nil {
                 if !store.isLive {
@@ -176,6 +194,13 @@ struct SessionView: View {
         .frame(maxWidth: 260)
     }
 
+    /// "Context 11% · $3.62", shown in the controls menu.
+    private var usageLine: String? {
+        let parts = [store.detail?.contextPct.map { "Context \($0)%" },
+                     summary?.cost.map { String(format: "$%.2f", $0) }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var menu: some View {
         let d = store.detail
         let live = store.isLive
@@ -210,6 +235,7 @@ struct SessionView: View {
                 .pickerStyle(.menu)
                 .disabled(!live)
             }
+            if let usage = usageLine { Text(usage) }
             Toggle("Auto-approve tools", isOn: Binding(get: { d?.autoApprove ?? false }, set: { on in Task { await store.setAutoApprove(on) } }))
                 .disabled(!live)
             Divider()
