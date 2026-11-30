@@ -10,10 +10,13 @@
   // n'est plus un sélecteur : la palette vient des variables `--code-*` de hooked, celles de la
   // surface de code, sombre dans tous les thèmes (cf. readTheme).
   import { onMount, onDestroy } from 'svelte';
-  import { sendTerminalInput, resizeTerminal } from '#lib/api.js';
+  import { sendTerminalInput, resizeTerminal, terminalStreamUrl } from '#lib/api.js';
+  import { useMachine } from '#lib/machineContext.js';
   import { getBinding, matchesEvent } from '#lib/shortcuts.js';
 
   let { id, onclosed = null } = $props();
+  // Another machine's shell (multi-machine hub): its calls go through that machine's API.
+  const machineOf = useMachine();
 
   let host;
   let term = null, es = null, destroyed = false;
@@ -53,7 +56,7 @@
     if (key === lastDims) return;      // déjà à cette taille : ni resize xterm ni requête
     lastDims = key;
     try { term.resize(dims.cols, dims.rows); } catch (_) {}
-    resizeTerminal(id, dims.cols, dims.rows).catch(() => {});
+    resizeTerminal(id, dims.cols, dims.rows, machineOf()).catch(() => {});
   }
   function scheduleFit() {
     clearTimeout(fitTimer);
@@ -91,7 +94,7 @@
       if (!d.includes('\x1b')) {
         while (inputQueue.length && !inputQueue[0].includes('\x1b')) d += inputQueue.shift();
       }
-      try { await sendTerminalInput(id, d); } catch (_) {}
+      try { await sendTerminalInput(id, d, machineOf()); } catch (_) {}
     }
     sending = false;
   }
@@ -148,7 +151,7 @@
         themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-scheme'] });
       } catch (_) {}
 
-      es = new EventSource('/api/terminal/stream?id=' + encodeURIComponent(id));
+      es = new EventSource(terminalStreamUrl(id, machineOf()));
       es.onmessage = (ev) => { if (term && ev.data) term.write(b64bytes(ev.data)); };
       // Le serveur ferme le flux quand le terminal est tué → on le signale au parent plutôt que de
       // laisser EventSource se reconnecter en boucle sur un id qui n'existe plus.

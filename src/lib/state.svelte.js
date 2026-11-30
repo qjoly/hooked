@@ -367,13 +367,23 @@ export function tagUsage(tag) {
 // Mise à jour optimiste du miroir local + persistance serveur (le serveur re-normalise et fait foi).
 export function deleteTag(tag) {
   const next = {};
+  // Another machine's sessions (multi-machine hub) keep their tags over there: one write per
+  // session that had the tag, routed by the hub; the bulk replace only covers this machine's.
+  const local = {};
+  const remote = [];
+  const driving = settings.featureFlags?.multiMachineDrive === true;
+  const remoteIds = new Set(driving ? data.sessions.filter((s) => s.node).map((s) => s.id) : []);
   for (const [id, list] of Object.entries(ui.tags)) {
     const kept = list.filter((t) => t !== tag);
     if (kept.length) next[id] = kept;
+    if (!remoteIds.has(id)) { if (kept.length) local[id] = kept; }
+    else if (kept.length !== list.length) remote.push([id, kept]);
   }
   ui.tags = next;
   ui.tagFilters = ui.tagFilters.filter((t) => t !== tag);
-  replaceTags(next).then((res) => { if (res.ok && res.data.tags) ui.tags = res.data.tags; }).catch(() => {});
+  const done = (res) => { if (res.ok && res.data.tags) ui.tags = res.data.tags; };
+  replaceTags(remoteIds.size ? local : next).then(done).catch(() => {});
+  for (const [id, kept] of remote) saveTags(id, kept).then(done).catch(() => {});
 }
 
 // titre à afficher pour une session : surcharge custom si présente, sinon titre auto.
@@ -652,7 +662,7 @@ export const settings = $state({
   favoriteProjects: [],
   autoCompact: { enabled: false, minContextK: 100 }, // cf. server/settings.js
   sidebarCache: { display: 'badge', windowMin: 15 }, // cf. server/settings.js
-  featureFlags: { dockActions: false },
+  featureFlags: { dockActions: false, multiMachineDrive: false, accessControl: false },
   sessionSchedules: true, // cf. server/settings.js
   editor: 'vscode', // éditeur préféré (clé de src/lib/editors.js) pour les liens « open in editor »
   defaultPage: 'deck',

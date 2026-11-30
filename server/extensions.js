@@ -675,18 +675,33 @@ function extensionLabel(id) {
 
 const jsonError = (status, error, extra = {}) => Response.json({ ok: false, error, ...extra }, { status });
 
+// The route of an api.js map for `rest`: an exact key first, then the longest prefix key ending in
+// `/*` (`'tunnel/*'` serves `tunnel/abc/chunk`), whose handler gets `{ path }`, the part after the
+// prefix (`abc/chunk`). A path with a `..` or `.` segment never matches a prefix route.
+function matchRoute(routes, rest) {
+  if (Object.hasOwn(routes, rest)) return { route: routes[rest], params: {} };
+  if (rest.split('/').some((seg) => seg === '..' || seg === '.')) return null;
+  let best = null;
+  for (const key of Object.keys(routes)) {
+    if (!key.endsWith('/*')) continue;
+    const prefix = key.slice(0, -1);
+    if (rest.startsWith(prefix) && rest.length > prefix.length && (!best || prefix.length > best.prefix.length)) best = { prefix, key };
+  }
+  return best ? { route: routes[best.key], params: { path: rest.slice(best.prefix.length) } } : null;
+}
+
 // /api/<id>/<rest>: null when no extension has that id (the caller answers its usual 404).
 async function dispatchExtensionRoute(id, rest, request) {
   if (!REG.loaded.has(id) && extensionsBooting()) await extensionsReady().catch(() => {});
   const entry = REG.loaded.get(id);
   if (!entry) return null;
   if (!enabled(entry)) return jsonError(404, `the ${entry.manifest.label} extension is off (Settings → Extensions)`, { code: 'extension_off' });
-  const route = entry.routes[rest || ''];
-  if (!route) return jsonError(404, 'not found');
-  const handler = route[request.method];
+  const found = matchRoute(entry.routes, rest || '');
+  if (!found) return jsonError(404, 'not found');
+  const handler = found.route[request.method];
   if (typeof handler !== 'function') return jsonError(405, 'method not allowed');
   try {
-    return await handler(request, entry.ctx);
+    return await handler(request, entry.ctx, found.params);
   } catch (e) {
     console.error(`[hooked] extension ${id}: ${request.method} /api/${id}/${rest}: ${e?.stack || e}`);
     return jsonError(500, e?.message || String(e));
@@ -751,6 +766,7 @@ function extensionToolsOn(id, settings = readSettings()) {
 }
 
 export {
+  matchRoute,
   bootExtensions, extensionsBooting, extensionsReady, extensionsAfterResume, reloadExtension, applyExtensionSettings, listExtensions, extensionEnabled,
   enabledExtensionIds, extensionAvailability, extensionToolFiles, sessionToolFiles, sessionInstructions, reservedTags, suggestSessionTags, extensionLabel, dispatchExtensionRoute, callExtensionRoute, extensionOffResponse,
   getExtensionSettings, saveExtensionSettings, extensionToolsOn, setExtensionsNotifier, emitExtensionEvent,

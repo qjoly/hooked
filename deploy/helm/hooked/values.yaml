@@ -106,6 +106,22 @@ serviceAccount:
   automountToken: false
   annotations: {}
 
+# Eclipse Che workspaces (modules/che, behind the cheWorkspaces feature flag): hooked creates a
+# DevWorkspace per session in `namespace`, and the workspace joins this hooked as a machine. Needs
+# the DevWorkspace Operator (Eclipse Che or Red Hat OpenShift Dev Spaces) in the cluster. Enabling
+# it mounts the ServiceAccount token into the pod and grants it DevWorkspaces in that namespace:
+# sessions running in this pod can read that token too.
+che:
+  enabled: false
+  # Where DevWorkspaces are created (the RBAC is limited to it). Default: the release namespace.
+  namespace: ""
+  # How workspaces reach this hooked. Default: http://<service>.<release namespace>.svc:<port>.
+  hubUrl: ""
+  # The workspace image: hooked, Claude Code and pi. Default: this chart's image.
+  image: ""
+  maxWorkspaces: 5
+  idleMinutes: 60
+
 # Lets a shutdown save the snapshot of driven sessions, resumed on the next start.
 terminationGracePeriodSeconds: 30
 

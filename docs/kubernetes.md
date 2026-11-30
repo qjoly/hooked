@@ -36,7 +36,8 @@ kubectl -n hooked port-forward svc/hooked 4123:4123
   from their snapshot, like `mise run deploy` on a workstation; the pod gets 30 s to save it.
 - **`claude`** in the image is the binary the Agent SDK ships, so the CLI and the driven sessions are
   the same version. It updates with the image, not in place.
-- **No Kubernetes API access** for sessions by default (`serviceAccount.automountToken: false`).
+- **No Kubernetes API access** for sessions by default (`serviceAccount.automountToken: false`),
+  except with `che.enabled` (below).
 
 ## Secrets
 
@@ -100,3 +101,20 @@ in the pod: `kubectl exec -it deploy/hooked -- pi`, then `/login`.
 
 The macOS integrations (Ghostty, the folder picker, opening an editor), the desktop and mobile
 apps' local features.
+
+## Eclipse Che workspaces
+
+With the DevWorkspace Operator in the cluster (Eclipse Che, OpenShift Dev Spaces), hooked can run
+each session in a fresh workspace that joins it as a machine (the hub extension with its Eclipse Che
+setting, and the `multiMachineDrive` feature flag):
+
+```yaml
+che:
+  enabled: true
+  namespace: hooked-workspaces   # where DevWorkspaces go; default: the release namespace
+```
+
+This binds the pod's ServiceAccount a Role on `devworkspaces` in that namespace and mounts its token,
+which the sessions in the pod can read too: keep that namespace for these workspaces. Claude's
+credentials reach the workspaces through an automount Secret in that namespace. Details, the
+workspace lifecycle and the idle rules: [`extensions/hub/CHE.md`](../extensions/hub/CHE.md).

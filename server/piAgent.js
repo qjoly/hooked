@@ -29,6 +29,7 @@ import { readSettings } from './settings.js';
 import { toolSignature } from '../src/lib/loopGuard.js';
 import { suggestFollowup } from './piFollowup.js';
 import { extensionPlugins } from './agentExtensions.js';
+import { internalToken } from './auth.js';
 
 // Follow-up suggestions at the end of a turn (server/piFollowup.js); HOOKED_PI_FOLLOWUPS=0 turns them off.
 const followupsOn = () => process.env.HOOKED_PI_FOLLOWUPS !== '0';
@@ -66,6 +67,9 @@ function expandHome(p) {
 // its `agentDir` as PI_CODING_AGENT_DIR (a second pi profile: own auth, models, sessions).
 function piEnvFor(baseEnv, provider) {
   const env = providerEnv(baseEnv || process.env, provider);
+  // The hooked package loads mcp/server.cjs in the pi process: its calls to hooked carry the internal
+  // token (server/auth.js), needed once authentication is on.
+  env.HOOKED_TOKEN = internalToken();
   if (provider && provider.agentDir) env.PI_CODING_AGENT_DIR = expandHome(provider.agentDir);
   return env;
 }

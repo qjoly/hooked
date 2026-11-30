@@ -4,6 +4,8 @@
  *
  *   HOOKED_MCP_URL  → base URL of the API (default http://localhost:<HOOKED_PORT|4123>)
  *   HOOKED_PORT     → hooked's port (default 4123), used when HOOKED_MCP_URL is not set
+ *   HOOKED_TOKEN    → bearer token sent as `Authorization` (needed once hooked's auth is on;
+ *                     hooked hands its own to the MCP server it spawns for driven sessions)
  */
 'use strict';
 
@@ -18,7 +20,8 @@ const BASE = (process.env.HOOKED_MCP_URL || `http://localhost:${PORT}`).replace(
 
 // --- client HTTP minimal ------------------------------------------------------
 
-function httpRequest(method, pathQuery, body) {
+// `extraHeaders` (optional): more request headers, e.g. the caller's identity a module's tool sends.
+function httpRequest(method, pathQuery, body, extraHeaders) {
   return new Promise((resolve) => {
     let url;
     try {
@@ -32,7 +35,7 @@ function httpRequest(method, pathQuery, body) {
       hostname: url.hostname,
       port: url.port,
       path: url.pathname + url.search,
-      headers: {},
+      headers: { ...(extraHeaders || {}), ...(process.env.HOOKED_TOKEN ? { authorization: 'Bearer ' + process.env.HOOKED_TOKEN } : {}) },
       // Essaie IPv4 ET IPv6 (happy-eyeballs) quand hostname=localhost → joint hooked que vite
       // écoute en 127.0.0.1 ou ::1. Défaut à true depuis Node 20 ; explicite par sûreté.
       autoSelectFamily: true,

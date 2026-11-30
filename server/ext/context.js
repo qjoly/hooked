@@ -9,7 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOOKED_DIR, HOME, PROJECTS_DIR, PI_AGENT_DIR, LAUNCH_PERMISSION_MODES, DIGEST_PROMPT_PREFIX, isValidModelArg } from '../config.js';
+import { HOOKED_DIR, HOME, PROJECTS_DIR, PI_AGENT_DIR, LAUNCH_PERMISSION_MODES, DIGEST_PROMPT_PREFIX, isValidModelArg, ROOT, PORT } from '../config.js';
 import { readSettings, ownSettings, writeOwnSettings } from '../settings.js';
 import { launchSession, killSession, deliverReply, interruptSession, agentAlive, agentBusy, agentPendingAsk, agentLastProse, liveSessionCwds, liveSessionIds, agentSession, sideFork, canSideFork, loginEnv, sessionIdForLaunchKey, err400 } from '../agent.js';
 import { readTags, setTags } from '../tags.js';
@@ -33,6 +33,20 @@ import { sessionTranscriptPath } from '../userFiles.js';
 import { json } from '@sveltejs/kit';
 import { ok, fail, readJson, toPromise } from '../../src/lib/server/respond.js';
 import { broadcastEvent } from '../../src/lib/server/live.js';
+import { publicOrigin } from '../../src/lib/server/origin.js';
+import { authMode, internalToken, registerTokenVerifier, unregisterTokenVerifier, principalOf, requestAddress, requestRateKey, isOwner } from '../auth.js';
+import { registerSessionSource, unregisterSessionSource, listSessionSources, notifySourceTick } from '../sessionSources.js';
+import { DROP_REQUEST_HEADERS, DROP_RESPONSE_HEADERS, MACHINE_PRIVATE_PATH } from '../relayPolicy.js';
+import { forwardRequestHeaders, relayResponse } from '../remoteRoute.js';
+
+let version;
+// hooked's version (package.json), read once; null if not found.
+function hookedVersion() {
+  if (version === undefined) {
+    try { version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || null; } catch (_) { version = null; }
+  }
+  return version;
+}
 
 const EXTENSION_API = 1;
 
@@ -95,6 +109,24 @@ function buildContext({ id, service, reservedTags = () => ['incognito'], extensi
     // core's `showQuery` event had it (`spec`). Drop once they read `props`.
     openWindow: (props, { session = null } = {}) => broadcastEvent('extensionWindow', { ...props, extension: id, props, session }),
     log: (...args) => console.log(`[hooked] extension ${id}:`, ...args),
+    // This hooked: its port and its version (package.json).
+    port: PORT,
+    hookedVersion,
+    // Who sent a request to one of the extension's routes, as the core's guard learnt it
+    // (server/auth.js): the principal ({ kind, id, scopes } or null), the caller's address, the key its
+    // failed attempts count against, whether it is the owner (signed in, or loopback with auth off),
+    // and the origin it used (for links handed back).
+    principalOf, requestAddress, requestRateKey, isOwner,
+    publicOrigin: (request) => publicOrigin({ request, url: new URL(request.url) }),
+    // Authentication: the current mode, credentials of the extension's own
+    // (`registerTokenVerifier(name, (token, event) => principal | null)`), and hooked's internal
+    // token, the one its own MCP server carries (calls to this hooked's API from the extension).
+    authMode, registerTokenVerifier, unregisterTokenVerifier, internalToken,
+    // Other machines' sessions in the list (server/sessionSources.js): one source per machine,
+    // `{ label, list(), status(), request(method, path, init) }`, and a tick when its sessions moved.
+    registerSessionSource, unregisterSessionSource, listSessionSources, notifySourceTick,
+    // What a relay to or from another machine keeps (server/relayPolicy.js, server/remoteRoute.js).
+    DROP_REQUEST_HEADERS, DROP_RESPONSE_HEADERS, MACHINE_PRIVATE_PATH, forwardRequestHeaders, relayResponse,
   });
 }
 

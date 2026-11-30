@@ -22,8 +22,11 @@
   import '../app.css';
 
   let { children } = $props();
-  let palette;
-  onMount(startLive);
+  let palette = $state();
+  // The login page stands alone: no shell, no live stream (the API would refuse it anyway). Signing
+  // in reloads the page, so the shell starts fresh once there is a session.
+  const bare = page.url.pathname === '/login';
+  onMount(() => { if (!bare) return startLive(); });
   // Suivi global de la touche « go to definition » (⌘ sur Mac, ⌃ ailleurs) : un seul écouteur
   // pour toute l'application, et il rend la touche à `blur`/`visibilitychange` — un ⌘-Tab ne
   // livre jamais le keyup, et le mode resterait collé au retour dans la fenêtre.
@@ -33,6 +36,7 @@
   // Deck `/` et que la préférence pointe ailleurs, on redirige. sessionStorage → ne se déclenche
   // qu'au premier chargement, pas quand l'utilisateur reclique « Deck » ensuite.
   onMount(async () => {
+    if (bare) return;
     try {
       if (sessionStorage.getItem('hooked.defaultApplied')) return;
       await loadSettings();
@@ -130,8 +134,11 @@
   }
 </script>
 
-<svelte:window onkeydown={onGlobalKeydown} />
+<svelte:window onkeydown={(e) => { if (!bare) onGlobalKeydown(e); }} />
 
+{#if bare}
+{@render children()}
+{:else}
 <a href="#main-content" class="skip-link">Skip to main content</a>
 
 <div class="shell">
@@ -153,6 +160,7 @@
 {#key floating.run}{#if floating.run}<GhRunWindow url={floating.run} onclose={() => (floating.run = null)} />{/if}{/key}
 {#key floating.ext}{#if floating.ext}<ExtensionWindow id={floating.ext.id} props={floating.ext.props} onclose={() => (floating.ext = null)} />{/if}{/key}
 {#if flashMessage.text}<div class="flash" class:error={flashMessage.error} role="status">{flashMessage.text}</div>{/if}
+{/if}
 
 <style>
   .skip-link {

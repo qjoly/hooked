@@ -1,0 +1,9 @@
+{
+  "id": "node",
+  "label": "Node",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Lets a hooked hub reach this machine: its identity at /api/node/info, and the tunnel to the hub (hub.json, written by `mise run hub-join`).",
+  "icon": "monitor",
+  "default": false
+}

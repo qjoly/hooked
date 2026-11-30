@@ -14,6 +14,8 @@
   import Icon from '#lib/components/Icon.svelte';
   import Terminal from './Terminal.svelte';
   import { listTerminals, killTerminal } from '#lib/api.js';
+  import { useMachine } from '#lib/machineContext.js';
+  const machineOf = useMachine();
 
   let { code = '', meta = {} } = $props();
 
@@ -39,7 +41,7 @@
 
   async function check() {
     if (!termId) { exists = false; return; }
-    const res = await listTerminals().catch(() => null);
+    const res = await listTerminals(null, machineOf()).catch(() => null);
     // jget renvoie le corps brut : { ok, terminals }
     exists = !!(res && res.ok && (res.terminals || []).some((t) => t.id === termId));
   }
@@ -48,7 +50,7 @@
   async function close() {
     if (closing) return;
     closing = true;
-    await killTerminal(termId).catch(() => {});
+    await killTerminal(termId, machineOf()).catch(() => {});
     closing = false;
     exists = false;
   }

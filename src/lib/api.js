@@ -2,16 +2,51 @@
 
 import { deltaQuery, mergeDetail } from './detailDelta.js';
 
+// Which machine a call goes to (multi-machine hub): '' for this hooked, '/n/<node>' for another
+// machine's own API (src/routes/n). Only for calls that name no session: a request naming a remote
+// session is routed to its machine by the hub itself (server/remoteRoute.js).
+export const apiBase = (node) => (node ? '/n/' + encodeURIComponent(node) : '');
+
+// A signed-out browser (login mode, session expired or revoked): back to the login page. The
+// server marks such a 401 with X-Hooked-Auth (src/hooks.server.js).
+function authGate(r) {
+  if (r.status !== 401 || r.headers.get('x-hooked-auth') !== 'login') return;
+  if (typeof location === 'undefined' || location.pathname === '/login') return;
+  location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+}
+
 export async function jget(url) {
   const r = await fetch(url);
+  authGate(r);
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
 export async function jpost(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  authGate(r);
   const d = await r.json().catch(() => ({}));
   return { ok: r.ok && d.ok, status: r.status, data: d };
 }
+
+// Authentication (server/auth.js): who am I, the password, device tokens.
+export const getAuthSession = () => jget('/api/auth/session');
+export const setAuthPassword = (password, current) => jpost('/api/auth/password', { password, current });
+export const getAuthTokens = () => jget('/api/auth/tokens');
+export const createAuthToken = (name, scopes) => jpost('/api/auth/tokens', { name, scopes });
+export async function revokeAuthToken(id) {
+  const r = await fetch('/api/auth/tokens?id=' + encodeURIComponent(id), { method: 'DELETE' });
+  const d = await r.json().catch(() => ({}));
+  return { ok: r.ok && d.ok, status: r.status, data: d };
+}
+// Pairing codes (server/pairing.js): a one-time code an app trades for a device token.
+export const getPairCodes = () => jget('/api/auth/pair-codes');
+export const createPairCode = (name, scopes) => jpost('/api/auth/pair-codes', { name, scopes });
+export async function cancelPairCode(id) {
+  const r = await fetch('/api/auth/pair-codes?id=' + encodeURIComponent(id), { method: 'DELETE' });
+  const d = await r.json().catch(() => ({}));
+  return { ok: r.ok && d.ok, status: r.status, data: d };
+}
+export const logout = () => jpost('/api/auth/logout', {});
 
 export const getSessions = async () => (await jget('/api/sessions')).sessions;
 // Liste + providers configurés (claude/pi) en un seul appel — cf. /api/sessions.
@@ -84,7 +119,7 @@ export const getFileChangeFull = (id, path) =>
   jget(`/api/session/file-changes?id=${encodeURIComponent(id)}&path=${encodeURIComponent(path)}`);
 // Usage « /usage » : rate limits du compte (5 h / 7 j) + contexte/effort de la session courante + budget 5 h.
 // `profile`: the gauges of a profile that has an account of its own (default: the main account's).
-export const getUsage = (profile) => jget('/api/usage' + (profile ? '?profile=' + encodeURIComponent(profile) : ''));
+export const getUsage = (profile, node = null) => jget(apiBase(node) + '/api/usage' + (profile ? '?profile=' + encodeURIComponent(profile) : ''));
 // Flux SSE du log (.output) d'un job de fond, résolu côté serveur depuis (session, taskId).
 // `onSeed(b64)` = queue initiale, `onData(b64)` = octets ajoutés, `onUnavailable()` = pas de log.
 // Renvoie l'EventSource (appeler .close() pour arrêter).
@@ -95,21 +130,23 @@ export function connectBackgroundLog({ id, taskId, onSeed, onData, onUnavailable
   es.addEventListener('unavailable', () => onUnavailable && onUnavailable());
   return es;
 }
-export const getFiles = (id, q, cwd) => jget(`/api/files?id=${encodeURIComponent(id || '')}&q=${encodeURIComponent(q)}${cwd ? '&cwd=' + encodeURIComponent(cwd) : ''}`);
+export const getFiles = (id, q, cwd, node = null) => jget(`${apiBase(node)}/api/files?id=${encodeURIComponent(id || '')}&q=${encodeURIComponent(q)}${cwd ? '&cwd=' + encodeURIComponent(cwd) : ''}`);
 // Tools a driven session sends to the model (built-in + MCP, with token cost). No id = any driven session.
 export const getLlmTools = (id) => jget(`/api/llm-tools${id ? '?id=' + encodeURIComponent(id) : ''}`);
-export const getCommands = (id, q, cwd, provider) => jget(`/api/commands?id=${encodeURIComponent(id || '')}&q=${encodeURIComponent(q)}${cwd ? '&cwd=' + encodeURIComponent(cwd) : ''}${provider ? '&provider=' + encodeURIComponent(provider) : ''}`);
+export const getCommands = (id, q, cwd, provider, node = null) => jget(`${apiBase(node)}/api/commands?id=${encodeURIComponent(id || '')}&q=${encodeURIComponent(q)}${cwd ? '&cwd=' + encodeURIComponent(cwd) : ''}${provider ? '&provider=' + encodeURIComponent(provider) : ''}`);
 export const getAgent = (session, agent) => jget(`/api/agent?session=${encodeURIComponent(session)}&agent=${encodeURIComponent(agent)}`);
 // Défauts modèle/effort lus depuis ~/.claude (config Claude Code de l'utilisateur).
-export const getDefaults = () => jget('/api/defaults');
+export const getDefaults = (node = null) => jget(apiBase(node) + '/api/defaults');
 // Launch options of a provider (models, thinking / effort levels, modes) — the pickers of the New
 // session screen, the live model switch and Cron. Memoised per provider for the page's life (the
 // pi catalog takes a `pi --list-models`); `fresh` refetches.
+// `node`: another machine's options (multi-machine hub), memoised apart.
 const _provOpts = new Map();
-export const getProviderOptions = (provider, fresh = false) => {
-  const key = provider || 'pi';
+export const getProviderOptions = (provider, fresh = false, node = null) => {
+  const p = provider || 'pi';
+  const key = (node ? node + ' ' : '') + p;
   if (fresh || !_provOpts.has(key)) {
-    _provOpts.set(key, jget('/api/provider-options?provider=' + encodeURIComponent(key)).catch((e) => { _provOpts.delete(key); throw e; }));
+    _provOpts.set(key, jget(apiBase(node) + '/api/provider-options?provider=' + encodeURIComponent(p)).catch((e) => { _provOpts.delete(key); throw e; }));
   }
   return _provOpts.get(key);
 };
@@ -117,23 +154,28 @@ export const getProviderOptions = (provider, fresh = false) => {
 export const getPiOptions = () => getProviderOptions('pi');
 // Providers + engines known to the server (settings page); reloadProviderEngines re-imports the
 // external engine modules.
-export const getProviders = () => jget('/api/providers');
+export const getProviders = (node = null) => jget(apiBase(node) + '/api/providers');
 export const reloadProviderEngines = () => jpost('/api/providers', { action: 'reload' });
 // Modèles (groupés) & efforts DISPONIBLES, dérivés du binaire claude par le serveur (aucune liste
 // figée) — cf. server/capabilities.js. Mémoïsé : une seule requête par chargement de page, partagée
 // entre toutes les instances du sélecteur. Reset en cas d'échec pour permettre un nouvel essai.
-let _capsPromise = null;
-export const getCapabilities = () => (_capsPromise ||= jget('/api/capabilities').catch((e) => { _capsPromise = null; throw e; }));
+// `node`: another machine's binary (multi-machine hub), memoised apart.
+const _caps = new Map();
+export const getCapabilities = (node = null) => {
+  const key = node || '';
+  if (!_caps.has(key)) _caps.set(key, jget(apiBase(node) + '/api/capabilities').catch((e) => { _caps.delete(key); throw e; }));
+  return _caps.get(key);
+};
 // Connection profiles (profiles.json): { profiles: [{ id, label, kind, models, implicit }], errors }.
 // Not memoized: the file is read on every call server-side, and an edit should show up on the next
 // New session screen without a reload.
-export const getProfiles = () => jget('/api/profiles');
+export const getProfiles = (node = null) => jget(apiBase(node) + '/api/profiles');
 // The models a compatible profile's server offers (its /v1/models): { models, error? }.
 // `{ action: 'add-account', label }`: a new profile with a Claude account of its own.
 export const profilesAction = (body) => jpost('/api/profiles', body);
-export const getProfileModels = (profile) => jget('/api/profiles/models?profile=' + encodeURIComponent(profile));
+export const getProfileModels = (profile, node = null) => jget(apiBase(node) + '/api/profiles/models?profile=' + encodeURIComponent(profile));
 // Réglages persistants de hooked (settings.json côté serveur, partagés entre navigateurs).
-export const getSettings = () => jget('/api/settings');
+export const getSettings = (node = null) => jget(apiBase(node) + '/api/settings');
 export const saveSettings = (patch) => jpost('/api/settings', patch);
 // Gestion de la fenêtre 5 h (Settings → 5-hour window) : plan du jour + décision courante du
 // planificateur ; le POST déclenche le ping tout de suite (bouton « Ping now »).
@@ -226,9 +268,11 @@ export const answerPrApproval = (id, decision, title, body, note = '') =>
   jpost('/api/pr-approval', { op: 'answer', id, decision, title, body, note });
 // The branch's changes against its base, for the approval card.
 export const getPrApprovalChanges = (id) => jget('/api/pr-approval/changes?id=' + encodeURIComponent(id));
-export const uploadImage = (dataUrl) => jpost('/api/upload-image', { dataUrl });
-// URL to display an attached image (served from hooked's images dir) by its absolute path.
-export const imageUrl = (p) => '/api/image?path=' + encodeURIComponent(p);
+// `node`: the machine whose session the image goes to (it has to be on that machine's disk).
+export const uploadImage = (dataUrl, node = null) => jpost(apiBase(node) + '/api/upload-image', { dataUrl });
+// URL to display an attached image (served from hooked's images dir) by its absolute path, on the
+// machine `node` for another machine's session.
+export const imageUrl = (p, node = null) => apiBase(node) + '/api/image?path=' + encodeURIComponent(p);
 // URL to display/download a file delivered by SendUserFile. Served only if it appears in the
 // session's (or sub-agent's) transcript SendUserFile calls — see /api/user-file.
 export const userFileUrl = (session, agent, p) =>
@@ -243,13 +287,15 @@ export const interrupt = (id) => jpost('/api/interrupt', { id });
 export const setMode = (id, mode) => jpost('/api/mode', { id, mode });
 // `force` confirms a model switch the server held because the prompt cache was still warm.
 export const setModelEffort = (id, model, effort, force = false) => jpost('/api/model', { id, model, effort, force });
-export const launch = (payload) => jpost('/api/launch', payload);
+// `node`: launch on another machine (multi-machine hub, POST /n/<node>/api/launch).
+export const launch = (payload, node = null) => jpost(apiBase(node) + '/api/launch', payload);
 export const setSideQuest = (id, key, state) => jpost('/api/session-meta', { id, sideQuest: { key, state } });
 export const reviewPrInSession = (url) => jpost('/api/github/review', { url });
 export const approvePr = (url) => jpost('/api/github/approve', { url });
-export const getWorktreeBases = (cwd) => jget('/api/worktrees/bases?cwd=' + encodeURIComponent(cwd));
+export const getWorktreeBases = (cwd, node = null) => jget(apiBase(node) + '/api/worktrees/bases?cwd=' + encodeURIComponent(cwd));
 export const listWorktrees = ({ pr = true } = {}) => jget('/api/worktrees' + (pr ? '' : '?pr=0'));
-export const removeWorktree = (path, force = false) => jpost('/api/worktrees', { action: 'remove', path, force });
+// `node`: a worktree of another machine (multi-machine hub).
+export const removeWorktree = (path, force = false, node = null) => jpost(apiBase(node) + '/api/worktrees', { action: 'remove', path, force });
 // Folder browser (FolderPickerModal): subfolders of `path` on the machine that runs hooked.
 export const listDirs = (path, hidden = false) =>
   jget('/api/dirs?path=' + encodeURIComponent(path || '') + (hidden ? '&hidden=1' : ''));
@@ -272,11 +318,17 @@ export const openInGhostty = (id) => jpost('/api/open-ghostty', { id });
 // ── Terminaux shell (PTY réels, cf. server/terminal.js) ────────────────────────────────────────
 // Un terminal n'est PAS lié à une session Claude : il tourne dans le dossier d'un projet et lui
 // survit. `sessionId` ne sert qu'à l'étiqueter pour le regrouper dans l'UI.
-export const listTerminals = (sessionId) => jget('/api/terminal' + (sessionId ? '?sessionId=' + encodeURIComponent(sessionId) : ''));
-export const openTerminal = (cwd, sessionId, cols, rows) => jpost('/api/terminal', { cwd, sessionId, cols, rows });
-export const sendTerminalInput = (id, data) => jpost('/api/terminal/input', { id, data });
-export const resizeTerminal = (id, cols, rows) => jpost('/api/terminal/resize', { id, cols, rows });
-export const killTerminal = (id) => jpost('/api/terminal/kill', { id });
+// `node`: a shell on another machine (multi-machine hub). A terminal id names no session, so these
+// calls go through that machine's own API; the machine decides (its hub.json allow.terminal).
+export const listTerminals = (sessionId, node = null) => jget(apiBase(node) + '/api/terminal' + (sessionId ? '?sessionId=' + encodeURIComponent(sessionId) : ''));
+export const openTerminal = (cwd, sessionId, cols, rows, node = null) => jpost(apiBase(node) + '/api/terminal', { cwd, sessionId, cols, rows });
+export const sendTerminalInput = (id, data, node = null) => jpost(apiBase(node) + '/api/terminal/input', { id, data });
+export const resizeTerminal = (id, cols, rows, node = null) => jpost(apiBase(node) + '/api/terminal/resize', { id, cols, rows });
+export const killTerminal = (id, node = null) => jpost(apiBase(node) + '/api/terminal/kill', { id });
+export const terminalStreamUrl = (id, node = null) => apiBase(node) + '/api/terminal/stream?id=' + encodeURIComponent(id);
+
+// Machines of a multi-machine hub (extensions/hub): { nodes: [{ id, label, status, … }] }.
+export const getHubNodes = () => jget('/api/hub/nodes');
 
 // Flux SSE PAR SESSION : avancement d'un tour au fil de l'eau (texte en cours, raisonnement, outil,
 // état). Renvoie une fonction de fermeture. `onSnap` reçoit `{ live, state, busy, activity, text,
