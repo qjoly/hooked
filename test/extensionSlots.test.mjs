@@ -178,3 +178,28 @@ describe('a UI that does not compile', () => {
     expect(await ext.callExtensionRoute('broken-ui', '')).toEqual({ status: 200, data: { ok: true } });
   });
 });
+
+describe('boot', () => {
+  it('tells when it is still loading, and resolves once every extension is loaded', async () => {
+    place('late-ui', {
+      'extension.json': { id: 'late-ui', label: 'Late UI', api: 1, page: { key: 'late-ui' } },
+      'ui/Page.svelte': '<p>late</p>',
+      'tools.cjs': "module.exports = () => ({ tools: [{ name: 'late_ui_tool', description: 'd', inputSchema: { type: 'object' } }] });",
+    });
+    const boot = ext.bootExtensions({ service: false });
+    expect(ext.extensionsBooting()).toBe(true);
+    await ext.extensionsReady();
+    expect(ext.extensionsBooting()).toBe(false);
+    expect(ext.sessionToolFiles().some((f) => f.includes(`${path.sep}late-ui${path.sep}`))).toBe(true);
+    await boot;
+  }, 60000);
+
+  it('holds a request to an extension not loaded yet until the boot ends', async () => {
+    place('late-route', {
+      'extension.json': { id: 'late-route', label: 'Late route', api: 1 },
+      'api.js': "export default (ctx) => ({ '': { GET: () => ctx.json({ late: true }) } });",
+    });
+    ext.bootExtensions({ service: false });
+    expect(await ext.callExtensionRoute('late-route', '')).toEqual({ status: 200, data: { late: true } });
+  }, 60000);
+});

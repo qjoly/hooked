@@ -34,7 +34,7 @@ import { statSafe } from './util.js';
 import { scanSessions } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
 import { readSettings } from './settings.js';
-import { sessionToolFiles, sessionInstructions } from './extensions.js';
+import { sessionToolFiles, sessionInstructions, extensionsBooting, extensionsReady } from './extensions.js';
 import { getProvider, getEngine, driverFor, providerLaunchError, defaultProviderId } from './providers.js';
 import { refreshAgentStatus } from './agent-status.js';
 import { buildToolCatalog } from './llmTools.js';
@@ -834,6 +834,8 @@ function driverCtx(st, done) {
 // { base, branch }) only applies to a new session: hooked creates the git worktree first, then
 // launches in it.
 function launchSession(opts, cb) {
+  // The tools a session gets are decided at its launch: wait for the extensions still loading.
+  if (extensionsBooting()) return extensionsReady().then(() => launchSession(opts, cb), () => launchSession(opts, cb));
   const { resumeId, cwd, prompt, model, effort, worktree, permissionMode, autoApprove, parentKey, groupWith, group, incognito, ephemeral } = opts;
   let profileArg = opts.profile;
   let dir = cwd && typeof cwd === 'string' ? cwd : null;

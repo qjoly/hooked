@@ -462,12 +462,30 @@ function idsOnDisk() {
   return [...new Set(roots().flatMap(candidateFolders).map((f) => f.id))].sort();
 }
 
-async function bootExtensions({ service = false, watch = false } = {}) {
+function bootExtensions({ service = false, watch = false } = {}) {
   REG.service = !!service;
   REG.booted = true;
+  REG.booting = true;
   onSessionArchived('extensions', (sessionId) => emitExtensionEvent('session:archived', { sessionId }));
-  for (const id of [...new Set([...idsOnDisk(), ...REG.loaded.keys()])]) await reloadExtension(id);
-  if (watch) watchRoots();
+  REG.ready = (async () => {
+    try {
+      for (const id of [...new Set([...idsOnDisk(), ...REG.loaded.keys()])]) await reloadExtension(id);
+      if (watch) watchRoots();
+    } finally {
+      REG.booting = false;
+    }
+  })();
+  return REG.ready;
+}
+
+// A cold boot compiles every UI (tens of seconds): a session launched meanwhile would miss the
+// tools of the extensions not loaded yet, for its whole life.
+function extensionsBooting() {
+  return !!REG.booting;
+}
+
+function extensionsReady() {
+  return REG.ready ?? Promise.resolve();
 }
 
 // Starts the extensions switched on, stops the ones switched off. No restart.
@@ -638,6 +656,7 @@ const jsonError = (status, error, extra = {}) => Response.json({ ok: false, erro
 
 // /api/<id>/<rest>: null when no extension has that id (the caller answers its usual 404).
 async function dispatchExtensionRoute(id, rest, request) {
+  if (!REG.loaded.has(id) && extensionsBooting()) await extensionsReady().catch(() => {});
   const entry = REG.loaded.get(id);
   if (!entry) return null;
   if (!enabled(entry)) return jsonError(404, `the ${entry.manifest.label} extension is off (Settings → Extensions)`, { code: 'extension_off' });
@@ -691,7 +710,7 @@ function saveExtensionSettings(id, input) {
 }
 
 export {
-  bootExtensions, extensionsAfterResume, reloadExtension, applyExtensionSettings, listExtensions, extensionEnabled,
+  bootExtensions, extensionsBooting, extensionsReady, extensionsAfterResume, reloadExtension, applyExtensionSettings, listExtensions, extensionEnabled,
   enabledExtensionIds, extensionAvailability, extensionToolFiles, sessionToolFiles, sessionInstructions, reservedTags, suggestSessionTags, extensionLabel, dispatchExtensionRoute, callExtensionRoute,
   getExtensionSettings, saveExtensionSettings, setExtensionsNotifier, emitExtensionEvent,
   extensionPageFile,
