@@ -1,8 +1,9 @@
 // What the apps need to offer an update (GET /api/updates, docs/updates.md).
 //
 // The latest build is whatever the rolling `edge` pre-release says (its manifest.json, built from
-// every merge to main). The service reads it once an hour and relays it, together with the build the
-// service itself runs, so that an app can warn when the service is behind the build it offers.
+// every merge to main), and the builds kept for good are listed in its index.json. The service reads
+// both once an hour and relays them, together with the build the service itself runs, so that an app
+// can warn when the service is behind the build it offers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -18,48 +19,81 @@ const RETRY_MS = 5 * 60 * 1000;
 const REFRESH_MIN_MS = 30 * 1000;
 const FETCH_TIMEOUT_MS = 10 * 1000;
 const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64', 'android', 'ios'];
+// What the index may list: the workflow keeps 20, a bigger index is not believed past this.
+const MAX_RELEASES = 30;
 const HEX64 = /^[0-9a-f]{64}$/;
 
 // Pinned on globalThis, like the other registries: Vite re-executes this module on a back-end change.
 const CACHE = Symbol.for('hooked.updates.cache');
-const cache = () => (globalThis[CACHE] ??= { latest: null, error: null, checkedAt: null, fetchedAt: 0, attemptAt: 0, inflight: null, server: undefined });
+const cache = () => (globalThis[CACHE] ??= { latest: null, releases: [], error: null, checkedAt: null, fetchedAt: 0, attemptAt: 0, inflight: null, server: undefined });
 
 export function updatesRepo() {
   const repo = process.env.HOOKED_UPDATES_REPO || 'qjoly/hooked';
   return /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : 'qjoly/hooked';
 }
 
-const downloadBase = (repo) => `https://github.com/${repo}/releases/download/edge/`;
+const downloadBase = (repo, tag = 'edge') => `https://github.com/${repo}/releases/download/${tag}/`;
 export const updatesManifestUrl = (repo = updatesRepo()) => `${downloadBase(repo)}manifest.json`;
+export const updatesIndexUrl = (repo = updatesRepo()) => `${downloadBase(repo)}index.json`;
 
 const int = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
 
-/**
- * The `latest` of the answer from a manifest.json body, or null when it makes no sense. An asset is
- * kept only when it comes from this repository's own release downloads (so an app never gets a link
- * to anywhere else) and carries a SHA-256; the others are dropped, not fatal.
- */
+// The platforms of a manifest or index entry that can be downloaded. An asset is kept only when it
+// comes from the given release's own downloads in this repository (so an app never gets a link to
+// anywhere else) and carries a SHA-256; the others are dropped, not fatal.
+function normalizeAssets(raw, base) {
+  const assets = {};
+  for (const key of PLATFORMS) {
+    const a = raw && raw[key];
+    if (!a || typeof a.url !== 'string' || typeof a.sha256 !== 'string') continue;
+    const sha256 = a.sha256.toLowerCase();
+    if (!a.url.startsWith(base) || !HEX64.test(sha256)) continue;
+    assets[key] = { name: typeof a.name === 'string' ? a.name : a.url.split('/').pop(), url: a.url, sha256, size: int(a.size) };
+  }
+  return assets;
+}
+
+/** The `latest` of the answer from a manifest.json body, or null when it makes no sense. */
 export function normalizeManifest(raw, repo = updatesRepo()) {
   if (!raw || typeof raw !== 'object') return null;
   const commit = typeof raw.commit === 'string' ? raw.commit.trim() : '';
   const builtAt = int(raw.builtAt);
   if (!commit || builtAt === null) return null;
-  const assets = {};
-  for (const key of PLATFORMS) {
-    const a = raw.assets && raw.assets[key];
-    if (!a || typeof a.url !== 'string' || typeof a.sha256 !== 'string') continue;
-    const sha256 = a.sha256.toLowerCase();
-    if (!a.url.startsWith(downloadBase(repo)) || !HEX64.test(sha256)) continue;
-    assets[key] = { name: typeof a.name === 'string' ? a.name : a.url.split('/').pop(), url: a.url, sha256, size: int(a.size) };
-  }
   return {
     commit,
     build: int(raw.build),
     builtAt,
     date: typeof raw.date === 'string' ? raw.date : '',
     releaseUrl: `https://github.com/${repo}/releases/tag/edge`,
-    assets,
+    assets: normalizeAssets(raw.assets, downloadBase(repo)),
   };
+}
+
+/**
+ * The `releases` of the answer from an index.json body: the builds kept for good, newest first. An
+ * entry needs a `build-<N>` tag, a commit, a time and a build number; its assets must be downloads of
+ * its own release. Anything else is skipped, so a bad entry never costs the others.
+ */
+export function normalizeIndex(raw, repo = updatesRepo()) {
+  const list = raw && Array.isArray(raw.releases) ? raw.releases : [];
+  const out = [];
+  for (const r of list) {
+    if (!r || typeof r !== 'object' || typeof r.tag !== 'string' || !/^build-\d+$/.test(r.tag)) continue;
+    const commit = typeof r.commit === 'string' ? r.commit.trim() : '';
+    const build = int(r.build);
+    const builtAt = int(r.builtAt);
+    if (!commit || build === null || builtAt === null) continue;
+    out.push({
+      tag: r.tag,
+      build,
+      commit,
+      builtAt,
+      date: typeof r.date === 'string' ? r.date : '',
+      releaseUrl: `https://github.com/${repo}/releases/tag/${r.tag}`,
+      assets: normalizeAssets(r.assets, downloadBase(repo, r.tag)),
+    });
+  }
+  return out.sort((x, y) => y.build - x.build).slice(0, MAX_RELEASES);
 }
 
 const sameCommit = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
@@ -112,16 +146,30 @@ export async function serverBuild({ root, dev = underVite() } = {}) {
   return { commit, builtAt: time ? int(Number(time)) : null, build: count ? int(Number(count)) : null };
 }
 
-async function fetchManifest(fetchImpl, repo) {
-  const res = await fetchImpl(updatesManifestUrl(repo), {
+async function fetchJson(fetchImpl, url) {
+  const res = await fetchImpl(url, {
     redirect: 'follow',
     headers: { 'User-Agent': 'hooked', Accept: 'application/json' },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-  const latest = normalizeManifest(await res.json(), repo);
+  return res.json();
+}
+
+async function fetchManifest(fetchImpl, repo) {
+  const latest = normalizeManifest(await fetchJson(fetchImpl, updatesManifestUrl(repo)), repo);
   if (!latest) throw new Error('the pre-release manifest is not readable');
   return latest;
+}
+
+// The index is a nicety: it is missing before the first publish that writes it, and its failure must
+// not cost the latest build. `null` says it could not be read, so the last good list is kept.
+async function fetchIndex(fetchImpl, repo) {
+  try {
+    return normalizeIndex(await fetchJson(fetchImpl, updatesIndexUrl(repo)), repo);
+  } catch {
+    return null;
+  }
 }
 
 /** Forget what was fetched (tests). */
@@ -140,10 +188,11 @@ export async function updatesInfo({ refresh = false, fetchImpl = fetch, now = Da
     latest: c.latest,
     server: c.server,
     serverBehind: isServerBehind(c.server, c.latest),
+    releases: c.releases,
     checkedAt: c.checkedAt,
     error: c.error,
   });
-  if (process.env.HOOKED_NO_UPDATE_CHECK === '1') return { ...answer(), latest: null, serverBehind: null };
+  if (process.env.HOOKED_NO_UPDATE_CHECK === '1') return { ...answer(), latest: null, serverBehind: null, releases: [] };
 
   const t = now();
   const fresh = c.latest && t - c.fetchedAt < TTL_MS;
@@ -152,8 +201,9 @@ export async function updatesInfo({ refresh = false, fetchImpl = fetch, now = Da
   if ((fresh || backoff) && !forced) return answer();
 
   if (!c.inflight) {
-    c.inflight = fetchManifest(fetchImpl, updatesRepo())
-      .then((latest) => { c.latest = latest; c.error = null; c.fetchedAt = t; })
+    const repo = updatesRepo();
+    c.inflight = Promise.all([fetchManifest(fetchImpl, repo), fetchIndex(fetchImpl, repo)])
+      .then(([latest, releases]) => { c.latest = latest; if (releases) c.releases = releases; c.error = null; c.fetchedAt = t; })
       .catch((e) => { c.error = e && e.message ? e.message : String(e); })
       .finally(() => { c.attemptAt = t; c.checkedAt = Math.floor(t / 1000); c.inflight = null; });
   }

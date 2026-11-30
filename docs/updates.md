@@ -17,7 +17,12 @@ so a download link never changes:
 | `android` | `hooked-android.apk` | Signed with the pre-release key (a secret of the repository), so it installs over the previous one. |
 | `ios` | `hooked-ios-unsigned.ipa` | Unsigned: it has to be signed on install (AltStore, SideStore, Sideloadly, ios-keepalive). The app cannot install it itself. |
 
-Next to them, `SHA256SUMS` and `manifest.json`:
+Every build is also kept as its own release, `build-<N>` (`N` is the build number below), with the
+same assets and `SHA256SUMS`, and is never modified: that is what lets an app go back to a given
+build. The last 20 are kept, older ones are deleted with their tag. `edge` also holds `index.json`,
+the list of those builds (see below).
+
+Next to the assets, `edge` holds `SHA256SUMS`, `manifest.json` (the latest build) and `index.json`:
 
 ```json
 {
@@ -36,6 +41,17 @@ Next to them, `SHA256SUMS` and `manifest.json`:
 - `builtAt` is the commit time in Unix seconds, what the desktop app compares
   (`HOOKED_BUILD_TIME`). `commit` is the short hash (7 characters).
 - `assets` only holds the platforms that were built.
+- `tag` is the release that keeps this build for good (`build-1234`).
+
+`index.json` lists the kept builds, newest first, each entry shaped like the manifest with its own
+`tag` and download URLs under `releases/download/<tag>/`:
+
+```json
+{ "releases": [ { "tag": "build-1234", "build": 1234, "commit": "76aa759", "builtAt": 1764530000, "date": "2026-11-30", "assets": { "android": { "name": "…", "url": ".../releases/download/build-1234/hooked-android.apk", "sha256": "…", "size": 1 } } } ] }
+```
+
+The build release is created and filled before `index.json` names it, so the index never points at
+a download that is not there yet.
 
 ## `GET /api/updates`
 
@@ -51,6 +67,11 @@ seconds) and answers, for any client:
   },
   "server": { "commit": "70aa759", "builtAt": 1764500000, "build": 1200 },
   "serverBehind": true,
+  "releases": [
+    { "tag": "build-1234", "build": 1234, "commit": "76aa759", "builtAt": 1764530000, "date": "2026-11-30",
+      "releaseUrl": "https://github.com/qjoly/hooked/releases/tag/build-1234",
+      "assets": { "android": { "name": "…", "url": "https://github.com/…/releases/download/build-1234/…", "sha256": "…", "size": 1 } } }
+  ],
   "checkedAt": 1764530100,
   "error": null
 }
@@ -65,6 +86,9 @@ seconds) and answers, for any client:
   when unknown (a checkout with a shallow history has no build number).
 - `serverBehind` is `true` when `latest.builtAt` is later than `server.builtAt` and the commits
   differ, `false` when it is not, and `null` when either side is unknown.
+- `releases` is the kept builds, newest first (`[]` when the index is missing, unreadable or the check
+  is off). It comes from `index.json`, whose failure never costs `latest`. An entry's assets are kept
+  only when they are downloads of that entry's own release in this repository.
 - `HOOKED_UPDATES_REPO` (default `qjoly/hooked`) names the repository; `HOOKED_NO_UPDATE_CHECK=1`
   stops the service from calling GitHub (`latest` stays `null`).
 
@@ -89,6 +113,23 @@ followed by `/releases/download/`), and refuses any other URL the answer may con
   app in place of the running one and restart it (Windows: the exe; macOS: the `.app`; Linux: the
   binary). Android: open the APK link, the system downloads it and asks to install it. iOS: show the
   release page; the IPA has to be signed again by the tool that installed the app.
+
+## Choosing a build
+
+An app can also put a given build from `releases` in place of the one it runs, which the automatic
+offer never does (it only moves forward):
+
+- **Desktop:** Settings → This app → Updates lists the builds; "Install this build" downloads that
+  build's asset for the platform (same checks as an update: GitHub only, SHA-256 required) and
+  restarts on it. Going back to an older build asks for confirmation. A build newer than the service
+  gets the same warning as an update.
+- **Android:** the list opens the chosen APK's link. Android installs an update only when its
+  `versionCode` is higher than the installed one, so going back means uninstalling the app first
+  (its data goes with it), and the list says so for an older build.
+- **iOS:** the list opens the chosen build's release page; the IPA is signed again as usual.
+- **The service** is not switched from an app: that restarts it and cuts every driven session. Run a
+  build of the service with `mise run deploy` on the checkout, `hooked-launcher` or the image tag
+  `ghcr.io/…:sha-<commit>`, and let the app say which commit a build was made from.
 
 ## The Android key
 

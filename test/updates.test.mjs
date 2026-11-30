@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { normalizeManifest, isServerBehind, serverBuild, updatesInfo, resetUpdatesCache } from '../server/updates.js';
+import { normalizeManifest, normalizeIndex, isServerBehind, serverBuild, updatesInfo, resetUpdatesCache } from '../server/updates.js';
 
 const REPO = 'qjoly/hooked';
 const BASE = `https://github.com/${REPO}/releases/download/edge/`;
@@ -111,7 +111,7 @@ describe('updatesInfo', () => {
   });
   it('fetches once an hour, not per request', async () => {
     let calls = 0;
-    const fetchImpl = async () => { calls++; return reply(manifest())(); };
+    const fetchImpl = async (u) => { if (u.endsWith('manifest.json')) calls++; return reply(manifest())(); };
     let t = 1_000_000;
     await updatesInfo({ fetchImpl, now: () => t });
     await updatesInfo({ fetchImpl, now: () => (t += 59 * 60 * 1000) });
@@ -121,13 +121,13 @@ describe('updatesInfo', () => {
   });
   it('shares one fetch between concurrent requests', async () => {
     let calls = 0;
-    const fetchImpl = async () => { calls++; await new Promise((r) => setTimeout(r, 20)); return reply(manifest())(); };
+    const fetchImpl = async (u) => { if (u.endsWith('manifest.json')) calls++; await new Promise((r) => setTimeout(r, 20)); return reply(manifest())(); };
     await Promise.all([updatesInfo({ fetchImpl }), updatesInfo({ fetchImpl }), updatesInfo({ fetchImpl })]);
     expect(calls).toBe(1);
   });
   it('fetches again on refresh, but not more than every 30 seconds', async () => {
     let calls = 0;
-    const fetchImpl = async () => { calls++; return reply(manifest())(); };
+    const fetchImpl = async (u) => { if (u.endsWith('manifest.json')) calls++; return reply(manifest())(); };
     let t = 1_000_000;
     await updatesInfo({ fetchImpl, now: () => t });
     await updatesInfo({ fetchImpl, now: () => (t += 5_000), refresh: true });
@@ -144,7 +144,7 @@ describe('updatesInfo', () => {
   });
   it('answers with no latest when GitHub was never reached, and waits before trying again', async () => {
     let calls = 0;
-    const fetchImpl = async () => { calls++; throw new Error('offline'); };
+    const fetchImpl = async (u) => { if (u.endsWith('manifest.json')) calls++; throw new Error('offline'); };
     let t = 1_000_000;
     const info = await updatesInfo({ fetchImpl, now: () => t });
     expect(info).toMatchObject({ latest: null, serverBehind: null, error: 'offline' });
@@ -167,9 +167,80 @@ describe('updatesInfo', () => {
   });
   it('reads the repository from HOOKED_UPDATES_REPO', async () => {
     process.env.HOOKED_UPDATES_REPO = 'someone/fork';
-    let url;
-    await updatesInfo({ fetchImpl: async (u) => { url = u; return reply({})(); } });
-    expect(url).toBe('https://github.com/someone/fork/releases/download/edge/manifest.json');
+    const urls = [];
+    await updatesInfo({ fetchImpl: async (u) => { urls.push(u); return reply({})(); } });
+    expect(urls.sort()).toEqual([
+      'https://github.com/someone/fork/releases/download/edge/index.json',
+      'https://github.com/someone/fork/releases/download/edge/manifest.json',
+    ]);
+  });
+});
+
+const BUILD_BASE = (tag) => `https://github.com/${REPO}/releases/download/${tag}/`;
+const entry = (build, over = {}) => ({
+  tag: `build-${build}`,
+  build,
+  commit: `c${build}`.padEnd(7, '0'),
+  builtAt: 1795000000 + build,
+  date: '2026-11-30',
+  assets: { android: { name: 'hooked-android.apk', url: `${BUILD_BASE(`build-${build}`)}hooked-android.apk`, sha256: HEX, size: 42 } },
+  ...over,
+});
+
+describe('normalizeIndex', () => {
+  it('lists the kept builds newest first, with the page of each release', () => {
+    const list = normalizeIndex({ releases: [entry(10), entry(12), entry(11)] }, REPO);
+    expect(list.map((r) => r.build)).toEqual([12, 11, 10]);
+    expect(list[0]).toMatchObject({ tag: 'build-12', commit: 'c120000', builtAt: 1795000012, date: '2026-11-30', releaseUrl: `https://github.com/${REPO}/releases/tag/build-12` });
+    expect(list[0].assets.android.url).toBe(`${BUILD_BASE('build-12')}hooked-android.apk`);
+  });
+  it('skips an entry without a build tag, a commit, a time or a build number, and keeps the others', () => {
+    const list = normalizeIndex({ releases: [entry(1, { tag: 'edge' }), entry(2, { tag: 'build-x' }), entry(3, { commit: '' }), entry(4, { builtAt: 'later' }), entry(5, { build: null }), null, 'text', entry(6)] }, REPO);
+    expect(list.map((r) => r.build)).toEqual([6]);
+  });
+  it('keeps an asset only when it is a download of its own release', () => {
+    const e = entry(7);
+    e.assets.ios = { name: 'x.ipa', url: `${BUILD_BASE('build-8')}x.ipa`, sha256: HEX };
+    e.assets['windows-x64'] = { name: 'x.exe', url: `${BUILD_BASE('edge')}x.exe`, sha256: HEX };
+    e.assets['linux-x64'] = { name: 'x.tgz', url: 'https://github.com/someone/else/releases/download/build-7/x.tgz', sha256: HEX };
+    e.assets['macos-arm64'] = { name: 'x.zip', url: `${BUILD_BASE('build-7')}x.zip`, sha256: 'nope' };
+    expect(Object.keys(normalizeIndex({ releases: [e] }, REPO)[0].assets)).toEqual(['android']);
+  });
+  it('is empty for anything that is not an index', () => {
+    for (const raw of [null, undefined, 'x', {}, { releases: 'no' }, { releases: {} }]) expect(normalizeIndex(raw, REPO)).toEqual([]);
+  });
+  it('does not believe an index past 30 builds', () => {
+    const many = { releases: Array.from({ length: 50 }, (_, i) => entry(i + 1)) };
+    const list = normalizeIndex(many, REPO);
+    expect(list).toHaveLength(30);
+    expect(list[0].build).toBe(50);
+  });
+});
+
+describe('updatesInfo and the kept builds', () => {
+  const answering = (index) => async (u) => (u.endsWith('index.json') ? index() : reply(manifest())());
+  it('relays the kept builds next to the latest one', async () => {
+    const info = await updatesInfo({ fetchImpl: answering(reply({ releases: [entry(1233), entry(1234)] })) });
+    expect(info.latest.commit).toBe('76aa759');
+    expect(info.releases.map((r) => r.build)).toEqual([1234, 1233]);
+  });
+  it('has no builds yet when the index is not published, and still has the latest', async () => {
+    const info = await updatesInfo({ fetchImpl: answering(reply({}, 404)) });
+    expect(info.latest.commit).toBe('76aa759');
+    expect(info.releases).toEqual([]);
+    expect(info.error).toBeNull();
+  });
+  it('keeps the last good list when the index fails later, without an error', async () => {
+    let t = 1_000_000;
+    await updatesInfo({ fetchImpl: answering(reply({ releases: [entry(5)] })), now: () => t });
+    const info = await updatesInfo({ fetchImpl: answering(reply({}, 503)), now: () => (t += 61 * 60 * 1000) });
+    expect(info.releases.map((r) => r.build)).toEqual([5]);
+    expect(info.error).toBeNull();
+  });
+  it('lists nothing when the check is turned off', async () => {
+    process.env.HOOKED_NO_UPDATE_CHECK = '1';
+    const info = await updatesInfo({ fetchImpl: answering(reply({ releases: [entry(1)] })) });
+    expect(info.releases).toEqual([]);
   });
 });
 

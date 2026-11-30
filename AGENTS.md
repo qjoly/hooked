@@ -486,6 +486,13 @@ platform and moves the `edge` pre-release onto it. Full contract in `docs/update
 - **The asset names and the manifest are a contract.** The service, the three apps and the install
   one-liner in the README read `manifest.json` and the file names. Renaming one breaks every installed
   app's updater, not just a download link.
+- **Every build is also kept as an immutable `build-<N>` release** (the last 20), and `index.json` on
+  `edge` lists them: that is what an app picks a build from (`releases` in `GET /api/updates`).
+  Order matters in the publish job: the build release is created and filled first, then `index.json`
+  names it, and the deletion of the builds past 20 runs last, so the index never points at a download
+  that is not there. Never edit a `build-<N>` release by hand. Android cannot go back to a lower
+  `versionCode` over an installed build (it takes an uninstall), which the app says; the service is
+  never switched from an app (it would restart and cut every driven session).
 - **The build number is the commit count** (`git rev-list --count HEAD`): Android `versionCode`, iOS
   `CFBundleVersion`, the manifest's `build`. It has to grow along `main`, which is why those two never
   get a hand-written number. A development build (Android `versionCode` below 100, iOS build `1`) is

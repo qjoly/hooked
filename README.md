@@ -216,6 +216,8 @@ Apple silicon, Windows x64, Linux x64), the Android APK and an unsigned iOS IPA,
 again on install (see [ios/README.md](ios/README.md)). The container image `ghcr.io/qjoly/hooked:latest`
 follows `main` too.
 
+The last 20 builds are also kept, each as its own `build-<N>` release, so an app can go back to one.
+
 The apps ask the service whether a newer build exists and offer it, with a warning when the service
 itself is older than the build offered. Details in [docs/updates.md](docs/updates.md).
 

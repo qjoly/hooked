@@ -57,11 +57,16 @@ jobs:
         with:
           path: assets
           merge-multiple: true
-      - name: Manifest and checksums
+      - name: Manifest, index and checksums
         working-directory: assets
         run: |
           ls -l
           sha256sum hooked-* > SHA256SUMS
+          N=$(git rev-list --count HEAD)
+          BUILD_TAG="build-$N"
+          COMMIT=$(git rev-parse --short=7 HEAD)
+          BUILT_AT=$(git log -1 --format=%ct)
+          DATE=$(git log -1 --format=%cs)
           # What a client reads to know whether it is behind: `build` is the commit count (the Android
           # versionCode and the iOS build number), `builtAt` the commit time (what the desktop app
           # compares), and one entry per platform that was built.
@@ -72,22 +77,48 @@ jobs:
             [hooked-android.apk]=android
             [hooked-ios-unsigned.ipa]=ios
           )
-          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-          assets='{}'
-          for name in "${!PLATFORM[@]}"; do
-            [ -f "$name" ] || continue
-            assets=$(jq -c --arg k "${PLATFORM[$name]}" --arg name "$name" --arg url "$BASE/$name" \
-              --arg sha "$(sha256sum "$name" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$name")" \
-              '. + {($k): {name: $name, url: $url, sha256: $sha, size: $size}}' <<< "$assets")
-          done
-          jq -n --arg commit "$(git rev-parse --short=7 HEAD)" \
-                --argjson build "$(git rev-list --count HEAD)" \
-                --argjson builtAt "$(git log -1 --format=%ct)" \
-                --arg date "$(git log -1 --format=%cs)" \
-                --argjson assets "$assets" \
-                '{commit: $commit, build: $build, builtAt: $builtAt, date: $date, assets: $assets}' \
+          # The same files, described with the URLs of the release they are read from.
+          describe() {
+            local base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$1" out='{}' name
+            for name in "${!PLATFORM[@]}"; do
+              [ -f "$name" ] || continue
+              out=$(jq -c --arg k "${PLATFORM[$name]}" --arg name "$name" --arg url "$base/$name" \
+                --arg sha "$(sha256sum "$name" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$name")" \
+                '. + {($k): {name: $name, url: $url, sha256: $sha, size: $size}}' <<< "$out")
+            done
+            echo "$out"
+          }
+          jq -n --arg commit "$COMMIT" --argjson build "$N" --argjson builtAt "$BUILT_AT" --arg date "$DATE" \
+                --arg tag "$BUILD_TAG" --argjson assets "$(describe "$TAG")" \
+                '{commit: $commit, build: $build, builtAt: $builtAt, date: $date, tag: $tag, assets: $assets}' \
             > manifest.json
-          cat manifest.json
+          entry=$(jq -nc --arg commit "$COMMIT" --argjson build "$N" --argjson builtAt "$BUILT_AT" --arg date "$DATE" \
+                --arg tag "$BUILD_TAG" --argjson assets "$(describe "$BUILD_TAG")" \
+                '{tag: $tag, build: $build, commit: $commit, builtAt: $builtAt, date: $date, assets: $assets}')
+          # The index: this build first, then what the index `edge` serves now already lists, 20 in all.
+          # None yet (the first publish), or one that does not read: start again from this build.
+          if ! curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/index.json" -o previous.json \
+             || ! jq -e '.releases | type == "array"' previous.json > /dev/null; then
+            echo '{"releases":[]}' > previous.json
+          fi
+          jq --argjson e "$entry" \
+            '{releases: ([$e] + [.releases[] | select(.build != $e.build)] | sort_by(-.build) | .[0:20])}' \
+            previous.json > index.json
+          rm previous.json
+          cat manifest.json index.json
+          echo "BUILD_TAG=$BUILD_TAG" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$N" >> "$GITHUB_ENV"
+      # Before the index names it: the index must never point at a download that is not there yet.
+      # A rerun of the same build finds the release and fills it again.
+      - name: Keep this build
+        run: |
+          NOTES="Build $BUILD_NUMBER, from $(git rev-parse --short=7 HEAD): $(git log -1 --format=%s). Kept to go back to; \`edge\` always holds the latest build."
+          if gh release view "$BUILD_TAG" > /dev/null 2>&1; then
+            gh release upload "$BUILD_TAG" assets/hooked-* assets/SHA256SUMS --clobber
+          else
+            gh release create "$BUILD_TAG" --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "hooked build $BUILD_NUMBER" --notes "$NOTES" assets/hooked-* assets/SHA256SUMS
+          fi
       - name: Move the tag
         run: |
           git tag -f "$TAG" "$GITHUB_SHA"
@@ -95,7 +126,7 @@ jobs:
       - name: Publish
         run: |
           SUBJECT=$(git log -1 --format=%s)
-          NOTES=$(printf 'Continuous pre-release, replaced by every merge to `main`.\n\nBuilt from %s: %s\n\nAndroid and desktop builds update in place; the iOS IPA is unsigned and needs signing on install (see ios/README.md).' "$(git rev-parse --short=7 HEAD)" "$SUBJECT")
+          NOTES=$(printf 'Continuous pre-release, replaced by every merge to `main`.\n\nBuilt from %s: %s\n\nAndroid and desktop builds update in place; the iOS IPA is unsigned and needs signing on install (see ios/README.md). Every build is also kept as its own `build-<N>` release.' "$(git rev-parse --short=7 HEAD)" "$SUBJECT")
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release edit "$TAG" --prerelease --latest=false --title "hooked $TAG" --notes "$NOTES"
           else
@@ -106,4 +137,11 @@ jobs:
           gh release upload "$TAG" assets/* --clobber
           gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r name; do
             [ -e "assets/$name" ] || gh release delete-asset "$TAG" "$name" --yes
+          done
+      # Last, once the index no longer names them.
+      - name: Delete the builds past the last 20
+        run: |
+          keep=$(jq -r '.releases[].tag' assets/index.json)
+          gh release list --limit 200 --json tagName --jq '.[].tagName | select(test("^build-[0-9]+$"))' | while read -r t; do
+            grep -qx "$t" <<< "$keep" || gh release delete "$t" --cleanup-tag --yes
           done
