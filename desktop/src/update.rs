@@ -166,6 +166,13 @@ pub fn cleanup() {
 }
 
 impl Hooked {
+    /// The answer of another service says nothing about this one: forget it and ask again soon.
+    pub fn reset_update(&mut self) {
+        self.upd.latest = None;
+        self.upd.error = None;
+        self.upd.due_at = 0;
+    }
+
     pub fn poll_update(&mut self, now: i64) {
         if PLATFORM.is_none() || self.upd.busy != Busy::Idle {
             return;

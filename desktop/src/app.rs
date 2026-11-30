@@ -1172,6 +1172,7 @@ impl Hooked {
         self.pages.server_url = TextEdit::new(url.clone().unwrap_or_default());
         self.save_pref("serverUrl", &url.clone().unwrap_or_default());
         api::set_server(url);
+        self.reset_update();
         self.connected = false;
         self.tray_dirty = true;
         self.pages.settings_stale = true;
