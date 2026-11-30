@@ -90,7 +90,9 @@ function buildContext({ id, service, settings, reservedTags = () => ['incognito'
     broadcast: broadcastEvent,
     // Opens the extension's window (contributes.window, ui/Window.svelte) on every dashboard, with
     // `props`; `session` lets an incognito dashboard skip a window about a session it hides.
-    openWindow: (props, { session = null } = {}) => broadcastEvent('extensionWindow', { extension: id, props, session }),
+    // `props` also at the top level: the desktop and Android apps read a Grafana view there, as the
+    // core's `showQuery` event had it (`spec`). Drop once they read `props`.
+    openWindow: (props, { session = null } = {}) => broadcastEvent('extensionWindow', { ...props, extension: id, props, session }),
     log: (...args) => console.log(`[hooked] extension ${id}:`, ...args),
   });
 }

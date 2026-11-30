@@ -244,3 +244,18 @@ describe('SDK plugins (lifecycle plugins)', () => {
     expect(mine()).toHaveLength(1);
   }, 60000);
 });
+
+describe('ctx.openWindow', () => {
+  it('broadcasts the props, also at the top level for the apps that read a Grafana view there', async () => {
+    const { addClient } = await import('../src/lib/server/live.js');
+    const { buildContext } = await import('../server/ext/context.js');
+    const seen = [];
+    const drop = addClient({ enqueue: (b) => seen.push(new TextDecoder().decode(b)) });
+    try {
+      buildContext({ id: 'grafana', service: false, settings: () => ({}) }).openWindow({ spec: { query: 'up' } }, { session: 's1' });
+    } finally { drop(); }
+    const msg = seen.find((m) => m.startsWith('event: extensionWindow'));
+    const data = JSON.parse(msg.split('\ndata: ')[1]);
+    expect(data).toEqual({ spec: { query: 'up' }, extension: 'grafana', props: { spec: { query: 'up' } }, session: 's1' });
+  });
+});
