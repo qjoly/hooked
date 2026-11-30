@@ -42,6 +42,6 @@ hooked://connect?host=192.168.1.20&port=4123&code=ABCD-EFGH   # one-time code, s
 hooked://connect?host=192.168.1.20&port=4123&token=hkd_…      # device token
 ```
 
-A code is traded at `POST /api/auth/pair` for a device token named after the phone. The token, from a link or typed in Connection → Device token (the link can also be pasted there), is kept in the Keychain (this device only) and sent as `Authorization: Bearer …` on every request and event stream. A 401 says where to enter it; a hooked too old to know codes (404) asks to update it or to enter a token instead.
+A code is traded at `POST /api/auth/pair` for a device token named after the phone. The token, from a link or typed in Connection → Device token (the link can also be pasted there), is kept in the Keychain (this device only, one per saved server; a link updates the server at its address) and sent as `Authorization: Bearer …` on every request and event stream. A 401 says where to enter it; a hooked too old to know codes (404) asks to update it or to enter a token instead.
 
 On a multi-machine hub, sessions of another machine show its badge, and New session offers a machine picker (Local + the online machines) that launches through `/n/<node>/api/launch`.
