@@ -258,7 +258,7 @@
   {/if}
 
   {#if shots.length}
-    <div class="dcard">
+    <div class="dcard dcard-shots">
       <button class="dh" onclick={() => toggle('shots')}>
         <span class="dh-ico"><Icon name="image" size={13} /></span> Screenshots
         <span class="dh-n">{shots.length}</span>
