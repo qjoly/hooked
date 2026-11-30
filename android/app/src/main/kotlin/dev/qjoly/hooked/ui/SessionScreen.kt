@@ -112,6 +112,9 @@ fun SessionPane(app: AppModel, id: String, onBack: (() -> Unit)?) {
     val env = remember(model) { ConverseEnv(app, model, ui, media, toolsOpen, ctx) { modal = PaneModal.Fork(it) } }
     // Splits never show the main session twice.
     LaunchedEffect(id) { ui.splits.remove(id) }
+    // The Trace extension switched off: its lens goes back to Converse.
+    val traceOn = app.moduleOn("trace")
+    LaunchedEffect(traceOn) { if (!traceOn && ui.lens == Lens.TRACE) ui.lens = Lens.CONVERSE }
 
     BoxWithConstraints(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->

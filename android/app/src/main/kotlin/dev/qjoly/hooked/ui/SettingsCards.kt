@@ -515,10 +515,10 @@ private val SHORTCUTS = listOf(
 )
 
 @Composable
-internal fun ShortcutsCard() {
+internal fun ShortcutsCard(app: AppModel) {
     SetCard("KEYBOARD SHORTCUTS") {
         Text("With a hardware keyboard. Ctrl works wherever ⌘ is shown.", style = k.ty.textSmall, color = k.c.faint, modifier = Modifier.padding(bottom = 6.dp))
-        SHORTCUTS.forEach { (label, keys) -> SetLine(label) { Kbd(keys) } }
+        SHORTCUTS.filter { (label, _) -> label != "Trace lens" || app.moduleOn("trace") }.forEach { (label, keys) -> SetLine(label) { Kbd(keys) } }
     }
 }
 

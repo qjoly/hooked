@@ -106,7 +106,6 @@ private fun commands(app: AppModel, ui: SessionUi, ctx: Context, openTrash: (() 
         Cmd(nav, Lucide.Book, "Go to Prompts") { app.page = Page.Prompts },
         Cmd(nav, Lucide.Gear, "Go to Settings") { app.openSettings() },
     )
-    // A module switched off in Settings → Modules takes its page out of the palette.
     // A page of an extension switched off (the `modules` mirror of the service's settings) is gone.
     val pageOf = mapOf(
         "Go to Stats" to "stats", "Go to Digest" to "digest", "Go to Memory" to "memory", "Go to GitHub" to "github",

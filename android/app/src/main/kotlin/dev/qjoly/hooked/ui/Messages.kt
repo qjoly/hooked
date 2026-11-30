@@ -109,7 +109,7 @@ class ConverseEnv(
     val code = CodeActions(onRun = { model.runCode(it) }, onCopy = {
         copyText(ctx, it)
         app.say("✓ Copied")
-    }, onView = { app.openQuerySpec(it) })
+    }, onView = { app.openQuerySpec(it) }, viewOn = { app.moduleOn("grafana") })
 
     fun forkHere(uuid: String) {
         val s = model.detail?.session
