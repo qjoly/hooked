@@ -297,6 +297,17 @@ export default function hooked(pi) {
     description: 'hooked: set the permission mode (default, acceptEdits, auto, plan, bypassPermissions)',
     handler: async (args) => setMode(String(args || '').trim()),
   });
+  // The fence of a `!!cmd` terminal opened by hooked (cf. piRecordCommand): kept in the session as a
+  // custom message, so the model sees what ran and the dashboard renders the terminal block.
+  // The argument is one line of JSON, since the fence spans several lines.
+  pi.registerCommand('hooked-command', {
+    description: 'hooked: record a command run from the dashboard',
+    handler: async (args) => {
+      let text = '';
+      try { text = String(JSON.parse(String(args || '')).text || ''); } catch (_) { return; }
+      if (text) pi.sendMessage({ customType: 'hooked-command', content: text, display: true }, { triggerTurn: false });
+    },
+  });
   pi.registerCommand('hooked-auto-approve', {
     description: 'hooked: auto-approve tool permission requests (on / off)',
     handler: async (args) => { autoApprove = String(args || '').trim() !== 'off'; },

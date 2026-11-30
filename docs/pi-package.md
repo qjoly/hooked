@@ -19,6 +19,7 @@ and controls in the dashboard as a Claude session.
 | Background commands | `Bash run_in_background`, `BashOutput`, `KillShell` | `BashBackground`, `BashOutput`, `KillShell`; the end of a command wakes the agent with a `<task-notification>`, and the dock lists the jobs |
 | Permission cards | `canUseTool` | `tool_call` gate |
 | Modes, auto-approve | SDK `setPermissionMode` | `/hooked-mode`, `/hooked-auto-approve` commands |
+| `!!cmd` terminal in the conversation | `pty` fence in the transcript | `/hooked-command` stores it as a custom message |
 | 5h / 7d quotas | statusline / `usage_…()` | `after_provider_response` headers (pi-claude-bridge) |
 
 ## How it is loaded

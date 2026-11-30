@@ -252,6 +252,14 @@ feature (an empty list, a hidden control).
 `setConfig(st, { model, effort })`, `fork(id, opts, ctx)`, `compact(st)`,
 `answerQuestion(st, ask, { selections, answers })` and `liveCommands(st)`.
 
+The composer's bash mode needs two more methods. Without them, a `!cmd` goes to the model as text:
+
+- `bash(st, command)` runs `!cmd` and keeps its output in the session context without starting a
+  turn. It resolves to `{ code, output, truncated }`. The Run button on a proposed command does not
+  use it: hooked runs that command itself and sends the output through `prompt`.
+- `recordCommand(st, text)` keeps the `pty` fence of a `!!cmd` terminal that hooked opened. Without
+  it, hooked refuses `!!cmd`.
+
 `st` is hooked's registry entry for the session. It is shared with the Claude path, so the dashboard
 reads the same fields whatever the engine:
 

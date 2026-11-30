@@ -57,6 +57,25 @@ describe('scanPiSessions', () => {
 });
 
 describe('buildPiConversation', () => {
+  it('renders the bash mode of the composer as terminal blocks', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-bang-'));
+    const f = path.join(dir, 's.jsonl');
+    const lines = [
+      { type: 'session', version: 3, id: 'sess-bang', timestamp: '2026-11-30T10:00:00.000Z', cwd: '/tmp/demo' },
+      { type: 'message', id: 'b1', parentId: null, timestamp: '2026-11-30T10:00:01.000Z',
+        message: { role: 'bashExecution', command: 'echo toto', output: 'toto\n', exitCode: 0, cancelled: false, truncated: false, timestamp: 1796032801000 } },
+      { type: 'custom_message', id: 'b2', parentId: 'b1', timestamp: '2026-11-30T10:00:02.000Z',
+        customType: 'hooked-command', content: '```pty id=t1 cwd=/tmp/demo\n$ top\n```', display: true },
+    ];
+    fs.writeFileSync(f, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    const msgs = buildPiConversation(f);
+    expect(msgs.map((m) => [m.role, m.text])).toEqual([
+      ['user', '```console exit=0 cwd=/tmp/demo\n$ echo toto\ntoto\n```'],
+      ['user', '```pty id=t1 cwd=/tmp/demo\n$ top\n```'],
+    ]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('reconstruit user/assistant avec tools appariés (toolCall ↔ toolResult) et diff write', () => {
     const dir = cloneFx();
     const f = findPiFile(dir, 'sess-pi-1');

@@ -540,6 +540,24 @@ function packageCommand(st, line) {
   return st.pi.call('prompt', { message: line, streamingBehavior: 'steer' }, 15_000);
 }
 
+// `!cmd` from the composer: pi's own `bash` RPC command runs it in the session folder and stores a
+// bashExecution message, which pi turns into context for the next prompt. No turn starts.
+function piBash(st, command) {
+  if (!st.pi) return Promise.reject(err400('pi session not started'));
+  return st.pi.call('bash', { command }, 10 * 60_000).then((res) => {
+    const d = (res && res.data) || {};
+    return { code: d.cancelled ? 130 : (d.exitCode ?? null), output: d.output || '', truncated: !!d.truncated };
+  });
+}
+
+// The fence of a `!!cmd` terminal: kept in the session by the hooked package as a custom message
+// (context for the model, a terminal block in the conversation). Without the package there is no
+// way to append it, so the interactive form is refused rather than lost.
+function piRecordCommand(st, text) {
+  if (!st.hookedPackage) return Promise.reject(err400("interactive commands need hooked's pi package on this provider"));
+  return packageCommand(st, '/hooked-command ' + JSON.stringify({ text }));
+}
+
 function piSetMode(st, target) {
   if (!st.hookedPackage) {
     // No package: pi has no permission modes, the choice is only noted for the UI.
@@ -657,6 +675,6 @@ function questionsFromSchema(schema) { return Array.isArray(schema?.questions) ?
 // (`export *`) ferait disparaître les doublons en silence.
 export {
   resolvePiBin, piBinaryAvailable, piSessionsDirFor, piCatalogFor, piEnvFor, qualifyModel, splitModelRef,
-  piStart, piPrompt, piCancel, piCompact, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piModeFor, piOptions,
+  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piModeFor, piOptions,
   elicitationContent, questionsFromSchema, PiRpcClient,
 };
