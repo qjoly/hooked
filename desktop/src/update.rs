@@ -2,7 +2,9 @@
 //! (`GET /api/updates`, see docs/updates.md), which relays what the rolling GitHub pre-release says,
 //! a few seconds after it starts and every few hours. It offers a newer build, and only on a click
 //! downloads it from GitHub, checks it against the checksum the pre-release lists, puts it in place
-//! of the running app (Windows: the exe, macOS: the `.app`, Linux: the binary) and restarts.
+//! of the running app (Windows: the exe, macOS: the `.app`, Linux: the binary) and restarts. The same
+//! path installs a build picked from the kept ones (`releases`), which may be older: that is a choice,
+//! so the "newer only" rule of the offer does not apply to it.
 
 use std::path::{Path, PathBuf};
 
@@ -65,12 +67,107 @@ pub struct State {
     /// The latest build for this platform, newer than this one or not.
     pub latest: Option<Offer>,
     pub error: Option<String>,
+    /// The kept builds, newest first (docs/updates.md, "Choosing a build"): what the picker lists.
+    pub releases: Vec<Release>,
+    /// The build the service itself runs, when it says.
+    pub server: Option<ServerBuild>,
+    /// The tag of the build picked in the list. The automatic offer above knows nothing of it.
+    pub pick: Option<String>,
+    /// The picked build is older than this app, and installing it waits for a second click.
+    pub confirming: bool,
+    /// Why installing the picked build failed: apart from `error`, which belongs to the offer.
+    pub pick_error: Option<String>,
 }
 
 impl State {
     /// The build to offer: the latest one, when it is newer than this app.
     pub fn pending(&self) -> Option<&Offer> {
         self.latest.as_ref().filter(|o| is_newer(o))
+    }
+
+    /// The picked build, while the list still holds it.
+    pub fn picked(&self) -> Option<&Release> {
+        let tag = self.pick.as_deref()?;
+        self.releases.iter().find(|r| r.tag == tag)
+    }
+
+    /// What installing the picked build would do, unless it cannot be installed (no asset for this
+    /// platform, or the build this app already is).
+    pub fn choice(&self) -> Option<Choice> {
+        self.choice_for(fmt::BUILD_COMMIT, own_time())
+    }
+
+    fn choice_for(&self, own_commit: &str, own_time: u64) -> Option<Choice> {
+        let r = self.picked()?;
+        let relation = relation(own_commit, own_time, r);
+        if relation == Relation::Current {
+            return None;
+        }
+        Some(Choice {
+            build: r.build,
+            relation,
+            offer: r.offer(self.server.as_ref())?,
+        })
+    }
+}
+
+/// A build kept as a release of its own (`releases` in the answer), for this platform.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Release {
+    pub tag: String,
+    pub build: u64,
+    pub commit: String,
+    /// When the commit was made, in seconds: what says whether it is older than this app.
+    pub built_at: u64,
+    pub date: String,
+    /// The asset for this platform; `None` when the build has none or none that can be trusted.
+    pub asset: Option<Asset>,
+}
+
+/// An asset that passed the same checks as an update's: a GitHub release download with a checksum.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asset {
+    pub url: String,
+    pub sha256: String,
+}
+
+/// How a kept build stands against the running app.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Relation {
+    /// The same commit: nothing to install.
+    Current,
+    Newer,
+    /// Made before this app, or at the same moment: going to it is going back.
+    Older,
+}
+
+/// A picked build that can be installed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub build: u64,
+    pub relation: Relation,
+    pub offer: Offer,
+}
+
+/// The build the service itself runs, as far as it can tell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerBuild {
+    pub commit: String,
+    pub built_at: u64,
+}
+
+impl Release {
+    /// The offer that installs this build, which the automatic "newer only" rule never sees.
+    pub fn offer(&self, server: Option<&ServerBuild>) -> Option<Offer> {
+        let asset = self.asset.as_ref()?;
+        Some(Offer {
+            commit: self.commit.clone(),
+            built_at: self.built_at,
+            date: self.date.clone(),
+            sha256: Some(asset.sha256.clone()),
+            url: asset.url.clone(),
+            service_behind: service_behind(server, &self.commit, self.built_at),
+        })
     }
 }
 
@@ -148,9 +245,115 @@ pub fn newer(own_commit: &str, own_time: u64, offer: &Offer) -> bool {
     offer.commit != own_commit.trim_end_matches('+') && offer.built_at > own_time
 }
 
+/// When this app's commit was made, in seconds.
+fn own_time() -> u64 {
+    env!("HOOKED_BUILD_TIME").parse().unwrap_or(0)
+}
+
 fn is_newer(offer: &Offer) -> bool {
-    let time = env!("HOOKED_BUILD_TIME").parse().unwrap_or(0);
-    newer(fmt::BUILD_COMMIT, time, offer)
+    newer(fmt::BUILD_COMMIT, own_time(), offer)
+}
+
+/// What a kept build is next to the running app, by commit and then by the time it was made (this
+/// app has no build counter, only `HOOKED_BUILD_TIME`). The same instant counts as older: going
+/// there asks for confirmation, which is the safe side.
+pub fn relation(own_commit: &str, own_time: u64, r: &Release) -> Relation {
+    if r.commit == own_commit.trim_end_matches('+') {
+        Relation::Current
+    } else if r.built_at > own_time {
+        Relation::Newer
+    } else {
+        Relation::Older
+    }
+}
+
+/// How a kept build stands against this app.
+pub fn relation_to_app(r: &Release) -> Relation {
+    relation(fmt::BUILD_COMMIT, own_time(), r)
+}
+
+/// The build the service runs, from the `server` of the answer: `None` when it cannot tell (no
+/// commit, or no time to compare it by).
+pub fn parse_server(v: &Value) -> Option<ServerBuild> {
+    Some(ServerBuild {
+        commit: v["server"]["commit"].as_str().filter(|c| !c.is_empty())?.to_string(),
+        built_at: v["server"]["builtAt"].as_u64()?,
+    })
+}
+
+/// The commit the service runs, when it is behind the build `commit` made at `built_at`: it was made
+/// earlier and is another commit. A service whose build is unknown is never called behind.
+pub fn service_behind(server: Option<&ServerBuild>, commit: &str, built_at: u64) -> Option<String> {
+    server
+        .filter(|s| s.built_at < built_at && s.commit != commit)
+        .map(|s| s.commit.clone())
+}
+
+/// The kept builds in the answer, newest first. Tolerant: no list, or a list that is not one, is no
+/// builds; an entry without a tag, build number, commit or time is skipped, and so is a second entry
+/// for a tag. An entry whose asset for `platform` is missing or fails the checks of an update is kept
+/// without it, so that the list is the whole history but only builds that can be installed are picked.
+pub fn parse_releases(v: &Value, platform: &str) -> Vec<Release> {
+    let Some(list) = v["releases"].as_array() else {
+        return Vec::new();
+    };
+    let mut out: Vec<Release> = Vec::new();
+    for r in list {
+        let (Some(tag), Some(build), Some(commit), Some(built_at)) = (
+            r["tag"].as_str().filter(|t| !t.is_empty()),
+            r["build"].as_u64(),
+            r["commit"].as_str().filter(|c| !c.is_empty()),
+            r["builtAt"].as_u64(),
+        ) else {
+            continue;
+        };
+        if out.iter().any(|o| o.tag == tag) {
+            continue;
+        }
+        let asset = &r["assets"][platform];
+        out.push(Release {
+            tag: tag.to_string(),
+            build,
+            commit: commit.to_string(),
+            built_at,
+            date: r["date"].as_str().unwrap_or_default().to_string(),
+            asset: asset["url"]
+                .as_str()
+                .filter(|u| is_github_download(u))
+                .zip(asset["sha256"].as_str().filter(|h| is_hex64(h)))
+                .map(|(url, sha)| Asset {
+                    url: url.to_string(),
+                    sha256: sha.to_ascii_lowercase(),
+                }),
+        });
+    }
+    // The service sends them newest first; the picker does not rely on it.
+    out.sort_by(|a, b| (b.built_at, b.build).cmp(&(a.built_at, a.build)));
+    out
+}
+
+/// How a build reads in the picker: `build 1234 · 2026-11-30 · 76aa759`, then what to know about it.
+pub fn build_label(r: &Release, relation: Relation, newest: bool, platform: &str) -> String {
+    let mut label = format!("build {}", r.build);
+    if !r.date.is_empty() {
+        label.push_str(&format!(" · {}", r.date));
+    }
+    label.push_str(&format!(" · {}", r.commit));
+    if relation == Relation::Current {
+        label.push_str(" · this app");
+    }
+    if newest {
+        label.push_str(" · newest");
+    }
+    if r.asset.is_none() {
+        label.push_str(&format!(" · no {platform} build"));
+    }
+    label
+}
+
+/// Whether a build can be picked: it has an asset for this platform and is not the running app.
+pub fn selectable(r: &Release, relation: Relation) -> bool {
+    r.asset.is_some() && relation != Relation::Current
 }
 
 /// The download is the asset the pre-release lists: its digest is the one in the manifest.
@@ -433,6 +636,11 @@ impl Hooked {
         self.upd.latest = None;
         self.upd.checked = false;
         self.upd.error = None;
+        self.upd.releases.clear();
+        self.upd.server = None;
+        self.upd.pick = None;
+        self.upd.confirming = false;
+        self.upd.pick_error = None;
         self.upd.due_at = 0;
     }
 
@@ -459,14 +667,23 @@ impl Hooked {
         }
         self.upd.busy = Busy::Checking;
         self.upd.due_at = fmt::now_ms() + CHECK_EVERY_MS;
+        if manual {
+            self.upd.confirming = false;
+        }
         self.spawn(
             move || api::updates(manual),
             move |s, r, _| {
                 s.upd.busy = Busy::Idle;
-                match r.and_then(|v| parse_updates(&v, platform)) {
-                    Ok(offer) => {
+                let parsed = r.and_then(|v| {
+                    let offer = parse_updates(&v, platform)?;
+                    Ok((offer, parse_releases(&v, platform), parse_server(&v)))
+                });
+                match parsed {
+                    Ok((offer, releases, server)) => {
                         s.upd.error = None;
                         s.upd.checked = true;
+                        s.upd.releases = releases;
+                        s.upd.server = server;
                         let before = s.upd.pending().map(|o| o.commit.clone());
                         s.upd.latest = offer;
                         let now = s.upd.pending().map(|o| o.commit.clone());
@@ -499,16 +716,56 @@ impl Hooked {
         if self.upd.busy != Busy::Idle {
             return;
         }
-        self.upd.busy = Busy::Installing;
+        self.upd.confirming = false;
         self.upd.error = None;
+        self.start_install(offer, false);
+    }
+
+    /// A press on a build of the list: picks it, or lets go of it when it is the one picked. Any
+    /// pick cancels a confirmation that was waiting.
+    pub fn pick_build(&mut self, tag: &str) {
+        if self.upd.busy == Busy::Installing {
+            return;
+        }
+        self.upd.confirming = false;
+        self.upd.pick_error = None;
+        self.upd.pick = (self.upd.pick.as_deref() != Some(tag)).then(|| tag.to_string());
+    }
+
+    pub fn cancel_build_confirm(&mut self) {
+        self.upd.confirming = false;
+    }
+
+    /// Installs the picked build, whatever its age: this is a choice, not the automatic offer, which
+    /// never goes back. Going back asks first (`confirmed`: the second click).
+    pub fn install_build(&mut self, confirmed: bool) {
+        let Some(choice) = self.upd.choice() else {
+            return;
+        };
+        if self.upd.busy != Busy::Idle {
+            return;
+        }
+        if choice.relation == Relation::Older && !confirmed {
+            self.upd.confirming = true;
+            return;
+        }
+        self.upd.confirming = false;
+        self.upd.pick_error = None;
+        self.start_install(choice.offer, true);
+    }
+
+    /// `explicit`: the build was picked in the list, so a failure is told there and leaves the state
+    /// of the automatic offer alone.
+    fn start_install(&mut self, offer: Offer, explicit: bool) {
+        self.upd.busy = Busy::Installing;
         self.flash("Downloading the update…", false);
         self.spawn(
             move || install(&offer),
-            |s, r, tx| match r.and_then(|target| relaunch(&target)) {
+            move |s, r, tx| match r.and_then(|target| relaunch(&target)) {
                 Ok(()) => tx.quit(),
                 Err(e) => {
                     s.upd.busy = Busy::Idle;
-                    s.upd.error = Some(e.clone());
+                    *(if explicit { &mut s.upd.pick_error } else { &mut s.upd.error }) = Some(e.clone());
                     s.flash(format!("✗ Update: {e}"), true);
                 }
             },
@@ -767,5 +1024,203 @@ mod tests {
         let err = swap(&t.0.join("missing.app"), &next, &prev).unwrap_err();
         assert!(err.contains("could not replace"), "{err}");
         assert!(!next.exists(), "the staged copy is not left behind");
+    }
+
+    const KEPT: &str = "https://github.com/qjoly/hooked/releases/download";
+
+    fn kept(tag: &str, build: u64, commit: &str, built_at: u64) -> Value {
+        json!({
+            "tag": tag, "build": build, "commit": commit, "builtAt": built_at, "date": "2026-11-20",
+            "releaseUrl": format!("https://github.com/qjoly/hooked/releases/tag/{tag}"),
+            "assets": {
+                "linux-x64": { "name": "hooked-desktop-linux-x64.tar.gz", "url": format!("{KEPT}/{tag}/hooked-desktop-linux-x64.tar.gz"), "sha256": HEX, "size": 9 },
+                "android": { "name": "hooked-android.apk", "url": format!("{KEPT}/{tag}/hooked-android.apk"), "sha256": HEX, "size": 9 }
+            }
+        })
+    }
+
+    fn history() -> Value {
+        json!({ "releases": [
+            kept("build-1234", 1234, "aaaaaaa", 1795000000u64),
+            kept("build-1233", 1233, "bbbbbbb", 1794000000u64),
+            kept("build-1232", 1232, "ccccccc", 1793000000u64),
+        ] })
+    }
+
+    fn releases(v: &Value) -> Vec<Release> {
+        parse_releases(v, "linux-x64")
+    }
+
+    #[test]
+    fn the_kept_builds_are_read_with_the_asset_of_this_platform() {
+        let all = releases(&history());
+        assert_eq!(all.iter().map(|r| r.build).collect::<Vec<_>>(), [1234, 1233, 1232]);
+        let r = &all[0];
+        assert_eq!((r.tag.as_str(), r.commit.as_str(), r.built_at, r.date.as_str()), ("build-1234", "aaaaaaa", 1795000000, "2026-11-20"));
+        let asset = r.asset.as_ref().expect("asset");
+        assert_eq!(asset.url, format!("{KEPT}/build-1234/hooked-desktop-linux-x64.tar.gz"));
+        assert_eq!(asset.sha256, HEX);
+        assert_eq!(parse_releases(&history(), "windows-x64").iter().filter(|r| r.asset.is_some()).count(), 0);
+    }
+
+    #[test]
+    fn a_missing_or_malformed_list_is_no_builds() {
+        assert!(releases(&json!({})).is_empty());
+        assert!(releases(&json!({ "releases": null })).is_empty());
+        assert!(releases(&json!({ "releases": "build-1" })).is_empty());
+        assert!(releases(&json!({ "releases": { "tag": "build-1" } })).is_empty());
+        assert!(releases(&json!({ "releases": [1, null, "x", []] })).is_empty());
+    }
+
+    #[test]
+    fn an_entry_without_a_tag_build_commit_or_time_is_skipped() {
+        for field in ["tag", "build", "commit", "builtAt"] {
+            let mut bad = kept("build-1230", 1230, "ddddddd", 1790000000);
+            bad.as_object_mut().unwrap().remove(field);
+            let v = json!({ "releases": [bad, kept("build-1234", 1234, "aaaaaaa", 1795000000u64)] });
+            assert_eq!(releases(&v).len(), 1, "without {field}");
+        }
+        let mut empty = kept("build-1230", 1230, "ddddddd", 1790000000);
+        empty["tag"] = json!("");
+        empty["commit"] = json!("");
+        assert!(releases(&json!({ "releases": [empty] })).is_empty());
+        let mut text = kept("build-1230", 1230, "ddddddd", 1790000000);
+        text["build"] = json!("1230");
+        assert!(releases(&json!({ "releases": [text] })).is_empty(), "a build number is a number");
+    }
+
+    #[test]
+    fn an_asset_that_fails_the_checks_of_an_update_is_dropped_but_the_build_stays() {
+        let mut v = history();
+        v["releases"][0]["assets"]["linux-x64"]["url"] = json!("https://example.com/releases/download/build-1234/x.tar.gz");
+        v["releases"][1]["assets"]["linux-x64"]["sha256"] = json!("nope");
+        v["releases"][2]["assets"].as_object_mut().unwrap().remove("linux-x64");
+        let all = releases(&v);
+        assert_eq!(all.len(), 3);
+        assert!(all.iter().all(|r| r.asset.is_none()));
+        let mut v = history();
+        v["releases"][0]["assets"]["linux-x64"]["sha256"] = json!(HEX.to_uppercase());
+        assert_eq!(releases(&v)[0].asset.as_ref().map(|a| a.sha256.as_str()), Some(HEX), "kept in lower case");
+    }
+
+    #[test]
+    fn the_builds_are_listed_newest_first_whatever_the_order_sent() {
+        let v = json!({ "releases": [
+            kept("build-1232", 1232, "ccccccc", 1793000000u64),
+            kept("build-1234", 1234, "aaaaaaa", 1795000000u64),
+            kept("build-1233", 1233, "bbbbbbb", 1794000000u64),
+            kept("build-1233", 1233, "bbbbbbb", 1794000000u64),
+        ] });
+        let tags: Vec<_> = releases(&v).into_iter().map(|r| r.tag).collect();
+        assert_eq!(tags, ["build-1234", "build-1233", "build-1232"], "a tag is listed once");
+        let same_second = json!({ "releases": [
+            kept("build-1", 1, "aaaaaaa", 1795000000u64),
+            kept("build-2", 2, "bbbbbbb", 1795000000u64),
+        ] });
+        assert_eq!(releases(&same_second)[0].build, 2, "the build number breaks a tie");
+    }
+
+    #[test]
+    fn a_build_is_older_newer_or_the_app_itself() {
+        let all = releases(&history());
+        // This app is build 1233, made at 1794000000.
+        assert_eq!(relation("bbbbbbb", 1794000000, &all[1]), Relation::Current);
+        assert_eq!(relation("bbbbbbb+", 1794000000, &all[1]), Relation::Current, "edits do not make it another build");
+        assert_eq!(relation("bbbbbbb", 1794000000, &all[0]), Relation::Newer);
+        assert_eq!(relation("bbbbbbb", 1794000000, &all[2]), Relation::Older);
+        assert_eq!(relation("zzzzzzz", 1795000000, &all[0]), Relation::Older, "another commit made at the same moment");
+        // The commit decides before the time does.
+        assert_eq!(relation("aaaaaaa", 1, &all[0]), Relation::Current);
+    }
+
+    #[test]
+    fn only_a_build_with_an_asset_that_is_not_this_app_can_be_picked() {
+        let mut all = releases(&history());
+        assert!(selectable(&all[0], Relation::Newer));
+        assert!(selectable(&all[2], Relation::Older));
+        assert!(!selectable(&all[1], Relation::Current));
+        all[0].asset = None;
+        assert!(!selectable(&all[0], Relation::Newer));
+    }
+
+    #[test]
+    fn a_build_reads_with_its_number_date_and_commit() {
+        let all = releases(&history());
+        assert_eq!(build_label(&all[2], Relation::Older, false, "linux-x64"), "build 1232 · 2026-11-20 · ccccccc");
+        assert_eq!(build_label(&all[0], Relation::Newer, true, "linux-x64"), "build 1234 · 2026-11-20 · aaaaaaa · newest");
+        assert_eq!(build_label(&all[1], Relation::Current, false, "linux-x64"), "build 1233 · 2026-11-20 · bbbbbbb · this app");
+        assert_eq!(
+            build_label(&all[0], Relation::Current, true, "linux-x64"),
+            "build 1234 · 2026-11-20 · aaaaaaa · this app · newest"
+        );
+        let mut none = all[2].clone();
+        none.asset = None;
+        none.date.clear();
+        assert_eq!(build_label(&none, Relation::Older, false, "windows-x64"), "build 1232 · ccccccc · no windows-x64 build");
+    }
+
+    #[test]
+    fn the_service_build_is_known_only_with_a_commit_and_a_time() {
+        let v = json!({ "server": { "commit": "70aa759", "builtAt": 1794000000u64, "build": 1200 } });
+        assert_eq!(parse_server(&v), Some(ServerBuild { commit: "70aa759".into(), built_at: 1794000000 }));
+        assert_eq!(parse_server(&json!({ "server": null })), None);
+        assert_eq!(parse_server(&json!({})), None);
+        assert_eq!(parse_server(&json!({ "server": { "commit": "70aa759", "builtAt": null } })), None);
+        assert_eq!(parse_server(&json!({ "server": { "commit": "", "builtAt": 1794000000u64 } })), None);
+    }
+
+    #[test]
+    fn a_build_made_after_the_service_has_the_warning() {
+        let server = ServerBuild { commit: "70aa759".into(), built_at: 1794000000 };
+        assert_eq!(service_behind(Some(&server), "abc1234", 1795000000).as_deref(), Some("70aa759"));
+        assert_eq!(service_behind(Some(&server), "abc1234", 1794000000), None, "made at the same moment");
+        assert_eq!(service_behind(Some(&server), "abc1234", 1793000000), None, "older than the service");
+        assert_eq!(service_behind(Some(&server), "70aa759", 1795000000), None, "the very build the service runs");
+        assert_eq!(service_behind(None, "abc1234", 1795000000), None, "unknown service build");
+    }
+
+    #[test]
+    fn a_picked_build_carries_its_asset_and_the_warning_of_an_update() {
+        let mut state = State { releases: releases(&history()), ..State::default() };
+        assert_eq!(state.choice_for("bbbbbbb", 1794000000), None, "nothing picked");
+        state.pick = Some("build-1234".into());
+        let c = state.choice_for("bbbbbbb", 1794000000).expect("a choice");
+        assert_eq!((c.build, c.relation), (1234, Relation::Newer));
+        assert_eq!(c.offer.sha256.as_deref(), Some(HEX));
+        assert_eq!(c.offer.url, format!("{KEPT}/build-1234/hooked-desktop-linux-x64.tar.gz"));
+        assert_eq!(c.offer.warning(), None, "no service build known");
+        state.server = Some(ServerBuild { commit: "70aa759".into(), built_at: 1793500000 });
+        assert_eq!(
+            state.choice_for("bbbbbbb", 1794000000).and_then(|c| c.offer.warning()),
+            Some(behind_warning("70aa759", "aaaaaaa"))
+        );
+        state.pick = Some("build-1232".into());
+        let c = state.choice_for("bbbbbbb", 1794000000).expect("a choice");
+        assert_eq!(c.relation, Relation::Older, "going back is a choice like another");
+        assert_eq!(c.offer.warning(), None, "older than the service");
+    }
+
+    #[test]
+    fn a_pick_that_cannot_be_installed_is_no_choice() {
+        let mut state = State { releases: releases(&history()), pick: Some("build-1233".into()), ..State::default() };
+        assert_eq!(state.choice_for("bbbbbbb", 1794000000), None, "the build this app is");
+        state.pick = Some("build-9999".into());
+        assert_eq!(state.choice_for("bbbbbbb", 1794000000), None, "a build the list no longer holds");
+        state.pick = Some("build-1232".into());
+        state.releases[2].asset = None;
+        assert_eq!(state.choice_for("bbbbbbb", 1794000000), None, "no asset for this platform");
+    }
+
+    #[test]
+    fn a_pick_leaves_the_automatic_offer_alone() {
+        let mut state = State { releases: releases(&history()), ..State::default() };
+        state.latest = parse_updates(&answer(), "linux-x64").unwrap();
+        let before = state.latest.clone();
+        state.pick = Some("build-1232".into());
+        assert!(state.choice_for("bbbbbbb", 1794000000).is_some());
+        assert_eq!(state.latest, before);
+        // The offer keeps its own rule: an older build is a choice, never an update.
+        let older = state.choice_for("bbbbbbb", 1794000000).expect("a choice").offer;
+        assert!(!newer("bbbbbbb", 1794000000, &older));
     }
 }

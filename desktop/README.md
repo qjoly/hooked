@@ -213,6 +213,23 @@ offered, with a warning next to it in Settings and in the top-bar button's toolt
 behind this build (it runs …, this build is …). The app may rely on features the service does not have yet:
 update the service first."
 
+### Choosing a build
+
+Next to the offer, Settings → This app → Updates lists the builds the pre-release keeps (`releases` in the
+`/api/updates` answer: the last 20, each its own never-modified `build-<N>` release), newest first, as
+`build 1234 · 2026-11-30 · 76aa759`, with a mark on the one this app is and on the newest. Pick one and
+"Install this build" puts it in place of the running app, through the same path as an update (GitHub
+download only, SHA-256 required, replace, restart). The automatic "newer only" rule does not apply to a
+pick, and a pick leaves the offer above alone (its errors are told under the list).
+
+- Only a build with an asset for this platform (a GitHub release download with a checksum) can be picked;
+  the others are listed greyed out, and so is the build this app is (same commit).
+- A build is older than this app when it was made no later than `HOOKED_BUILD_TIME` (this app has no build
+  counter). Going back asks first: the button turns into "Confirm: go back to build N" next to a Cancel,
+  and picking another build cancels it. A newer build installs on the first click.
+- A build made after the service's own (`server.builtAt` of the answer, another commit than
+  `server.commit`) shows the update warning next to the button; a service whose build is unknown shows none.
+
 The checksum guards against a corrupt or truncated download. The manifest comes from the repository the
 service reads (`HOOKED_UPDATES_REPO`), through the service, so only point the app at a service you trust.
 

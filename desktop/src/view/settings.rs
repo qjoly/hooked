@@ -395,7 +395,118 @@ fn update_line(s: &Hooked, k: &Kit) -> El {
                     .key("set-update-check"),
             ),
     );
-    col().w_full().child(control).children(warning)
+    col().w_full().child(control).children(warning).children(builds_block(s, k))
+}
+
+/// A build of the list that cannot be picked: the app itself, or one with no build for this platform.
+fn inert_chip(k: &Kit, key: String, label: String) -> El {
+    row()
+        .key(key)
+        .h(26.0)
+        .px(10.0)
+        .center_y()
+        .radius(k.radius.sm)
+        .border(1.0, k.c.border_weak)
+        .child(text(label).font(k.ty.text_small_medium).color(k.c.text_faint))
+}
+
+/// The builds kept as releases of their own, to put one in place of this app. Unlike the automatic
+/// update it can go back, which asks for a second click first.
+fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
+    use crate::update::{Busy, PLATFORM, Relation, build_label, relation_to_app, selectable};
+    let platform = PLATFORM?;
+    let u = &s.upd;
+    if u.releases.is_empty() {
+        return None;
+    }
+    let idle = u.busy == Busy::Idle;
+    let list = chips(
+        u.releases
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let relation = relation_to_app(r);
+                let label = build_label(r, relation, i == 0, platform);
+                let key = format!("set-build-{}", r.tag);
+                if !selectable(r, relation) {
+                    return inert_chip(k, key, label);
+                }
+                let tag = r.tag.clone();
+                chip(k, key, label, u.pick.as_deref() == Some(r.tag.as_str()), move |s| s.pick_build(&tag))
+            })
+            .collect(),
+    );
+    let mut actions = col().w_full().gap(8.0);
+    if let Some(c) = u.choice() {
+        if let Some(w) = c.offer.warning() {
+            actions = actions.child(
+                text(w)
+                    .key("set-build-warning")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.warning.fg)
+                    .wrap(),
+            );
+        }
+        if c.relation == Relation::Older && u.confirming && idle {
+            actions = actions
+                .child(
+                    text(format!(
+                        "Build {} is older than this app. This replaces the app with it, and the app restarts on it.",
+                        c.build
+                    ))
+                    .font(k.ty.text_small)
+                    .color(k.c.text_base)
+                    .wrap(),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            Button::new(format!("Confirm: go back to build {}", c.build))
+                                .variant(ButtonVariant::Danger)
+                                .control_size(ControlSize::Regular)
+                                .on_press(|s: &mut Hooked| s.install_build(true))
+                                .build(k)
+                                .key("set-build-confirm"),
+                        )
+                        .child(
+                            Button::new("Cancel")
+                                .variant(ButtonVariant::GhostMuted)
+                                .control_size(ControlSize::Regular)
+                                .on_press(|s: &mut Hooked| s.cancel_build_confirm())
+                                .build(k)
+                                .key("set-build-cancel"),
+                        ),
+                );
+        } else {
+            actions = actions.child(
+                row().child(
+                    Button::new("Install this build")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Regular)
+                        .disabled(!idle)
+                        .on_press(|s: &mut Hooked| s.install_build(false))
+                        .build(k)
+                        .key("set-build-install"),
+                ),
+            );
+        }
+    }
+    if let Some(e) = &u.pick_error {
+        actions = actions.child(
+            text(e.clone())
+                .key("set-build-error")
+                .font(k.ty.text_xsmall)
+                .color(k.c.danger.fg)
+                .wrap(),
+        );
+    }
+    Some(block(
+        k,
+        "Builds",
+        "Every merge to main is kept as a build of its own. Pick one to put it in place of this app, newer or older: it is downloaded from GitHub and checked like an update, and the app restarts on it.",
+        col().w_full().gap(8.0).child(list).child(actions),
+    ))
 }
 
 /// Where this app finds the hooked service. A pref of this app alone, and the way out when
