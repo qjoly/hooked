@@ -175,11 +175,13 @@ export default function hooked(pi) {
   // The core ones; each module that is switched on brings its own in its pi package (modules/<id>/pi).
   if (mcp && Array.isArray(mcp.TOOLS)) registerHookedTools(pi, mcp.TOOLS, mcp.resultFrom);
 
-  // hooked's instructions (fenced bash blocks get a Run button…): one constant section.
-  if (mcp && mcp.INSTRUCTIONS) {
+  // hooked's instructions (fenced bash blocks get a Run button…): one constant section. The
+  // server's full set, so the pr-gate rule (HOOKED_PR_GATE) reaches pi sessions too.
+  const instructions = mcp && (mcp.SERVER_INSTRUCTIONS || mcp.INSTRUCTIONS);
+  if (instructions) {
     pi.on('before_agent_start', (event) => {
       const sections = event.systemPromptOptions && event.systemPromptOptions.sections;
-      if (sections && sections.hooked !== mcp.INSTRUCTIONS) sections.hooked = mcp.INSTRUCTIONS;
+      if (sections && sections.hooked !== instructions) sections.hooked = instructions;
     });
   }
 
