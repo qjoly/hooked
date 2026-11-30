@@ -758,6 +758,24 @@ mod tests {
     }
 
     #[test]
+    fn an_extension_run_failing_before_any_change_ends_with_its_back_button() {
+        let mut run = crate::Run::extension(crate::Kind::Install, "hello".into(), Arc::new(Control::default()));
+        run.apply(crate::runner::Event::Start(Step::Fetch));
+        run.apply(crate::runner::Event::Failed {
+            step: Step::Fetch,
+            error: "api 2, hooked offers 1".into(),
+            log: String::new(),
+            rollback: false,
+        });
+        assert_eq!(run.failure.as_ref().map(|f| &f.rollback), Some(&Rollback::NotNeeded));
+        let mut s = state(3);
+        s.run = Some(run);
+        let mut rt = runtime(s, (520.0, 360.0));
+        settle(&mut rt);
+        assert_in_window(&rt, "back");
+    }
+
+    #[test]
     fn a_finished_run_keeps_its_buttons_in_a_small_window() {
         let mut s = state(3);
         s.run = Some(failed_run(200));

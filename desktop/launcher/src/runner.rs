@@ -363,9 +363,14 @@ pub fn apply_extension(
             report(Event::Cancelled);
         }
         Err(StepFailure { step, error, log }) => {
-            report(Event::Failed { step, error, log, rollback: true });
-            let (result, undo_log) = undo_extension(root, &id, changes, svc);
-            report(Event::Undone(result, undo_log));
+            // Same rule as `switch`: a failure before any change (a refused manifest, a failed
+            // fetch that dropped what it staged) has nothing to undo, and says so.
+            let rollback = !flow::ext_undo_plan(changes).is_empty();
+            report(Event::Failed { step, error, log, rollback });
+            if rollback {
+                let (result, undo_log) = undo_extension(root, &id, changes, svc);
+                report(Event::Undone(result, undo_log));
+            }
         }
     }
 }
@@ -533,8 +538,11 @@ fn fetch(
     })();
     let _ = fs::remove_dir_all(&clone);
     // The undo only learns the id from a successful fetch: a half-copied `<id>.next` is ours to drop.
-    if let (Err(_), Some(next)) = (&r, &staged_dir) {
-        let _ = remove_dir(next);
+    // Once dropped, nothing is left changed; if it cannot be, the undo tries again.
+    if let (Err(_), Some(next)) = (&r, &staged_dir)
+        && remove_dir(next).is_ok()
+    {
+        changes.staged = false;
     }
     r
 }
@@ -740,7 +748,9 @@ mod tests {
             let events = RefCell::new(Vec::new());
             apply_extension(&self.checkout, &self.root, change, false, &ctl, svc, &|ev| {
                 events.borrow_mut().push(match ev {
-                    Event::Failed { step, error, .. } => format!("failed {step:?}: {error}"),
+                    Event::Failed { step, error, rollback, .. } => {
+                        format!("failed {step:?}: {error}{}", if rollback { " (rolling back)" } else { "" })
+                    }
                     Event::Undone(r, _) => format!("undone {}", r.is_ok()),
                     Event::Done(step) => format!("done {step:?}"),
                     Event::Confirm { .. } => "confirm".into(),
@@ -799,7 +809,7 @@ mod tests {
         bed.install(&v1, &svc);
         let v2 = bed.repo("v2", json!({ "version": "2.0.0", "api": 2 }));
         let events = bed.install(&v2, &svc);
-        assert_eq!(events, ["failed Fetch: api 2, hooked offers 1", "undone true"]);
+        assert_eq!(events, ["failed Fetch: api 2, hooked offers 1"]);
         assert_eq!(bed.folders(), ["hello"]);
         assert_eq!(bed.installed_version().as_deref(), Some("1.0.0"));
         assert_eq!(*svc.reloads.borrow(), ["hello"]);
@@ -840,7 +850,7 @@ mod tests {
         let svc = FakeService::new(&bed.root);
         bed.install(&bed.repo("v1", json!({})), &svc);
         let events = bed.install(&bed.repo("v2", json!({ "version": "2.0.0", "broken": true })), &svc);
-        assert_eq!(&events[events.len() - 2..], ["failed Verify: start: boom", "undone true"]);
+        assert_eq!(&events[events.len() - 2..], ["failed Verify: start: boom (rolling back)", "undone true"]);
         assert_eq!(bed.folders(), ["hello"]);
         assert_eq!(bed.installed_version().as_deref(), Some("1.0.0"));
         assert_eq!(*svc.reloads.borrow(), ["hello", "hello", "hello"]);
@@ -854,7 +864,7 @@ mod tests {
         svc.reload_fails = true;
         let events = bed.install(&bed.repo("v2", json!({ "version": "2.0.0" })), &svc);
         // The rollback's own reload fails too here, and says so.
-        assert_eq!(&events[events.len() - 2..], ["failed Reload: http status: 400", "undone false"]);
+        assert_eq!(&events[events.len() - 2..], ["failed Reload: http status: 400 (rolling back)", "undone false"]);
         assert_eq!(bed.folders(), ["hello"]);
         assert_eq!(bed.installed_version().as_deref(), Some("1.0.0"));
     }
@@ -905,7 +915,7 @@ mod tests {
         let mut source = bed.repo("v1", json!({}));
         source.path = "../v1".into();
         let events = bed.install(&source, &FakeService::new(&bed.root));
-        assert_eq!(events, ["failed Fetch: the path \"../v1\" leaves the repository", "undone true"]);
+        assert_eq!(events, ["failed Fetch: the path \"../v1\" leaves the repository"]);
     }
 
     fn commit_all(dir: &Path) {
@@ -923,7 +933,7 @@ mod tests {
         commit_all(Path::new(&source.repo));
         source.path = "ext".into();
         let events = bed.install(&source, &FakeService::new(&bed.root));
-        assert_eq!(events, ["failed Fetch: the path \"ext\" leaves the repository", "undone true"]);
+        assert_eq!(events, ["failed Fetch: the path \"ext\" leaves the repository"]);
     }
 
     #[test]
@@ -934,6 +944,8 @@ mod tests {
         commit_all(Path::new(&source.repo));
         let events = bed.install(&source, &FakeService::new(&bed.root));
         assert!(events[0].starts_with("failed Fetch: ") && events[0].ends_with("hosts is a symlink"), "{events:?}");
+        // What it staged is already gone: no rollback to announce.
+        assert_eq!(events.len(), 1, "{events:?}");
         assert!(bed.folders().is_empty(), "{:?}", bed.folders());
     }
 

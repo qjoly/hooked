@@ -587,6 +587,44 @@ mod tests {
         assert_eq!(run.failure.as_ref().map(|f| &f.rollback), Some(&Rollback::Done(Ok(()))));
     }
 
+    /// Drives an extension install with the events `runner::apply_extension` reports.
+    fn install_in(repo: &std::path::Path, root: &std::path::Path, source: Source) -> Run {
+        struct NoService;
+        impl crate::extensions::Service for NoService {
+            fn listing(&self) -> Result<serde_json::Value, String> {
+                Err("no service in this test".into())
+            }
+            fn reload(&self, _: &str) -> Result<serde_json::Value, String> {
+                Err("no service in this test".into())
+            }
+        }
+        let control = Arc::new(Control::default());
+        let run = std::cell::RefCell::new(Run::extension(Kind::Install, "hello".into(), control.clone()));
+        let change = ExtChange::Install { id: None, source };
+        runner::apply_extension(repo, root, &change, false, &control, &NoService, &|ev| run.borrow_mut().apply(ev));
+        run.into_inner()
+    }
+
+    #[test]
+    fn an_extension_fetch_that_fails_says_nothing_was_changed() {
+        // The source repository does not exist: the clone fails before anything is staged.
+        let base = std::env::temp_dir().join(format!("hooked-launcher-ext-fetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("extensions");
+        std::fs::create_dir_all(&root).unwrap();
+        let source = Source {
+            repo: base.join("missing").to_string_lossy().into(),
+            r#ref: "main".into(),
+            path: ".".into(),
+        };
+        let run = install_in(&base, &root, source);
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(run.finished());
+        let f = run.failure.as_ref().expect("the run failed");
+        assert_eq!(f.step, Step::Fetch);
+        assert_eq!(f.rollback, Rollback::NotNeeded);
+    }
+
     #[test]
     fn a_failure_with_nothing_to_undo_finishes_at_once() {
         let mut run = run_with_app();
