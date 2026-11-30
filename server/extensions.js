@@ -474,11 +474,32 @@ function bootExtensions({ service = false, watch = false } = {}) {
     try {
       for (const id of [...new Set([...idsOnDisk(), ...REG.loaded.keys()])]) await reloadExtension(id);
       if (watch) watchRoots();
+      pruneCache();
     } finally {
       REG.booting = false;
     }
   })();
   return REG.ready;
+}
+
+// Each version of an extension leaves its copy and its compiled UI in extension-cache/<id>/. Once
+// a week old, what the loaded version does not use goes. The age matters: another hooked on the
+// same data dir (`npm run live` of another checkout) may run, and serve, another version.
+const CACHE_MAX_AGE_MS = 7 * 24 * 3600_000;
+function pruneCache(now = Date.now()) {
+  for (const entry of REG.loaded.values()) {
+    const dir = path.join(CACHE_DIR, entry.id);
+    const keep = new Set([entry.hash, entry.page?.key].filter(Boolean));
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch (_) { continue; }
+    for (const name of names) {
+      if (keep.has(name)) continue;
+      const p = path.join(dir, name);
+      try {
+        if (now - fs.statSync(p).mtimeMs > CACHE_MAX_AGE_MS) fs.rmSync(p, { recursive: true, force: true });
+      } catch (_) { /* gone already */ }
+    }
+  }
 }
 
 // A cold boot compiles every UI (tens of seconds): a session launched meanwhile would miss the

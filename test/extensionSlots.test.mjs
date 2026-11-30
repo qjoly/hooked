@@ -203,3 +203,25 @@ describe('boot', () => {
     expect(await ext.callExtensionRoute('late-route', '')).toEqual({ status: 200, data: { late: true } });
   }, 60000);
 });
+
+describe('cache pruning', () => {
+  it('drops what the loaded version does not use once a week old, at the end of the boot', async () => {
+    const dir = path.join(process.env.HOOKED_DATA_DIR, 'extension-cache', 'slotted');
+    const old = path.join(dir, 'deadbeefdeadbeef');
+    const recent = path.join(dir, 'cafecafecafecafe');
+    const stale = path.join(dir, 'deadbeefdeadbeef.tmp-1');
+    for (const d of [old, recent, stale]) fs.mkdirSync(d, { recursive: true });
+    const weekAgo = new Date(Date.now() - 8 * 24 * 3600_000);
+    for (const d of [old, stale]) fs.utimesSync(d, weekAgo, weekAgo);
+    for (const name of fs.readdirSync(dir)) if (![old, recent, stale].includes(path.join(dir, name))) fs.utimesSync(path.join(dir, name), weekAgo, weekAgo);
+    await ext.bootExtensions({ service: false });
+    const e = ext.listExtensions().extensions.find((x) => x.id === 'slotted');
+    const left = fs.readdirSync(dir);
+    expect(left).toContain(e.hash);
+    expect(left).toContain(e.pageModule.split('/')[3]);
+    expect(left).toContain('cafecafecafecafe');
+    expect(left).not.toContain('deadbeefdeadbeef');
+    expect(left).not.toContain('deadbeefdeadbeef.tmp-1');
+    expect(fs.existsSync(extensionPageFile(e.pageModule.slice('/_ext/'.length)))).toBe(true);
+  }, 60000);
+});
