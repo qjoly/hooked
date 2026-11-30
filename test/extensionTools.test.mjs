@@ -27,10 +27,11 @@ const ext = await import('../server/extensions.js');
 const { registerHookedTools } = await import('../pi-package/extensions/tools.js');
 const mcp = require('../mcp/server.cjs');
 const { readSettings } = await import('../server/settings.js');
-// The fixtures were captured from a server started with no HOOKED_SHOW_WORK and no
-// HOOKED_SHOW_PANELS: the settings that offer those tools are off here (toolsWhen). The test below
-// compares the list with them on against the source of the core before they moved.
-const AS_CAPTURED = () => ({ ...readSettings(), showWork: false, featureFlags: { ...readSettings().featureFlags, showPanels: false } });
+// The fixtures were captured from a server started with no HOOKED_SHOW_WORK, no HOOKED_SHOW_PANELS
+// and (but *-defaults.json) no HOOKED_PR_GATE: the settings that offer those tools are off here
+// (toolsWhen). extensionToolsHistory.test.mjs compares the list with them on against the source of
+// the core before they moved.
+const AS_CAPTURED = () => ({ ...readSettings(), showWork: false, prGate: false, featureFlags: { ...readSettings().featureFlags, showPanels: false } });
 
 beforeAll(async () => { await ext.bootExtensions({ service: false }); }, 120000);
 
@@ -66,7 +67,6 @@ describe('tool invariance', () => {
     }
   };
   const withSchedules = () => withEnv({ HOOKED_SESSION_SCHEDULES: '1' });
-  const withDefaults = () => withEnv({ HOOKED_SESSION_SCHEDULES: '1', HOOKED_PR_GATE: '1' });
 
   it('MCP with sessionSchedules on: schedule tools close the core list, same bytes', () => {
     const m = withSchedules();
@@ -83,19 +83,21 @@ describe('tool invariance', () => {
     expect(registered).toEqual(fixture('pi-schedules.json'));
   });
 
+  // The PR gate is an extension here (pr-gate, toolsWhen `prGate`), not HOOKED_PR_GATE.
+  const DEFAULTS = () => ({ ...AS_CAPTURED(), prGate: true });
+
   it('MCP with the default settings (schedules and PR gate on): same tools, same order, same bytes', () => {
-    const m = withDefaults();
-    const served = [...m.TOOLS, ...m.extensionTools(ext.sessionToolFiles('id').join(','))]
+    const m = withSchedules();
+    const served = m.servedToolList(ext.sessionToolFiles('id', DEFAULTS()).join(','))
       .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
     expect(JSON.stringify(served, null, 1) + '\n').toBe(fs.readFileSync(path.join(FX, 'mcp-defaults.json'), 'utf8'));
   });
 
   it('pi with the default settings (schedules and PR gate on): same tools, same order, same bytes', () => {
-    const m = withDefaults();
+    const m = withSchedules();
     const registered = [];
     const pi = { registerTool: (t) => registered.push({ name: t.name, label: t.label, description: t.description, parameters: t.parameters }) };
-    registerHookedTools(pi, m.TOOLS, m.resultFrom);
-    registerHookedTools(pi, m.extensionTools(ext.sessionToolFiles('page').join(',')), m.resultFrom);
+    registerHookedTools(pi, m.servedToolList(ext.sessionToolFiles('page', DEFAULTS()).join(',')), m.resultFrom);
     expect(registered).toEqual(fixture('pi-defaults.json'));
   });
 

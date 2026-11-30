@@ -1,6 +1,6 @@
 /*
  * The tools and instructions that left the core (get_stats, get_digest, show_image/video/audio,
- * show_query, show_panel, the PR approval gate) against the core source from before they moved
+ * show_query, show_panel, request_pr_approval and the PR approval gate's instructions) against the core source from before they moved
  * (fixtures/extension-tools/history: mcp/ of the last commit where they were core), with every
  * setting that offers them on, and with the sessionSchedules flag off and on:
  * same names, descriptions, schemas, order and instructions, byte for byte, for the MCP server and
@@ -19,9 +19,6 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-tools-history-'));
 process.env.HOOKED_DATA_DIR = path.join(TMP, 'data');
 process.env.HOOKED_EXTENSIONS_DIR = path.join(TMP, 'installed');
 delete process.env.HOOKED_BUNDLED_EXTENSIONS_DIR;
-fs.mkdirSync(path.join(TMP, 'data', 'bin'), { recursive: true });
-const GATE = path.join(TMP, 'data', 'bin', 'pr-gate');
-fs.writeFileSync(GATE, '#!/bin/sh\n', { mode: 0o755 });
 
 const require = createRequire(import.meta.url);
 const ext = await import('../server/extensions.js');
@@ -35,7 +32,7 @@ function oldServer(files, schedules = false) {
     const m = require(${JSON.stringify(path.join(OLD, 'server.cjs'))});
     const pick = (t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema });
     process.stdout.write(JSON.stringify({ tools: [...m.TOOLS, ...m.extensionTools(process.env.HOOKED_EXTENSION_TOOLS)].map(pick), core: m.TOOLS.map(pick) }));`;
-  const env = { ...process.env, HOOKED_SHOW_WORK: '1', HOOKED_SHOW_PANELS: '1', HOOKED_PR_GATE: GATE, HOOKED_EXTENSION_TOOLS: files };
+  const env = { ...process.env, HOOKED_SHOW_WORK: '1', HOOKED_SHOW_PANELS: '1', HOOKED_PR_GATE: '1', HOOKED_EXTENSION_TOOLS: files };
   if (schedules) env.HOOKED_SESSION_SCHEDULES = '1';
   else delete env.HOOKED_SESSION_SCHEDULES;
   const out = JSON.parse(execFileSync('node', ['-e', script], { env }));
@@ -59,6 +56,7 @@ describe('tools that left the core keep their bytes and their place', () => {
     const before = oldServer(legacyFiles('id'));
     const now = mcp.servedToolList(ext.sessionToolFiles('id', ALL_ON()).join(',')).map(pick);
     expect(before.tools.map((t) => t.name)).toContain('show_panel');
+    expect(before.tools.map((t) => t.name)).toContain('request_pr_approval');
     expect(JSON.stringify(now)).toBe(JSON.stringify(before.tools));
   });
 
@@ -108,5 +106,7 @@ describe('tools that left the core keep their bytes and their place', () => {
     expect(names({ extensions: { grafana: false } })).toEqual(all.filter((n) => n !== 'show_query'));
     expect(names({ showWork: false })).toEqual(all.filter((n) => !/^show_(image|video|audio)$/.test(n)));
     expect(names({ extensions: { panels: false } })).toEqual(all.filter((n) => n !== 'show_panel'));
+    expect(names({ extensions: { 'pr-gate': false } })).toEqual(all.filter((n) => n !== 'request_pr_approval'));
+    expect(names({ prGate: false })).toEqual(all.filter((n) => n !== 'request_pr_approval'));
   });
 });

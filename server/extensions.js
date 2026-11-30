@@ -707,6 +707,16 @@ async function dispatchExtensionRoute(id, rest, request) {
   }
 }
 
+// For a core route that belongs to an extension's feature but stays in the core (cf. docs/extensions.md,
+// "Compatibility forwards"): the 404 `extension_off` its own routes answer while it is off, or null.
+async function extensionOffResponse(id) {
+  if (!REG.loaded.has(id) && extensionsBooting()) await extensionsReady().catch(() => {});
+  const entry = REG.loaded.get(id);
+  if (!entry) return jsonError(404, 'not found');
+  if (!enabled(entry)) return jsonError(404, `the ${entry.manifest.label} extension is off (Settings → Extensions)`, { code: 'extension_off' });
+  return null;
+}
+
 // Calls an extension's route from the core, for a client that still uses a core URL (a
 // compatibility forward, removed once that client moves). `search` is the query string (`?a=b`).
 // → { status, data }, or null when no
@@ -746,7 +756,7 @@ function saveExtensionSettings(id, input) {
 
 export {
   bootExtensions, extensionsBooting, extensionsReady, extensionsAfterResume, reloadExtension, applyExtensionSettings, listExtensions, extensionEnabled,
-  enabledExtensionIds, extensionAvailability, extensionToolFiles, sessionToolFiles, sessionInstructions, reservedTags, suggestSessionTags, extensionLabel, dispatchExtensionRoute, callExtensionRoute,
+  enabledExtensionIds, extensionAvailability, extensionToolFiles, sessionToolFiles, sessionInstructions, reservedTags, suggestSessionTags, extensionLabel, dispatchExtensionRoute, callExtensionRoute, extensionOffResponse,
   getExtensionSettings, saveExtensionSettings, setExtensionsNotifier, emitExtensionEvent,
   extensionPageFile,
 };

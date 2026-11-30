@@ -31,16 +31,18 @@ const INSTRUCTIONS =
   'alternatives in separate blocks. Never leave such a block unlabelled, and do not label `bash` ' +
   'anything that is not meant to run (output, logs, paths, commit messages): use ```text for those.';
 
-function prGateInstructions(bin) {
-  return [
-    `Never open a pull request (\`gh pr create\`) before the user approved it in the pr-gate window. A "yes" in the chat is not enough: several sessions run in parallel, and the window is where the user checks which repo and branch a PR is for. Showing a draft the user only asked to see needs no gate.`,
-    'To ask, write a JSON file with the fields you know: `repo` (owner/name), `head`, `base`, `title`, `body` (the full description), `context` (one line saying which worktree or session this is, so a wrong branch stands out), `workdir` (your working directory) and `session` (your session id, if you know it). Then run `' + bin + ' --input <that file> --output <answer file>`, both files from `mktemp` since other sessions use the gate too.',
-    'It blocks until the user decides; one window queues the requests of every session. Read `title` and `body` back from the answer file, since the user may have edited them, and act on the exit code: `0` run `gh pr create` with them, `10` the same with `--draft`, `20` (denied) or `1` (window closed) open nothing and wait for a new instruction.',
-  ].join('\n\n');
-}
+// Added when hooked launched the session with the `prGate` setting on (HOOKED_PR_GATE=1), along
+// with the request_pr_approval tool.
+const PR_GATE_INSTRUCTIONS =
+  'Never open a pull request (`gh pr create`) before the user approved it with the `request_pr_approval` tool. ' +
+  'A "yes" in the chat is not enough: several sessions run in parallel, and the approval card is where the user ' +
+  'checks the repo, the branch and the changes. Push the branch first, then call the tool with the title and the ' +
+  'full description you would open. It waits for the decision, and its answer says what to do: open the PR with ' +
+  'the title and body it returns (the user may have edited them), open it as a draft, or open nothing. Showing a ' +
+  'draft description the user only asked to see needs no approval.';
 
 const SERVER_INSTRUCTIONS = process.env.HOOKED_PR_GATE
-  ? INSTRUCTIONS + '\n\n' + prGateInstructions(process.env.HOOKED_PR_GATE)
+  ? INSTRUCTIONS + '\n\n' + PR_GATE_INSTRUCTIONS
   : INSTRUCTIONS;
 
 const { httpRequest, resultFrom } = require('./http.cjs');
@@ -616,6 +618,37 @@ const SHOW_PANEL = {
 };
 if (process.env.HOOKED_SHOW_PANELS === '1') TOOLS.push(SHOW_PANEL);
 
+const REQUEST_PR_APPROVAL = {
+  name: 'request_pr_approval',
+  description:
+    'Asks the user to approve a pull request before you open it. Call it after you pushed the branch and before ' +
+    '`gh pr create`. hooked shows the repo, the branch, the title, the description and the changes of the branch ' +
+    'in a card on the dashboard and in a window of the desktop app; the user can edit the title and the description. ' +
+    'The call waits for the decision. The answer says to open the PR (with the title and body it gives back), to open ' +
+    'it as a draft, or to open nothing.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      repo: { type: 'string', description: 'owner/name of the GitHub repository' },
+      head: { type: 'string', description: 'Branch the PR comes from (pushed already)' },
+      base: { type: 'string', description: 'Branch the PR goes into (default: the repo default branch)' },
+      title: { type: 'string', description: 'PR title' },
+      body: { type: 'string', description: 'Full PR description, in Markdown' },
+      context: { type: 'string', description: 'One line saying which worktree or task this is, so a wrong branch stands out' },
+      workdir: { type: 'string', description: 'Absolute path of the checkout (default: your working directory)' },
+    },
+    required: ['repo', 'head', 'title', 'body'],
+    additionalProperties: false,
+  },
+  run: async (a) => {
+    const input = { ...a, workdir: a.workdir || process.cwd() };
+    const r = await httpRequest('POST', '/api/pr-approval', { op: 'request', input, launchKey: process.env.HOOKED_LAUNCH_KEY || '' });
+    if (!r.ok) return r;
+    return { ok: true, data: r.data.text };
+  },
+};
+if (process.env.HOOKED_PR_GATE) TOOLS.push(REQUEST_PR_APPROVAL);
+
 // Scheduled tasks inside the calling session (server/sessionSchedules.js), named by its launch key.
 const scheduleCall = (body) => (process.env.HOOKED_LAUNCH_KEY
   ? httpRequest('POST', '/api/session-schedules', { ...body, launchKey: process.env.HOOKED_LAUNCH_KEY })
@@ -659,7 +692,7 @@ if (process.env.HOOKED_SESSION_SCHEDULES === '1') TOOLS.push(...SCHEDULE_TOOLS);
 
 // Every core tool name, offered here or not: an extension tool may not take one.
 function coreToolNames() {
-  return new Set([...TOOLS, ...SHOW_TOOLS, SHOW_PANEL, ...SCHEDULE_TOOLS].map((t) => t.name));
+  return new Set([...TOOLS, ...SHOW_TOOLS, SHOW_PANEL, REQUEST_PR_APPROVAL, ...SCHEDULE_TOOLS].map((t) => t.name));
 }
 
 // Tools of the extensions switched on, after the core ones. hooked lists their files, in
@@ -750,7 +783,7 @@ async function handle(msg) {
 
 // Required as a module (the hooked pi package, pi-package/extensions/hooked.js, registers these
 // same tools as native pi tools): export them and do not start the stdio server.
-module.exports = { TOOLS, INSTRUCTIONS, resultFrom, httpRequest, extensionTools, coreToolNames };
+module.exports = { TOOLS, INSTRUCTIONS, SERVER_INSTRUCTIONS, resultFrom, httpRequest, extensionTools, coreToolNames };
 if (require.main === module) startStdio();
 
 function startStdio() {

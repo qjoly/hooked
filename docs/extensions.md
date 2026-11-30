@@ -20,7 +20,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | Grafana views | `extensions/grafana` | full contract | `show_query`, and View on a Grafana tool call or a promql/logql block: a live chart window |
 | Show your work | `extensions/show-work` | full contract | `show_image`, `show_video`, `show_audio` (while `showWork` is on) |
 | Panels | `extensions/panels` | full contract | `show_panel`: Luau panels in the desktop app (while the `showPanels` flag is on) |
-| PR approval gate | `extensions/pr-gate` | full contract | The pr-gate instructions of the MCP server |
+| PR approval gate | `extensions/pr-gate` | full contract | The `request_pr_approval` tool and its instructions; the wait stays in the core (below) |
 | Auto-tags | `extensions/auto-tags` | full contract | Tags new sessions from their content; Suggest in Edit tags |
 | 5-hour window | `extensions/warmup` | full contract | Opens Claude's 5 h window before you start, keeps one open: tick, settings section |
 | Remote control | `extensions/remote-control` | full contract | `claude remote-control` daemons per project: reconcile, settings section |
@@ -220,6 +220,14 @@ extension's route from the core, for a client that still uses a core URL: `/api/
 (desktop app); `/api/pr-watch` → `/api/github/pr-watch` (sessions launched before the move).
 An extension that is off answers `extension_off` there too. Drop a forward once its client moves.
 
+One feature of an extension keeps its routes in the core instead of forwarding:
+`/api/pr-approval` (and `/changes`), the wait behind the PR approval gate's `request_pr_approval`
+tool. It holds the session's pending-ask slot in the agent registry (`server/prApprovals.js`), like a
+permission or a question, and shows as the core's `PrApproval` card and the desktop app's PR window;
+the contract gives an extension no access to that slot, and a forward would lose the request's
+abort signal (the tool call going away). The routes answer 404 `extension_off` while `pr-gate` is
+off (`extensionOffResponse`), and the tool and instructions are the extension's.
+
 ## How it runs (`server/extensions.js`)
 
 - **Load** = scan both roots, validate, hash the folder, copy it to
@@ -262,7 +270,8 @@ of sessions does not move:
 - hooked's pi package registers them as `hooked_<name>`, after its own, in **navigation order**
   (`page.order`, then id), the order its former per-module packages loaded in;
 - a tool with `after` (above) is served inside the core list instead, at its historical place, in
-  both engines: `get_stats`, `get_digest`, `show_image/video/audio`, `show_query`, `show_panel`.
+  both engines: `get_stats`, `get_digest`, `show_image/video/audio`, `show_query`, `show_panel`,
+  `request_pr_approval`.
 
 `test/extensionTools.test.mjs` pins both lists, names, descriptions and schemas, byte for byte,
 against fixtures captured before the move (with `showWork` and `showPanels` off, as they were

@@ -88,6 +88,18 @@ describe('compatibility forward (callExtensionRoute)', () => {
     ext.applyExtensionSettings();
     expect(await ext.callExtensionRoute('nope', '')).toBeNull();
   });
+
+  it('extensionOffResponse: null while on, the same 404 extension_off while off, 404 for an unknown id', async () => {
+    expect(await ext.extensionOffResponse('slotted')).toBeNull();
+    writeSettings({ extensions: { slotted: false } });
+    ext.applyExtensionSettings();
+    const off = await ext.extensionOffResponse('slotted');
+    expect(off.status).toBe(404);
+    expect(await off.json()).toMatchObject({ code: 'extension_off' });
+    writeSettings({ extensions: { slotted: true } });
+    ext.applyExtensionSettings();
+    expect((await ext.extensionOffResponse('nope')).status).toBe(404);
+  });
 });
 
 describe('lens, window, tool chips, code blocks, tools, instructions, phases, tags', () => {

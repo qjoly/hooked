@@ -76,12 +76,25 @@ describe('MCP show tools and instructions (extensions show-work, pr-gate)', () =
     expect(rpc('tools/list', {}).tools.map((t) => t.name)).not.toContain('show_image');
   });
   it('appends the instructions hooked passes (the PR approval gate), and nothing else', async () => {
-    const { prGateInstructions } = await import('../extensions/pr-gate/server/index.js');
-    const text = prGateInstructions('/opt/hooked/bin/pr-gate');
-    expect(rpc('initialize', { HOOKED_EXTENSION_INSTRUCTIONS: text }).instructions).toContain('/opt/hooked/bin/pr-gate --input');
-    expect(rpc('initialize', {}).instructions).not.toContain('pr-gate');
+    const { PR_GATE_INSTRUCTIONS } = await import('../extensions/pr-gate/server/index.js');
+    expect(rpc('initialize', { HOOKED_EXTENSION_INSTRUCTIONS: PR_GATE_INSTRUCTIONS }).instructions).toContain('request_pr_approval');
+    expect(rpc('initialize', {}).instructions).not.toContain('request_pr_approval');
   });
-});
+  it('lists request_pr_approval only when hooked passes the extension, after show_query', () => {
+    const files = [path.resolve('extensions/grafana/tools.cjs'), path.resolve('extensions/pr-gate/tools.cjs')].join(',');
+    const names = rpc('tools/list', { HOOKED_EXTENSION_TOOLS: files }).tools.map((t) => t.name);
+    expect(names[names.indexOf('show_query') + 1]).toBe('request_pr_approval');
+    expect(rpc('tools/list', {}).tools.map((t) => t.name)).not.toContain('request_pr_approval');
+  });
+  // The pi package reads the instructions through require(), not the MCP handshake.
+  it('exports the extensions\' instructions for the pi package', () => {
+    const read = (text) => execFileSync('node', ['-e', "process.stdout.write(require('./mcp/server.cjs').SERVER_INSTRUCTIONS)"], {
+      input: '',
+      env: { ...process.env, HOOKED_EXTENSION_INSTRUCTIONS: text },
+    }).toString();
+    expect(read('Use request_pr_approval.')).toContain('Use request_pr_approval.');
+    expect(read('')).not.toContain('request_pr_approval');
+  });
 });
 
 describe('MCP server started by hand (no HOOKED_EXTENSION_TOOLS)', () => {
