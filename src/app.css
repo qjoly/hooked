@@ -2591,26 +2591,61 @@ html { scrollbar-color: var(--border2) transparent; scrollbar-width: thin; }
    Fourth axis, orthogonal to light/dark, palette and corners. It keeps the conversation, the
    session list and the main actions, and hides the secondary chrome. CSS only: every hidden
    control stays reachable through the command palette, the ⋯ menus or Settings. Web only: the
-   desktop and mobile apps draw their own UI. */
+   desktop and mobile apps draw their own UI. !important on the tokens: palettes and dark mode set
+   them with more specific selectors. */
 :root[data-interface="minimal"] {
-  /* !important: palettes and dark mode set these tokens with more specific selectors. */
   --shadow: none !important;
   --shadow-sm: none !important;
   --grain: none !important;
+  /* The top bar takes the page surface and the text colour: no dark band, one ink. */
+  --shell-bg: var(--panel) !important;
+  --shell-fg: var(--text) !important;
+  --shell-muted: var(--muted) !important;
+  --shell-line: var(--border) !important;
+  --shell-hover: var(--hover) !important;
+  --shell-input: transparent !important;
+  --shell-accent: var(--text) !important;
+  --shell-accent-d: var(--text) !important;
+  --shell-accent-fg: var(--panel) !important;
+  --shell-tab: var(--text) !important;
 }
-/* Top bar: tabs, search, new session, settings. Incognito stays visible while it is on, because
-   a mode that empties the dashboard must keep its own off switch in sight. */
-:root[data-interface="minimal"] :is(.tb-gauges, .tb-word, .tb-omni kbd),
+
+/* Top bar: logo, text tabs, then search, settings and New pushed to the right. The gauges carried
+   the margin-left: auto that aligned the right group, so the search box takes it over. Incognito
+   stays visible while it is on: a mode that empties the dashboard keeps its off switch in sight. */
+:root[data-interface="minimal"] .topbar { min-height: 44px; }
+:root[data-interface="minimal"] :is(.tb-word, .tb-gauges, .tb-avatar, .tb-omni kbd, .tb-omni-ph, .tb-space > svg),
 :root[data-interface="minimal"] .tb-actions .tb-icon:not(.incog):not([href="/settings"]) { display: none; }
-/* Session header: title, project, state, Resume / Archive, ⋯ menu, lenses. */
-:root[data-interface="minimal"] :is(.ctx-gauge, .cache-badge, .head-tags, .head-profile, .hdr-icon-btn, .lens-kbd, .subtab .count) { display: none; }
-/* Conversation: no thinking blocks, an unboxed assistant (as in the Hermes palette). */
-:root[data-interface="minimal"] .bubble .thinking { display: none; }
-:root[data-interface="minimal"] .bubble.assistant { background: transparent; border-color: transparent; box-shadow: none; }
-/* Composer: keep the status line, drop the keyboard cheat sheet. The terminal strip goes too
-   (key 2 still opens the panel). */
-:root[data-interface="minimal"] :is(.composer-foot .hint, .term-drawer) { display: none; }
-/* Dock: tasks, changes, agents and links stay; the action grid and screenshots go. */
-:root[data-interface="minimal"] :is(.dacts, .dcard-shots) { display: none; }
-/* Deck and sidebar: no fleet wheel, no live tool line, no tag pills. */
-:root[data-interface="minimal"] :is(.wheel-card, .fpills, .fcard .fact, .ssb-tags) { display: none; }
+:root[data-interface="minimal"] .tb-logo { border-right: none; }
+:root[data-interface="minimal"] .tb-omni {
+  flex: 0 0 auto; margin-left: auto; width: 32px; height: 32px; padding: 0;
+  justify-content: center; border-color: transparent; background: transparent;
+}
+:root[data-interface="minimal"] .tb-omni:hover { background: var(--hover); border-color: transparent; }
+
+/* Session header: title, state, Resume / Archive, ⋯ menu, then the lenses as plain words. */
+:root[data-interface="minimal"] .pane-head { background: var(--panel); }
+:root[data-interface="minimal"] :is(.head-meta, .ctx-gauge, .cache-badge, .head-tags, .head-profile, .hdr-icon-btn, .lens-kbd, .subtab .count, .subtab > svg) { display: none; }
+:root[data-interface="minimal"] .s-badge {
+  background: transparent; border-color: transparent; padding-inline: 0; color: var(--muted);
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* Conversation: an unboxed assistant without a name line, tool calls as muted text, no thinking. */
+:root[data-interface="minimal"] :is(.bubble .thinking, .bubble.assistant > .who, .sd-thinking) { display: none; }
+:root[data-interface="minimal"] .bubble.assistant { background: transparent; border-color: transparent; box-shadow: none; padding: 0; }
+:root[data-interface="minimal"] .bubble .chip { background: transparent; border-color: transparent; color: var(--muted); padding-inline: 0; }
+
+/* Composer: no microphone, no keyboard cheat sheet, no terminal strip (key 2 still opens it). */
+:root[data-interface="minimal"] :is(.reply-mic, .composer-foot .hint, .term-drawer) { display: none; }
+
+/* Dock: tasks, changes, agents and links stay, without icons, progress bar, action grid or
+   screenshots. */
+:root[data-interface="minimal"] :is(.dacts, .dcard-shots, .dock .dh-ico, .dock .dprog) { display: none; }
+
+/* Session list: name, state dot and age. */
+:root[data-interface="minimal"] :is(.ssb-prov, .ssb-lot, .ssb-cache, .ssb-tags) { display: none; }
+
+/* Deck: no fleet wheel, no colour lots, and each fleet card is one line (dot, title, age). */
+:root[data-interface="minimal"] { --lot-display: none; }
+:root[data-interface="minimal"] :is(.wheel-card, .fconv, .fkids, .fpills, .fcard .fact) { display: none; }
