@@ -263,7 +263,7 @@ extension's README holds its own rules and traps; read it before touching the ex
 ## Scheduled tasks in a session (`server/sessionSchedules.js`, flag `sessionSchedules`)
 
 A prompt sent into an existing session, with its context: once (`in 30m`, `at 15:00`), every N, or on
-a cron schedule. The Cron module starts a new session per run; this does not. After Hermes' `/loop`.
+a cron schedule. The Cron extension starts a new session per run; this does not. After Hermes' `/loop`.
 
 - **Three ways in**: `/later …` in the composer (intercepted in `pushReply` through
   `agentExtensions.onCommand`, never sent to the model), the dock card (shown only once the session
@@ -275,7 +275,9 @@ a cron schedule. The Cron module starts a new session per run; this does not. Af
   is not live is resumed with the run as its prompt; an archived one pauses the task.
 - **Stops**: `LOOP_COMPLETE` on its own line in the reply, `--times`, 100 runs (pauses). Interrupting
   a run pauses it. Firing is service-only (it resumes sessions), like the Cron scheduler.
-- The cron parser lives in `src/lib/cron.js`, shared with the Cron module.
+- The core's cron parser is `src/lib/cron.js`. The Cron extension cannot import the core, so it
+  keeps an identical copy in `extensions/cron/lib/cron.js` and tests that one;
+  `test/cronParserCopy.test.mjs` keeps the two byte for byte equal.
 
 ## Incognito mode (`ui.incognito`, `incognito` flag in `session-meta.json`)
 
