@@ -150,6 +150,25 @@ extension HookedClient {
         }
     }
 
+    /// Skills of every agent, plus those of the given projects. The detail call must pass the same
+    /// projects: the server only resolves ids it listed.
+    func skills(projects: [String]) async throws -> [Skill] {
+        try await send(skillsRequest(projects: projects, id: nil)).array.compactMap(Skill.init)
+    }
+
+    func skill(_ id: String, projects: [String]) async throws -> SkillDetail? {
+        SkillDetail(try await send(skillsRequest(projects: projects, id: id)))
+    }
+
+    private func skillsRequest(projects: [String], id: String?) throws -> URLRequest {
+        var r = try request("api/skills")
+        guard let url = r.url, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw HookedError.badURL }
+        c.queryItems = [URLQueryItem(name: "provider", value: "all")] + projects.map { URLQueryItem(name: "cwd", value: $0) }
+            + (id.map { [URLQueryItem(name: "id", value: $0)] } ?? [])
+        r.url = c.url
+        return r
+    }
+
     func ghLink(_ url: String) async throws -> GhLink? { GhLink(try await get("api/gh", query: ["url": url])["data"]) }
 
     /// Where a message's attached image is served.

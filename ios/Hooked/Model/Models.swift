@@ -330,6 +330,39 @@ struct BgJob: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A SKILL.md an agent can load (/api/skills, the Skills extension).
+struct Skill: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let description: String
+    let source: String
+    let provider: String?
+
+    init?(_ j: JSON) {
+        guard let id = j["id"].text, let name = j["name"].text else { return nil }
+        self.id = id
+        self.name = name
+        description = j["description"].string ?? ""
+        source = j["source"].string ?? ""
+        provider = j["provider"].text
+    }
+}
+
+struct SkillDetail: Equatable, Sendable {
+    let skill: Skill
+    let version: String?
+    let body: String
+    let files: [String]
+
+    init?(_ j: JSON) {
+        guard let s = Skill(j) else { return nil }
+        skill = s
+        version = j["meta"]["version"].text
+        body = j["body"].string ?? ""
+        files = j["files"].array.compactMap(\.text)
+    }
+}
+
 /// A full-text hit from /api/search.
 struct SearchHit: Identifiable, Equatable, Sendable {
     let id: Int
