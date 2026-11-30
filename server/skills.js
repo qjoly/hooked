@@ -6,7 +6,7 @@ import { engineOf } from './providers.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, PI_AGENT_DIR, HOOKED_DIR } from './config.js';
-import { moduleEnabled } from './moduleState.js';
+import { extensionEnabled } from './extensions.js';
 
 const MAX_FILES = 200;
 
@@ -75,10 +75,10 @@ function pluginSkills() {
   return out;
 }
 
-// The Learning module's library: a plugin hooked passes to its own sessions (modules/learning), so it
-// is not in installed_plugins.json. Same path rule as modules/learning/server/library.js.
+// The Learning extension's library: a plugin hooked passes to its own sessions (extensions/learning), so it
+// is not in installed_plugins.json. Same path rule as extensions/learning/server/library.js.
 function learnedSkills() {
-  if (!moduleEnabled('learning')) return [];
+  if (!extensionEnabled('learning')) return [];
   const root = path.join(process.env.HOOKED_LEARNED_DIR || path.join(HOOKED_DIR, 'learned'), 'skills');
   return scanRoot(root, 'plugin', { plugin: 'hooked-learned', enabled: true })
     .map((s) => ({ ...s, name: `hooked-learned:${s.name}` }));

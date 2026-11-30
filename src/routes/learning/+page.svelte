@@ -1,6 +1,6 @@
 <script>
-  import Learning from '#modules/learning/ui/Learning.svelte';
-  import ModuleGate from '#lib/components/ModuleGate.svelte';
+  import Learning from '#extensions/learning/ui/Learning.svelte';
+  import ExtensionGate from '#lib/components/ExtensionGate.svelte';
 </script>
 
-<ModuleGate id="learning"><Learning /></ModuleGate>
+<ExtensionGate id="learning"><Learning /></ExtensionGate>

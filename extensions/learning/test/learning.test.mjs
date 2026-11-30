@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { reviewDue, parseReviewAnswer, renderSkillMd, reviewPrompt, skillsForPrompt, TURN_INTERVAL, TOOL_INTERVAL, MAX_INLINE_SKILLS } from '../lib/learning.js';
-import { moduleOn } from '../../index.js';
+import { extensionOn } from '../../../src/lib/extensions.js';
+
+const MANIFEST = JSON.parse(fs.readFileSync(new URL('../extension.json', import.meta.url), 'utf8'));
+const on = (settings) => extensionOn(settings, MANIFEST.id, MANIFEST.default);
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-learned-'));
 process.env.HOOKED_LEARNED_DIR = TMP;
@@ -13,10 +16,10 @@ afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 const action = (over = {}) => ({ op: 'create', name: 'git-commits', description: 'How this user wants commits.', body: '- Sign every commit.', ...over });
 
 describe('learning rules', () => {
-  it('is hidden until its feature flag is on', () => {
-    expect(moduleOn({}, 'learning')).toBe(false);
-    expect(moduleOn({ featureFlags: { learning: true } }, 'learning')).toBe(true);
-    expect(moduleOn({ featureFlags: { learning: true }, modules: { learning: false } }, 'learning')).toBe(false);
+  it('is off until switched on', () => {
+    expect(on({})).toBe(false);
+    expect(on({ extensions: { learning: true } })).toBe(true);
+    expect(on({ extensions: { learning: false } })).toBe(false);
   });
 
   it('a review is due on either counter', () => {

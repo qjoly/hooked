@@ -230,17 +230,19 @@ Every session belongs to exactly one group. A session on its own is an implicit 
 
 ## Extensions (`extensions/`, `server/extensions.js`, `docs/extensions.md`)
 
-Cron, GitHub, incident.io and Flows are extensions: one folder each (`extensions/<id>/` with an
+Cron, GitHub, incident.io, Flows and Learning are extensions: one folder each (`extensions/<id>/` with an
 `extension.json`), switched as a whole in Settings → Extensions (`settings.extensions`). Each
 extension's README holds its own rules and traps; read it before touching the extension.
 
 - **Two kinds.** Cron follows the full contract: loaded at runtime from a hashed copy of its
   folder, server code through `ctx` only, page compiled at runtime, desktop page as a declarative
   view. Installing, updating or removing such an extension (launcher, or
-  `POST /api/extensions/reload`) needs no rebuild and no restart. GitHub, incident.io and Flows are
-  `"legacy": true`: compiled into the build, `#server/…` / `#lib/…` imports, route shims in
+  `POST /api/extensions/reload`) needs no rebuild and no restart. GitHub, incident.io, Flows and
+  Learning are `"legacy": true`: compiled into the build, `#server/…` / `#lib/…` imports, route shims in
   `src/routes` behind `ExtensionGate` and `gated()`. The core does not import an extension (one
-  pure exception: `extensions/github/lib/reviewTags.js`).
+  pure exception: `extensions/github/lib/reviewTags.js`; `server/skills.js` only asks the registry
+  whether Learning is on). Learning is off by default: a `featureFlags.learning` left on carries
+  over to its switch (`learningFromFlag` in `server/settings.js`).
 - **Nothing outside the folder names an extension**: the navigation, palette, settings, session
   menu, desktop app and launcher read `GET /api/extensions` at runtime (and on the
   `extensionsChanged` SSE event). Only a legacy extension's shims and native desktop page do.

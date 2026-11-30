@@ -1,4 +1,4 @@
-// Pure rules of the Learning module: when a review is due, what a review may write.
+// Pure rules of the Learning extension: when a review is due, what a review may write.
 
 // A review re-reads the whole conversation: spaced out so it stays cheap on long sessions.
 export const TURN_INTERVAL = 20;   // user turns since the last review

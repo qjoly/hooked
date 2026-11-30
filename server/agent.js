@@ -2148,7 +2148,7 @@ function clearAgentState() {
 }
 
 // A throwaway fork of a live Claude session, for work that must not touch its conversation (cf.
-// modules/learning). Same options as the parent, so the request reuses its cached prefix; tools are
+// extensions/learning). Same options as the parent, so the request reuses its cached prefix; tools are
 // refused by a PreToolUse hook rather than removed, since removing them would change that prefix.
 // Not persisted, and hook.cjs skips it (HOOKED_SIDE_FORK), so no session shows up in the dashboard.
 async function sideFork(id, { prompt, allowTool = () => false, maxTurns = 8, timeoutMs = 5 * 60_000 } = {}) {

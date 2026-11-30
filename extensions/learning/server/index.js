@@ -1,5 +1,5 @@
 /*
- * The Learning module's lifecycle (cf. server/modules.js): while it is on, driven Claude sessions
+ * The Learning extension's lifecycle (cf. server/extensions.js): while it is on, driven Claude sessions
  * load the learned library as a plugin and report their turns to the review loop. Applies to
  * sessions launched or resumed after the switch.
  */

@@ -14,6 +14,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | GitHub | `extensions/github` | legacy | The GitHub page (notifications, your PRs, reviews), PR watches that wake a session, PR review tags |
 | incident.io | `extensions/incidents` | legacy | Incidents from the incident.io desktop app: lists, detail, "Investigate in a session" |
 | Flows | `extensions/flows` | legacy | Pipelines of driven sessions, walked like a CI pipeline |
+| Learning | `extensions/learning` | legacy | Driven sessions review themselves into a skill library of hooked's own (off by default) |
 
 Everything else (sessions, providers, the dock, Review, digest…) is the core. Each extension's
 README holds its own rules and traps.
@@ -84,7 +85,7 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 
 ## Legacy extensions
 
-GitHub, incident.io and Flows predate the contract. They are marked `"legacy": true` (allowed for
+GitHub, incident.io, Flows and Learning predate the contract. They are marked `"legacy": true` (allowed for
 bundled extensions only) and keep their former shape until each moves to the full contract:
 
 - they import the core through `#server/*` and `#lib/*` and are compiled into the service build:
@@ -109,8 +110,9 @@ bundled extensions only) and keep their former shape until each moves to the ful
 - their desktop pages are native code in `desktop/src`, gated by `extension_on`;
 - `tools.cjs` may export `{ tools }` instead of a factory, and requires `../../mcp/http.cjs`.
 
-One core file reads a legacy extension: `server/autoTags.js` keeps GitHub's review tags
-(`extensions/github/lib/reviewTags.js`) out of its vocabulary.
+Two core files read a legacy extension: `server/autoTags.js` keeps GitHub's review tags
+(`extensions/github/lib/reviewTags.js`) out of its vocabulary, and `server/skills.js` lists
+Learning's library in Skills while that extension is on (`extensionEnabled('learning')`).
 
 ## How it runs (`server/extensions.js`)
 

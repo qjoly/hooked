@@ -4,7 +4,7 @@
  * 'delete' | 'lock' | 'unlock' ({ name }) | 'revert' ({ entry }).
  */
 import { json } from '@sveltejs/kit';
-import { gated } from '#lib/server/modules.js';
+import { gated } from '#lib/server/extensions.js';
 import { ok, fail, readJson } from '#lib/server/respond.js';
 import { libDir, listLearned, readLearned, listReviews, archiveSkill, restoreSkill, deleteArchived, setLocked, revertEntry } from './server/library.js';
 import { runReview, liveCounters } from './server/review.js';
