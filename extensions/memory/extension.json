@@ -1,0 +1,16 @@
+{
+  "id": "memory",
+  "label": "Memory",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "What Claude remembers: the persistent memories of every project, grouped and searchable.",
+  "icon": "memory",
+  "default": true,
+  "claudeAccount": true,
+  "page": {
+    "key": "memory",
+    "order": 40,
+    "defaultNav": true,
+    "tint": "var(--background)"
+  }
+}

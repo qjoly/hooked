@@ -284,7 +284,11 @@ impl PanelWin {
 }
 
 impl Hooked {
+    /// A `showPanel` event: ignored while the `panels` extension is off.
     pub fn show_panel(&mut self, panel: Value) {
+        if !self.extension_on("panels") {
+            return;
+        }
         if let Some(w) = self.panel_win.as_mut()
             && w.same(&panel)
         {

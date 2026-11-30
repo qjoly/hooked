@@ -55,7 +55,7 @@ struct SessionSchedule: Identifiable, Sendable {
 }
 
 extension HookedClient {
-    /// nil when the module or flag is off on this server (404).
+    /// nil when the extension or flag is off on this server (404).
     private func optionalList(_ path: String) async throws -> [JSON]? {
         do { return try await get(path)["tasks"].array } catch HookedError.server(404, _) { return nil }
     }
@@ -114,7 +114,7 @@ struct ScheduledView: View {
         .overlay {
             if !loaded { ProgressView() } else if cron == nil && schedules == nil && error == nil {
                 ContentUnavailableView("Nothing to show", systemImage: "clock",
-                                       description: Text("The Cron module and scheduled tasks are off on this server."))
+                                       description: Text("The Cron extension and scheduled tasks are off on this server."))
             }
         }
         .navigationTitle("Scheduled")

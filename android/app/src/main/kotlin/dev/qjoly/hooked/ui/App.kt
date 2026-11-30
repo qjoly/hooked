@@ -184,13 +184,13 @@ private fun Shell(app: AppModel, requestNotifications: () -> Unit) {
                         Page.Deck -> DeckScreen(app)
                         is Page.Session -> SessionPane(app, p.id, onBack = null)
                         Page.New -> NewSessionPage(app)
-                        Page.Stats -> StatsPage(app)
-                        Page.Digest -> DigestPage(app)
-                        Page.Memory -> MemoryPage(app)
+                        Page.Stats -> if (app.moduleOn("stats")) StatsPage(app) else ModuleOff("Stats")
+                        Page.Digest -> if (app.moduleOn("digest")) DigestPage(app) else ModuleOff("Digest")
+                        Page.Memory -> if (app.moduleOn("memory")) MemoryPage(app) else ModuleOff("Memory")
                         Page.Cron -> if (app.moduleOn("cron")) CronPage(app) else ModuleOff("Cron")
                         Page.Github -> if (app.moduleOn("github")) GithubPage(app) else ModuleOff("GitHub")
-                        Page.Skills -> SkillsPage(app)
-                        Page.Prompts -> PromptsPage(app)
+                        Page.Skills -> if (app.moduleOn("skills")) SkillsPage(app) else ModuleOff("Skills")
+                        Page.Prompts -> if (app.moduleOn("prompts")) PromptsPage(app) else ModuleOff("Prompts")
                         Page.Settings -> SettingsPage(app, requestNotifications)
                     }
                 }

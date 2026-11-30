@@ -1,0 +1,3 @@
+{
+  "autoTags": { "type": "bool", "default": true }
+}

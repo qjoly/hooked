@@ -1,0 +1,3 @@
+{
+  "prGate": { "type": "bool", "default": true }
+}

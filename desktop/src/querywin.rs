@@ -113,6 +113,9 @@ pub fn is_query_tool(name: &str) -> bool {
 impl Hooked {
     /// The result of a query Claude ran, then live re-runs through mcp-gateway.
     pub fn open_query_result(&mut self, session: String, tool_id: String) {
+        if !self.extension_on("grafana") {
+            return;
+        }
         self.query_win = Some(QueryWin {
             refresh: 30,
             ..Default::default()
@@ -147,7 +150,11 @@ impl Hooked {
         );
     }
 
+    /// Also what a `showQuery` event opens: nothing while the `grafana` extension is off.
     pub fn open_query_spec(&mut self, spec: Value) {
+        if !self.extension_on("grafana") {
+            return;
+        }
         let refresh = spec["refresh"].as_u64().unwrap_or(30);
         self.query_win = Some(QueryWin {
             spec: Some(spec),

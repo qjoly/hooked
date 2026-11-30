@@ -106,8 +106,12 @@ private fun commands(app: AppModel, ui: SessionUi, ctx: Context, openTrash: (() 
         Cmd(nav, Lucide.Book, "Go to Prompts") { app.page = Page.Prompts },
         Cmd(nav, Lucide.Gear, "Go to Settings") { app.openSettings() },
     )
-    // A module switched off in Settings → Modules takes its page out of the palette.
-    out.removeAll { (it.label == "Go to GitHub" && !app.moduleOn("github")) || (it.label == "Go to Cron" && !app.moduleOn("cron")) }
+    // A page of an extension switched off (the `modules` mirror of the service's settings) is gone.
+    val pageOf = mapOf(
+        "Go to Stats" to "stats", "Go to Digest" to "digest", "Go to Memory" to "memory", "Go to GitHub" to "github",
+        "Go to Skills" to "skills", "Go to Cron" to "cron", "Go to Prompts" to "prompts",
+    )
+    out.removeAll { pageOf[it.label]?.let { id -> !app.moduleOn(id) } == true }
     val look = "Appearance"
     out += Cmd(look, Lucide.Sun, "Theme: Light") { app.prefs.appearance(Appearance.LIGHT) }
     out += Cmd(look, Lucide.Moon, "Theme: Dark") { app.prefs.appearance(Appearance.DARK) }
@@ -149,7 +153,7 @@ private fun commands(app: AppModel, ui: SessionUi, ctx: Context, openTrash: (() 
     out += Cmd(cur, Lucide.Terminal, "Toggle the terminal", "⌘2") { ui.termOpen = !ui.termOpen }
     out += Cmd(cur, Lucide.Ship, "Lens: Review", "⌘3") { ui.lens = Lens.REVIEW }
     out += Cmd(cur, Lucide.Plug, "Lens: MCP", "⌘4") { ui.lens = Lens.MCP }
-    out += Cmd(cur, Lucide.Activity, "Lens: Trace", "⌘5") { ui.lens = Lens.TRACE }
+    if (app.moduleOn("trace")) out += Cmd(cur, Lucide.Activity, "Lens: Trace", "⌘5") { ui.lens = Lens.TRACE }
     out += Cmd(cur, Lucide.Split, "Split with the most recent session") {
         if (ui.splits.isNotEmpty()) ui.splits.clear() else splitWithRecent(app, ui, id)
     }

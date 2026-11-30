@@ -2,8 +2,7 @@
 // La navigation (vue courante, session ouverte, écran « nouvelle session ») n'est PLUS
 // ici : elle est portée par l'URL (routing SvelteKit). Ne restent que les filtres de la
 // sidebar, l'état live (SSE), le tick de rafraîchissement et la modale.
-import { sanitizeModules } from '#modules/index.js';
-import { loadModules } from './modules.svelte.js';
+import { loadExtensions } from './extensions.svelte.js';
 import { floating } from './floating.svelte.js';
 import { reloadUserTheme } from './theme.svelte.js';
 import { getSessionsFull, connectSSE, getSettings, saveSettings as apiSaveSettings, getTags, saveTags, replaceTags, suggestTags, getSessionMeta, saveSessionMeta, groupOp, kill, getAccount, getProviders } from './api.js';
@@ -623,42 +622,39 @@ export async function loadSessions() {
 // ─── Réglages persistants (settings.json côté serveur, partagés entre navigateurs) ───────────
 // Miroir réactif du store serveur. Chargé au démarrage (startLive) ; la page Réglages édite via
 // updateSettings (patch partiel → persiste → resync). Défauts alignés sur server/settings.js.
+// The keys of extensions are not here: the server sends those of the extensions that are on.
 export const settings = $state({
   speechLang: 'fr-FR',
   speechEnabled: true,
-  showWork: true, // cf. server/settings.js
-  prGate: true,
   statusBar: { permissionMode: true, modelEffort: true, focusBtn: true },
   defaultModel: '', defaultEffort: '', defaultMode: '',
   defaultProvider: 'claude', // cf. server/settings.js
   providers: { claude: 'auto', pi: 'auto' }, // override détection auto des providers, cf. server/providers.js
   defaultProfile: '', // cf. server/settings.js
-  remoteControlProjects: [],
   favoriteProjects: [],
-  promptLibrary: [], // cf. server/settings.js
-  digest: { auto: true, hour: 7, model: '' },
-  // Gestion de la fenêtre 5 h (cf. server/warmup.js) — défauts alignés sur server/settings.js.
-  warmup: {
-    enabled: false, mode: 'auto', at: '06:00', days: [1, 2, 3, 4, 5],
-    workHours: [['09:00', '12:00'], ['14:00', '18:00']], model: 'haiku', skipIfWeeklyOver: 90,
-  },
   autoCompact: { enabled: false, minContextK: 100 }, // cf. server/settings.js
   sidebarCache: { display: 'badge', windowMin: 15 }, // cf. server/settings.js
-  featureFlags: { dockActions: false, showPanels: false, learning: false },
+  featureFlags: { dockActions: false },
   sessionSchedules: true, // cf. server/settings.js
   editor: 'vscode', // éditeur préféré (clé de src/lib/editors.js) pour les liens « open in editor »
   defaultPage: 'deck',
-  navTabs: ['sessions', 'stats', 'digest', 'memory', 'github'], // onglets de nav visibles (paramétrable)
-  modules: sanitizeModules(null), // hooked's modules, id → on (modules/index.js)
+  navTabs: ['sessions'], // onglets de nav visibles (paramétrable ; the server adds the extensions' default ones)
+  extensions: {}, // extensions switched on / off, id → on (docs/extensions.md)
   hiddenModels: [...DEFAULT_HIDDEN_MODELS], // versions de modèle masquées des sélecteurs (liste noire)
   hiddenPiModels: [...DEFAULT_HIDDEN_PI_MODELS], // idem pour le catalogue pi (liste noire)
 });
+// The server's object replaces the mirror: a key it no longer sends (its extension was switched
+// off) must not linger here.
+function setSettings(fresh) {
+  for (const k of Object.keys(settings)) if (!(k in fresh)) delete settings[k];
+  Object.assign(settings, fresh);
+}
 export async function loadSettings() {
-  try { Object.assign(settings, await getSettings()); } catch (_) {}
+  try { setSettings(await getSettings()); } catch (_) {}
 }
 export async function updateSettings(patch) {
   const res = await apiSaveSettings(patch);
-  if (res.ok && res.data.settings) Object.assign(settings, res.data.settings);
+  if (res.ok && res.data.settings) setSettings(res.data.settings);
   return res;
 }
 
@@ -710,24 +706,29 @@ export function startLive() {
   lastLoadAt = Date.now();
   loadSessions();
   loadSettings();
-  loadModules();
+  loadExtensions();
   loadTags();
   loadSessionMeta();
   loadAccount();
   appVersion().then((v) => { loadedVersion = v; }); // version de référence (au chargement)
   connectSSE({
+    // A switch adds or removes an extension's keys from the settings.
+    onExtensionsChanged: () => { loadExtensions(); loadSettings(); },
     onOpen: async () => {
       ui.live = true;
+      loadExtensions();
       // reconnexion : si le build du front a changé (service redéployé), on recharge la page
       // pour servir la nouvelle version. Pas de reload au 1er connect (loadedVersion = la même).
       if (loadedVersion) { const v = await appVersion(); if (v && v !== loadedVersion) location.reload(); }
     },
     onError: () => { ui.live = false; },
     onTick: scheduleRefresh,
-    // A chart Claude opened with show_query. In incognito, only for a session that is on screen.
-    onShowQuery: ({ spec, session }) => {
-      if (ui.incognito && !data.sessions.some((x) => x.id === session)) return;
-      floating.query = { spec, session };
+    // A window an extension opened (ctx.openWindow: Grafana's show_query…). In incognito, only
+    // for a session that is on screen.
+    onExtensionWindow: ({ extension, props, session }) => {
+      if (session && ui.incognito && !data.sessions.some((x) => x.id === session)) return;
+      if (ui.incognito && !session) return;
+      floating.ext = { id: extension, props };
     },
     onUserTheme: reloadUserTheme,
   });

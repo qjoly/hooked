@@ -3,7 +3,8 @@
   import Icon from '#lib/components/Icon.svelte';
   import { highlight, langLabel } from '#lib/highlight.js';
   import { runCommand } from '#lib/api.js';
-  import { fenceQuery, agentName, liveLogText } from '#lib/format.js';
+  import { agentName, liveLogText } from '#lib/format.js';
+  import { extensions } from '#lib/extensions.svelte.js';
   import { floating } from '#lib/floating.svelte.js';
   import { getContext, tick } from 'svelte';
 
@@ -53,8 +54,14 @@
     stick = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 20;
   }
 
-  const isQuery = $derived(/^(promql|logql)$/i.test(lang));
-  const query = $derived(fenceQuery(lang, meta, code));
+  // Buttons extensions put on a code block of a language they know (contributes.codeBlock): each
+  // opens the extension's window on the block (Grafana views: View on a ```promql / ```logql block).
+  // `needsMeta`: a key of the info-string without which the button is disabled.
+  const blockActions = $derived(extensions.list.filter((e) => e.active && e.windowModule).flatMap((e) =>
+    (e.codeBlock || []).filter((c) => new RegExp(c.lang, 'i').test(lang || '')).map((c) => ({
+      ...c, extension: e.id,
+      ready: !!code.trim() && (!c.needsMeta || Object.keys(meta || {}).some((k) => new RegExp(c.needsMeta).test(k))),
+    }))));
   async function copy() {
     if (!(await copyText(code))) return;
     copied = true;
@@ -73,12 +80,12 @@
           <Icon name={run === 'done' ? 'check' : 'shell'} size={13} /> {run === 'busy' ? 'Running…' : run === 'done' ? 'Ran' : run ? 'Failed' : 'Run'}
         </button>
       {/if}
-      {#if isQuery}
-        <button class="cb-copy" onclick={() => (floating.query = { spec: query })} disabled={!query}
-          title={query ? 'Open a live chart of this query' : 'Add datasource=… after the language to view it'}>
-          <Icon name="stats" size={13} /> View
+      {#each blockActions as a (a.extension + a.label)}
+        <button class="cb-copy" onclick={() => (floating.ext = { id: a.extension, props: { lang, meta, code } })} disabled={!a.ready}
+          title={a.ready ? a.title || '' : a.disabledTitle || ''}>
+          <Icon name={a.icon || 'package'} size={13} /> {a.label}
         </button>
-      {/if}
+      {/each}
       <button class="cb-copy" class:done={copied} onclick={copy} title="Copy code">
         {#if copied}<Icon name="check" size={13} /> Copied{:else}<Icon name="copy" size={13} /> Copy{/if}
       </button>

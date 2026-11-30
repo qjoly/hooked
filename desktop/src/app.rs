@@ -52,13 +52,16 @@ pub enum Page {
     Stats,
     Digest,
     Memory,
-    Cron,
+    /// A page served by an extension as a declarative view (`crate::extview`), by extension id.
+    Ext(&'static str),
     Flows,
     GitHub,
     Incidents,
     Skills,
     Prompts,
     Settings,
+    /// Every extension as a tile with its switch, opened from the top bar.
+    Extensions,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -67,6 +70,13 @@ pub enum Lens {
     Review,
     Mcp,
     Trace,
+}
+
+pub fn lens_extension(lens: Lens) -> Option<&'static str> {
+    match lens {
+        Lens::Trace => Some("trace"),
+        _ => None,
+    }
 }
 
 pub use hooked_ui::theme::Theme;
@@ -326,6 +336,7 @@ pub struct Hooked {
 
     pub lens_data: crate::lenses::LensData,
     pub pages: crate::pages::PageData,
+    pub ext: crate::extensions::ExtState,
     pub inc: crate::incidents::Incidents,
     pub ghw: crate::ghwatch::GhWatch,
     pub announced: Option<HashSet<String>>,
@@ -651,6 +662,7 @@ impl Hooked {
                 server_url: TextEdit::new(server_url),
                 ..Default::default()
             },
+            ext: crate::extensions::ExtState::default(),
             inc: crate::incidents::Incidents::new(
                 incidents_hidden,
                 incident_teams.into_iter().collect(),
@@ -691,19 +703,20 @@ impl Hooked {
         if split {
             s.lens_data.diff.set_mode(rune_kit::diff::DiffMode::Split);
         }
+        if let Ok(v) = api::get("/api/extensions") {
+            s.ext.apply(&v);
+            s.ext.list_at = fmt::now_ms();
+        }
         if let Ok(v) = api::get("/api/settings") {
             s.apply_settings(v);
-            s.page = match s.setting("defaultPage").as_str().unwrap_or("deck") {
+            let default_page = s.setting("defaultPage").as_str().unwrap_or("deck").to_string();
+            s.page = match default_page.as_str() {
                 "sessions" => Page::Session,
-                "stats" => Page::Stats,
-                "digest" => Page::Digest,
-                "memory" => Page::Memory,
-                "github" => Page::GitHub,
-                "skills" => Page::Skills,
-                "cron" => Page::Cron,
-                "flows" => Page::Flows,
-                "prompts" => Page::Prompts,
-                _ => Page::Deck,
+                "deck" => Page::Deck,
+                other => s.ext_page_for(other).unwrap_or_else(|| {
+                    s.ext.pending_page = Some(default_page.clone());
+                    Page::Deck
+                }),
             };
             s.new_mode = s
                 .setting("defaultMode")
@@ -858,6 +871,9 @@ impl Hooked {
         if args.iter().any(|a| a == "--more-menu") {
             s.popup = Some(Popup::More);
         }
+        if args.iter().any(|a| a == "--nav-menu") {
+            s.popup = Some(Popup::Nav);
+        }
         if args.iter().any(|a| a == "--model-menu") {
             s.popup = Some(Popup::Model);
         }
@@ -919,18 +935,15 @@ impl Hooked {
         if let Some(i) = args.iter().position(|a| a == "--page") {
             s.page = match args.get(i + 1).map(String::as_str) {
                 Some("deck") => Page::Deck,
-                Some("stats") => Page::Stats,
-                Some("digest") => Page::Digest,
-                Some("memory") => Page::Memory,
-                Some("cron") => Page::Cron,
-                Some("flows") => Page::Flows,
-                Some("github") => Page::GitHub,
-                Some("incidents") => Page::Incidents,
-                Some("skills") => Page::Skills,
                 Some("settings") => Page::Settings,
-                Some("prompts") => Page::Prompts,
-                _ => s.page,
+                Some("extensions") => Page::Extensions,
+                Some(other) => s.ext_page_for(other).unwrap_or(s.page),
+                None => s.page,
             };
+            // `--ext-path edit/<id>`: a sub-view of an extension page, for headless snaps.
+            if let (Page::Ext(id), Some(j)) = (s.page, args.iter().position(|a| a == "--ext-path")) {
+                s.ext.views.entry(id.to_string()).or_default().path = args.get(j + 1).cloned().unwrap_or_default();
+            }
             s.preload_page();
         }
         if let Some(i) = args.iter().position(|a| a == "--palette") {
@@ -1614,6 +1627,7 @@ pub fn composer_changed(&mut self) {
 
     pub fn open_session(&mut self, id: &str) {
         self.page = Page::Session;
+        self.ext.pending_page = None;
         self.palette_open = false;
         self.popup = None;
         if self.selected.as_deref() == Some(id) && self.detail.is_some() {
@@ -1773,6 +1787,7 @@ pub fn composer_changed(&mut self) {
 
     pub fn go_deck(&mut self) {
         self.page = Page::Deck;
+        self.ext.pending_page = None;
         self.popup = None;
     }
 
@@ -1796,6 +1811,7 @@ pub fn composer_changed(&mut self) {
 
     pub fn go_new(&mut self, project: Option<String>) {
         self.page = Page::New;
+        self.ext.pending_page = None;
         self.popup = None;
         // An account added or signed in elsewhere shows up in the picker.
         self.refresh_profiles();
@@ -2903,26 +2919,37 @@ pub fn composer_changed(&mut self) {
         self.provider_filter = next_provider_filter(self.provider_filter.as_deref(), &self.providers.enabled_ids());
     }
 
-    /// Whether a module of the service is on (Settings → Modules, `settings.modules`). A module
-    /// the settings do not name is on.
-    pub fn module_on(&self, id: &str) -> bool {
-        self.setting("modules")[id].as_bool() != Some(false)
-    }
-
-    /// Whether `page` can be shown: a page that belongs to a module needs that module on.
+    /// Whether `page` can be shown: a page that belongs to an extension needs that extension on,
+    /// and a declarative one needs it listed too (its view comes from the service).
     pub fn page_on(&self, page: Page) -> bool {
-        page_module(page).is_none_or(|m| self.module_on(m))
+        match page {
+            Page::Ext(id) => self.ext_info(id).is_some_and(|e| e.active),
+            _ => crate::extensions::page_extension(page).is_none_or(|id| self.extension_on(id)),
+        }
     }
 
-    /// The pages the service shows as tabs when none were picked (`DEFAULTS.navTabs`). Used while
-    /// the settings are unknown, so a failed load does not turn every page into a tab: nine tabs
-    /// overflow the bar and push the usual ones out of sight.
-    const DEFAULT_NAV_TABS: [&str; 5] = ["sessions", "stats", "digest", "memory", "github"];
+    /// Whether a session lens can be shown: Trace belongs to the `trace` extension.
+    pub fn lens_on(&self, lens: Lens) -> bool {
+        lens_extension(lens).is_none_or(|id| self.extension_on(id))
+    }
+
+    /// Whether the palette and the shortcuts offer `page`: on, Memory only while something uses
+    /// the Claude account (it is ~/.claude), Incidents only once incident.io is there.
+    pub fn nav_page_on(&self, page: Page) -> bool {
+        self.page_on(page)
+            && match page {
+                Page::Memory => self.providers.claude_account(),
+                Page::Incidents => self.incidents_on(),
+                _ => true,
+            }
+    }
 
     pub fn nav_tab(&self, key: &str) -> bool {
         match self.setting("navTabs").as_array() {
             Some(list) => list.iter().any(|x| x.as_str() == Some(key)),
-            None => Self::DEFAULT_NAV_TABS.contains(&key),
+            // Unknown settings (a failed load): the service's default tabs, not every page, since
+            // nine tabs overflow the bar and push the usual ones out of sight.
+            None => self.ext.default_nav_tab(key),
         }
     }
 
@@ -3172,17 +3199,6 @@ fn recently_active(s: &Session, now: i64) -> bool {
     fmt::age_ms(s.last_activity.as_deref(), now).is_some_and(|age| age < ANNOUNCE_WINDOW_MS)
 }
 
-/// The module of the service a page belongs to (modules/index.js on the server), if any.
-pub fn page_module(page: Page) -> Option<&'static str> {
-    match page {
-        Page::Cron => Some("cron"),
-        Page::Flows => Some("flows"),
-        Page::GitHub => Some("github"),
-        Page::Incidents => Some("incidents"),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod link_tests {
     use super::*;
@@ -3324,10 +3340,17 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
             // The stream is tied to the address it was opened on: once Settings changes it, the
             // next event closes this one, and the loop opens another on the new address.
             let epoch = api::server_epoch();
+            // A (re)connection may follow a restart of the service, or point at another one: its
+            // extensions may have changed.
+            h.update(|s, _| s.load_extensions());
             crate::prwin::sync();
             let r = api::follow("/api/stream", |payload| {
                 if api::server_epoch() != epoch {
                     return false;
+                }
+                if payload.contains("\"extensionsChanged\"") {
+                    h.update(|s, _| s.load_extensions());
+                    return true;
                 }
                 if payload.starts_with("{\"prApproval\"")
                     && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)

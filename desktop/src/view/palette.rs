@@ -14,6 +14,8 @@ pub struct Cmd {
     pub icon: &'static Icon,
     pub keys: &'static str,
     pub run: fn(&mut Hooked, &mut Tx),
+    /// Set for an extension's page, which a plain `fn` cannot name.
+    pub page: Option<Page>,
 }
 
 pub enum Hit {
@@ -36,6 +38,7 @@ fn cmd(
         icon,
         keys,
         run,
+        page: None,
     }
 }
 
@@ -56,28 +59,6 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
     out.extend([
         cmd(nav, &icons::PLUS, "New session", "⌘N", |s, _| {
             s.go_new(None)
-        }),
-        cmd(nav, &icons::CHART, "Go to Stats", "⌥4", |s, _| {
-            s.go(Page::Stats)
-        }),
-        cmd(nav, &icons::BOOK, "Go to Digest", "⌥5", |s, _| {
-            s.go(Page::Digest)
-        }),
-
-        cmd(nav, &icons::GITHUB, "Go to GitHub", "⌥7", |s, _| {
-            s.go(Page::GitHub)
-        }),
-        cmd(nav, &icons::ZAP, "Go to Skills", "", |s, _| {
-            s.go(Page::Skills)
-        }),
-        cmd(nav, &icons::CLOCK, "Go to Cron", "", |s, _| {
-            s.go(Page::Cron)
-        }),
-        cmd(nav, &icons::WORKFLOW, "Go to Flows", "", |s, _| {
-            s.go(Page::Flows)
-        }),
-        cmd(nav, &icons::BOOK, "Go to Prompts", "", |s, _| {
-            s.go(Page::Prompts)
         }),
         cmd(nav, &icons::GEAR, "Go to Settings", "⌘,", |s, _| {
             s.go(Page::Settings)
@@ -127,13 +108,22 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
             s.set_corners(Corners::Sharp)
         }),
     ]);
-    if s.incidents_on() {
-        out.insert(
-            7,
-            cmd(nav, &icons::SIREN, "Go to Incidents", "⌥8", |s, _| {
-                s.go_incidents()
-            }),
-        );
+    // The extensions' pages, from the service's list: a page switched off has no entry.
+    for ((_, _, label, icon, page), _) in crate::extensions::nav_entries(&s.ext.list) {
+        if !s.nav_page_on(page) {
+            continue;
+        }
+        let keys = match page {
+            Page::Stats => "⌥4",
+            Page::Digest => "⌥5",
+            Page::Memory => "⌥6",
+            Page::GitHub => "⌥7",
+            Page::Incidents => "⌥8",
+            _ => "",
+        };
+        let mut c = cmd(nav, icon, format!("Go to {label}"), keys, |_, _| {});
+        c.page = Some(page);
+        out.push(c);
     }
     #[cfg(feature = "knobs")]
     out.push(cmd(
@@ -248,11 +238,6 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
             |s, _| s.resync_states(),
         ),
     ]);
-    if s.providers.claude_account() {
-        out.push(cmd(nav, &icons::BRAIN, "Go to Memory", "⌥6", |s, _| {
-            s.go(Page::Memory)
-        }));
-    }
     let Some(x) = s
         .selected
         .as_deref()
@@ -290,9 +275,13 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
         cmd(cur, &icons::PLUG, "Lens: MCP", "4", |s, _| {
             s.lens = Lens::Mcp
         }),
-        cmd(cur, &icons::ACTIVITY, "Lens: Trace", "5", |s, _| {
+    ]);
+    if s.lens_on(Lens::Trace) {
+        out.push(cmd(cur, &icons::ACTIVITY, "Lens: Trace", "5", |s, _| {
             s.lens = Lens::Trace
-        }),
+        }));
+    }
+    out.extend([
         cmd(
             cur,
             &icons::SPLIT,
@@ -357,13 +346,6 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
             }
         },
     ));
-    // A module switched off in Settings → Modules takes its page out of the palette.
-    out.retain(|c| match c.label.as_str() {
-        "Go to GitHub" => s.module_on("github"),
-        "Go to Cron" => s.module_on("cron"),
-        "Go to Flows" => s.module_on("flows"),
-        _ => true,
-    });
     out
 }
 
@@ -452,6 +434,7 @@ pub fn run(s: &mut Hooked, index: usize, tx: &mut Tx) {
     s.palette_open = false;
     match h {
         Hit::Session(id) | Hit::Citation { id, .. } => s.open_session(&id),
+        Hit::Cmd(Cmd { page: Some(p), .. }) => s.go(p),
         Hit::Cmd(c) => (c.run)(s, tx),
         Hit::MoreCitations(_) => {}
     }

@@ -61,41 +61,59 @@ describe('readUserFile — show_* allowlist', () => {
   });
 });
 
-describe('MCP show tools gate', () => {
-  const list = (env) => {
-    const out = execFileSync('node', ['mcp/server.cjs'], {
-      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n',
-      env: { ...process.env, ...env },
-    }).toString();
-    return JSON.parse(out.split('\n')[0]).result.tools.map((t) => t.name);
-  };
-  it('lists show_image / show_video only with HOOKED_SHOW_WORK=1', () => {
-    expect(list({ HOOKED_SHOW_WORK: '1' })).toEqual(expect.arrayContaining(['show_image', 'show_video', 'show_audio']));
-    expect(list({ HOOKED_SHOW_WORK: '' })).not.toContain('show_image');
-  });
-});
-
-describe('MCP PR approval gate', () => {
-  const call = (method, env) => {
+describe('MCP show tools and instructions (extensions show-work, pr-gate)', () => {
+  const rpc = (method, env) => {
     const out = execFileSync('node', ['mcp/server.cjs'], {
       input: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} }) + '\n',
-      env: { ...process.env, ...env },
+      env: { ...process.env, HOOKED_EXTENSION_TOOLS: '', HOOKED_EXTENSION_INSTRUCTIONS: '', ...env },
     }).toString();
     return JSON.parse(out.split('\n')[0]).result;
   };
-  it('asks for the approval and offers request_pr_approval only with HOOKED_PR_GATE', () => {
-    expect(call('initialize', { HOOKED_PR_GATE: '1' }).instructions).toContain('request_pr_approval');
-    expect(call('initialize', { HOOKED_PR_GATE: '' }).instructions).not.toContain('request_pr_approval');
-    expect(call('tools/list', { HOOKED_PR_GATE: '1' }).tools.map((t) => t.name)).toContain('request_pr_approval');
-    expect(call('tools/list', { HOOKED_PR_GATE: '' }).tools.map((t) => t.name)).not.toContain('request_pr_approval');
+  const SHOW = path.resolve('extensions/show-work/tools.cjs');
+  it('lists show_image / show_video / show_audio only when hooked passes the extension, after get_digest', () => {
+    const names = rpc('tools/list', { HOOKED_EXTENSION_TOOLS: [path.resolve('extensions/digest/tools.cjs'), SHOW].join(',') }).tools.map((t) => t.name);
+    expect(names.slice(names.indexOf('get_digest'), names.indexOf('get_digest') + 4)).toEqual(['get_digest', 'show_image', 'show_video', 'show_audio']);
+    expect(rpc('tools/list', {}).tools.map((t) => t.name)).not.toContain('show_image');
+  });
+  it('appends the instructions hooked passes (the PR approval gate), and nothing else', async () => {
+    const { PR_GATE_INSTRUCTIONS } = await import('../extensions/pr-gate/server/index.js');
+    expect(rpc('initialize', { HOOKED_EXTENSION_INSTRUCTIONS: PR_GATE_INSTRUCTIONS }).instructions).toContain('request_pr_approval');
+    expect(rpc('initialize', {}).instructions).not.toContain('request_pr_approval');
+  });
+  it('lists request_pr_approval only when hooked passes the extension, after show_query', () => {
+    const files = [path.resolve('extensions/grafana/tools.cjs'), path.resolve('extensions/pr-gate/tools.cjs')].join(',');
+    const names = rpc('tools/list', { HOOKED_EXTENSION_TOOLS: files }).tools.map((t) => t.name);
+    expect(names[names.indexOf('show_query') + 1]).toBe('request_pr_approval');
+    expect(rpc('tools/list', {}).tools.map((t) => t.name)).not.toContain('request_pr_approval');
   });
   // The pi package reads the instructions through require(), not the MCP handshake.
-  it('exports the gate instructions for the pi package', () => {
-    const read = (gate) => execFileSync('node', ['-e', "process.stdout.write(require('./mcp/server.cjs').SERVER_INSTRUCTIONS)"], {
+  it('exports the extensions\' instructions for the pi package', () => {
+    const read = (text) => execFileSync('node', ['-e', "process.stdout.write(require('./mcp/server.cjs').SERVER_INSTRUCTIONS)"], {
       input: '',
-      env: { ...process.env, HOOKED_PR_GATE: gate },
+      env: { ...process.env, HOOKED_EXTENSION_INSTRUCTIONS: text },
     }).toString();
-    expect(read('1')).toContain('request_pr_approval');
+    expect(read('Use request_pr_approval.')).toContain('Use request_pr_approval.');
     expect(read('')).not.toContain('request_pr_approval');
+  });
+});
+
+describe('MCP server started by hand (no HOOKED_EXTENSION_TOOLS)', () => {
+  const list = (settings) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsw-mcp-'));
+    fs.mkdirSync(path.join(dir, 'extensions'));
+    if (settings) fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(settings));
+    const env = { ...process.env, HOOKED_DATA_DIR: dir, HOOKED_EXTENSIONS_DIR: path.join(dir, 'extensions') };
+    delete env.HOOKED_EXTENSION_TOOLS;
+    const out = execFileSync('node', ['mcp/server.cjs'], { input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) + '\n', env }).toString();
+    return JSON.parse(out.split('\n')[0]).result.tools.map((t) => t.name);
+  };
+  it('applies the switches and toolsWhen of settings.json', () => {
+    expect(list({ showWork: false })).not.toContain('show_image');
+    expect(list({ showWork: true })).toContain('show_image');
+    expect(list({ extensions: { stats: false } })).not.toContain('get_stats');
+    expect(list({})).toContain('get_stats');
+  });
+  it('filters nothing without a readable settings.json', () => {
+    expect(list(null)).toContain('show_image');
   });
 });

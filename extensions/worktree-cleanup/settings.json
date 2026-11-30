@@ -1,0 +1,9 @@
+{
+  "worktrees.cleanup": {
+    "type": "object",
+    "properties": {
+      "onArchive": { "type": "bool", "default": false },
+      "inactiveDays": { "type": "integer", "min": 0, "clampMax": 3650, "default": 0 }
+    }
+  }
+}

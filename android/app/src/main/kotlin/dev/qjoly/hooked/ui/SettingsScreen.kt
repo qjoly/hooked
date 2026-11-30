@@ -147,8 +147,9 @@ class SettingsModel : PageModel() {
         val c = app.client ?: return
         quiet { claude = c.claudeInfo() }
         quiet { git = c.gitInfo() }
-        quiet { rc = c.remoteControl() }
-        quiet { warmup = c.warmupInfo() }
+        // Only the extensions switched on answer (an off one is a 404 `extension_off`).
+        if (app.moduleOn("remote-control")) quiet { rc = c.remoteControl() }
+        if (app.moduleOn("warmup")) quiet { warmup = c.warmupInfo() }
     }
 
     private fun quiet(block: suspend () -> Unit) {
@@ -361,7 +362,7 @@ private fun SettingsBody(app: AppModel, m: SettingsModel, requestNotifications: 
         { TagsCard(app, m) },
         { RemoteCard(app, m) },
         { TerminalCard(app) },
-        { ShortcutsCard() },
+        { ShortcutsCard(app) },
         { MaintenanceCard(app, m) },
         { FlagsCard(app, m) },
     )
@@ -369,7 +370,7 @@ private fun SettingsBody(app: AppModel, m: SettingsModel, requestNotifications: 
         val toc = maxWidth >= TOC_MIN_W
         Row(Modifier.fillMaxSize()) {
             if (toc) {
-                Toc(active) { i ->
+                Toc(active, rcShown = app.moduleOn("remote-control")) { i ->
                     val target = tops[i]
                     if (target != Float.MAX_VALUE) scope.launch { scroll.animateScrollTo((target - with(density) { PAD.toPx() }).toInt().coerceAtLeast(0)) }
                 }
@@ -403,13 +404,15 @@ private fun SettingsBody(app: AppModel, m: SettingsModel, requestNotifications: 
 }
 
 @Composable
-private fun Toc(active: Int, onPick: (Int) -> Unit) {
+private fun Toc(active: Int, rcShown: Boolean, onPick: (Int) -> Unit) {
     Column(
         Modifier.width(220.dp).fillMaxHeight().background(k.c.bg).endRule(k.c.border).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Box(Modifier.height(26.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) { SectionTitle("ON THIS PAGE") }
         SECTIONS.forEachIndexed { i, s ->
+            // Same condition as RemoteCard: no entry for a card that is not there.
+            if (s.key == "set-rc" && !rcShown) return@forEachIndexed
             val on = i == active
             Pressable({ onPick(i) }, Modifier.fillMaxWidth().height(30.dp), fill = if (on) k.c.chip else Color.Transparent) {
                 Spacer(Modifier.width(8.dp))

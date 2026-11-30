@@ -101,7 +101,7 @@ fun GroupTabs(app: AppModel, id: String, open: (PaneModal) -> Unit) {
 
 /** session.rs `lenses`: Converse, Review, MCP, Trace, each with its count and key. */
 @Composable
-fun LensTabs(ui: SessionUi, converse: Int, review: Int) {
+fun LensTabs(ui: SessionUi, converse: Int, review: Int, trace: Boolean = true) {
     val c = k.c
     Row(
         Modifier.fillMaxWidth().edge(c.border, bottom = true).padding(horizontal = 14.dp),
@@ -110,7 +110,7 @@ fun LensTabs(ui: SessionUi, converse: Int, review: Int) {
         LensTab(ui, Lens.CONVERSE, Lucide.Converse, "Converse", converse)
         LensTab(ui, Lens.REVIEW, Lucide.Ship, "Review", review)
         LensTab(ui, Lens.MCP, Lucide.Plug, "MCP", 0)
-        LensTab(ui, Lens.TRACE, Lucide.Activity, "Trace", 0)
+        if (trace) LensTab(ui, Lens.TRACE, Lucide.Activity, "Trace", 0)
     }
 }
 

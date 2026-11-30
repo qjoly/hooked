@@ -181,13 +181,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (page != Page.Deck) return
         when (settings["defaultPage"].str) {
             "sessions" -> openSessions()
-            "stats" -> page = Page.Stats
-            "digest" -> page = Page.Digest
-            "memory" -> page = Page.Memory
+            "stats" -> if (moduleOn("stats")) page = Page.Stats
+            "digest" -> if (moduleOn("digest")) page = Page.Digest
+            "memory" -> if (moduleOn("memory")) page = Page.Memory
             "cron" -> if (moduleOn("cron")) page = Page.Cron
             "github" -> if (moduleOn("github")) page = Page.Github
-            "skills" -> page = Page.Skills
-            "prompts" -> page = Page.Prompts
+            "skills" -> if (moduleOn("skills")) page = Page.Skills
+            "prompts" -> if (moduleOn("prompts")) page = Page.Prompts
         }
     }
 
@@ -367,15 +367,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var queryRequest by mutableStateOf<QueryRequest?>(null)
 
     fun openQuerySpec(spec: JsonObject) {
+        if (!moduleOn("grafana")) return
         queryRequest = QueryRequest.Spec(spec)
     }
 
     fun openQueryResult(session: String, toolId: String) {
+        if (!moduleOn("grafana")) return
         queryRequest = QueryRequest.Result(session, toolId)
     }
 
     /** A `showQuery` event (the MCP `show_query` tool) opens the query window; true when the payload was one. */
     private fun onStreamEvent(payload: String): Boolean {
+        // An extension switched on or off, or any settings save: the `modules` mirror moved.
+        if (payload.contains("\"extensionsChanged\"")) { reloadSettings(); return true }
         if (!payload.contains("\"spec\"")) return false
         val spec = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(payload)["spec"] as? JsonObject }.getOrNull() ?: return false
         if (spec["query"].str == null) return false

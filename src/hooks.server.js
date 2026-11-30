@@ -1,7 +1,8 @@
 import { promisify } from 'node:util';
 import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
-import { startDigestScheduler, startRemoteControl, readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startWarmupScheduler, startAutoCompactScheduler, applyGitSyncSetting, applyAutoTagSetting, startWorktreeCleanup, startAutoPull, loadExternalEngines, bootModules, startSessionSchedules } from '#lib/server/core.js';
+import { readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startAutoCompactScheduler, applyGitSyncSetting, loadExternalEngines, bootExtensions, extensionsAfterResume, setExtensionsNotifier, startSessionSchedules } from '#lib/server/core.js';
+import { broadcastEvent } from '#lib/server/live.js';
 
 const gzip = promisify(gzipCb);
 
@@ -23,34 +24,43 @@ const enginesReady = loadExternalEngines().catch(() => {});
 // same as prod's. `HOOKED_MODE` is only ever set by deploy/service-run.sh (baked into the launchd
 // plist/systemd unit at `service-install` time, prod or dev) — its presence is exactly the signal
 // that this is the service, not a bare terminal `npm run live`.
+// Extensions (extensions/*, ~/.claude/hooked/extensions/*) load at runtime. Those that launch
+// sessions (the Cron scheduler, the Flows engine) only run in the service, by the same rule as the
+// block below; PR watches (GitHub) run everywhere, since they only wake the sessions of this
+// process. In `npm run live` an edit in an extension folder reloads it.
+// The desktop app reads only the data lines of the stream: the payload names the event too.
+setExtensionsNotifier(() => broadcastEvent('extensionsChanged', { extensionsChanged: true }));
+const extensionsReady = bootExtensions({ service: !dev || !!process.env.HOOKED_MODE, watch: dev }).catch((e) => console.error('[hooked] extensions:', e?.message || e));
+
 if (!dev || process.env.HOOKED_MODE) {
   const settings = readSettings();
-  startDigestScheduler();
-  startRemoteControl(settings);
   // Settings-driven background loops (git sync of hooked's own checkout, auto tags). They used
   // to start from GET /api/settings, i.e. only once a browser had loaded the page — a service nobody
   // opened a browser on never ran them. Idempotent; POST /api/settings re-applies them on change.
   applyGitSyncSetting(settings);
-  applyAutoTagSetting(settings);
   // Sessions live in this process, so a restart kills them all. Bring back the ones that were being
-  // driven when we last stopped, then keep the snapshot current for the next restart.
-  // A session of an external provider can only resume once its engine module is loaded.
-  enginesReady.finally(() => resumeDrivenSessions());
+  // driven when we last stopped, then keep the snapshot current for the next restart. They are
+  // resumed once engines and extensions are loaded: an external provider needs its engine module,
+  // and the tools a session gets are decided at its launch.
+  // Then the extensions' afterResume (Flows adopts its runs once their sessions are back).
+  Promise.all([enginesReady, extensionsReady]).finally(() => {
+    try { resumeDrivenSessions(() => extensionsAfterResume()); } catch (e) {
+      console.error('[hooked] resume:', e?.message || e);
+      extensionsAfterResume();
+    }
+  });
+  // A resume that never calls back must not leave the extensions without their afterResume
+  // (Flows would never adopt its runs). It runs once: a later call is a no-op.
+  extensionsReady.finally(() => setTimeout(() => extensionsAfterResume(), 120_000).unref());
   startDrivenSnapshot();
-  startWorktreeCleanup();
-  startAutoPull();
 }
+// A bare `npm run live` resumes nothing: the extensions' afterResume runs once they are loaded.
+else extensionsReady.finally(() => extensionsAfterResume());
 
-// The 5h-window scheduler runs whatever the deployment (an ad hoc `npm run live` included): it is
-// a no-op until the feature is switched on, and every tick re-reads the setting. POST /api/settings
-// re-plans it immediately on change.
-startWarmupScheduler();
-// Same reasons for auto-compact (settings → autoCompact): every tick reads the setting.
+// The auto-compact scheduler runs whatever the deployment (an ad hoc `npm run live` included): it
+// is a no-op until the feature is switched on, and every tick reads the setting (settings →
+// autoCompact).
 startAutoCompactScheduler();
-// hooked's modules (modules/*): each starts its loops if it is on. Those that launch sessions (the
-// Cron scheduler, the Flows engine) only run in the service, by the same rule as the block above;
-// PR watches (GitHub) run everywhere, since they only wake the sessions of this process.
-bootModules({ service: !dev || !!process.env.HOOKED_MODE });
 // Scheduled tasks inside sessions: their extension everywhere, the firing loop in the service only.
 startSessionSchedules({ service: !dev || !!process.env.HOOKED_MODE });
 

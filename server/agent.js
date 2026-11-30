@@ -29,12 +29,13 @@ import { findProfile, isValidModelForProfile, sessionEnvFor, planProfileMove, DE
 import { prepareAccountDir } from './accountDir.js';
 import { injectedMcpFor } from './mcpServers.js';
 import { isValidEffort } from './capabilities.js';
+import { emitExtensionEvent } from './extensionEvents.js';
 import { statSafe } from './util.js';
 import { stripAnsi, formatLocalCommand, formatInteractiveCommand } from './localCommand.js';
 import { scanSessions } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
 import { readSettings, workspaceDir } from './settings.js';
-import { enabledModuleIds } from './moduleState.js';
+import { sessionToolFiles, sessionInstructions, extensionsBooting, extensionsReady } from './extensions.js';
 import { getProvider, getEngine, driverFor, providerLaunchError, defaultProviderId } from './providers.js';
 import { refreshAgentStatus } from './agent-status.js';
 import { extensionPlugins, emitTurnEnd, emitInterrupt, extensionCommand } from './agentExtensions.js';
@@ -491,12 +492,12 @@ function hookedMcpServer(launchKey) {
   const env = { HOOKED_PORT: String(PORT) };
   if (launchKey) env.HOOKED_LAUNCH_KEY = launchKey;
   const settings = readSettings();
-  if (settings.showWork) env.HOOKED_SHOW_WORK = '1';
-  if (settings.featureFlags?.showPanels) env.HOOKED_SHOW_PANELS = '1';
   if (settings.sessionSchedules !== false) env.HOOKED_SESSION_SCHEDULES = '1';
-  if (settings.prGate) env.HOOKED_PR_GATE = '1';
-  // The modules switched on (modules/index.js): the server only offers their tools.
-  env.HOOKED_MODULES = enabledModuleIds().join(',');
+  // The tools and instructions of the extensions switched on, decided now: a session keeps them
+  // until it restarts.
+  env.HOOKED_EXTENSION_TOOLS = sessionToolFiles('id', settings).join(',');
+  const instructions = sessionInstructions(settings);
+  if (instructions) env.HOOKED_EXTENSION_INSTRUCTIONS = instructions;
   return { command: 'node', args: [server], env };
 }
 
@@ -676,13 +677,14 @@ function releaseLaunchWaiters(st) {
 // readLoop ends whenever its CLI has finished exiting, which after a real turn can be after that:
 // cleaning up by id alone then dropped the restarted session, leaving a CLI running that hooked
 // could neither drive nor see, and told its viewers it had ended. An entry that has been replaced
-// has nothing left to clean: the id belongs to its successor.
+// has nothing left to clean: the id belongs to its successor. → whether the session left the registry.
 function retireFromLive(st) {
-  if (!st.id) return;
+  if (!st.id) return false;
   const current = live.get(st.id);
-  if (current && current !== st) return;
+  if (current && current !== st) return false;
   emitAgent(st.id, () => streamSnapshot(st), true);
   live.delete(st.id);
+  return true;
 }
 
 // Démolit une entrée qui n'a jamais réussi à démarrer. Même nettoyage que le `finally` de readLoop,
@@ -719,6 +721,7 @@ async function readLoop(st) {
         live.set(st.id, st);
         pending.delete(st.launchKey);
         if (st.onId) { const f = st.onId; st.onId = null; f(st); }
+        emitExtensionEvent('session:start', { sessionId: st.id, project: st.cwd || null, provider: st.provider || null, driven: true });
       }
       if (!st.sawMsg) { st.sawMsg = true; clearTimeout(st.watchdog); settleReady(st, true); }
       const ownCompact = st.autoCompacting;
@@ -745,6 +748,10 @@ async function readLoop(st) {
       }
       if (msg.type === 'result') {
         refreshAgentStatus(st, true);
+        emitExtensionEvent('turn:end', {
+          sessionId: st.id, project: st.cwd || null, usage: msg.usage || null, engine: st.engine, toolIters: st.turnToolIters,
+          waiting: !!st.pendingAsk, isError: !!msg.is_error, ephemeral: !!st.ephemeral, closing: !!st.closeAfterTurn, compact: !!ownCompact,
+        });
         if (!ownCompact) {
           emitTurnEnd({
             id: st.id, cwd: st.cwd, engine: st.engine, toolIters: st.turnToolIters, waiting: !!st.pendingAsk,
@@ -768,7 +775,7 @@ async function readLoop(st) {
     // `canUseTool` fuite et le sous-processus resterait bloqué à la sortie.
     if (st.pendingAsk) { const r = st.pendingAsk.resolve; st.pendingAsk = null; try { r(null); } catch (_) {} }
     releaseLaunchWaiters(st);
-    retireFromLive(st);
+    if (retireFromLive(st)) emitExtensionEvent('session:end', { sessionId: st.id, reason: st.error ? 'error' : 'ended' });
     pending.delete(st.launchKey);
     settleExit(st);
   }
@@ -867,7 +874,13 @@ function closeAfterTurn(launchKey, cb) {
 // Callbacks a non-Claude driver gets to report back into the registry (cf. docs/providers.md).
 function driverCtx(st, done) {
   return {
-    setLive: (sid, s) => { live.set(sid, s || st); pending.delete(st.launchKey); },
+    setLive: (sid, s) => {
+      const first = !live.has(sid);
+      const cur = s || st;
+      live.set(sid, cur);
+      pending.delete(st.launchKey);
+      if (first) emitExtensionEvent('session:start', { sessionId: sid, project: cur.cwd || null, provider: cur.provider || null, driven: true });
+    },
     persistLaunch: (sid, m, e) => persistLaunch(sid, m, e),
     done: (s) => { settleReady(s || st, true); done(s || st); },
     failStartup: () => failStartup(st),
@@ -881,6 +894,8 @@ function driverCtx(st, done) {
 // { base, branch }) only applies to a new session: hooked creates the git worktree first, then
 // launches in it.
 function launchSession(opts, cb) {
+  // The tools a session gets are decided at its launch: wait for the extensions still loading.
+  if (extensionsBooting()) return extensionsReady().then(() => launchSession(opts, cb), () => launchSession(opts, cb));
   const { resumeId, cwd, prompt, model, effort, worktree, permissionMode, autoApprove, parentKey, groupWith, group, incognito, ephemeral } = opts;
   let profileArg = opts.profile;
   let dir = cwd && typeof cwd === 'string' ? cwd : null;
@@ -1032,6 +1047,10 @@ function launchSession(opts, cb) {
   // that called archive_this_session closes now.
   st.onTurnEnd = () => {
     if (st.id) {
+      emitExtensionEvent('turn:end', {
+        sessionId: st.id, project: st.cwd || null, usage: null, engine: st.engine, toolIters: 0,
+        waiting: !!st.pendingAsk, isError: false, ephemeral: !!st.ephemeral, closing: !!st.closeAfterTurn, compact: false,
+      });
       emitTurnEnd({
         id: st.id, cwd: st.cwd, engine: st.engine, toolIters: 0, waiting: !!st.pendingAsk,
         text: st.lastProse, isError: false, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,
@@ -1901,6 +1920,8 @@ function killSession(id, cb) {
   st.abort.abort();
   st.ended = true;
   live.delete(id);
+  // The Claude path reports its end from readLoop; another engine has no readLoop to do it.
+  if (drv) emitExtensionEvent('session:end', { sessionId: id, reason: 'killed' });
   cb(null, { sessionId: id });
 }
 
@@ -2172,7 +2193,7 @@ function clearAgentState() {
 }
 
 // A throwaway fork of a live Claude session, for work that must not touch its conversation (cf.
-// modules/learning). Same options as the parent, so the request reuses its cached prefix; tools are
+// extensions/learning). Same options as the parent, so the request reuses its cached prefix; tools are
 // refused by a PreToolUse hook rather than removed, since removing them would change that prefix.
 // Not persisted, and hook.cjs skips it (HOOKED_SIDE_FORK), so no session shows up in the dashboard.
 async function sideFork(id, { prompt, allowTool = () => false, maxTurns = 8, timeoutMs = 5 * 60_000 } = {}) {

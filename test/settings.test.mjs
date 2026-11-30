@@ -11,10 +11,13 @@ import path from 'node:path';
 const TMP = path.join(os.tmpdir(), 'hooked-settings-test-' + process.pid);
 process.env.HOOKED_DATA_DIR = TMP;
 
-let readSettings, writeSettings;
+let readSettings, writeSettings, sanitizeSettings;
 beforeAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
-  ({ readSettings, writeSettings } = await import('../server/settings.js'));
+  ({ readSettings, writeSettings, sanitizeSettings } = await import('../server/settings.js'));
+  // The keys of the bundled extensions (remoteControlProjects, digest…), as the registry hands them.
+  const { registerBundledSettings } = await import('./bundledSettings.mjs');
+  await registerBundledSettings();
 });
 
 describe('quickLaunchProject', () => {
@@ -251,17 +254,52 @@ describe('sidebarCache', () => {
 
 describe('featureFlags', () => {
   it('defaults every flag to off', () => {
-    expect(readSettings().featureFlags).toEqual({ dockActions: false, showPanels: false, learning: false });
+    expect(readSettings().featureFlags).toEqual({ dockActions: false, showPanels: false });
   });
 
   it('round-trips a flag switched on', () => {
-    expect(writeSettings({ featureFlags: { dockActions: true } }).featureFlags).toEqual({ dockActions: true, showPanels: false, learning: false });
-    expect(readSettings().featureFlags).toEqual({ dockActions: true, showPanels: false, learning: false });
+    expect(writeSettings({ featureFlags: { dockActions: true } }).featureFlags).toEqual({ dockActions: true, showPanels: false });
+    expect(readSettings().featureFlags).toEqual({ dockActions: true, showPanels: false });
   });
 
   it('drops unknown flags and treats anything but true as off', () => {
-    expect(writeSettings({ featureFlags: { dockActions: 'yes', bogus: true } }).featureFlags).toEqual({ dockActions: false, showPanels: false, learning: false });
-    expect(writeSettings({ featureFlags: 'on' }).featureFlags).toEqual({ dockActions: false, showPanels: false, learning: false });
+    expect(writeSettings({ featureFlags: { dockActions: 'yes', bogus: true } }).featureFlags).toEqual({ dockActions: false, showPanels: false });
+    expect(writeSettings({ featureFlags: 'on' }).featureFlags).toEqual({ dockActions: false, showPanels: false });
+  });
+});
+
+describe('Learning: from feature flag to extension switch', () => {
+  const learning = (raw) => sanitizeSettings(raw).extensions.learning;
+
+  it('stays off by default, as its flag was', () => {
+    expect(learning({})).toBeUndefined();
+    expect(learning({ featureFlags: { learning: false } })).toBeUndefined();
+  });
+
+  it('carries a flag left on over to the extension switch', () => {
+    expect(learning({ featureFlags: { learning: true } })).toBe(true);
+    expect(learning({ featureFlags: { learning: true }, modules: { learning: true } })).toBe(true);
+  });
+
+  it('keeps it off when the old Modules switch had turned it off', () => {
+    expect(learning({ featureFlags: { learning: true }, modules: { learning: false } })).toBe(false);
+  });
+
+  it('does not let the old "on unless false" modules mirror turn it on without the flag', () => {
+    expect(learning({ modules: { learning: true } })).toBe(false);
+  });
+
+  it('lets the extension switch win once set, and drops the flag', () => {
+    expect(learning({ featureFlags: { learning: true }, extensions: { learning: false } })).toBe(false);
+    expect(learning({ modules: { learning: true }, extensions: { learning: true } })).toBe(true);
+    expect(sanitizeSettings({ featureFlags: { learning: true } }).featureFlags).not.toHaveProperty('learning');
+  });
+
+  it('survives a write that no longer carries the flag', () => {
+    writeSettings({ featureFlags: { learning: true }, extensions: {} });
+    expect(readSettings().extensions.learning).toBe(true);
+    expect(writeSettings({ featureFlags: { dockActions: true } }).extensions.learning).toBe(true);
+    writeSettings({ extensions: { learning: false } });
   });
 });
 
@@ -279,8 +317,8 @@ describe('sessionSchedules', () => {
 
 describe('showPanels feature flag', () => {
   it('turns on alone', () => {
-    expect(writeSettings({ featureFlags: { showPanels: true, learning: false } }).featureFlags).toEqual({ dockActions: false, showPanels: true, learning: false });
-    expect(writeSettings({ featureFlags: { showPanels: false, learning: false } }).featureFlags.showPanels).toBe(false);
+    expect(writeSettings({ featureFlags: { showPanels: true } }).featureFlags).toEqual({ dockActions: false, showPanels: true });
+    expect(writeSettings({ featureFlags: { showPanels: false } }).featureFlags.showPanels).toBe(false);
   });
 });
 

@@ -12,6 +12,7 @@
   import { ui } from '#lib/state.svelte.js';
   import { userFileUrl } from '#lib/api.js';
   import { floating } from '#lib/floating.svelte.js';
+  import { extensions } from '#lib/extensions.svelte.js';
   let { t, diff = null, ask = null, todos = null, send = null, show = null, session = null, agent = null } = $props();
   const hasDiff = $derived(!!(diff && diff.ops && diff.ops.length));
 
@@ -29,8 +30,11 @@
   // states are kept apart: switching the global on never hides a chip opened by hand, and switching
   // it off brings back exactly the chips opened by hand — the old XOR did the opposite.
   // A Grafana query from any MCP server name, or a show_query; it opens in a floating window.
-  const isQuery = $derived(!!t.id && /__grafana_query_(prometheus|loki)$|^mcp__hooked__show_query$/.test(t.name || ''));
-  const openQuery = (e) => { e.stopPropagation(); floating.query = { session, agent, id: t.id }; };
+  // Buttons extensions put on the chip of a tool they know (contributes.toolChip): each opens the
+  // extension's window on this call (Grafana views: View on a Grafana query).
+  const chips = $derived(t.id ? extensions.list.filter((e) => e.active && e.windowModule).flatMap((e) =>
+    e.toolChip.filter((c) => (!c.needsResult || t.result) && new RegExp(c.match).test(t.name || '')).map((c) => ({ ...c, extension: e.id }))) : []);
+  const openChip = (e, c) => { e.stopPropagation(); floating.ext = { id: c.extension, props: { session, agent, id: t.id, name: t.name } }; };
 
   // TodoWrite (Claude Code's, and hooked's pi package's in every pi session): the progress in the
   // chip and the list as a checklist, instead of the raw JSON. Same icons as the dock's Tasks card.
@@ -123,7 +127,7 @@
 {:else}
   <div class="tool" class:has-detail={hasDetail} class:open={shown}>
     <span class="chip" onclick={() => { if (hasDetail) toggleDetail(); }}>
-      {#if todos}<Icon name="checkbox-done" size={13} /> Tasks<span class="chip-d">{todoDone}/{todos.length}{#if todoCur}{' · ' + (todoCur.activeForm || todoCur.content)}{/if}</span>{:else}<Icon name="tool" size={13} /> {t.name}{#if t.detail}<span class="chip-d" title={t.detail}>{t.detail}</span>{/if}{/if}{#if isQuery && t.result}<button class="chip-view" onclick={openQuery} title="Show the result in a floating window"><Icon name="stats" size={12} /> View</button>{/if}{#if hasDetail}<span class="chip-x"><Icon name="chevron-right" size={13} /></span>{/if}
+      {#if todos}<Icon name="checkbox-done" size={13} /> Tasks<span class="chip-d">{todoDone}/{todos.length}{#if todoCur}{' · ' + (todoCur.activeForm || todoCur.content)}{/if}</span>{:else}<Icon name="tool" size={13} /> {t.name}{#if t.detail}<span class="chip-d" title={t.detail}>{t.detail}</span>{/if}{/if}{#each chips as c (c.extension + c.label)}<button class="chip-view" onclick={(e) => openChip(e, c)} title={c.title || ''}><Icon name={c.icon || 'package'} size={12} /> {c.label}</button>{/each}{#if hasDetail}<span class="chip-x"><Icon name="chevron-right" size={13} /></span>{/if}
     </span>
     {#if shown}
       <div class="tool-detail">

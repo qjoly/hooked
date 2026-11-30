@@ -103,4 +103,8 @@ function readClaudeDefaults() {
   };
 }
 
-export { HOME, PROJECTS_DIR, HOOKED_DIR, EVENTS_FILE, PROFILES_FILE, MCP_COMMON_FILE, LAUNCHES_FILE, SESSION_LAUNCH_FILE, DRIVEN_FILE, STATUS_DIR, SDK_COMMANDS_FILE, CLAUDE_JSON, PI_AGENT_DIR, PI_SESSIONS_DIR, EVENTS_FILES, ROOT, PUBLIC_DIR, PORT, PERMISSION_MODES, LAUNCH_PERMISSION_MODES, isValidModelArg, readClaudeDefaults };
+// First words of the prompt the Digest extension runs headless: those runs are hooked's own work,
+// so the session list, the stats and the auto-tags skip them, whether Digest is on or not.
+const DIGEST_PROMPT_PREFIX = 'You are writing a concise daily engineering digest';
+
+export { DIGEST_PROMPT_PREFIX, HOME, PROJECTS_DIR, HOOKED_DIR, EVENTS_FILE, PROFILES_FILE, MCP_COMMON_FILE, LAUNCHES_FILE, SESSION_LAUNCH_FILE, DRIVEN_FILE, STATUS_DIR, SDK_COMMANDS_FILE, CLAUDE_JSON, PI_AGENT_DIR, PI_SESSIONS_DIR, EVENTS_FILES, ROOT, PUBLIC_DIR, PORT, PERMISSION_MODES, LAUNCH_PERMISSION_MODES, isValidModelArg, readClaudeDefaults };

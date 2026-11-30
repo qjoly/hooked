@@ -1,0 +1,33 @@
+{
+  "warmup": {
+    "type": "object",
+    "properties": {
+      "enabled": { "type": "bool", "default": false },
+      "mode": { "type": "select", "options": ["auto", "fixed"], "default": "auto" },
+      "at": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "default": "06:00" },
+      "days": {
+        "type": "list",
+        "items": { "type": "integer", "min": 0, "max": 6 },
+        "dedupe": true,
+        "sort": true,
+        "default": [1, 2, 3, 4, 5]
+      },
+      "workHours": {
+        "type": "list",
+        "items": {
+          "type": "tuple",
+          "items": [
+            { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+            { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" }
+          ],
+          "increasing": true
+        },
+        "maxItems": 6,
+        "nonEmpty": true,
+        "default": [["09:00", "12:00"], ["14:00", "18:00"]]
+      },
+      "model": { "type": "string", "format": "model", "default": "haiku" },
+      "skipIfWeeklyOver": { "type": "integer", "min": 0, "max": 100, "default": 90 }
+    }
+  }
+}

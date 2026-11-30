@@ -1,0 +1,10 @@
+{
+  "id": "stats",
+  "label": "Stats",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Usage over a range: cost, sessions, prompts, tokens, models, projects, plus the account's limits.",
+  "icon": "stats",
+  "default": true,
+  "page": { "key": "stats", "order": 20, "defaultNav": true, "tint": "var(--success)" }
+}

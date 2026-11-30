@@ -67,7 +67,7 @@ fun TopBar(app: AppModel, wide: Boolean, onPalette: () -> Unit, onAccount: () ->
                 Triple("skills", Page.Skills, "Skills" to Lucide.Sparkle),
                 Triple("prompts", Page.Prompts, "Prompts" to Lucide.Book),
             ).forEach { (key, page, look) ->
-                // A module switched off in Settings → Modules takes its tab away.
+                // An extension switched off in Settings → Extensions takes its tab away.
                 if ((tabs == null || key in tabs || app.page == page) && (app.moduleOn(key) || app.page == page)) Tab(look.first, look.second, app.page == page, wide) { app.page = page }
             }
         }
