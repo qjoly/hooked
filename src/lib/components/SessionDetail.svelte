@@ -116,8 +116,8 @@
     (s.prLinks || []).length || (s.issueLinks || []).length || (s.screenshots || []).length
   ));
   // The Scheduled card only shows in a session that has a task (opt-in through /later or the agent).
-  const hasSchedules = $derived(!!settings.featureFlags?.sessionSchedules && !!s && tasksOf(s.id).length > 0);
-  $effect(() => { if (settings.featureFlags?.sessionSchedules) return watchSchedules(); });
+  const hasSchedules = $derived(!!settings.sessionSchedules !== false && !!s && tasksOf(s.id).length > 0);
+  $effect(() => { if (settings.sessionSchedules !== false) return watchSchedules(); });
   const showDock = $derived(!!s && (dockHasContent || !!settings.featureFlags?.dockActions || hasSchedules));
 
   // Lentilles du workspace : Converse, Ship, Branch et MCP. Le panneau Shell (mirroir xterm d'un

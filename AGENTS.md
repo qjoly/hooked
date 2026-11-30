@@ -251,7 +251,7 @@ touching the module.
 - **Agent tools are CommonJS** (`tools.cjs` on `mcp/http.cjs`): the MCP server is plain Node, and
   the same definitions back the module's pi package.
 
-## Scheduled tasks in a session (`server/sessionSchedules.js`, flag `sessionSchedules`)
+## Scheduled tasks in a session (`server/sessionSchedules.js`, setting `sessionSchedules`, on by default)
 
 A prompt sent into an existing session, with its context: once (`in 30m`, `at 15:00`), every N, or on
 a cron schedule. The Cron module starts a new session per run; this does not. After Hermes' `/loop`.

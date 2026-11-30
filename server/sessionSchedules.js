@@ -1,5 +1,5 @@
 /*
- * Scheduled tasks inside a session (feature flag `sessionSchedules`): a prompt sent into an
+ * Scheduled tasks inside a session (setting `sessionSchedules`, on by default): a prompt sent into an
  * existing session once at a time, every N, or on a cron schedule, as an ordinary user turn. Unlike
  * the Cron module, which starts a new session per run, the task keeps the conversation's context.
  *
@@ -24,7 +24,7 @@ const FILE = () => path.join(process.env.HOOKED_DATA_DIR || HOOKED_DIR, 'session
 const TICK_MS = 5000;
 const REG = (globalThis[Symbol.for('hooked.sessionSchedules')] ??= { timer: null, firing: new Set() });
 
-export const schedulesOn = (settings = readSettings()) => settings.featureFlags?.sessionSchedules === true;
+export const schedulesOn = (settings = readSettings()) => settings.sessionSchedules !== false;
 
 const bad = (msg) => Object.assign(new Error(msg), { code: 400 });
 
