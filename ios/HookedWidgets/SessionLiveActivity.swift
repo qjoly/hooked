@@ -23,7 +23,10 @@ struct SessionLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.trailing) { Timer(since: ctx.state.since) }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text(ctx.state.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(ctx.state.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        PermissionButtons(attrs: ctx.attributes, state: ctx.state)
+                    }
                 }
             } compactLeading: {
                 Dot(state: ctx.state.state)
@@ -61,10 +64,37 @@ private struct LockScreenView: View {
                 .background(Capsule().stroke(.white.opacity(0.2)))
             }
             Text(state.status).font(.headline).lineLimit(2)
+            if let d = state.detail {
+                Text(d).font(.caption.monospaced()).foregroundStyle(.white.opacity(0.75)).lineLimit(2)
+            }
+            PermissionButtons(attrs: attrs, state: state)
             Text("Updated \(state.updated, style: .relative) ago").font(.caption).foregroundStyle(.white.opacity(0.55))
         }
         .foregroundStyle(.white)
         .padding(16)
+    }
+}
+
+/// Allow once / Deny for a pending permission, answered without opening the app.
+private struct PermissionButtons: View {
+    let attrs: SessionActivityAttributes
+    let state: SessionActivityAttributes.ContentState
+
+    var body: some View {
+        if let ask = state.askId, let base = attrs.baseURL {
+            HStack(spacing: 8) {
+                Button(intent: AnswerPermissionIntent(sessionId: attrs.sessionId, askId: ask, baseURL: base, allow: true)) {
+                    Text("Allow once").frame(maxWidth: .infinity)
+                }
+                .tint(Color(red: 0.44, green: 0.77, blue: 0.49))
+                Button(intent: AnswerPermissionIntent(sessionId: attrs.sessionId, askId: ask, baseURL: base, allow: false)) {
+                    Text("Deny").frame(maxWidth: .infinity)
+                }
+                .tint(.white.opacity(0.35))
+            }
+            .buttonStyle(.borderedProminent)
+            .font(.subheadline.weight(.semibold))
+        }
     }
 }
 

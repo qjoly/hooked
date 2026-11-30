@@ -53,6 +53,60 @@ struct PendingPlan: Equatable, Sendable {
     }
 }
 
+/// A pull request the agent asked to open (request_pr_approval, server/prApprovals.js).
+struct PendingPr: Equatable, Sendable {
+    let id: String
+    let repo: String
+    let head: String
+    let base: String
+    let title: String
+    let body: String
+    let context: String?
+    let workdir: String?
+    let draft: Bool
+
+    init?(_ j: JSON) {
+        guard j.object != nil, let id = j["id"].text else { return nil }
+        self.id = id
+        repo = j["repo"].string ?? ""
+        head = j["head"].string ?? ""
+        base = j["base"].string ?? ""
+        title = j["title"].string ?? ""
+        body = j["body"].string ?? ""
+        context = j["context"].text
+        workdir = j["workdir"].text
+        draft = j["draft"].bool
+    }
+}
+
+/// One file of a PR approval's branch diff (/api/pr-approval/changes).
+struct PrFile: Identifiable, Equatable, Sendable {
+    var id: String { file }
+    let file: String
+    let path: String
+    let badge: String?
+    let binary: Bool
+    let old: String
+    let new: String
+}
+
+struct PrChanges: Equatable, Sendable {
+    let files: [PrFile]
+    let commits: Int
+
+    init(_ j: JSON) {
+        let root = j["root"].text
+        files = j["changes"].array.compactMap { c in
+            guard let file = c["file"].text else { return nil }
+            let rel = root.flatMap { file.hasPrefix($0 + "/") ? String(file.dropFirst($0.count + 1)) : nil }
+            let op = c["ops"].array.first ?? .null
+            return PrFile(file: file, path: rel ?? c["name"].text ?? file, badge: c["badge"].text, binary: c["binary"].bool,
+                          old: op["old"].string ?? "", new: op["new"].string ?? "")
+        }
+        commits = j["commits"].array.count
+    }
+}
+
 struct SessionGroup: Equatable, Sendable {
     let mother: String?
     let name: String?
@@ -83,6 +137,7 @@ struct Session: Identifiable, Equatable, Sendable {
     let hasQuestion: Bool
     let hasPlan: Bool
     let question: PendingQuestion?
+    let pr: PendingPr?
     let cost: Double?
     let followup: String?
     let group: SessionGroup?
@@ -108,6 +163,7 @@ struct Session: Identifiable, Equatable, Sendable {
         question = PendingQuestion(j["question"])
         hasQuestion = j["hasQuestion"].bool || question != nil
         hasPlan = j["hasPlan"].bool
+        pr = PendingPr(j["pr"]) ?? PendingPr(j["pendingPr"])
         cost = j["cost"].double
         followup = j["followup"].text ?? j["followupSuggestion"].text
         let g = j["group"]
@@ -120,11 +176,13 @@ struct Session: Identifiable, Equatable, Sendable {
 
     var displayTitle: String { title ?? lastPrompt ?? projectName ?? "Untitled session" }
 
-    var needsYou: Bool { state == .attention || state == .waiting || hasQuestion || hasPlan }
+    var hasPr: Bool { pr != nil }
+
+    var needsYou: Bool { state == .attention || state == .waiting || hasQuestion || hasPlan || hasPr }
 
     /// Fields whose change means the open conversation is stale.
     var changeKey: String {
-        "\(lastActivity?.timeIntervalSince1970 ?? 0)|\(hasQuestion)|\(hasPlan)|\(followup ?? "")|\(state.rawValue)|\(live)"
+        "\(lastActivity?.timeIntervalSince1970 ?? 0)|\(hasQuestion)|\(hasPlan)|\(pr?.id ?? "")|\(followup ?? "")|\(state.rawValue)|\(live)"
     }
 }
 
@@ -153,11 +211,11 @@ enum MessagePart: Equatable, Sendable {
 struct Message: Identifiable, Equatable, Sendable {
     let id: Int
     let role: String
-    let ts: Date?
-    let text: String
-    let truncated: Bool
-    let tools: [Tool]
-    let parts: [MessagePart]
+    var ts: Date?
+    var text: String
+    var truncated: Bool
+    var tools: [Tool]
+    var parts: [MessagePart]
     let kind: String?
     let auto: Bool
 
@@ -184,22 +242,64 @@ struct Message: Identifiable, Equatable, Sendable {
         if !parts.isEmpty { return parts }
         return (text.isEmpty ? [] : [.text(text)]) + tools.map(MessagePart.tool)
     }
+
+    /// Folds consecutive assistant messages into one turn: pi writes one message per tool call.
+    static func turns(_ messages: [Message]) -> [Message] {
+        var out: [Message] = []
+        for m in messages {
+            if m.role == "assistant", var last = out.last, last.role == "assistant" {
+                last.parts = last.renderParts + m.renderParts
+                last.text = [last.text, m.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                last.tools += m.tools
+                last.truncated = last.truncated || m.truncated
+                last.ts = m.ts ?? last.ts
+                out[out.count - 1] = last
+            } else {
+                out.append(m)
+            }
+        }
+        return out
+    }
+}
+
+struct TodoItem: Equatable, Sendable {
+    let content: String
+    let status: String
+    let activeForm: String?
+
+    var done: Bool { status == "completed" }
+    var active: Bool { status == "in_progress" }
+}
+
+/// Set when the loop guard interrupted a turn: the same tool call failed again and again.
+struct Stuck: Equatable, Sendable {
+    let tool: String
+    let count: Int
 }
 
 struct SessionDetail: Equatable, Sendable {
     let session: Session
     let pendingQuestion: PendingQuestion?
     let pendingPlan: PendingPlan?
+    let pendingPr: PendingPr?
     let pendingLeadIn: String?
     let permissionMode: String?
     let autoApprove: Bool
+    let todos: [TodoItem]
+    let stuck: Stuck?
+    /// Context window fill, in percent.
+    let contextPct: Int?
+    /// One entry per turn: consecutive assistant messages are merged.
     let messages: [Message]
     /// Sessions this one launched or linked to.
     let subSessions: [(id: String, label: String)]
 
+    var hasPending: Bool { pendingQuestion != nil || pendingPlan != nil || pendingPr != nil }
+
     static func == (a: Self, b: Self) -> Bool {
-        a.session == b.session && a.pendingQuestion == b.pendingQuestion && a.pendingPlan == b.pendingPlan
+        a.session == b.session && a.pendingQuestion == b.pendingQuestion && a.pendingPlan == b.pendingPlan && a.pendingPr == b.pendingPr
             && a.pendingLeadIn == b.pendingLeadIn && a.permissionMode == b.permissionMode && a.autoApprove == b.autoApprove
+            && a.todos == b.todos && a.stuck == b.stuck && a.contextPct == b.contextPct
             && a.messages == b.messages && a.subSessions.map(\.id) == b.subSessions.map(\.id)
     }
 
@@ -207,10 +307,17 @@ struct SessionDetail: Equatable, Sendable {
         session = Session(j)
         pendingQuestion = PendingQuestion(j["pendingQuestion"])
         pendingPlan = PendingPlan(j["pendingPlan"])
+        pendingPr = PendingPr(j["pendingPr"])
         pendingLeadIn = j["pendingLeadIn"].text
         permissionMode = j["permissionMode"].text
         autoApprove = j["autoApprove"].bool
-        messages = j["messages"].array.enumerated().map { Message(index: $0.offset, $0.element) }
+        todos = j["todos"].array.compactMap { t in
+            t["content"].text.map { TodoItem(content: $0, status: t["status"].string ?? "pending", activeForm: t["activeForm"].text) }
+        }
+        let st = j["stuck"]
+        stuck = st.object == nil ? nil : Stuck(tool: st["tool"].string ?? "a tool", count: st["count"].int ?? 0)
+        contextPct = j["context"]["pct"].int
+        messages = Message.turns(j["messages"].array.enumerated().map { Message(index: $0.offset, $0.element) })
         subSessions = j["subSessions"].array.compactMap { s in s["id"].string.map { ($0, s["label"].text ?? "") } }
     }
 }

@@ -18,7 +18,7 @@ struct PillButtonStyle: ButtonStyle {
     }
 }
 
-/// Question, permission or plan waiting on the user, docked above the composer.
+/// Question, permission, plan or pull request waiting on the user, docked above the composer.
 struct PendingCard: View {
     let store: SessionStore
     let detail: SessionDetail
@@ -29,6 +29,8 @@ struct PendingCard: View {
                 PlanCard(store: store, plan: plan)
             } else if let q = detail.pendingQuestion {
                 if q.isPermission { PermissionCard(store: store, ask: q) } else { QuestionCard(store: store, ask: q) }
+            } else if let pr = detail.pendingPr {
+                PrCard(store: store, pr: pr)
             }
         }
         .disabled(store.sending)
@@ -39,7 +41,7 @@ struct PendingCard: View {
     }
 }
 
-private struct CardHeader: View {
+struct CardHeader: View {
     let label: String
     var detail: String?
 
