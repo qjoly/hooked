@@ -31,6 +31,8 @@ struct RootView: View {
                             switch id {
                             case ScheduledView.route: ScheduledView(store: sessions)
                             case SettingsView.route: SettingsView()
+                            case SkillsView.route: SkillsView()
+                            case _ where id.hasPrefix(SkillDetailView.prefix): SkillDetailView(id: String(id.dropFirst(SkillDetailView.prefix.count)))
                             default: SessionView(id: id, sessions: sessions)
                             }
                         }

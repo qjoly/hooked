@@ -100,6 +100,7 @@ struct SessionsListView: View {
                     }
                     Divider()
                     Button { showSettings = true } label: { Label("Manage servers…", systemImage: "server.rack") }
+                    Button { app.path.append(SkillsView.route) } label: { Label("Skills", systemImage: "puzzlepiece.extension") }
                     Button { app.path.append(SettingsView.route) } label: { Label("Settings", systemImage: "gearshape") }
                 } label: { Image(systemName: app.servers.count > 1 ? "server.rack" : "gearshape") }
                     .accessibilityLabel("Servers")
