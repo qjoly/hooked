@@ -14,11 +14,24 @@ const CARD_MIN: f32 = 210.0;
 const CARD_GAP: f32 = 8.0;
 
 /// The web's `repeat(auto-fill, minmax(210px, 1fr))`: as many columns as fit, sharing the width.
-fn card_width(width: f32) -> f32 {
+/// Returns the column count and the width of one card.
+fn card_columns(width: f32) -> (usize, f32) {
     let cols = ((width + CARD_GAP) / (CARD_MIN + CARD_GAP))
         .floor()
         .max(1.0);
-    ((width - CARD_GAP * (cols - 1.0)) / cols).floor()
+    (
+        cols as usize,
+        ((width - CARD_GAP * (cols - 1.0)) / cols).floor(),
+    )
+}
+
+/// A repo group takes one column per card, so small groups sit side by side on the same line.
+fn group_width(cards: usize, cols: usize, card_w: f32, width: f32) -> f32 {
+    if cards >= cols {
+        return width;
+    }
+    let n = cards.max(1) as f32;
+    card_w * n + CARD_GAP * (n - 1.0)
 }
 
 fn unit_live(u: &Unit) -> bool {
@@ -48,7 +61,7 @@ fn snippet(x: &Session) -> Option<(&'static str, String)> {
 }
 
 pub fn view(s: &Hooked, k: &Kit, decisions: usize, width: f32) -> El {
-    let card_w = card_width(width);
+    let (cols, card_w) = card_columns(width);
     let mut live: Vec<&Session> = s
         .sessions
         .iter()
@@ -166,6 +179,7 @@ pub fn view(s: &Hooked, k: &Kit, decisions: usize, width: f32) -> El {
         }
         c = c.child(e);
     }
+    let mut repos = Vec::with_capacity(groups.len());
     for (repo, units) in &groups {
         let expanded = s.fleet.expanded.contains(repo);
         let cap = GROUP_CAP.max(units.iter().filter(|u| unit_live(u)).count());
@@ -175,9 +189,15 @@ pub fn view(s: &Hooked, k: &Kit, decisions: usize, width: f32) -> El {
             units.len().min(cap)
         };
         let project = units[0].mother.project.clone().filter(|_| units[0].mother.remote.is_none());
+        // The table needs the full width: only the grid packs groups side by side.
+        let group_w = if grid {
+            group_width(shown, cols, card_w, width)
+        } else {
+            width
+        };
         let mut g = col()
             .key(format!("repo-{repo}"))
-            .w_full()
+            .w(group_w)
             .gap(6.0)
             .child(
                 s.drop_target(
@@ -190,7 +210,13 @@ pub fn view(s: &Hooked, k: &Kit, decisions: usize, width: f32) -> El {
                         .gap(6.0)
                         .center_y()
                         .hover_group()
-                        .child(text(repo.clone()).font(k.ty.ui_medium).color(k.c.text_base))
+                        .child(
+                            text(repo.clone())
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base)
+                                .truncate()
+                                .min_w(0.0),
+                        )
                         .child(
                             text(units.len().to_string())
                                 .font(k.ty.text_xsmall)
@@ -232,7 +258,18 @@ pub fn view(s: &Hooked, k: &Kit, decisions: usize, width: f32) -> El {
                 }),
             );
         }
-        c = c.child(g);
+        repos.push(g);
+    }
+    if !repos.is_empty() {
+        c = c.child(
+            row()
+                .key("fleet-repos")
+                .w_full()
+                .gaps(14.0, CARD_GAP)
+                .flex_wrap()
+                .items_start()
+                .children(repos),
+        );
     }
     if !archived.is_empty() {
         let open = s.fleet.archived_open;
