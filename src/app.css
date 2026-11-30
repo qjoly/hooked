@@ -2672,11 +2672,12 @@ html { scrollbar-color: var(--border2) transparent; scrollbar-width: thin; }
 :root[data-interface="minimal"] .repo-group { margin-bottom: var(--space-14); }
 :root[data-interface="minimal"] .repo-head { margin-bottom: var(--space-6); }
 
-/* Session: a smaller header, then the conversation in a column of at most 880px. Tool calls of one
+/* Session: a smaller header, then the conversation over the full width of the pane. Tool calls of one
    turn sit close together; a message from you keeps some air around it. */
 :root[data-interface="minimal"] .pane-head { padding: var(--space-10) var(--space-20) 0; }
 :root[data-interface="minimal"] .subtabs { margin-top: var(--space-4); }
-:root[data-interface="minimal"] :is(.chat, .composer-dock) { max-width: 880px; margin-inline: auto; }
+:root[data-interface="minimal"] .pane-body { padding-inline: var(--space-20); }
+:root[data-interface="minimal"] .bubble.assistant { max-width: 100%; }
 :root[data-interface="minimal"] .chat { gap: var(--space-4); }
 /* Your messages: a soft tint instead of the dark block, no name line (same inner fixes as the
    Hermes palette, which also draws a light user bubble). */
@@ -2697,4 +2698,21 @@ html { scrollbar-color: var(--border2) transparent; scrollbar-width: thin; }
 :root[data-interface="minimal"] .bubble.user .md blockquote { border-left-color: var(--border2); color: var(--muted); }
 :root[data-interface="minimal"] .bubble.user ::selection { background: rgba(var(--accent-rgb), .25); }
 :root[data-interface="minimal"] .composer-dock { margin-top: var(--space-12); }
+
+/* Composer: one slim line with a round send button. The send label is hidden with font-size: 0,
+   so only its arrow icon shows. The status line stays, the empty hint line goes. */
+:root[data-interface="minimal"] .composer {
+  gap: var(--space-6) var(--space-8); padding: var(--space-5) var(--space-5) var(--space-5) var(--space-12);
+  border-color: var(--border); border-radius: var(--radius-20);
+}
+:root[data-interface="minimal"] .composer:focus-within { border-color: var(--border2); box-shadow: none; }
+:root[data-interface="minimal"] .composer textarea { min-height: 32px; padding: var(--space-5) 0; }
+:root[data-interface="minimal"] .reply-send {
+  width: 32px; height: 32px; padding: 0; font-size: 0; border-radius: var(--radius-round); box-shadow: none;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+:root[data-interface="minimal"] .reply-send:disabled { background: var(--chip); color: var(--muted); opacity: 1; }
+:root[data-interface="minimal"] .composer-foot:not(:has(.reply-status)) { display: none; }
+:root[data-interface="minimal"] .composer-dock { padding-bottom: calc(var(--space-10) + env(safe-area-inset-bottom)); }
+:root[data-interface="minimal"] .composer-dock::before { height: 16px; }
 
