@@ -8,13 +8,12 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 
 // The account modal's and the query window's endpoints.
 
 /** A POST whose error body matters (the Grafana query's `login` flag rides on a 401). */
 suspend fun HookedClient.postRaw(path: String, payload: JsonObject, timeoutMs: Int = 60_000): Pair<Int, JsonElement> = withContext(Dispatchers.IO) {
-    val c = URL(url(path)).openConnection() as HttpURLConnection
+    val c = open(url(path))
     try {
         c.requestMethod = "POST"
         c.connectTimeout = 10_000

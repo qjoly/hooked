@@ -509,51 +509,6 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
     ))
 }
 
-/// Where this app finds the hooked service. A pref of this app alone, and the way out when
-/// `localhost:4123` is not the service (hooked in WSL2 or on another machine).
-fn server_line(s: &Hooked, k: &Kit) -> El {
-    let hint = if crate::api::server_from_env() {
-        format!(
-            "HOOKED_URL is set to {} and takes precedence over this field.",
-            crate::api::base()
-        )
-    } else {
-        format!(
-            "Where the hooked service answers, now {}. Leave it empty for localhost:4123. The service has to listen there: start it with HOST=0.0.0.0 to reach it from another machine. Kept in this app only.",
-            crate::api::base_label()
-        )
-    };
-    let input = TextInput::new(&s.pages.server_url)
-        .width(Some(260.0))
-        .placeholder("localhost:4123")
-        .on_edit(|s: &mut Hooked| &mut s.pages.server_url)
-        .on_submit(|s: &mut Hooked, _| s.apply_server())
-        .build(k)
-        .key("set-server-url");
-    let connect = Button::new("Connect")
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Regular)
-        .on_press(|s: &mut Hooked| s.apply_server())
-        .build(k)
-        .key("set-server-connect");
-    let reset = Button::new("Reset")
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Regular)
-        .disabled(s.pages.server_url.text.is_empty())
-        .on_press(|s: &mut Hooked| {
-            s.pages.server_url = rune::TextEdit::new("");
-            s.apply_server();
-        })
-        .build(k)
-        .key("set-server-reset");
-    line(
-        k,
-        "Server",
-        &hint,
-        row().gap(8.0).center_y().flex_wrap().child(input).child(connect).child(reset),
-    )
-}
-
 fn flags_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let mut c = card(k, "set-flags", "FEATURE FLAGS");
     for &(key, title, hint) in &FEATURE_FLAGS {
@@ -596,7 +551,19 @@ fn remote_instances(s: &Hooked, k: &Kit) -> El {
             Status::Unreachable(_) => ("unreachable".to_string(), k.c.danger.fg),
         };
         // The reason gets a line of its own: on the row it pushed the URL out of sight.
+        let via_hub = crate::remote::via_hub(&inst.url);
+        let (label, color) = if via_hub {
+            ("via the hub".to_string(), k.c.text_muted)
+        } else {
+            (label, color)
+        };
         let why = match &status {
+            _ if via_hub => Some(
+                "Also a machine of the hub this app is connected to: its sessions are listed and driven through the hub, so this entry is skipped. You can remove it.".to_string(),
+            ),
+            Status::Unreachable(e) if e.contains("requires a token") => Some(format!(
+                "{e}. Remove the instance and add it again with its token."
+            )),
             Status::Unreachable(e) if crate::remote::local_network_blocked(e) => Some(format!(
                 "{}. On macOS this usually means this app is not allowed on the local network yet: accept the system prompt, or turn “hooked” on in System Settings → Privacy & Security → Local Network.",
                 crate::remote::brief_error(e)
@@ -639,7 +606,7 @@ fn remote_instances(s: &Hooked, k: &Kit) -> El {
                 text(why)
                     .key(format!("ri-why-{}", inst.url))
                     .font(k.ty.text_xsmall)
-                    .color(k.c.danger.fg)
+                    .color(if via_hub { k.c.text_muted } else { k.c.danger.fg })
                     .wrap()
                     .w_full(),
             );
@@ -659,20 +626,48 @@ fn remote_instances(s: &Hooked, k: &Kit) -> El {
         .on_submit(|s: &mut Hooked, _| s.add_remote())
         .build(k)
         .key("ri-url");
+    let token = TextInput::new(&s.pages.remote_token)
+        .secure()
+        .width(Some(200.0))
+        .placeholder("Token (optional)")
+        .on_edit(|s: &mut Hooked| &mut s.pages.remote_token)
+        .on_submit(|s: &mut Hooked, _| s.add_remote())
+        .build(k)
+        .key("ri-token");
     let add = Button::new("Add instance")
         .variant(ButtonVariant::Neutral)
         .control_size(ControlSize::Regular)
         .on_press(|s: &mut Hooked| s.add_remote())
         .build(k)
         .key("ri-add");
-    list.child(row().w_full().gap(8.0).center_y().flex_wrap().child(name).child(url).child(add))
-        .child(
-            text("hooked has no authentication, and a remote session can be replied to and stopped from here: only add an instance you reach over a network you trust (VPN, Tailscale). Launching a new session, shells, the MCP lens and “open in editor” stay on this machine.")
+    if crate::hub::is_hub() {
+        list = list.child(
+            text("The hooked this app is connected to is a hub: the machines enrolled in it already show here, badged with their name, and are driven through it. An instance below that is also one of its machines is skipped.")
+                .key("ri-hub")
                 .font(k.ty.text_xsmall)
-                .color(k.c.text_faint)
+                .color(k.c.text_muted)
                 .wrap()
                 .w_full(),
-        )
+        );
+    }
+    list.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .flex_wrap()
+            .child(name)
+            .child(url)
+            .child(token)
+            .child(add),
+    )
+    .child(
+        text("A remote session can be replied to and stopped from here. Give the instance a device token (hkd_…, from its Settings → Access) when its access control is on; without it, only add an instance you reach over a network you trust (VPN, Tailscale). Launching a new session, shells, the MCP lens and “open in editor” stay on this machine.")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint)
+            .wrap()
+            .w_full(),
+    )
 }
 
 fn strs(v: &Value) -> Vec<String> {
@@ -681,6 +676,103 @@ fn strs(v: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|x| x.as_str().map(str::to_string))
         .collect()
+}
+
+/// This app → Server: where this app finds the hooked service (a pref of this app alone, and the
+/// way out when `localhost:4123` is not the service: hooked in WSL2 or on another machine), the
+/// device token it presents (`crate::server`), and the pairing link that sets both.
+fn server_block(s: &Hooked, k: &Kit) -> El {
+    let mut hint = if crate::api::server_from_env() {
+        format!(
+            "HOOKED_URL is set to {} and takes precedence over this field.",
+            crate::api::base()
+        )
+    } else {
+        format!(
+            "Where the hooked service answers, now {}. Leave it empty for localhost:4123. The service has to listen there: start it with HOST=0.0.0.0 to reach it from another machine.",
+            crate::api::base_label()
+        )
+    };
+    hint.push_str(" The token is a device token (hkd_…) from that hooked's Settings → Access, needed once its access control is on. Both are kept in this app's preferences file (readable by you alone).");
+    if crate::server::auth_failed() {
+        hint.push_str(" This hooked refused the last request: it requires a token.");
+    }
+    if crate::hub::is_hub() {
+        let n = crate::hub::nodes().iter().filter(|n| n.status == "online").count();
+        hint.push_str(&format!(
+            " It is a hub: {n} machine{} online.",
+            if n == 1 { "" } else { "s" }
+        ));
+    }
+    let url = TextInput::new(&s.pages.server_url)
+        .width(Some(240.0))
+        .placeholder("localhost:4123")
+        .on_edit(|s: &mut Hooked| &mut s.pages.server_url)
+        .on_submit(|s: &mut Hooked, _| s.apply_server())
+        .build(k)
+        .key("srv-url");
+    let token = TextInput::new(&s.pages.server_token)
+        .secure()
+        .width(Some(220.0))
+        .placeholder("Token (optional)")
+        .invalid(crate::server::auth_failed())
+        .on_edit(|s: &mut Hooked| &mut s.pages.server_token)
+        .on_submit(|s: &mut Hooked, _| s.apply_server())
+        .build(k)
+        .key("srv-token");
+    let save = Button::new("Connect")
+        .variant(ButtonVariant::Neutral)
+        .control_size(ControlSize::Regular)
+        .on_press(|s: &mut Hooked| s.apply_server())
+        .build(k)
+        .key("srv-save");
+    let reset = Button::new("Reset")
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular)
+        .disabled(s.pages.server_url.text.is_empty())
+        .on_press(|s: &mut Hooked| {
+            s.pages.server_url = rune::TextEdit::new("");
+            s.apply_server();
+        })
+        .build(k)
+        .key("set-server-reset");
+    let link = TextInput::new(&s.pages.server_link)
+        .width(Some(360.0))
+        .placeholder("hooked://connect?host=…&port=4123&code=… or &token=…")
+        .on_edit(|s: &mut Hooked| &mut s.pages.server_link)
+        .on_submit(|s: &mut Hooked, _| {
+            let l = s.pages.server_link.text.clone();
+            s.use_pairing_link(&l)
+        })
+        .build(k)
+        .key("srv-link");
+    // The field's link when one was typed, else whatever the clipboard holds.
+    let paste = Button::new("Paste link")
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Regular)
+        .on_press_tx(|s: &mut Hooked, tx| {
+            let typed = s.pages.server_link.text.trim().to_string();
+            if typed.is_empty() {
+                tx.read_clipboard(|s: &mut Hooked, c, _| {
+                    let l = c.text().to_string();
+                    s.use_pairing_link(&l)
+                });
+            } else {
+                s.use_pairing_link(&typed);
+            }
+        })
+        .build(k)
+        .key("srv-paste");
+    block(
+        k,
+        "Server",
+        &hint,
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(row().w_full().gap(8.0).center_y().flex_wrap().child(url).child(token).child(save).child(reset))
+            .child(row().w_full().gap(8.0).center_y().flex_wrap().child(link).child(paste)),
+    )
 }
 
 fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
@@ -719,7 +811,7 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let home = v["defaultPage"].as_str().unwrap_or("deck").to_string();
     let review_split = s.prefs.get::<bool>("diffSplit").unwrap_or(false);
     card(k, "set-app", "THIS APP")
-        .child(server_line(s, k))
+        .child(server_block(s, k))
         .child(build_line(k))
         .child(update_line(s, k))
         .child(line(k, "Theme", "Follows the system unless forced.", chips(vec![theme(Theme::System, "System"), theme(Theme::Light, "Light"), theme(Theme::Dark, "Dark")])))

@@ -15,6 +15,10 @@ struct NewSessionView: View {
     @State private var launching = false
     @State private var error: String?
     @State private var showAllProjects = false
+    /// A hub with machines online: Local (nil), then each of them; empty otherwise (no picker).
+    @State private var machines: [HubNode] = []
+    /// The hub machine to launch on, nil for the service itself.
+    @State private var machine: String?
 
     @State private var providers: [Provider] = []
     @State private var provider = ""
@@ -27,6 +31,19 @@ struct NewSessionView: View {
     var body: some View {
         NavigationStack {
             Form {
+                let choices = HubNode.launchMachines(machines)
+                if !choices.isEmpty {
+                    Section("Machine") {
+                        Picker("Runs on", selection: $machine) {
+                            ForEach(choices) { c in Text(c.label).tag(c.node) }
+                        }
+                        .onChange(of: machine) { _, _ in
+                            // Another machine's folders are not this one's.
+                            cwd = ""
+                            showAllProjects = false
+                        }
+                    }
+                }
                 if providers.count > 1 {
                     Section("Agent") {
                         Picker("Provider", selection: $provider) {
@@ -40,14 +57,14 @@ struct NewSessionView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Default folder").foregroundStyle(Theme.ink)
-                                Text(defaults?.workspace ?? "set on the server").font(.system(size: 11, design: .monospaced))
+                                Text(machine == nil ? (defaults?.workspace ?? "set on the server") : "set on that machine").font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.head)
                             }
                             Spacer()
                             if cwd.isEmpty { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
                         }
                     }
-                    let projects = store.projects
+                    let projects = store.projects(on: machine)
                     ForEach(showAllProjects ? projects : Array(projects.prefix(6)), id: \.self) { p in
                         Button { cwd = p } label: {
                             HStack {
@@ -139,6 +156,9 @@ struct NewSessionView: View {
 
     private func loadDefaults() async {
         if cwd.isEmpty, let p = store.projects.first { cwd = p }
+        // 404 on a service that is no hub: no picker, everything stays local.
+        machines = await store.client.hubNodes()
+        if let m = machine, !HubNode.launchMachines(machines).contains(where: { $0.node == m }) { machine = nil }
         if app.capabilities.models.isEmpty, let caps = try? await store.client.capabilities() { app.capabilities = caps }
         async let list = try? store.client.providers()
         async let usable = store.client.claudeUsable()
@@ -186,7 +206,7 @@ struct NewSessionView: View {
                 cwd: cwd.trimmingCharacters(in: .whitespaces).nilIfEmpty,
                 prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
                 model: model.nilIfEmpty, effort: effort.nilIfEmpty, mode: mode,
-                provider: provider.nilIfEmpty)
+                provider: provider.nilIfEmpty, node: machine)
             await store.refresh()
             onLaunched(id)
         } catch {

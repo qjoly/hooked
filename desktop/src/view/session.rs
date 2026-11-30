@@ -3142,5 +3142,30 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) ->
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_faint),
         );
+    // The hub refused the last reply: another machine's session is read-only there.
+    if let Some((_, why)) = s.read_only.as_ref().filter(|(id, _)| *id == d.session.id) {
+        c = c.child(
+            row()
+                .key("composer-read-only")
+                .w_full()
+                .px(10.0)
+                .py(6.0)
+                .gap(8.0)
+                .center_y()
+                .radius(k.radius.md)
+                .fill(k.c.warning.bg)
+                .child(glyph(&icons::EYE, 12.0, k.c.warning.fg))
+                .child(
+                    text(format!(
+                        "{why}. Driving the sessions of another machine needs the multiMachineDrive feature flag on the hub (Settings → Feature flags there)."
+                    ))
+                    .font(k.ty.text_small)
+                    .color(k.c.warning.fg)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+                ),
+        );
+    }
     c.child(bar).child(hint)
 }

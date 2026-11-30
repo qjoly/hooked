@@ -5,7 +5,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 
 // The session view's calls beyond the shared client, as rune's api.rs makes them.
 
@@ -50,7 +49,7 @@ suspend fun HookedClient.launchInGroup(cwd: String, prompt: String, mother: Stri
 
 /** Raw bytes of a GET, for pictures. */
 suspend fun HookedClient.bytes(path: String, query: Map<String, String>): ByteArray = withContext(Dispatchers.IO) {
-    val c = URL(url(path, query)).openConnection() as HttpURLConnection
+    val c = open(url(path, query))
     try {
         c.connectTimeout = 10_000
         c.readTimeout = 30_000

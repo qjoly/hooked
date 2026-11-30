@@ -55,6 +55,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.Dp
@@ -210,6 +213,12 @@ fun Pill(label: String, fg: Color, bg: Color, modifier: Modifier = Modifier, lea
     }
 }
 
+/** The machine a hub session runs on (`nodeLabel`), as the web's and desktop's machine badge. */
+@Composable
+fun MachineBadge(label: String, modifier: Modifier = Modifier) {
+    Pill(label, k.c.info.fg, k.c.info.bg, modifier) { KIcon(Lucide.Monitor, k.c.info.fg, 11.dp) }
+}
+
 /** A state disc; square with sharp corners. */
 @Composable
 fun Dot(color: Color, size: Dp, modifier: Modifier = Modifier) {
@@ -259,6 +268,8 @@ fun KTextInput(
     style: TextStyle = k.ty.ui,
     onSubmit: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
+    /** Masked, for a token. */
+    secret: Boolean = false,
 ) {
     val kb = LocalSoftwareKeyboardController.current
     val shape = RoundedCornerShape(k.r.md)
@@ -268,7 +279,8 @@ fun KTextInput(
         singleLine = singleLine,
         textStyle = style.copy(color = k.c.fg),
         cursorBrush = SolidColor(k.c.accent),
-        keyboardOptions = KeyboardOptions.Default,
+        keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke(); if (onSubmit != null) kb?.hide() }, onSearch = { onSubmit?.invoke() }),
         modifier = modifier.heightIn(min = minHeight),
         decorationBox = { inner ->
