@@ -16,6 +16,7 @@ import { blankSummary } from './transcript.js';
 import { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolResultText, toolTodos } from './util.js';
 import { costForUsage } from './pricing.js';
 import { anyCachedModel } from './piCatalog.js';
+import { formatLocalCommand } from './localCommand.js';
 
 const PR_URL_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 const ISSUE_URL_RE = /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/issues|[\w.-]+\/[\w./-]+?\/-\/(?:issues|work_items))\/\d+/g;
@@ -281,9 +282,24 @@ function buildPiConversation(file) {
   const toolByCallId = new Map(); // toolCallId -> tool object (dans la dernière bulle assistant)
   const partByCallId = new Map(); // toolCallId -> part (pour poser le result sans reference circulaire)
   for (const e of branch) {
+    // A `!!cmd` terminal opened from the dashboard (hooked package, `hooked-command`): its `pty`
+    // fence, shown like the user turn it is on the Claude path.
+    if (e.type === 'custom_message' && e.customType === 'hooked-command') {
+      const text = textOf(e.content);
+      if (text.trim()) msgs.push({ role: 'user', ts: e.timestamp, text, tools: [], parts: [{ type: 'text', text }] });
+      continue;
+    }
     if (e.type !== 'message' || !e.message) continue;
     const m = e.message;
     const ts = m.timestamp ? new Date(m.timestamp).toISOString() : e.timestamp;
+    // A `!cmd` run through pi's `bash` RPC command: rendered as the same `console` block as on the
+    // Claude path, so the conversation shows a terminal, not prose.
+    if (m.role === 'bashExecution') {
+      const code = m.cancelled ? 130 : (m.exitCode ?? '?');
+      const text = formatLocalCommand(m.command || '', code, m.output || '', !!m.truncated, (read.header && read.header.cwd) || null);
+      msgs.push({ role: 'user', ts, text, tools: [], parts: [{ type: 'text', text }] });
+      continue;
+    }
     if (m.role === 'user') {
       const text = textOf(m.content);
       if (!text.trim()) continue;
