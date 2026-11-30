@@ -7,7 +7,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    paths: [Dockerfile, .dockerignore, deploy/container/**, package-lock.json, .github/workflows/image.yml]
+    paths: [Dockerfile, .dockerignore, deploy/container/**, package-lock.json, extensions/**, server/ext/**, .github/workflows/image.yml]
   workflow_dispatch:
 
 permissions:

@@ -46,8 +46,11 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./
 COPY hook.cjs install.cjs statusline-tap.sh ./
 COPY mcp ./mcp
-COPY modules ./modules
 COPY pi-package ./pi-package
+# Extensions load at runtime from here, and their pages compile on the server (server/ext with
+# vite, svelte and @sveltejs/vite-plugin-svelte, which are runtime dependencies for that reason).
+COPY extensions ./extensions
+COPY server/ext ./server/ext
 COPY --chmod=0755 deploy/container/entrypoint.sh /usr/local/bin/hooked-entrypoint
 
 # The Agent SDK ships the Claude Code binary; expose it as `claude` (claude -p, claude mcp, /login).

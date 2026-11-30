@@ -6,6 +6,7 @@
 // one of them then dropped the dev dependencies this compiler needs). It also keeps the compile
 // off the service's event loop.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -66,12 +67,17 @@ function sharedRuntimePlugin(names) {
   };
 }
 
+// Vite's cache would default to <root>/node_modules/.vite, inside the extension's copy: a temporary
+// folder of its own instead, always writable (the container's /app belongs to root).
+const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-ext-vite-'));
+
 try {
   const [{ build }, { svelte }, names] = await Promise.all([load('vite'), load('@sveltejs/vite-plugin-svelte'), exportNames()]);
   await build({
     configFile: false,
     envFile: false,
     root: srcDir,
+    cacheDir,
     publicDir: false,
     logLevel: 'silent',
     mode: 'production',
@@ -88,5 +94,7 @@ try {
   });
 } catch (e) {
   process.stderr.write(String(e?.message || e));
-  process.exit(1);
+  process.exitCode = 1;
+} finally {
+  fs.rmSync(cacheDir, { recursive: true, force: true });
 }
