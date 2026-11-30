@@ -143,6 +143,18 @@ extension HookedClient {
         PrChanges(try await get("api/pr-approval/changes", query: ["id": id], timeout: 60))
     }
 
+    func search(_ q: String) async throws -> [SearchHit] {
+        try await get("api/search", query: ["q": q, "limit": "40"])["results"].array.enumerated().compactMap { i, r in
+            guard let sid = r["sessionId"].text else { return nil }
+            return SearchHit(id: i, sessionId: sid, role: r["role"].string ?? "", ts: r["ts"].date, snippet: r["snippet"].string ?? "")
+        }
+    }
+
+    func ghLink(_ url: String) async throws -> GhLink? { GhLink(try await get("api/gh", query: ["url": url])["data"]) }
+
+    /// Where a message's attached image is served.
+    func imageURL(_ path: String) -> URL? { try? request("api/image", query: ["path": path]).url }
+
     func interrupt(_ id: String) async throws { _ = try await post("api/interrupt", ["id": JSON(id)]) }
 
     func kill(_ id: String) async throws { _ = try await post("api/kill", ["id": JSON(id)]) }

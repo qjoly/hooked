@@ -10,6 +10,8 @@ final class SessionsStore {
     private(set) var archived: Set<String> = []
     private(set) var loaded = false
     var error: String?
+    /// A quick action from the list failed.
+    var actionError: String?
 
     private var streamTask: Task<Void, Never>?
     private var pendingRefresh: Task<Void, Never>?
@@ -46,6 +48,38 @@ final class SessionsStore {
             LiveActivities.stop(s.id)
         }
         await refresh()
+    }
+
+    /// Picks an option of a session's pending question or permission without opening it. The list
+    /// can lag behind, so it first checks the ask is still the pending one.
+    func answer(_ s: Session, option: Int) async {
+        guard let ask = s.question, !ask.id.isEmpty else { return }
+        await refresh()
+        guard session(s.id)?.question?.id == ask.id else {
+            actionError = "Already answered."
+            return
+        }
+        let multi = ask.questions.first?.multiSelect ?? false
+        await act { [client] in try await client.answer(s.id, selections: [.init(multi: multi, indices: [option])], note: nil) }
+    }
+
+    /// Sends a message; a session that is not running is resumed with it.
+    func reply(_ s: Session, text: String) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        await act { [client] in
+            if s.live { try await client.reply(s.id, text: t) } else { try await client.resume(s.id, prompt: t, effort: s.effort) }
+        }
+    }
+
+    private func act(_ body: () async throws -> Void) async {
+        do {
+            try await body()
+            await refresh()
+        } catch is CancellationError {
+        } catch {
+            actionError = error.localizedDescription
+        }
     }
 
     func stop() {

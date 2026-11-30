@@ -203,6 +203,31 @@ struct Tool: Equatable, Sendable {
     }
 }
 
+extension Tool {
+    /// The session a start_session call launched (hooked MCP tool or pi's hooked_start_session).
+    var launchedSession: String? {
+        guard name.hasSuffix("start_session"), let r = result else { return nil }
+        return SessionLink.firstId(in: r)
+    }
+}
+
+/// hooked deep links: `/session/<uuid>`, relative or on any host.
+enum SessionLink {
+    private static let re = try! NSRegularExpression(pattern: #"(?:/session/|"sessionId"\s*:\s*")([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"#)
+
+    static func firstId(in text: String) -> String? {
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return ns.substring(with: m.range(at: 1)).lowercased()
+    }
+
+    static func id(of url: URL) -> String? {
+        let parts = url.pathComponents
+        guard let i = parts.firstIndex(of: "session"), i + 1 < parts.count else { return nil }
+        return firstId(in: "/session/" + parts[i + 1])
+    }
+}
+
 enum MessagePart: Equatable, Sendable {
     case text(String)
     case tool(Tool)
@@ -277,6 +302,80 @@ struct Stuck: Equatable, Sendable {
     let count: Int
 }
 
+/// A background job of the session (Bash run_in_background, Monitor, Agent…), /api/session `bgJobs`.
+struct BgJob: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let kind: String
+    let command: String?
+    /// running, completed, failed, stopped, orphaned, expired or fired.
+    let status: String
+    let startTs: Date?
+    let doneAt: Date?
+    let exitCode: Int?
+    let taskId: String?
+
+    var running: Bool { status == "running" }
+
+    init(index: Int, _ j: JSON) {
+        id = j["toolUseId"].text ?? j["taskId"].text ?? "job-\(index)"
+        label = j["label"].text ?? j["command"].text ?? j["kind"].text ?? "Job"
+        kind = j["kind"].string ?? "bash"
+        command = j["command"].text
+        status = j["status"].string ?? "running"
+        startTs = j["startTs"].date
+        doneAt = j["doneAt"].date
+        exitCode = j["exitCode"].int
+        taskId = j["taskId"].text
+    }
+}
+
+/// A full-text hit from /api/search.
+struct SearchHit: Identifiable, Equatable, Sendable {
+    let id: Int
+    let sessionId: String
+    let role: String
+    let ts: Date?
+    let snippet: String
+}
+
+/// State of a linked GitHub PR or issue, from /api/gh.
+struct GhLink: Equatable, Sendable {
+    let kind: String
+    let state: String
+    let title: String
+    let reviewDecision: String?
+
+    init?(_ j: JSON) {
+        guard j.object != nil else { return nil }
+        kind = j["kind"].string ?? "pr"
+        state = (j["state"].string ?? "").uppercased()
+        title = j["title"].string ?? ""
+        reviewDecision = j["reviewDecision"].text
+    }
+}
+
+/// Image paths the composer prefixes to a user message (hooked's images/ dir), split from its text.
+enum MessageImages {
+    private static let re = try! NSRegularExpression(pattern: #"(^|\s)(/\S*/images/\S+\.(?:png|jpe?g|gif|webp))(?=\s|$)"#, options: [.caseInsensitive])
+
+    static func split(_ text: String) -> (images: [String], text: String) {
+        let ns = text as NSString
+        var images: [String] = []
+        var out = ""
+        var last = 0
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let path = m.range(at: 2)
+            images.append(ns.substring(with: path))
+            out += ns.substring(with: NSRange(location: last, length: path.location - last))
+            last = path.location + path.length
+        }
+        guard !images.isEmpty else { return ([], text) }
+        out += ns.substring(from: last)
+        return (images, out.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
 struct SessionDetail: Equatable, Sendable {
     let session: Session
     let pendingQuestion: PendingQuestion?
@@ -289,6 +388,10 @@ struct SessionDetail: Equatable, Sendable {
     let stuck: Stuck?
     /// Context window fill, in percent.
     let contextPct: Int?
+    let bgJobs: [BgJob]
+    /// GitHub PRs, then issues, the session opened or mentioned; most recent first.
+    let links: [String]
+    let repo: String?
     /// One entry per turn: consecutive assistant messages are merged.
     let messages: [Message]
     /// Sessions this one launched or linked to.
@@ -299,7 +402,7 @@ struct SessionDetail: Equatable, Sendable {
     static func == (a: Self, b: Self) -> Bool {
         a.session == b.session && a.pendingQuestion == b.pendingQuestion && a.pendingPlan == b.pendingPlan && a.pendingPr == b.pendingPr
             && a.pendingLeadIn == b.pendingLeadIn && a.permissionMode == b.permissionMode && a.autoApprove == b.autoApprove
-            && a.todos == b.todos && a.stuck == b.stuck && a.contextPct == b.contextPct
+            && a.todos == b.todos && a.stuck == b.stuck && a.contextPct == b.contextPct && a.bgJobs == b.bgJobs && a.links == b.links
             && a.messages == b.messages && a.subSessions.map(\.id) == b.subSessions.map(\.id)
     }
 
@@ -317,6 +420,9 @@ struct SessionDetail: Equatable, Sendable {
         let st = j["stuck"]
         stuck = st.object == nil ? nil : Stuck(tool: st["tool"].string ?? "a tool", count: st["count"].int ?? 0)
         contextPct = j["context"]["pct"].int
+        bgJobs = j["bgJobs"].array.enumerated().map { BgJob(index: $0.offset, $0.element) }
+        links = (j["prLinks"].array + j["issueLinks"].array).compactMap(\.text)
+        repo = j["repo"].text
         messages = Message.turns(j["messages"].array.enumerated().map { Message(index: $0.offset, $0.element) })
         subSessions = j["subSessions"].array.compactMap { s in s["id"].string.map { ($0, s["label"].text ?? "") } }
     }

@@ -4,3 +4,5 @@ DerivedData/
 xcuserdata/
 Hooked/Info.plist
 HookedWidgets/Info.plist
+HookedShare/Info.plist
+*.entitlements
