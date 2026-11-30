@@ -1,10 +1,11 @@
 <script>
-  // The Stats extension's page: usage over a range (GET /api/stats) and the account's limits
-  // (GET /api/usage, core).
+  import { untrack } from 'svelte';
+  // The Stats extension's page: usage over a range (GET /api/stats) and the limits of every
+  // Claude account (GET /api/usage?profile=, core).
   import { jget, Icon, fmtCost, fmtTokens, shortModel, fmtDuration, ago, lotColor, liveTick, BarChart } from '@hooked/ext/ui';
 
   const getStats = (r) => jget('/api/stats?range=' + encodeURIComponent(r));
-  const getUsage = () => jget('/api/usage');
+  const accountQuery = (id) => (id ? '?profile=' + encodeURIComponent(id) : '');
 
   const RANGES = [['1', 'Today'], ['7', '7 days'], ['30', '30 days'], ['all', 'All']];
   let range = $state('7');
@@ -13,12 +14,42 @@
   async function load() { try { d = await getStats(range); } catch (_) {} }
   $effect(() => { range; load(); });
 
-  // The Usage block (like /usage): the account's rate limits, the current session's context and
-  // effort, the 5 h budget. Independent of the range, refreshed on the live tick so the reset
-  // countdowns move. The tick is read before any guard, so the effect tracks it.
-  let u = $state(null);
-  async function loadUsage() { try { u = await getUsage(); } catch (_) {} }
-  $effect(() => { liveTick(); loadUsage(); });
+  // The Usage block (like /usage): the rate limits of each account, and the current session's
+  // context and effort. Independent of the range, refreshed on the live tick so the reset countdowns
+  // move. The tick is read before any guard, so the effect tracks it.
+  // The accounts are the default one (id '') and the profiles with an account of their own: a
+  // compatible server, or a profile with a token in its env, has no limits to show.
+  let accounts = $state([{ id: '', label: 'Default' }]);
+  let usage = $state({});     // account id → /api/usage response
+  let identity = $state({});  // account id → /api/account response
+  async function loadAccounts() {
+    try {
+      const { profiles } = await jget('/api/profiles');
+      accounts = profiles.filter((p) => p.implicit || p.hasAccount)
+        .map((p) => ({ id: p.implicit ? '' : p.id, label: p.label }));
+    } catch (_) {}
+    for (const { id } of accounts) {
+      jget('/api/account' + accountQuery(id)).then((r) => { identity[id] = r; }).catch(() => {});
+    }
+  }
+  $effect(() => { untrack(loadAccounts); });
+  // One request per account, each applied as it lands; a failed one keeps the last value.
+  $effect(() => {
+    liveTick();
+    for (const { id } of accounts) {
+      jget('/api/usage' + accountQuery(id)).then((r) => { usage[id] = r; }).catch(() => {});
+    }
+  });
+  // The current session comes with every response, whatever the account asked for.
+  const u = $derived(usage[''] ?? null);
+
+  // The weekly buckets are days away: '111 h 44 min' reads worse than '4 d 15 h'.
+  const fmtReset = (min) => (min < 1440 ? fmtDuration(min) : `${Math.floor(min / 1440)} d ${Math.floor((min % 1440) / 60)} h`);
+  const limitRows = (a) => [
+    ['5-hour', a.fiveHour],
+    ['Weekly', a.sevenDay],
+    ...(a.fable ? [[`Weekly ${a.fable.label}`, a.fable]] : []),
+  ];
 
   // largeur de barre bornée [0,100] ; null → 0.
   const barW = (pct) => Math.max(0, Math.min(100, pct || 0));
@@ -42,28 +73,31 @@
 
 <h2 class="usage-title">Usage</h2>
 <div class="usage-grid">
-  <!-- Account rate limits (5 h / 7 j) — globaux au compte -->
-  <div class="card usage-card">
-    <h3>Account limits</h3>
-    {#if u && u.account}
-      {@const a = u.account}
-      <div class="ubar-row">
-        <div class="ubar-head"><span>5-hour</span><span class="pct">{a.fiveHour?.pct ?? '—'}%</span></div>
-        <div class="ubar"><div class="ubar-fill" style="width:{barW(a.fiveHour?.pct)}%"></div></div>
-        <div class="ubar-sub">{a.fiveHour?.resetInMin != null ? `resets in ${fmtDuration(a.fiveHour.resetInMin)}` : '—'}</div>
-      </div>
-      <div class="ubar-row">
-        <div class="ubar-head"><span>7-day</span><span class="pct">{a.sevenDay?.pct ?? '—'}%</span></div>
-        <div class="ubar"><div class="ubar-fill" style="width:{barW(a.sevenDay?.pct)}%"></div></div>
-        <div class="ubar-sub">{a.sevenDay?.resetInMin != null ? `resets in ${fmtDuration(a.sevenDay.resetInMin)}` : '—'}</div>
-      </div>
-      {#if a.at}<div class="usage-foot">updated {ago(a.at)}</div>{/if}
-    {:else if u}
-      <div class="empty">No statusline data yet — is <code>statusline-tap.sh</code> configured?</div>
-    {:else}
-      <div class="empty">Loading usage…</div>
-    {/if}
-  </div>
+  <!-- Rate limits (5 h / 7 d), one card per account -->
+  {#each accounts as acc (acc.id)}
+    {@const r = usage[acc.id]}
+    {@const who = identity[acc.id]}
+    <div class="card usage-card">
+      <h3>{acc.label} {#if who?.email}<span class="sub">{who.email}{who.subscriptionType ? ` · ${who.subscriptionType}` : ''}</span>{/if}</h3>
+      {#if r?.account}
+        {@const a = r.account}
+        {#each limitRows(a) as [label, limit]}
+          <div class="ubar-row" class:warn={limit?.pct >= 75} class:crit={limit?.pct >= 90}>
+            <div class="ubar-head"><span>{label}</span><span class="pct">{limit?.pct ?? '—'}%</span></div>
+            <div class="ubar"><div class="ubar-fill" style="width:{barW(limit?.pct)}%"></div></div>
+            <div class="ubar-sub">{limit?.resetInMin != null ? `resets in ${fmtReset(limit.resetInMin)}` : '—'}</div>
+          </div>
+        {/each}
+        {#if a.at}<div class="usage-foot">updated {ago(a.at)}</div>{/if}
+      {:else if who?.loggedIn === false}
+        <div class="empty">Signed out.</div>
+      {:else if r}
+        <div class="empty">No usage data for this account yet.</div>
+      {:else}
+        <div class="empty">Loading usage…</div>
+      {/if}
+    </div>
+  {/each}
 
   <!-- Session courante (statusline la plus fraîche) : contexte, effort, modèle, fast mode -->
   <div class="card usage-card">
@@ -147,6 +181,10 @@
   .ubar-head .pct { font-weight: 700; font-variant-numeric: tabular-nums; }
   .ubar { height: 8px; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-6); overflow: hidden; }
   .ubar-fill { height: 100%; background: linear-gradient(90deg, #d2825a, var(--accent)); border-radius: var(--radius-6); transition: width .3s ease; }
+  .ubar-row.warn .ubar-fill { background: var(--warn); }
+  .ubar-row.crit .ubar-fill { background: var(--danger); }
+  .ubar-row.warn .pct { color: var(--warn); }
+  .ubar-row.crit .pct { color: var(--danger); }
   .ubar-sub { color: var(--muted); font-size: var(--t-micro); margin-top: var(--space-5); }
   .usage-foot { color: var(--muted); font-size: var(--t-micro); margin-top: var(--space-12); }
   .chips { display: flex; gap: var(--space-8); flex-wrap: wrap; margin-top: var(--space-4); }
