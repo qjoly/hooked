@@ -13,7 +13,12 @@ val keystoreFile = providers.environmentVariable("HOOKED_KEYSTORE_FILE").orNull
 
 android {
     namespace = "dev.qjoly.hooked"
-    compileSdk = 37
+    // Compose 1.13 (the BOM) needs the 37.1 platform; a plain `compileSdk = 37` means 37.0.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "dev.qjoly.hooked.android"

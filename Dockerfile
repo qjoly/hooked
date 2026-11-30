@@ -68,6 +68,14 @@ ENV HOME=/home/hooked \
     NODE_ENV=production \
     HOOKED_MODE=prod \
     HOOKED_WORKSPACE_DIR=/home/hooked/work
+# What the service answers to GET /api/updates about itself: the image has no .git to read it from.
+# Last, so a new commit only rebuilds the layers below it (docs/updates.md).
+ARG HOOKED_BUILD_COMMIT=
+ARG HOOKED_BUILD_TIME=
+ARG HOOKED_BUILD_NUMBER=
+ENV HOOKED_BUILD_COMMIT=$HOOKED_BUILD_COMMIT \
+    HOOKED_BUILD_TIME=$HOOKED_BUILD_TIME \
+    HOOKED_BUILD_NUMBER=$HOOKED_BUILD_NUMBER
 RUN mkdir -p /home/hooked && chown node:node /home/hooked
 USER node
 EXPOSE 4123
