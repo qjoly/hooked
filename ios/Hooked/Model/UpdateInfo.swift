@@ -23,6 +23,18 @@ struct UpdateInfo: Equatable, Sendable {
         var assets: [String: Asset] = [:]
     }
 
+    /// A kept build (an entry of `releases`): the same facts as `Latest`, under its own release.
+    struct Release: Equatable, Sendable {
+        /// The release that keeps this build for good (`build-1234`).
+        var tag: String
+        var build: Int
+        var commit: String
+        var builtAt: Date
+        var date: String?
+        var releaseUrl: String?
+        var assets: [String: Asset] = [:]
+    }
+
     /// The build the service itself runs.
     struct Server: Equatable, Sendable {
         var commit: String?
@@ -34,6 +46,8 @@ struct UpdateInfo: Equatable, Sendable {
     var server: Server?
     /// nil when either side is unknown.
     var serverBehind: Bool?
+    /// The kept builds, newest first. Empty when the service has none or does not say.
+    var releases: [Release] = []
     var checkedAt: Date?
     /// Why `latest` is missing or stale (GitHub unreachable…).
     var error: String?
@@ -47,6 +61,8 @@ extension UpdateInfo {
         self.init(latest: j["latest"].object == nil ? nil : Latest(j["latest"]),
                   server: j["server"].object == nil ? nil : Server(j["server"]),
                   serverBehind: behind,
+                  // A malformed list or entry is dropped, never a reason to lose `latest`.
+                  releases: j["releases"].array.compactMap { Release($0) },
                   checkedAt: j["checkedAt"].date,
                   error: j["error"].text)
     }
@@ -56,16 +72,30 @@ extension UpdateInfo.Asset {
     init(_ j: JSON) {
         self.init(name: j["name"].text, url: j["url"].text, sha256: j["sha256"].text, size: j["size"].wholeNumber)
     }
+
+    /// The `assets` object of a build. A null or mistyped entry means "not built", not an asset
+    /// without a URL.
+    static func decodeAll(_ j: JSON) -> [String: UpdateInfo.Asset] {
+        (j.object ?? [:]).compactMapValues { (v: JSON) -> UpdateInfo.Asset? in
+            v.object == nil ? nil : UpdateInfo.Asset(v)
+        }
+    }
 }
 
 extension UpdateInfo.Latest {
     init(_ j: JSON) {
         self.init(commit: j["commit"].text, build: j["build"].wholeNumber, builtAt: j["builtAt"].date, date: j["date"].text,
-                  releaseUrl: j["releaseUrl"].text,
-                  // A null or mistyped entry means "not built", not an asset without a URL.
-                  assets: (j["assets"].object ?? [:]).compactMapValues { (v: JSON) -> UpdateInfo.Asset? in
-                      v.object == nil ? nil : UpdateInfo.Asset(v)
-                  })
+                  releaseUrl: j["releaseUrl"].text, assets: UpdateInfo.Asset.decodeAll(j["assets"]))
+    }
+}
+
+extension UpdateInfo.Release {
+    /// nil when the entry misses its tag, build, commit or time: it cannot be told apart or placed.
+    init?(_ j: JSON) {
+        guard j.object != nil, let tag = j["tag"].text, let build = j["build"].wholeNumber,
+              let commit = j["commit"].text, let builtAt = j["builtAt"].date else { return nil }
+        self.init(tag: tag, build: build, commit: commit, builtAt: builtAt, date: j["date"].text,
+                  releaseUrl: j["releaseUrl"].text, assets: UpdateInfo.Asset.decodeAll(j["assets"]))
     }
 }
 

@@ -62,3 +62,66 @@ struct UpdateStatus: Equatable, Sendable {
         return page
     }
 }
+
+// MARK: - Choosing a build
+
+extension UpdateStatus {
+    /// One kept iOS build, listed so an older or newer one can be opened by hand (docs/updates.md,
+    /// "Choosing a build"). The automatic offer above only ever moves forward; this does not.
+    struct Build: Identifiable, Equatable, Sendable {
+        enum Relation: Equatable, Sendable { case newer, current, older }
+
+        var release: UpdateInfo.Release
+        /// nil in a development build: its number says nothing about its age, so nothing is "this build".
+        var relation: Relation?
+        /// The release page of this build, if it is a plain github.com page.
+        var pageURL: URL?
+        /// The update warning, when the service runs a build from before this one.
+        var warning: String?
+
+        var id: String { release.tag }
+    }
+
+    /// How many builds the list shows.
+    static let listedBuilds = 20
+
+    /// The newest kept builds that have an iOS IPA, newest first, each placed against `ownBuild`.
+    static func builds(_ info: UpdateInfo?, ownBuild: Int?) -> [Build] {
+        guard let info else { return [] }
+        let own: Int? = ownBuild.flatMap { $0 > developmentBuild ? $0 : nil }
+        var seen = Set<String>()
+        var kept: [UpdateInfo.Release] = []
+        for release in info.releases where hasIPA(release) {
+            if seen.insert(release.tag).inserted { kept.append(release) }
+        }
+        kept.sort { $0.build > $1.build }
+        return kept.prefix(listedBuilds).map { (release: UpdateInfo.Release) -> Build in
+            var warning: String?
+            if isAheadOfService(release, server: info.server) {
+                warning = behindWarning(serverCommit: info.server?.commit, latestCommit: release.commit)
+            }
+            var placed: Build.Relation?
+            if let own { placed = relation(of: release.build, to: own) }
+            return Build(release: release, relation: placed, pageURL: githubPage(release.releaseUrl), warning: warning)
+        }
+    }
+
+    private static func relation(of build: Int, to own: Int) -> Build.Relation {
+        if build > own { return .newer }
+        if build == own { return .current }
+        return .older
+    }
+
+    /// An IPA counts only with a GitHub release download behind it, as for the automatic offer.
+    private static func hasIPA(_ release: UpdateInfo.Release) -> Bool {
+        guard let asset = release.assets[assetKey] else { return false }
+        return isGitHubDownload(asset.url)
+    }
+
+    /// The service has not caught up with this build: made after it, from another commit. When the
+    /// service's own time or commit is unknown there is nothing to say.
+    static func isAheadOfService(_ release: UpdateInfo.Release, server: UpdateInfo.Server?) -> Bool {
+        guard let server, let at = server.builtAt, let commit = server.commit else { return false }
+        return release.builtAt > at && release.commit != commit
+    }
+}

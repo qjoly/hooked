@@ -40,6 +40,9 @@ final class UpdatesStore {
 
     var status: UpdateStatus { UpdateStatus.decide(info, ownBuild: AppBuild.number) }
 
+    /// The kept iOS builds, to open one by hand (an older one included).
+    var builds: [UpdateStatus.Build] { UpdateStatus.builds(info, ownBuild: AppBuild.number) }
+
     /// Follows `client` from now on: forgets the previous service's answer and schedules a check.
     func attach(_ client: HookedClient) {
         stop()
