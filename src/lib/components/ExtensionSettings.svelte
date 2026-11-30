@@ -27,6 +27,7 @@
         {#if e.available === false}<em class="unavail">Not available on this machine.</em>{/if}</span>
     </label>
     {#each e.errors as err (err)}<p class="err">{err}</p>{/each}
+    {#if e.uiError}<p class="err">UI not compiled: {e.uiError}</p>{/if}
     {#if e.enabled && e.settings.length}
       <div class="fields">
         {#each e.settings as s (s.key)}

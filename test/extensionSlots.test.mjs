@@ -155,3 +155,26 @@ describe('lens, window, tool chips, code blocks, tools, instructions, phases, ta
     writeSettings({ extensions: { 'slots-all': true } });
   });
 });
+
+describe('a UI that does not compile', () => {
+  beforeAll(async () => {
+    place('broken-ui', {
+      'extension.json': { id: 'broken-ui', label: 'Broken UI', api: 1, page: { key: 'broken-ui' } },
+      'ui/Page.svelte': '<script>let x = ;</script><p>{x}</p>',
+      'tools.cjs': "module.exports = () => ({ tools: [{ name: 'broken_ui_tool', description: 'd', inputSchema: { type: 'object' } }] });",
+      'api.js': "export default (ctx) => ({ '': { GET: () => ctx.json({ ok: true }) } });",
+    });
+    await ext.reloadExtension('broken-ui');
+  }, 60000);
+
+  it('costs the UI only: the extension stays loaded, its tools and routes stay on', async () => {
+    const { extensions, rejected } = ext.listExtensions();
+    expect(rejected.map((r) => r.id)).not.toContain('broken-ui');
+    const e = extensions.find((x) => x.id === 'broken-ui');
+    expect(e).toMatchObject({ active: true, pageModule: null });
+    expect(e.uiError).toMatch(/\S/);
+    expect(e.uiError.length).toBeLessThanOrEqual(2000);
+    expect(ext.sessionToolFiles().some((f) => f.includes(`${path.sep}broken-ui${path.sep}`))).toBe(true);
+    expect(await ext.callExtensionRoute('broken-ui', '')).toEqual({ status: 200, data: { ok: true } });
+  });
+});

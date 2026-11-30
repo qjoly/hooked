@@ -23,6 +23,8 @@
     <p class="ext-msg">Could not load the {ext.label} page: {failed}</p>
   {:else if Page}
     <Page rest={data.rest} />
+  {:else if ext?.uiError}
+    <p class="ext-msg">The {ext.label} page could not be compiled: {ext.uiError}</p>
   {/if}
 </ExtensionGate>
 

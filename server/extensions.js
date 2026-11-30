@@ -349,8 +349,15 @@ async function loadExtension(scan) {
   if (section && !has('ui/Settings.svelte')) throw new Error('settingsSection needs ui/Settings.svelte');
   if (lens && !has('ui/Lens.svelte')) throw new Error('lens needs ui/Lens.svelte');
   if (window && !has('ui/Window.svelte')) throw new Error('window needs ui/Window.svelte');
+  // A UI that does not compile costs the UI only: tools, routes and loops stay on, and the error
+  // is shown where the page would be.
   if (scan.manifest.page || section || window || lens) {
-    entry.page = await compileExtensionPage({ id: scan.id, hash: scan.hash, srcDir, page: !!scan.manifest.page, settings: section, window, lens });
+    try {
+      entry.page = await compileExtensionPage({ id: scan.id, hash: scan.hash, srcDir, page: !!scan.manifest.page, settings: section, window, lens });
+    } catch (e) {
+      entry.uiError = String(e?.message || e).slice(0, 2000);
+      console.error(`[hooked] extension ${scan.id}: UI not compiled: ${entry.uiError}`);
+    }
   }
   return entry;
 }
@@ -524,6 +531,7 @@ function describe(entry, settings) {
     enabled: enabled(entry, settings), available: available(entry), active: isActive(entry, settings),
     tools: entry.tools,
     errors: entry.errors,
+    uiError: entry.uiError || null,
   };
 }
 
