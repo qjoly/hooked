@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseSkillMd, listSkills, readSkill, useSkillsContext } from '../server/skills.js';
 
-useSkillsContext({ home: os.homedir(), piAgentDir: path.join(os.homedir(), '.pi', 'agent'), engineOf: () => null });
+useSkillsContext({ home: os.homedir(), hookedDir: os.tmpdir(), piAgentDir: path.join(os.homedir(), '.pi', 'agent'), engineOf: () => null, extensionActive: () => false });
 
 describe('parseSkillMd', () => {
   it('reads quoted scalars and folded multi-line descriptions', () => {
