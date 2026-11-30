@@ -225,30 +225,47 @@ Every session belongs to exactly one group. A session on its own is an implicit 
 
 ## Extensions (`extensions/`, `server/extensions.js`, `docs/extensions.md`)
 
-Cron, GitHub, incident.io and Flows are extensions: one folder each (`extensions/<id>/` with an
-`extension.json`), switched as a whole in Settings → Extensions (`settings.extensions`). Each
-extension's README holds its own rules and traps; read it before touching the extension.
+Every optional feature is an extension: one folder each (`extensions/<id>/` with an
+`extension.json`), switched as a whole in Settings → Extensions (`settings.extensions`). Pages:
+Stats, Digest, Memory, Skills, Prompts, Cron, GitHub, incident.io, Flows. Session lens: Trace.
+Window: Grafana views. Agent tools only: Show your work, Panels. Instructions: PR approval gate.
+Settings and background work: the 5-hour window (`warmup`), Remote control, Auto-pull, Worktree
+cleanup, Auto-tags. The full list, the contract and what stays in the core and why are in
+`docs/extensions.md`. Each extension's README holds its own rules and traps; read it before
+touching the extension.
 
-- **Two kinds.** Cron follows the full contract: loaded at runtime from a hashed copy of its
-  folder, server code through `ctx` only, page compiled at runtime, desktop page as a declarative
-  view. Installing, updating or removing such an extension (launcher, or
-  `POST /api/extensions/reload`) needs no rebuild and no restart. GitHub, incident.io and Flows are
-  `"legacy": true`: compiled into the build, `#server/…` / `#lib/…` imports, route shims in
-  `src/routes` behind `ExtensionGate` and `gated()`. The core does not import an extension (one
-  pure exception: `extensions/github/lib/reviewTags.js`).
-- **Nothing outside the folder names an extension**: the navigation, palette, settings, session
-  menu, desktop app and launcher read `GET /api/extensions` at runtime (and on the
-  `extensionsChanged` SSE event). Only a legacy extension's shims and native desktop page do.
+- **One kind.** Every extension follows the contract: loaded at runtime from a hashed copy of its
+  folder, server code through `ctx` only, its UI (page, settings section, lens, window) compiled at
+  runtime. Installing, updating or removing one (launcher, or `POST /api/extensions/reload`) needs
+  no rebuild and no restart. Nothing of an extension is compiled into the build; a manifest that
+  still says `legacy` is rejected. The core imports no extension.
+- **Nothing outside the folder names an extension**, except compatibility paths, each listed in
+  `docs/extensions.md`: the native desktop and Android pages, lenses, windows and settings sections
+  (mapped to their extension, hidden by `extension_on` / `moduleOn` when it is off), and the core
+  forwards (`callExtensionRoute`) of `/api/worktrees` (cleanup, pull), `/api/query-result`,
+  `/api/session/trace`, `/api/panel`, `/api/pr-watch`.
+- **Settings keys never moved.** A converted feature keeps its keys in `settings.json`
+  (`warmup`, `digest`, `remoteControlProjects`, `autoPullProjects`, `worktrees.cleanup`,
+  `promptLibrary`, `showWork`, `prGate`, `autoTags`, `autoPrWatch`, `autoPrReviewTag`), read through
+  `ctx.hookedSettings()` and edited by the extension's settings section: the desktop and Android
+  apps edit them natively, so no migration. The extension switch brings the feature; the old key
+  still arms it.
+- **A tool that left the core keeps its place** (`after` in `tools.cjs`): `get_stats`,
+  `get_digest`, `show_image/video/audio`, `show_query`, `show_panel` are served at their historical
+  position inside the core list, by both engines, and only while their extension is on (and their
+  setting, `toolsWhen`). The PR gate's text comes from the extension's `instructions(settings)`.
 - **Off means off everywhere**: API 404 `extension_off`, page gone from the web, desktop and
   Android navigation, background loops stopped (`stop()`), tools no longer offered to new sessions
   (`HOOKED_EXTENSION_TOOLS`, read by the MCP server and by hooked's pi package). Running sessions
   keep their tools until they restart.
 - **Tool order is per engine and pinned**: MCP by id, pi in navigation order, each engine's
-  historical order. `test/extensionTools.test.mjs` compares both, byte for byte, with fixtures; a
-  change there costs every session its prompt cache.
-- **Loops that launch sessions only run in the service** (`ctx.service` / `start({ service })`):
-  the Cron scheduler and the Flows engine. PR watches run everywhere (they only wake this
-  process's sessions).
+  historical order, anchored tools at their place. `test/extensionTools.test.mjs` (fixtures) and
+  `test/extensionToolsHistory.test.mjs` (the core source before the move, every setting on) compare
+  both, byte for byte; a change there costs every session its prompt cache. Never recapture them.
+- **Loops that launch sessions or processes only run in the service** (`ctx.service` /
+  `start({ service })`): the Cron scheduler, the Flows engine (adopting runs in `afterResume`), the
+  Digest scheduler, auto-pull, worktree cleanup, auto-tags, the remote-control reconcile at start.
+  PR watches and the 5-hour window's tick run everywhere, as they always did.
 - **Never mutate `process.env` in the service.** The page compiler runs `vite.build()` in a child
   process for that reason: Vite sets `NODE_ENV`, and resumed sessions inherited it.
 - `settings.modules` and `GET /api/modules` survive only as a mirror and an alias for Android.
@@ -316,7 +333,7 @@ list or clean up the worktree.
   and with `push.default=upstream` a bare `git push` would land on `main`.
 - **Branch naming happens after the launch.** The session starts at once on a temporary
   `hooked/<8 hex>` branch, in a folder named after the hex. A Haiku call (same headless, traceless `claude -p` as
-  `autoTags.js`) then suggests `<type>/<slug>`, and `git branch -m` renames the branch under the
+  the Auto-tags extension) then suggests `<type>/<slug>`, and `git branch -m` renames the branch under the
   running agent. The directory keeps its first name, since the session's cwd (and transcript
   folder) is bound to it.
 - `worktrees.json` records what hooked created (`base`, `branch`, sessions). Listing also finds
@@ -328,13 +345,14 @@ list or clean up the worktree.
   pruned after 180 days). Resuming a session whose cwd is gone calls `restoreWorktree()`, which
   checks the branch (or that commit) out again at the same path, since the transcript is bound to
   it. `uniqueDir` never hands a recorded path to a new worktree.
-- **Automatic cleanup** (`server/worktreeCleanup.js`, `worktrees.cleanup` setting, off by default)
+- **Automatic cleanup** (the `worktree-cleanup` extension, `worktrees.cleanup` setting, off by default)
   removes managed worktrees once every session in them is archived, or after N idle days. It runs
   hourly (first pass 5 min after boot, so resumed sessions count as live), 20 s after any archive
-  (`onSessionArchived` in `sessionMeta.js` covers every archive path), and from "Clean up now".
+  (its `session:archived` listener; `onSessionArchived` covers every archive path), and from
+  "Clean up now".
   Dirty or live worktrees are kept; ignored files are not protected. Started with the other
   service-only loops, so a bare `npm run live` never removes anything on its own.
-- **Auto-pull** (`server/autoPull.js`, `autoPullProjects` setting, off by default) fast-forwards
+- **Auto-pull** (the `auto-pull` extension, `autoPullProjects` setting, off by default) fast-forwards
   the main checkout behind each session of the last 30 days, every 10 min. Only on the default
   branch (local name and upstream both match `<remote>/HEAD`), with no changed or untracked file,
   no local commit and no live session in that checkout. Not to be confused with `autoGitSync`,
@@ -387,19 +405,11 @@ Converse / Review) replaces it. It is built on the non-interactive subcommands
   `server/index.js` re-exports with `export *`, and an ambiguous name silently disappears from the
   barrel.
 
-## Grafana views (`server/grafanaGateway.js`, `QueryWindow.svelte`)
+## Grafana views
 
-A Prometheus or Loki query opens in a floating window, either from a `grafana_query_*` call Claude
-made through mcp-gateway (View button on the tool chip) or from the hooked MCP tool `show_query`
-(the window pops up on its own, through a `showQuery` SSE event).
-
-- **hooked is its own MCP client of the gateway.** It signs in once through the browser (dynamic
-  client registration + PKCE, callback on the dashboard's own origin) and keeps its tokens in
-  `grafana-gateway.json` (mode 0600). The CLI's credentials are never read.
-- **A refresh re-runs the query with a range of the same length ending now**, so the view slides.
-  The first view of a Claude call is the result Claude got, read from the transcript; a large one
-  lives in `<session>/tool-results/`, in two formats depending on the CLI version (raw text, or
-  the content blocks as JSON).
+The Grafana views extension (`extensions/grafana`): `show_query`, View on a Grafana tool call or on
+a ```promql / ```logql block, a live chart in a floating window. Its rules (hooked as its own OAuth
+client of mcp-gateway, sliding refresh, results read from the transcript) are in its README.
 
 ## Workflows (`Workflow` tool): two sources, never both at once
 

@@ -10,13 +10,28 @@ one needs no rebuild and no restart, so no driven session is cut.
 
 | Extension | Folder | Kind | What it brings |
 |---|---|---|---|
+| Stats | `extensions/stats` | full contract | The Stats page (cost, sessions, tokens by day, model, project; account limits) |
+| Digest | `extensions/digest` | full contract | The daily AI recap: page, daily scheduler, settings section |
+| Memory | `extensions/memory` | full contract | The Memory page (Claude Code's per-project memories) |
+| Skills | `extensions/skills` | full contract | The Skills page (every skill the agents can load) |
+| Prompts | `extensions/prompts` | full contract | The Prompts page (the library the New session page offers) |
 | Cron | `extensions/cron` | full contract | Scheduled sessions: a prompt launched on a five-field cron schedule |
-| GitHub | `extensions/github` | legacy | The GitHub page (notifications, your PRs, reviews), PR watches that wake a session, PR review tags |
-| incident.io | `extensions/incidents` | legacy | Incidents from the incident.io desktop app: lists, detail, "Investigate in a session" |
-| Flows | `extensions/flows` | legacy | Pipelines of driven sessions, walked like a CI pipeline |
+| Trace | `extensions/trace` | full contract | The Trace lens of a session (tool calls as a timed waterfall) |
+| Grafana views | `extensions/grafana` | full contract | `show_query`, and View on a Grafana tool call or a promql/logql block: a live chart window |
+| Show your work | `extensions/show-work` | full contract | `show_image`, `show_video`, `show_audio` (while `showWork` is on) |
+| Panels | `extensions/panels` | full contract | `show_panel`: Luau panels in the desktop app (while the `showPanels` flag is on) |
+| PR approval gate | `extensions/pr-gate` | full contract | The pr-gate instructions of the MCP server |
+| Auto-tags | `extensions/auto-tags` | full contract | Tags new sessions from their content; Suggest in Edit tags |
+| 5-hour window | `extensions/warmup` | full contract | Opens Claude's 5 h window before you start, keeps one open: tick, settings section |
+| Remote control | `extensions/remote-control` | full contract | `claude remote-control` daemons per project: reconcile, settings section |
+| Auto-pull | `extensions/auto-pull` | full contract | Fast-forwards the main checkouts every 10 min: loop, settings section |
+| Worktree cleanup | `extensions/worktree-cleanup` | full contract | Removes hooked's worktrees once archived or idle: loop, settings section |
+| GitHub | `extensions/github` | full contract | The GitHub page (notifications, your PRs, reviews), PR watches that wake a session, PR review tags |
+| incident.io | `extensions/incidents` | full contract | Incidents from the incident.io desktop app: lists, detail, "Investigate in a session" |
+| Flows | `extensions/flows` | full contract | Pipelines of driven sessions, walked like a CI pipeline |
 
-Everything else (sessions, providers, the dock, Review, digest…) is the core. Each extension's
-README holds its own rules and traps.
+Everything else is the core: see "What stays in the core" below. Each extension's README holds its
+own rules and traps.
 
 ## Where they live
 
@@ -40,13 +55,19 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 <id>/
   extension.json     id (= folder), label, version, api, description, icon, default,
                      page { key, order, tint }, desktop { view },
-                     contributes { settings: [...], sessionMenu: [...] }, legacy (bundled only)
+                     claudeAccount, toolsWhen, contributes { settings: [...], sessionMenu: [...],
+                     settingsSection: { title, order, claudeAccount }, lens: { key, label, icon, kbd },
+                     window: {}, toolChip: [...], codeBlock: [...], tags: [...] }
   README.md          rules and traps of the extension
-  server/index.js    export default { start(ctx), stop(), applySettings(values), available(), on: { … } }
+  server/index.js    export default { start(ctx), stop(), applySettings(values), available(), on: { … },
+                     afterResume(ctx), instructions(settings), suggestTags(sessionId) }
   api.js             export default (ctx) => ({ '<rest>': { GET?, POST?, … } })   → /api/<id>/<rest>
   ui/Page.svelte     the web page, compiled at runtime (props: { rest })
+  ui/Settings.svelte its settings section, compiled at runtime (contributes.settingsSection)
+  ui/Lens.svelte     a session lens (contributes.lens; props: { id, session, version, active })
+  ui/Window.svelte   a floating window (contributes.window; props: { props, onclose })
   lib/               pure code shared by server and page
-  tools.cjs          module.exports = (h) => ({ tools: [{ name, description, inputSchema, run }] })
+  tools.cjs          module.exports = (h) => ({ tools: [{ name, description, inputSchema, run, after? }] })
   test/              vitest files (vitest picks up extensions/*/test/**/*.test.mjs)
 ```
 
@@ -61,14 +82,64 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   `test/extensionPages.test.mjs` pins the names of `ctx`, `@hooked/ext/ui` and the shared runtime.
 - **`page.key`** must not be a core page (`src/lib/nav.js`, plus `settings`, `session`, `new`,
   `api`, `_ext`…) nor the page of an extension already loaded. Tool names follow the same rule: a
-  tool named like a core tool or another extension's gets the extension rejected. `order` places the tab among the core pages (Sessions 10, Stats 20, Digest 30, Memory
-  40, Skills 70, Prompts 100), `tint` colours it when active.
+  tool named like a core tool or another extension's gets the extension rejected. `order` places the tab among the core pages (Sessions 10) and the other extensions (Stats 20, Digest 30,
+  Memory 40, GitHub 50, incident.io 55, Skills 70, Cron 80, Flows 90, Prompts 100), `tint` colours
+  it when active.
 - **`stop()` undoes `start()`.** The registry drops routes and listeners itself; timers, watchers and
   child processes are the extension's job. A hot update runs the new version right after.
 - **Core events** (`on`): `session:start`, `turn:end`, `session:end`, `session:archived`,
   `settings:changed`. Called later, never awaited, with ids only; a listener that throws only logs.
   Session events cover sessions driven by hooked. On a non-Claude engine, `session:end` comes from a
   kill or restart by hooked, not from the agent exiting on its own.
+- **`claudeAccount: true`**: the extension is about the Claude account (Memory, the 5-hour window,
+  Remote control). Its page and settings section are hidden where no provider uses that account
+  (a pi-only install). `settingsSection.claudeAccount` hides the section only (Digest).
+- **Settings section** (`contributes.settingsSection: { title, order }` + `ui/Settings.svelte`, no
+  props): rendered as a card of Settings, after "Default project", by `order` (Remote control 10,
+  Digest 20, 5-hour window 30, Worktree cleanup 50, Auto-pull 60), with the anchor `pset-<id>` and
+  `title` in the section rail. It is compiled with the page (one build, shared code in a
+  `chunk-*.js` next to them). The card offers the classes of the core cards to the section, whose
+  own styles are scoped: `h2`, `hint`, `check`, `cmd-row`, `cmd-input`, `save`, `status`, `rc-list`,
+  `rc-row`, `rc-dot` (`on`, `err`), `rc-path`, `rc-state`, `rc-rm`, `wt-row`, `wt-branch`, `badge`
+  (`dirty`), `dg-field`, `dg-sel`, `sc-section`, `mini`. Use it for a setting the declarative types
+  cannot express, or for keys that live in `settings.json` (below). The desktop app renders no
+  section yet: a converted feature keeps its native desktop section, gated by `extension_on`.
+- **Keys in `settings.json`.** An extension may read hooked's settings (`ctx.hookedSettings()`) and
+  write a patch to them (`ctx.writeHookedSettings`, validated like `POST /api/settings`; the page
+  uses `updateSettings`). That is for keys a converted feature owned before it became an extension,
+  which the desktop and Android apps still edit natively: they stay where they are, with no
+  migration. A new extension keeps its settings in its own file (declarative settings).
+- **Session lens** (`contributes.lens: { key, label, icon, kbd }` + `ui/Lens.svelte`): a tab of the
+  session workspace after the core's Converse (1), Review (3) and MCP (4). `key` and `kbd` (a digit
+  2-9) may not be a core lens's. Props: `{ id, session, version, active }`: refetch only while
+  `active`, and when `version` (the transcript's last activity) moves. Switched off, an open lens
+  falls back to Converse. Trace is one.
+- **Window** (`contributes.window: { title }` + `ui/Window.svelte`): one floating window above
+  every page, opened with `props` by a tool chip, a code block, or the server
+  (`ctx.openWindow(props, { session })`: an incognito dashboard skips a window about a session it
+  hides). Props: `{ props, onclose }`; `FloatingWindow` from `@hooked/ext/ui` draws the frame.
+- **Tool chip** (`contributes.toolChip: [{ match, label, icon, title, needsResult }]`): a button on
+  the chip of a tool call whose name matches the regular expression `match`; it opens the window
+  with `{ session, agent, id, name }`. `needsResult`: only once the call has a result.
+- **Code block** (`contributes.codeBlock: [{ lang, label, icon, title, needsMeta, disabledTitle }]`):
+  a button on a fenced block whose language matches `lang`; it opens the window with
+  `{ lang, meta, code }`. `needsMeta`: a key of the info-string without which it is disabled.
+- **Tool place** (`after` on a tool of `tools.cjs`: a tool name, or a list, the first offered wins):
+  the tool is served right after that tool, inside the core list, instead of after it. It is how
+  a tool that left the core keeps its place, and the prompt prefix its bytes (`mergeTools`,
+  `mcp/extensionTools.cjs`; same for MCP and pi). `after` is never served.
+- **`toolsWhen`** (manifest): a key of hooked's settings (dotted path) that must be `true` at
+  launch for the tools to be offered (`showWork`, `featureFlags.showPanels`).
+- **Instructions** (lifecycle `instructions(settings)` → text or nothing): appended to the MCP
+  server's instructions for the sessions launched afterwards, by id (`HOOKED_EXTENSION_INSTRUCTIONS`).
+  Part of the prompt prefix: the PR approval gate's text is byte-identical to the core's before.
+- **`afterResume(ctx)`** (lifecycle): runs once the boot resumed the driven sessions (or, in a bare
+  `npm run live`, once the extensions loaded), and at the start of an extension switched on later:
+  where work that needs the sessions back is adopted (Flows' runs).
+- **Tags** (`contributes.tags`): status tags the extension owns (GitHub's `pr-approved`…); tag
+  suggestions leave them out (`ctx.reservedTags()`, with the core's `incognito`).
+- **`suggestTags(sessionId)`** (lifecycle): the core's Suggest (`POST /api/tags { suggest }`) asks
+  the first active extension that has it; without one it answers `extension_off`.
 - **Declarative settings** (`contributes.settings`: `bool`, `number`, `string`, `select`, `list`):
   validated against the schema, stored in their own file, handed to `applySettings(values)`, and
   rendered by Settings → Extensions on the web and the desktop. No UI code in the extension.
@@ -82,35 +153,61 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   `{ open: { session } }`, `{ open: { url } }`. A `post` answers `{ flash, error, errors, view }`
   (`view`: the path to show next). An unknown node renders as a notice.
 
-## Legacy extensions
+## The facades
 
-GitHub, incident.io and Flows predate the contract. They are marked `"legacy": true` (allowed for
-bundled extensions only) and keep their former shape until each moves to the full contract:
+`ctx` (`server/ext/context.js`) and `@hooked/ext/ui` (`src/lib/ext/ui.js`) grow with the features
+that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs` pins both lists.
 
-- they import the core through `#server/*` and `#lib/*` and are compiled into the service build:
-  `server/extensions.js` imports their `server/index.js` through a lazy `import.meta.glob`, so
-  changing one needs a deploy (`extensions` is in `BUILD_INPUTS` of `deploy-if-stale`);
-- their lifecycle keeps the module shape: `start({ service, settings })`, and `applySettings` gets
-  hooked's settings whenever they change;
-- their routes stay in `src/routes` as one-line shims, which win over the catch-all routes:
+- `ctx`: places (`hookedDir`, `home`, `projectsDir`, `piAgentDir`, `dataDir`); settings
+  (`settings`, `hookedSettings`, `writeHookedSettings`, `LAUNCH_PERMISSION_MODES`,
+  `isValidModelArg`); sessions (`launchSession`, `killSession`, `deliverReply`,
+  `interruptSession`, `agentAlive`, `agentBusy`, `agentPendingAsk`, `agentLastProse`,
+  `liveSessionCwds`, `sessionIdForLaunchKey`, `findSessionAny`, `scanAllSessions`,
+  `sessionTranscriptPath`, `agentTranscriptPath`, `buildConversation`, `engineOf`,
+  `engineForSession`); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,
+  `setSessionMeta`, `renameGroup`); worktrees and git (`createWorktree`, `attachWorktreeSession`,
+  `autoNameBranch`, `readWorktreeRegistry`, `removeWorktree`, `isInsidePath`, `findGitConfig`,
+  `worktreeOf`, `sweepStaleTmpPacks`); GitHub through the core's request policy (`ghRest`,
+  `ghGraphql`, `parseItemUrl`, `ghViewMany`, `headChecks`); headless runs (`resolveClaudeBin`,
+  `loginEnv`, `runClaude`, `runPiHeadless`, `resultEnvelope`, `modelJson`, `objFromBraces`); usage
+  (`currentUtilization`, `accountLimit`, `buildStats`, `DIGEST_PROMPT_PREFIX`); HTTP and events
+  (`json`, `ok`, `fail`, `err400`, `readJson`, `toPromise`, `broadcast`, `openWindow`); `log`.
+- `@hooked/ext/ui`: `jget`, `jpost`, `pickFolder`, `goto`, `page`; `data` (filtered), `settings`,
+  `updateSettings`, `extensionSettings`, `liveTick()` (read it in an effect to refetch on live
+  events); `providerListAll`, `providerEngine`, `effectiveProvider`, `knownProjects`; `fmtSpan`,
+  `ago`, `tagColor`, `fmtCost`, `fmtTokens`, `fmtDuration`, `shortModel`, `lotColor`, `prLabel`,
+  `issueLabel`, `themeType`; `flash`, `copyText`; the components `Icon`, `ModelEffort`, `Markdown`,
+  `BarChart`, `FloatingWindow`, `GhDetail`.
+- An extension page inherits the dashboard's global stylesheet (`src/app.css`, colour schemes
+  included): Stats' classes live there.
 
-  ```js
-  // src/routes/api/flows/+server.js
-  export { GET, POST } from '#extensions/flows/api.js';
-  ```
+## What stays in the core
 
-  ```svelte
-  <!-- src/routes/flows/+page.svelte -->
-  <ExtensionGate id="flows"><Flows /></ExtensionGate>
-  ```
+Not every feature can be switched off, and some cannot move yet. The reasons:
 
-  Their handlers go through `gated(id, handler)` (`src/lib/server/extensions.js`), which answers like
-  the dispatcher while the extension is off;
-- their desktop pages are native code in `desktop/src`, gated by `extension_on`;
-- `tools.cjs` may export `{ tools }` instead of a factory, and requires `../../mcp/http.cjs`.
+| Feature | Why it stays |
+|---|---|
+| Sessions and their driving, providers and engines, list and conversation, Review, the dock, worktree creation, search, the MCP lens, tags, groups, incognito, trash, fork, accounts and usage gauges, auto-compact | the product itself (spec of the extensions) |
+| Settings and the extension registry | the infrastructure |
+| Terminal (the drawer, `!!cmd`) | its PTY layer also runs the composer's `!!cmd` (an interactive command in the conversation, core), it needs `node-pty`, a native npm module an extension may not import, and the drawer is not a lens |
+| Git sync of hooked's own checkout, Claude Code updates | they update hooked and its CLI; switching them off by mistake blocks updates |
+| The rendering of past tool calls (show_* media cards, PR links…) | the conversation is core: a transcript keeps its cards whatever is switched |
 
-One core file reads a legacy extension: `server/autoTags.js` keeps GitHub's review tags
-(`extensions/github/lib/reviewTags.js`) out of its vocabulary.
+## No legacy extension any more
+
+GitHub, incident.io and Flows used to be "legacy" (compiled into the build, `#server/*` imports,
+route shims). They follow the contract now, and the registry rejects a manifest that still says
+`legacy`. Nothing of an extension is compiled into hooked's build. Their native desktop pages stay
+native code of the app, mapped to their extension (`NATIVE_PAGES`), like Stats'.
+
+## Compatibility forwards
+
+`callExtensionRoute(id, rest, { method, body, search })` (`server/extensions.js`) calls an
+extension's route from the core, for a client that still uses a core URL: `/api/worktrees`'s
+`cleanup` / `autoPull` and `action` (Android) → Worktree cleanup and Auto-pull; `/api/query-result`
+→ `/api/grafana/result`; `/api/session/trace` → `/api/trace`; `/api/panel` → `/api/panels`
+(desktop app); `/api/pr-watch` → `/api/github/pr-watch` (sessions launched before the move).
+An extension that is off answers `extension_off` there too. Drop a forward once its client moves.
 
 ## How it runs (`server/extensions.js`)
 
@@ -120,8 +217,8 @@ One core file reads a legacy extension: `server/autoTags.js` keeps GitHub's revi
   file, not its relative imports. A version loaded again in the same process (uninstalled, then
   reinstalled) gets a fresh copy, so it does not inherit its first instance's state.
 - **Reload** = `POST /api/extensions/reload { id }`: loads the new version (page compiled) before
-  stopping the old one. Boot loads every folder, legacy ones first; `npm run live` watches both roots
-  and reloads the extension whose folder changed (legacy ones excepted: Vite reloads their code).
+  stopping the old one. Boot loads every folder; `npm run live` watches both roots and reloads the
+  extension whose folder changed.
 - **Switch** = `POST /api/extensions { id, enabled }`, which writes `settings.extensions[id]`. A
   settings file from before extensions is migrated on read (`modules` → `extensions`), and
   `settings.modules` stays as a read-only mirror for Android, as does `GET /api/modules` (an alias
@@ -138,7 +235,7 @@ One core file reads a legacy extension: `server/autoTags.js` keeps GitHub's revi
   `extension-cache/<id>/<key>/page.js`, served by `/_ext/…`; the key covers the folder hash, the
   Svelte version and `api`, so a restart compiles nothing. The catch-all route
   `src/routes/[page]/[...rest]` renders it inside `ExtensionGate`.
-- **`GET /api/extensions`** lists `extensions` (with `source`, `legacy`, `origin` from the
+- **`GET /api/extensions`** lists `extensions` (with `source`, `legacy` (always false, kept for older clients), `origin` from the
   launcher's `.origin.json`, `enabled`, `available`, `active`, `tools`, `errors`), `rejected`
   (folders that failed a check) and `pending` (disk and memory disagree). The web, the desktop app
   and the launcher read it; it is pushed again on the `extensionsChanged` SSE event.
@@ -152,10 +249,15 @@ of sessions does not move:
 
 - the MCP server (Claude, ACP) serves them after the core tools, **sorted by id**;
 - hooked's pi package registers them as `hooked_<name>`, after its own, in **navigation order**
-  (`page.order`, then id), the order its former per-module packages loaded in.
+  (`page.order`, then id), the order its former per-module packages loaded in;
+- a tool with `after` (above) is served inside the core list instead, at its historical place, in
+  both engines: `get_stats`, `get_digest`, `show_image/video/audio`, `show_query`, `show_panel`.
 
 `test/extensionTools.test.mjs` pins both lists, names, descriptions and schemas, byte for byte,
-against fixtures captured before the move. A server registered by hand (no
+against fixtures captured before the move (with `showWork` and `showPanels` off, as they were
+captured). `test/extensionToolsHistory.test.mjs` compares the lists with every setting on, and the
+MCP instructions with the PR gate on, against the core source of `mcp/` at the commit before those
+tools moved (`git show`). Neither is ever recaptured. A server registered by hand (no
 `HOOKED_EXTENSION_TOOLS`) serves every extension on disk, by id.
 
 ## Installing, updating, removing
@@ -176,6 +278,7 @@ files.
    `test/`. Nothing else to register: the navigation, the palette, Settings → Extensions, the
    desktop app (declarative view, settings, session menu), the MCP server and pi find it.
 3. Android lists pages natively: an extension page it should show needs native code there, until
-   Android renders declarative views.
+   Android renders declarative views. Its top bar hides a tab whose key is switched off in the
+   `settings.modules` mirror, so give the page the extension's id as its key.
 
 To stop using an extension without touching the code, switch it off in Settings → Extensions.
