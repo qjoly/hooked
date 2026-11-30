@@ -69,9 +69,9 @@ describe('the hub verifier and its rules', () => {
     expect(p.check('GET', '/api/hub/tunnel')).toMatchObject({ status: 403 });
     expect(p.check('GET', '/api/terminal')).toMatchObject({ status: 403, error: expect.stringMatching(/terminal/) });
     expect(p.check('GET', '/api/terminal-ws')).toMatchObject({ status: 403 });
-    expect(p.check('POST', '/api/sessions/x/message')).toMatchObject({ status: 403, error: expect.stringMatching(/multiMachineDrive/) });
+    expect(p.check('POST', '/api/reply')).toMatchObject({ status: 403, error: expect.stringMatching(/multiMachineDrive/) });
     drive = true; // read on every request
-    expect(p.check('POST', '/api/sessions/x/message')).toBeNull();
+    expect(p.check('POST', '/api/reply')).toBeNull();
     expect(p.check('POST', '/api/launch')).toMatchObject({ status: 403, error: expect.stringMatching(/launch/) });
   });
 
@@ -84,12 +84,12 @@ describe('the hub verifier and its rules', () => {
     const body = JSON.stringify({ permissionMode: 'bypassPermissions' });
     const e = event('POST', body);
     const p = await createHubVerifier(cfg(), { driveOn: () => true })(HUB_TOKEN, e);
-    expect(p.check('POST', '/api/sessions')).toMatchObject({ status: 403, error: expect.stringMatching(/bypassPermissions/) });
+    expect(p.check('POST', '/api/mode')).toMatchObject({ status: 403, error: expect.stringMatching(/bypassPermissions/) });
     expect(await e.request.text()).toBe(body); // the route still reads it
     const ok = await createHubVerifier(cfg({ bypassPermissions: true }), { driveOn: () => true })(HUB_TOKEN, event('POST', body));
-    expect(ok.check('POST', '/api/sessions')).toBeNull();
+    expect(ok.check('POST', '/api/mode')).toBeNull();
     const plain = await createHubVerifier(cfg(), { driveOn: () => true })(HUB_TOKEN, event('POST', '{"permissionMode":"default"}'));
-    expect(plain.check('POST', '/api/sessions')).toBeNull();
+    expect(plain.check('POST', '/api/mode')).toBeNull();
   });
 
   it('checks every write body, even with bypass allowed: no Claude upgrade through /api/claude', async () => {

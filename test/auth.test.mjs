@@ -329,7 +329,35 @@ describe('login rate-limit key', () => {
     expect(auth.rateKeyOf(ev('10.0.0.5'))).toBe('10.0.0.5');
     expect(auth.rateKeyOf(ev('10.0.0.5', { 'x-forwarded-for': '6.6.6.6' }))).toBe('10.0.0.5');
     expect(auth.rateKeyOf(ev('127.0.0.1'))).toBe('127.0.0.1');
-    expect(auth.rateKeyOf(ev('127.0.0.1', { 'x-real-ip': '5.5.5.5' }))).toBe('fwd:5.5.5.5');
+    // X-Real-IP is never believed: a proxy that does not overwrite it lets a client rotate keys.
+    expect(auth.rateKeyOf(ev('127.0.0.1', { 'x-real-ip': '5.5.5.5' }))).toBe('127.0.0.1');
     expect(auth.rateKeyOf(ev('127.0.0.1', { 'x-forwarded-for': 'spoofed, 7.7.7.7' }))).toBe('fwd:7.7.7.7');
+    // An ingress pod: trusted only once its range is listed (the Helm chart does it).
+    const ingress = ev('10.42.0.7', { 'x-forwarded-for': '8.8.8.8' });
+    expect(auth.rateKeyOf(ingress, {})).toBe('10.42.0.7');
+    expect(auth.rateKeyOf(ingress, { HOOKED_TRUSTED_PROXIES: '10.0.0.0/8, fc00::/7' })).toBe('fwd:8.8.8.8');
+    expect(auth.rateKeyOf(ev('fd00::5', { 'x-forwarded-for': '9.9.9.9' }), { HOOKED_TRUSTED_PROXIES: 'fc00::/7' })).toBe('fwd:9.9.9.9');
+    expect(auth.rateKeyOf(ev('11.0.0.1', { 'x-forwarded-for': '9.9.9.9' }), { HOOKED_TRUSTED_PROXIES: '10.0.0.0/8' })).toBe('11.0.0.1');
+    expect(auth.inRange('::ffff:10.1.2.3', '10.0.0.0/8')).toBe(true);
+    expect(auth.inRange('192.168.1.1', '192.168.1.1')).toBe(true);
+    expect(auth.inRange('nope', '10.0.0.0/8')).toBe(false);
   });
 });
+
+describe('guardPath (/n/<node>/api/… guarded as the API it proxies)', () => {
+  it('maps the per-machine API, and nothing else', () => {
+    expect(auth.guardPath('/n/laptop/api/settings')).toBe('/api/settings');
+    expect(auth.guardPath('/n/laptop/api')).toBe('/api');
+    expect(auth.guardPath('/n/laptop/api/hub/tunnel')).toBe('/api/hub/tunnel');
+    expect(auth.guardPath('/n/laptop/apix')).toBe('/n/laptop/apix');
+    expect(auth.guardPath('/n/a/b/api/x')).toBe('/n/a/b/api/x');
+    expect(auth.guardPath('/api/sessions')).toBe('/api/sessions');
+  });
+  it('so a read-only token cannot write through it, and a node token gets nothing', () => {
+    const read = { kind: 'device', id: 'r', scopes: ['read'], via: 'bearer' };
+    expect(auth.guardDecision({ mode: 'tokens', method: 'POST', pathname: auth.guardPath('/n/laptop/api/launch'), principal: read })).toMatchObject({ allow: false, status: 403 });
+    const node = { kind: 'node', id: 'laptop', scopes: ['node'] };
+    expect(auth.guardDecision({ mode: 'tokens', method: 'GET', pathname: auth.guardPath('/n/x/api/sessions'), principal: node })).toMatchObject({ allow: false });
+  });
+});
+

@@ -4,8 +4,17 @@
   import { page } from '$app/state';
 
   const rawNext = page.url.searchParams.get('next') || '/';
-  // Same-site paths only: `next` must never send the browser to another origin.
-  const next = rawNext.startsWith('/') && !rawNext.startsWith('//') && !rawNext.startsWith('/\\') ? rawNext : '/';
+  // Same-origin paths only: `next` must never send the browser to another origin. Resolved the way
+  // the browser will (it drops tabs and newlines, reads `\` as `/`), then compared by origin.
+  function sameOrigin(raw) {
+    try {
+      const u = new URL(raw, page.url.origin);
+      return u.origin === page.url.origin && raw.startsWith('/') ? u.pathname + u.search + u.hash : '/';
+    } catch (_) {
+      return '/';
+    }
+  }
+  const next = sameOrigin(rawNext);
 
   let password = $state('');
   let error = $state('');

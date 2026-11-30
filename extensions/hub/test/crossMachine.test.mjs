@@ -93,9 +93,11 @@ describe('machine tools', () => {
     } finally {
       setFlags({ multiMachine: true, multiMachineDrive: true });
     }
-    // An extension may not import another's files: the shared tool file is copied, byte for byte.
-    expect(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'node', 'lib', 'machineTools.cjs'), 'utf8'))
-      .toBe(fs.readFileSync(path.join(import.meta.dirname, '..', 'lib', 'machineTools.cjs'), 'utf8'));
+    // An extension may not import another's files: the shared files are copied, byte for byte.
+    for (const f of ['machineTools.cjs', 'hubUrl.js']) {
+      expect(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'node', 'lib', f), 'utf8'), f)
+        .toBe(fs.readFileSync(path.join(import.meta.dirname, '..', 'lib', f), 'utf8'));
+    }
   });
 
   it('call the hub routes on the hub, the upstream routes on a node, with the caller key', async () => {

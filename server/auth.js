@@ -357,6 +357,11 @@ const isExemptPath = (p) => EXEMPT_PATHS.has(p) || EXEMPT_PREFIXES.some((x) => p
 const isApiPath = (p) => p === '/api' || p.startsWith('/api/');
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+// A hub's per-machine API (`/n/<node>/api/…`, server/machineProxy.js) is guarded as the API it
+// proxies: its own rules (a read-only token, a node's credentials) apply to what lies behind it.
+// Anything else under /n/ is guarded as itself (a page, so the login redirect applies).
+const guardPath = (p) => (p.startsWith('/n/') ? (/^\/n\/[^/]+(\/api(?:\/.*)?)$/.exec(p)?.[1] ?? p) : p);
+
 /**
  * What to do with a request. Pure.
  *   { allow: true }
@@ -430,17 +435,53 @@ function canChangeAuth({ mode, principal, event }) {
   return isLoopback(clientAddressOf(event)) && !isProxied(event);
 }
 
-// What a failed login is counted against: the caller's address, or, when the caller is this machine
-// with forwarding headers (a reverse proxy on the same host), the client it forwards for. Otherwise
-// every client behind the proxy shares one counter and anyone can lock the owner out. X-Real-IP, then
-// the LAST X-Forwarded-For entry: the one the proxy wrote (earlier entries come from the client).
-function rateKeyOf(event) {
+// The proxies whose X-Forwarded-For is believed: loopback (a reverse proxy on this host), plus
+// HOOKED_TRUSTED_PROXIES, a comma list of addresses or CIDR ranges (the Helm chart sets the cluster's
+// private ranges when its ingress is on: there the peer is always the ingress pod).
+function parseIp(raw) {
+  const a = String(raw || '').trim().replace(/^\[|\]$/g, '').replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/, '$1');
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
+  if (v4) {
+    const parts = v4.slice(1).map(Number);
+    if (parts.some((n) => n > 255)) return null;
+    return { bits: 32, value: parts.reduce((acc, n) => (acc << 8n) | BigInt(n), 0n) };
+  }
+  if (!a.includes(':') || !/^[0-9a-f:]+$/i.test(a)) return null;
+  const [head, tail = ''] = a.split('::');
+  const h = head ? head.split(':') : [];
+  const t = a.includes('::') && tail ? tail.split(':') : [];
+  if (!a.includes('::') && h.length !== 8) return null;
+  const groups = [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return null;
+  return { bits: 128, value: groups.reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g, 16)), 0n) };
+}
+
+function inRange(addr, range) {
+  const [base, len] = String(range).trim().split('/');
+  const ip = parseIp(addr);
+  const net = parseIp(base);
+  if (!ip || !net || ip.bits !== net.bits) return false;
+  const n = len === undefined ? net.bits : Number(len);
+  if (!Number.isInteger(n) || n < 0 || n > net.bits) return false;
+  const shift = BigInt(net.bits - n);
+  return (ip.value >> shift) === (net.value >> shift);
+}
+
+function trustedProxy(addr, env = process.env) {
+  if (isLoopback(addr)) return true;
+  return String(env.HOOKED_TRUSTED_PROXIES || '').split(',').map((x) => x.trim()).filter(Boolean).some((r) => inRange(addr, r));
+}
+
+// What a failed attempt (password, pairing code, enrolment code) is counted against: the caller's
+// address, or, behind a trusted proxy, the client it forwards for: the LAST X-Forwarded-For entry,
+// the one that proxy wrote (earlier entries come from the client). Otherwise every client behind the
+// proxy shares one counter and anyone can lock the owner out. X-Real-IP is not read: a proxy that
+// does not overwrite it (Caddy's default) would let a client pick a fresh key on every attempt.
+function rateKeyOf(event, env = process.env) {
   const peer = clientAddressOf(event);
-  if (!isLoopback(peer) || !isProxied(event)) return peer;
-  const h = event.request.headers;
-  const real = (h.get('x-real-ip') || '').trim();
-  const fwd = (h.get('x-forwarded-for') || '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) || '';
-  return real || fwd ? `fwd:${real || fwd}` : peer;
+  if (!trustedProxy(peer, env)) return peer;
+  const fwd = (event.request.headers.get('x-forwarded-for') || '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) || '';
+  return fwd ? `fwd:${fwd}` : peer;
 }
 
 // ─── what the guard learnt about a request ────────────────────────────────────────────────
@@ -522,7 +563,7 @@ export {
   createDeviceToken, listDeviceTokens, revokeDeviceToken, verifyDeviceToken, internalToken,
   registerTokenVerifier, unregisterTokenVerifier,
   rememberRequest, principalOf, requestAddress, requestRateKey, isOwner,
-  authenticate, hasScope, isLoopback, canManageCredentials, canChangeAuth, rateKeyOf, clientAddressOf, originMatches, isExemptPath, guardDecision,
+  authenticate, hasScope, isLoopback, canManageCredentials, canChangeAuth, rateKeyOf, inRange, guardPath, clientAddressOf, originMatches, isExemptPath, guardDecision,
   loginAllowed, noteLoginFailure, noteLoginSuccess,
   exposureWarning, accessControlOn, isAccessControlPath,
 };

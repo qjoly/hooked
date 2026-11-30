@@ -336,7 +336,7 @@ export async function runJoin(argv, { env = process.env, out = console.log, err 
   const st = last.info?.hub?.status;
   if (st === 'direct') out(`Direct mode active: ${hubUrl} calls this node at ${direct?.url || '(its URL)'}. Check the hub's Machines page for its status.`);
   else if (st === 'connected') out(`Tunnel connected to ${hubUrl}.`);
-  else if (last.status === 404) out('The node module is off on this hooked (Modules card): switch it on to connect.');
+  else if (last.status === 404) out('The node extension is off on this hooked (Settings → Extensions): switch it on to connect.');
   else out(`Tunnel not connected yet (status: ${st || 'unknown'}). Check \`mise run hub-status\` and hooked's logs.`);
   return 0;
 }

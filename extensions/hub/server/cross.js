@@ -3,12 +3,12 @@
  * this hub's own (extensions/hub/tools.cjs) or a node's (extensions/node/server/upstream.js, with the
  * node's token). Every call lands in the journal (journal.js).
  *
- * Why not /n/<machine>/api/…: that proxy (proxy.js) refuses node principals by design (a machine
+ * Why not /n/<machine>/api/…: that proxy (server/machineProxy.js, core) refuses node principals by design (a machine
  * never goes through its hub for the dashboard), and the journal must see the calls. This route
  * lives under /api/hub, which the remote routing never touches (server/remoteRoute.js NEVER_ROUTED).
  *
  * Rules:
- *   - the route only exists while the multiMachineDrive flag is on (api.js: gatedFlag);
+ *   - the route only exists while the multiMachineDrive flag is on (api.js: driveOff);
  *   - a node principal needs the owner's cross-node grant (nodes.json `crossNode`; the verifier
  *     then gives it the 'cross-node' scope, and guardDecision lets it through). A node token without
  *     the grant is refused here too, so the rule holds with auth off;

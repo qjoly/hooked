@@ -22,7 +22,7 @@
  * once a session source is registered, so a hooked without nodes never gets here.
  */
 import { createHash } from 'node:crypto';
-import { DROP_RESPONSE_HEADERS } from './relayPolicy.js';
+import { DROP_RESPONSE_HEADERS, hardenRelayedHeaders } from './relayPolicy.js';
 
 const ID_KEYS = ['id', 'session', 'sessionId', 'resumeId'];
 // Body-only keys that name a session on some routes (never read from the query).
@@ -60,12 +60,15 @@ function wantsBody(method, contentType) {
  * `query`: URLSearchParams (or anything with get()); `body`: the parsed JSON body, or null;
  * `ownerOf(id)` → node id | null; `labelOf(node)` → its label; `drive`: multiMachineDrive is on (a
  * boolean, or a function only called for a write to a remote session);
- * `principal`: the authenticated caller (a node never gets routed onwards).
+ * `principal`: the authenticated caller; `viaHub`: the request came from this machine's own hub (a
+ * tunnelled request, marked `x-hooked-via: hub` by the node's tunnel client). Neither a machine nor
+ * this machine's hub is ever routed onwards: a hub that is also a node of another hub must not let
+ * the hub above drive its own machines with its trust.
  */
-function remoteRouteDecision({ method = 'GET', pathname = '/', query = null, body = null, ownerOf, labelOf = (n) => n, drive = false, principal = null }) {
+function remoteRouteDecision({ method = 'GET', pathname = '/', query = null, body = null, ownerOf, labelOf = (n) => n, drive = false, principal = null, viaHub = false }) {
   const LOCAL = { action: 'local' };
   if (!routable(pathname) || typeof ownerOf !== 'function') return LOCAL;
-  if (principal && principal.kind === 'node') return LOCAL;
+  if (viaHub || (principal && (principal.kind === 'node' || principal.kind === 'hub'))) return LOCAL;
   const b = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
   const owner = (id) => (id ? ownerOf(id) ?? null : null);
 
@@ -130,11 +133,13 @@ function forwardRequestHeaders(headers) {
 }
 
 // A node's answer as the browser gets it: body streamed as is, minus the hop-by-hop and framing
-// headers that described the node's connection, not this one (server/relayPolicy.js).
+// headers that described the node's connection, not this one, and unable to run anything on this
+// origin (server/relayPolicy.js: hardenRelayedHeaders). Every relay to a browser goes through here.
 
 function relayResponse(res) {
   const headers = new Headers(res.headers);
   for (const k of DROP_RESPONSE_HEADERS) headers.delete(k);
+  hardenRelayedHeaders(headers);
   const empty = [101, 204, 205, 304].includes(res.status);
   return new Response(empty ? null : res.body, { status: res.status, statusText: res.statusText, headers });
 }
@@ -177,6 +182,7 @@ async function routeRemoteRequest(event, { ownerOf, sourceRequest, labelOf, driv
   const d = remoteRouteDecision({
     method: req.method, pathname, query: searchParams, body, ownerOf, labelOf, drive,
     principal: event.locals?.principal ?? null,
+    viaHub: (req.headers.get('x-hooked-via') || '').toLowerCase() === 'hub',
   });
   if (d.action === 'local') return null;
   if (d.action === 'refuse') return jsonError(d.status, d.error);

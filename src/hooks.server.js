@@ -3,7 +3,7 @@ import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
 import { readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startAutoCompactScheduler, applyGitSyncSetting, loadExternalEngines, bootExtensions, extensionsAfterResume, setExtensionsNotifier, startSessionSchedules } from '#lib/server/core.js';
 import { broadcastEvent } from '#lib/server/live.js';
-import { authMode, authenticate, rememberRequest, guardDecision, exposureWarning, accessControlOn, isAccessControlPath } from '#server/auth.js';
+import { authMode, authenticate, rememberRequest, guardPath, guardDecision, exposureWarning, accessControlOn, isAccessControlPath } from '#server/auth.js';
 import { hasSessionSources, ownerOf, sourceRequest, listSessionSources, localIdsKnown, mergeRemoteSessions, onSourceTick } from '#server/sessionSources.js';
 import { buildSessionsWarm } from '#server/stats.js';
 import { routeRemoteRequest, mergedMapKey, withMergedMap, invalidateMachineMaps } from '#server/remoteRoute.js';
@@ -79,8 +79,6 @@ startSessionSchedules({ service: !dev || !!process.env.HOOKED_MODE });
   if (warning) console.warn(warning);
 }
 
-// A hub's per-machine API shim (`/n/<node>/api/…`, src/routes/n) is guarded as the API it proxies.
-const guardPath = (p) => (p.startsWith('/n/') ? (/^\/n\/[^/]+(\/api(?:\/.*)?)$/.exec(p)?.[1] ?? p) : p);
 
 // Authentication (settings → auth, server/auth.js). With auth 'off' every request goes through as
 // before; `locals.principal` is still filled when the request carries credentials.

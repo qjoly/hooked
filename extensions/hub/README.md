@@ -230,7 +230,7 @@ see `guardDecision` in `server/auth.js`. The one exception is the cross-node gra
   - **Merged maps (driving on):** `GET /api/tags` / `/api/session-meta`, and the answer of any write
     to them, carry every machine's entries for its own sessions (`withMergedMap`): a machine's map
     is fetched with a 3 s budget, its last known one kept when it does not answer.
-- `/n/<node>/api/…` (`server/proxy.js`): a machine's own API, for calls naming no session (its
+- `/n/<node>/api/…` (`server/machineProxy.js`, core): a machine's own API, for calls naming no session (its
   providers, profiles, defaults, capabilities, a terminal id, an image upload, a launch). Reads
   always; writes once `multiMachineDrive` is on, never `open-editor` / `open-ghostty` /
   `pick-folder` (they open something on that machine). `auth/*`, `hub/*` and `node/*` are refused,
@@ -278,8 +278,8 @@ are module tools.
 | `POST /api/hub/nodes/cross-node` `{ id, on }` | owner | grant / withdraw a tunnel node → `{ ok, id, crossNode }`; 400 / 404 |
 | `GET /api/hub/journal?limit=` | owner | `{ ok, entries: [{ at, caller, machine, method, path, status }] }`, newest first |
 
-All three answer 404 while `multiMachineDrive` is off (`gatedFlag`). Why not `/n/<machine>/api/…`:
-`proxy.js` refuses node principals (a machine never goes through its hub for the dashboard), and
+All three answer 404 while `multiMachineDrive` is off (`api.js`). Why not `/n/<machine>/api/…`:
+`server/machineProxy.js` refuses node and hub principals (a machine never goes through its hub for the dashboard), and
 the journal has to see the calls; `/api/hub/*` is never routed onwards by `server/remoteRoute.js`.
 `cross` refuses `/api/auth`, `/api/hub`, `/api/node` on the target (like `/n/`), unknown machines
 (404) and `..`. The target applies its own rules on top (`extensions/node/server/filter.js`: its

@@ -292,3 +292,20 @@ describe('merged maps: cache and validator', () => {
     expect(changed.status).toBe(200);
   });
 });
+
+describe('a hub that is also a node of another hub', () => {
+  it('never routes its own hub\'s requests onwards to its machines', async () => {
+    const { remoteRouteDecision } = await import('../server/remoteRoute.js');
+    const base = { method: 'GET', pathname: '/api/session', query: new URLSearchParams('id=s1'), ownerOf: () => 'c', drive: true };
+    expect(remoteRouteDecision(base)).toEqual({ action: 'forward', node: 'c' });
+    expect(remoteRouteDecision({ ...base, principal: { kind: 'hub', id: 'a', scopes: [] } })).toEqual({ action: 'local' });
+    expect(remoteRouteDecision({ ...base, viaHub: true })).toEqual({ action: 'local' });
+  });
+
+  it('refuses its hub the per-machine API', async () => {
+    const { proxyRequest } = await import('../server/machineProxy.js');
+    const ev = (principal, headers = {}) => ({ params: { node: 'c', path: 'sessions' }, url: new URL('http://b/n/c/api/sessions'), request: new Request('http://b/n/c/api/sessions', { headers }), locals: { principal } });
+    expect((await proxyRequest(ev({ kind: 'hub', id: 'a', scopes: [] }))).status).toBe(403);
+    expect((await proxyRequest(ev(null, { 'x-hooked-via': 'hub' }))).status).toBe(403);
+  });
+});

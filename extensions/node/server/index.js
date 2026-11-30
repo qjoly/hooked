@@ -1,6 +1,6 @@
 /*
- * The node module's lifecycle (cf. server/modules.js). The core only starts it while the module is
- * on AND the multiMachine feature flag is on (manifest `flag`), and stops it when either goes off.
+ * The node extension's lifecycle (docs/extensions.md): started while the extension is switched on,
+ * stopped when it goes off or is updated.
  *
  * start: read hub.json (+ environment, config.js) and open the tunnel to the hub (tunnel.js). No
  * config: the module stays idle, nothing connects. stop: the tunnel closes, requests in flight are

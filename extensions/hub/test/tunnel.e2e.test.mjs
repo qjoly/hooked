@@ -59,7 +59,7 @@ function startLocal() {
       res.on('close', () => { clearInterval(t); localState.streamsClosed++; });
       return;
     }
-    if (req.url === '/api/echo' && req.method === 'POST') {
+    if (req.url === '/api/reply' && req.method === 'POST') {
       const chunks = [];
       req.on('data', (c) => chunks.push(c));
       req.on('end', () => {
@@ -182,7 +182,7 @@ describe.each(['auto', 'chunk'])('tunnel end to end (upload %s)', (upload) => {
   it('refuses a write in V1 (multiMachineDrive off on the node), and a path outside the API', async () => {
     const c = client({ upload });
     await connected(c);
-    const w = await transport().request('POST', '/api/echo', { body: 'hello', headers: { 'content-type': 'text/plain' } });
+    const w = await transport().request('POST', '/api/reply', { body: 'hello', headers: { 'content-type': 'text/plain' } });
     expect(w.status).toBe(403);
     expect((await w.json()).error).toMatch(/multiMachineDrive/);
     const t = await transport().request('GET', '/api/hub/tunnel');
@@ -196,9 +196,9 @@ describe.each(['auto', 'chunk'])('tunnel end to end (upload %s)', (upload) => {
     await connected(c);
     const big = Buffer.alloc(100 * 1024, 'x');
     big.write('HEAD', 0);
-    const r = await transport().request('POST', '/api/echo', { body: big, headers: { 'content-type': 'application/octet-stream' } });
+    const r = await transport().request('POST', '/api/reply', { body: big, headers: { 'content-type': 'application/octet-stream' } });
     expect(await r.json()).toEqual({ length: big.length, head: 'HEAD' });
-    const small = await transport().request('POST', '/api/echo', { body: 'abcdef' });
+    const small = await transport().request('POST', '/api/reply', { body: 'abcdef' });
     expect(await small.json()).toEqual({ length: 6, head: 'abcd' });
   });
 

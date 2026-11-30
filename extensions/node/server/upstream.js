@@ -8,7 +8,7 @@
  *
  * Nothing else is forwarded. The hub decides the rest: the owner's cross-node grant for this node,
  * its own multiMachineDrive, then the target machine's rules. The route only exists while this
- * node's multiMachineDrive flag is on (api.js: gatedFlag), and answers 503 while the node has no hub.
+ * node's multiMachineDrive flag is on (api.js), and answers 503 while the node has no hub.
  */
 import { core } from './core.js';
 

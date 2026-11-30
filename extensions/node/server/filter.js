@@ -12,10 +12,14 @@
  *   - bypassPermissions: a body setting that mode (a mode switch `{ id, mode }`, a launch or a fork
  *     `{ permissionMode }`) needs allow.bypassPermissions. A value elsewhere in the body that is
  *     exactly the mode's name counts too (conservative); a prompt that merely mentions it does not.
- *   - some writes are never relayed, whatever `allow` says: what configures or runs code on this
- *     machine, or acts with its identities (settings, MCP servers, plugins, providers, profiles and
- *     accounts, hooked's own git checkout, GitHub, Grafana, a Claude Code upgrade). Scheduled and
- *     pipelined sessions (cron, flows) count as launches.
+ *   - a write is relayed only when it acts on a session (WRITE_ALLOWED, or a GUARDED route its
+ *     `allow` opens). Anything else is refused whatever `allow` says: what configures or runs code
+ *     on this machine or acts with its identities (settings, extensions and their settings, MCP
+ *     servers, plugins, providers, profiles and accounts, pi accounts, hooked's own git checkout,
+ *     GitHub, a Claude Code upgrade), what opens a window here, and every route that is not listed,
+ *     an extension's or a future one's included (extensions/node/test/filterRoutes.test.mjs keeps
+ *     the core's routes classified). Forks, scheduled and pipelined sessions (cron, flows) count as
+ *     launches; auto-approving escalations counts as bypassPermissions.
  */
 
 import { core } from './core.js';
@@ -25,16 +29,18 @@ const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
 // Never reachable from the hub, whatever the method: the hub's own routes, this node's link to its
 // hub (an upstream call would leave under this node's name and grants), and the credentials.
 const BLOCKED = ['/api/hub', '/api/node', '/api/auth'];
-// Writes never relayed (reads stay allowed: the hub's pickers show them). See the header comment.
-const WRITE_BLOCKED = [
-  '/api/settings', '/api/mcp', '/api/plugins', '/api/providers', '/api/profiles', '/api/account',
-  '/api/git', '/api/github', '/api/grafana', '/api/warmup', '/api/digest', '/api/restore',
-  '/api/pick-folder', '/api/open-editor', '/api/open-ghostty', '/api/modules', '/api/remote-control',
+// The writes the hub may relay, besides the GUARDED ones: acting on a session (reading stays open,
+// the hub's pickers show this machine's projects and settings). See the header comment.
+const WRITE_ALLOWED = [
+  '/api/reply', '/api/interrupt', '/api/kill', '/api/mode', '/api/model', '/api/plan', '/api/review',
+  '/api/session-meta', '/api/session-schedules', '/api/tags', '/api/upload-image', '/api/delete',
+  '/api/resync', '/api/pr-approval', '/api/worktrees', '/api/claude',
 ];
 const GUARDED = [
   { key: 'terminal', match: (p) => p === '/api/terminal' || p.startsWith('/api/terminal/') || p.startsWith('/api/terminal-') },
   { key: 'runCommand', match: (p) => p === '/api/run-command' || p.startsWith('/api/run-command/') },
-  { key: 'launch', match: (p) => ['/api/launch', '/api/cron', '/api/flows'].some((b) => p === b || p.startsWith(b + '/')) },
+  { key: 'launch', match: (p) => ['/api/launch', '/api/fork', '/api/cron', '/api/flows'].some((b) => p === b || p.startsWith(b + '/')) },
+  { key: 'bypassPermissions', match: (p) => p === '/api/auto-approve' },
 ];
 const under = (p, list) => list.some((b) => p === b || p.startsWith(b + '/'));
 
@@ -67,11 +73,10 @@ function checkRequest({ method = 'GET', path } = {}, { allow = {}, drive = false
   // Reading this node's info (id, version) is harmless and lets the hub show it.
   const infoRead = p === '/api/node/info' && SAFE.has(m);
   if (under(p, BLOCKED) && !infoRead) return refuse(403, 'this path is not reachable from the hub');
-  if (!SAFE.has(m) && under(p, WRITE_BLOCKED)) return refuse(403, 'the hub may not change this node\'s configuration (settings, MCP, plugins, providers, accounts, git, GitHub)');
-  for (const g of GUARDED) {
-    if (g.match(p) && allow[g.key] !== true) return refuse(403, `this node does not allow ${g.key} from the hub (hub.json allow.${g.key})`);
-  }
+  const guard = GUARDED.find((g) => g.match(p));
+  if (guard && allow[guard.key] !== true) return refuse(403, `this node does not allow ${guard.key} from the hub (hub.json allow.${guard.key})`);
   if (!SAFE.has(m) && !drive) return refuse(403, 'remote driving is off on this node (feature flag multiMachineDrive)');
+  if (!SAFE.has(m) && !guard && !under(p, WRITE_ALLOWED)) return refuse(403, 'the hub may only act on sessions here, not change this node\'s configuration, accounts or extensions');
   return null;
 }
 
@@ -120,4 +125,5 @@ function responseHeaders(headers) {
   return out;
 }
 
-export { checkRequest, checkBody, forwardHeaders, responseHeaders, cleanPathname };
+export {
+  WRITE_ALLOWED, GUARDED, checkRequest, checkBody, forwardHeaders, responseHeaders, cleanPathname };

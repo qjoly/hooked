@@ -124,3 +124,20 @@ describe('local sessions always win', () => {
     expect(ownerOf('nowhere')).toBeNull();
   });
 });
+
+describe('two machines announcing the same session id', () => {
+  it('leave it to the first online machine; the second neither owns nor lists it', async () => {
+    const r = await import('../server/sessionSources.js');
+    for (const s of r.listSessionSources()) r.unregisterSessionSource(s.id);
+    const src = (ids) => ({ label: 'x', status: () => 'online', list: () => ids.map((id) => ({ id })), request: async () => new Response('{}') });
+    r.registerSessionSource('a', src(['s1', 'a-only']));
+    r.registerSessionSource('evil', src(['s1', 'evil-only']));
+    const ids = r.remoteSessions().map((s) => `${s.node}:${s.id}`);
+    expect(ids).toEqual(['a:s1', 'a:a-only', 'evil:evil-only']);
+    expect(r.ownerOf('s1')).toBe('a');
+    r.unregisterSessionSource('a');
+    r.remoteSessions();
+    expect(r.ownerOf('s1')).toBe('evil'); // the first owner left: no longer a takeover
+    r.unregisterSessionSource('evil');
+  });
+});

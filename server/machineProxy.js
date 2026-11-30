@@ -30,7 +30,11 @@ async function proxy(event) {
   const req = event.request;
   const method = req.method.toUpperCase();
   const read = method === 'GET' || method === 'HEAD';
-  if (event.locals?.principal?.kind === 'node') return fail(403, 'a machine cannot go through its hub');
+  // Neither a machine of this hub, nor this machine's own hub when it is also a node of another
+  // (a direct-mode 'hub' principal, or a tunnelled request marked x-hooked-via: hub).
+  const kind = event.locals?.principal?.kind;
+  if (kind === 'node') return fail(403, 'a machine cannot go through its hub');
+  if (kind === 'hub' || (req.headers.get('x-hooked-via') || '').toLowerCase() === 'hub') return fail(403, 'a hub cannot reach the machines of the machines it drives');
   const allowed = read && READABLE.test(path);
   if (path.split('/').some((seg) => seg === '..' || seg === '.') || (REFUSED.test(path) && !allowed)) return fail(403, 'not available through the hub');
   const source = listSessionSources().find((s) => s.id === node);

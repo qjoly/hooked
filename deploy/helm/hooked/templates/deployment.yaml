@@ -92,6 +92,10 @@ spec:
                   name: {{ $ref.secret }}
                   key: {{ $ref.key }}
             {{- end }}
+            {{- with (.Values.trustedProxies | default (ternary "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7" "" .Values.ingress.enabled)) }}
+            - name: HOOKED_TRUSTED_PROXIES
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.che.enabled }}
             - name: HOOKED_CHE_NAMESPACE
               value: {{ .Values.che.namespace | default .Release.Namespace | quote }}

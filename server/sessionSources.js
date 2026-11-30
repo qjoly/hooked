@@ -77,11 +77,19 @@ function sourceSessions(id) {
   try { list = src.list(); } catch (_) { list = []; }
   if (!Array.isArray(list)) list = [];
   const label = sourceLabel(id);
-  const out = list.filter((s) => s && typeof s.id === 'string').map((s) => ({ ...s, node: id, nodeLabel: label }));
+  let out = list.filter((s) => s && typeof s.id === 'string').map((s) => ({ ...s, node: id, nodeLabel: label }));
+  // An id another online machine already owns stays with it (first claim wins): a machine
+  // announcing the ids of another's sessions (a bug, or a hostile machine such as a workspace on an
+  // untrusted repo) must not get their replies and reads routed to it, nor show twice in the list.
+  const takenElsewhere = (sid) => {
+    const cur = REG.owner.get(sid);
+    return cur != null && cur !== id && REG.sources.has(cur) && sourceStatus(cur) === 'online';
+  };
+  out = out.filter((s) => !takenElsewhere(s.id));
   if (status === 'online') {
     for (const [sid, owner] of REG.owner) if (owner === id) REG.owner.delete(sid);
-    // A remote session never takes over a local one: a machine announcing the id of a session that
-    // runs here (a bug, or a hostile node) must not have that session's requests routed to it.
+    // A remote session never takes over a local one either: a machine announcing the id of a session
+    // that runs here must not have that session's requests routed to it.
     for (const s of out) if (!REG.localIds?.has(s.id)) REG.owner.set(s.id, id);
   }
   return out;

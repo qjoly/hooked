@@ -21,7 +21,7 @@ const applyChe = () => (flag('cheWorkspaces') ? cheStart() : cheStop());
 export default {
   start(ctx) {
     useHubContext(ctx);
-    startHub({ service: ctx.service });
+    startHub();
     try {
       nodes.startNodes();
     } catch (e) {
@@ -30,6 +30,11 @@ export default {
     }
     LIFE.aggregator = createAggregator({ nodes });
     LIFE.aggregator.start();
+    // Whoever reaches this hub drives its machines (within each machine's own rules): say it loudly
+    // when nothing asks who they are.
+    if (ctx.authMode() === 'off' && nodes.listNodes().length) {
+      ctx.log(`WARNING: ${nodes.listNodes().length} machine(s) enrolled and authentication is off: anyone who reaches this hub can read and drive their sessions. Turn it on in Settings → Access.`);
+    }
     applyChe();
   },
   stop() {
