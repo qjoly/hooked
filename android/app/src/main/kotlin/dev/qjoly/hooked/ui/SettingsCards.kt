@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -48,6 +49,8 @@ import dev.qjoly.hooked.data.LAUNCH_MODES
 import dev.qjoly.hooked.data.NAV_PAGES
 import dev.qjoly.hooked.data.PermissionMode
 import dev.qjoly.hooked.data.SESSION_MENU
+import dev.qjoly.hooked.data.BuildRelation
+import dev.qjoly.hooked.data.BuildRow
 import dev.qjoly.hooked.data.TAG_HUE_COUNT
 import dev.qjoly.hooked.data.UpdateStatus
 import dev.qjoly.hooked.data.WEEK_DAYS
@@ -55,6 +58,8 @@ import dev.qjoly.hooked.data.arr
 import dev.qjoly.hooked.data.bool
 import dev.qjoly.hooked.data.boolOr
 import dev.qjoly.hooked.data.branchChips
+import dev.qjoly.hooked.data.buildRowLabel
+import dev.qjoly.hooked.data.buildRows
 import dev.qjoly.hooked.data.cleanupReport
 import dev.qjoly.hooked.data.flatModels
 import dev.qjoly.hooked.data.get
@@ -79,6 +84,7 @@ import dev.qjoly.hooked.ui.kit.Corners
 import dev.qjoly.hooked.ui.kit.KButton
 import dev.qjoly.hooked.ui.kit.KTextInput
 import dev.qjoly.hooked.ui.kit.Lucide
+import dev.qjoly.hooked.ui.kit.Pill
 import dev.qjoly.hooked.ui.kit.Scheme
 import dev.qjoly.hooked.ui.kit.Size
 import dev.qjoly.hooked.ui.kit.TagPill
@@ -110,6 +116,9 @@ private fun FieldSave(value: String, onChange: (String) -> Unit, placeholder: St
 internal fun UpdatesCard(app: AppModel) {
     val ctx = LocalContext.current
     val status = app.updateStatus
+    val rows = buildRows(app.updates, app.ownBuild)
+    var othersOpen by rememberSaveable { mutableStateOf(false) }
+    val open: (String) -> Unit = { url -> if (!openDownload(ctx, url)) app.say("✗ Could not open the download") }
     SetCard("UPDATES") {
         SetLine("This build") {
             Text(ownVersionLabel(app.ownVersionName, app.ownBuild), style = k.ty.mono, color = k.c.muted, maxLines = 1)
@@ -121,11 +130,7 @@ internal fun UpdatesCard(app: AppModel) {
             status.warning?.let { UpdateWarning(it) }
             // The browser downloads the APK and the system installer takes over: no install permission needed here.
             SetLine("Download update", "Opens the APK in your browser. Android then asks to install it over this app.") {
-                KButton(
-                    "Download update",
-                    { if (!openDownload(ctx, status.apk.url)) app.say("✗ Could not open the download") },
-                    variant = Variant.CONTRAST, size = Size.REGULAR, icon = Lucide.ArrowUp,
-                )
+                KButton("Download update", { open(status.apk.url) }, variant = Variant.CONTRAST, size = Size.REGULAR, icon = Lucide.ArrowUp)
             }
         }
         SetLine("Check for updates", "The service looks for a new build on GitHub once an hour. This asks it to look now.") {
@@ -135,6 +140,35 @@ internal fun UpdatesCard(app: AppModel) {
                 variant = Variant.OUTLINE, size = Size.REGULAR, icon = Lucide.Restart, enabled = !app.updatesChecking,
             )
         }
+        if (rows.isNotEmpty()) {
+            SetLine("Other builds", "The builds kept on GitHub, newest first. Open one to install it in place of this one.") {
+                KButton(
+                    if (othersOpen) "Hide" else "Show ${rows.size}",
+                    { othersOpen = !othersOpen },
+                    variant = Variant.OUTLINE, size = Size.REGULAR, icon = if (othersOpen) Lucide.ChevronUp else Lucide.ChevronDown,
+                )
+            }
+            if (othersOpen) rows.forEach { row -> BuildRowItem(row) { open(row.apk.url) } }
+        }
+    }
+}
+
+/** One kept build: where it stands against this app, and under it what the user has to know before opening it. */
+@Composable
+private fun BuildRowItem(row: BuildRow, onOpen: () -> Unit) {
+    Column(Modifier.fillMaxWidth().topRule(k.c.border).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(buildRowLabel(row.release), style = k.ty.mono, color = k.c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            when (row.relation) {
+                BuildRelation.CURRENT -> Pill(BuildRelation.CURRENT.label, k.c.success.fg, k.c.success.bg)
+                BuildRelation.NEWER -> Pill(BuildRelation.NEWER.label, k.c.info.fg, k.c.info.bg)
+                BuildRelation.OLDER -> Pill(BuildRelation.OLDER.label, k.c.muted, k.c.chip)
+                null -> {}
+            }
+            KButton("Open", onOpen, variant = Variant.OUTLINE, size = Size.REGULAR, icon = Lucide.Link)
+        }
+        row.note?.let { Text(it, style = k.ty.textSmall, color = k.c.warning.fg) }
+        row.warning?.let { Text(it, style = k.ty.textSmall, color = k.c.warning.fg) }
     }
 }
 

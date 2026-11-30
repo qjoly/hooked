@@ -56,13 +56,40 @@ data class ServerBuild(val commit: String?, val build: Long?, val builtAt: Long?
     }
 }
 
-/** `{ latest, server, serverBehind, checkedAt, error }`. `latest` is null when the service never reached GitHub. */
+/**
+ * One kept build of `releases`, which the user may pick instead of the latest. `apk` is null when the
+ * build holds no Android asset, or one whose URL is not a GitHub release download.
+ */
+data class ReleaseBuild(
+    val tag: String,
+    val build: Long,
+    val commit: String,
+    val builtAt: Long,
+    val date: String?,
+    val releaseUrl: String?,
+    val apk: UpdateAsset?,
+) {
+    companion object {
+        /** Null for an entry without a tag, a build number, a commit or a build time: it cannot be told apart. */
+        fun of(j: JsonElement?): ReleaseBuild? {
+            val tag = j["tag"].text ?: return null
+            val build = j["build"].dbl?.toLong() ?: return null
+            val commit = j["commit"].text ?: return null
+            val builtAt = j["builtAt"].dbl?.toLong() ?: return null
+            val apk = UpdateAsset.of(j["assets"][ANDROID_ASSET])?.takeIf { isGithubDownload(it.url) }
+            return ReleaseBuild(tag, build, commit, builtAt, j["date"].text, j["releaseUrl"].text, apk)
+        }
+    }
+}
+
+/** `{ latest, server, serverBehind, releases, checkedAt, error }`. `latest` is null when the service never reached GitHub. */
 data class UpdatesAnswer(
     val latest: LatestBuild?,
     val server: ServerBuild?,
     val serverBehind: Boolean?,
     val checkedAt: Long?,
     val error: String?,
+    val releases: List<ReleaseBuild> = emptyList(),
 ) {
     companion object {
         fun of(j: JsonElement?) = UpdatesAnswer(
@@ -72,6 +99,8 @@ data class UpdatesAnswer(
             serverBehind = (j["serverBehind"] as? JsonPrimitive)?.booleanOrNull,
             checkedAt = j["checkedAt"].dbl?.toLong(),
             error = j["error"].text,
+            // A missing, null or malformed list is an empty one, and a bad entry only loses itself.
+            releases = j["releases"].arr.mapNotNull(ReleaseBuild::of),
         )
     }
 }
@@ -131,3 +160,59 @@ fun updatesHint(answer: UpdatesAnswer?, status: UpdateStatus, ownBuild: Long, fa
     }
     return verdict + stale
 }
+
+/** Where a kept build stands against the installed app. Android only installs a higher `versionCode`. */
+enum class BuildRelation(val label: String) {
+    NEWER("Newer"),
+    CURRENT("This build"),
+
+    /** Cannot go over the installed app: it has to be uninstalled first. */
+    OLDER("Older"),
+}
+
+const val OLDER_BUILD_NOTE = "Android only installs a build with a higher version code: uninstall hooked first (its data goes with it)."
+
+/** How many kept builds Settings lists. */
+const val MAX_BUILD_ROWS = 20
+
+/** A development build has no place in the line, so it has no relation: every build is just listed. */
+fun buildRelation(build: Long, ownBuild: Long): BuildRelation? = when {
+    ownBuild < DEV_BUILD_BELOW -> null
+    build > ownBuild -> BuildRelation.NEWER
+    build == ownBuild -> BuildRelation.CURRENT
+    else -> BuildRelation.OLDER
+}
+
+/** The same commit, whether one side gives it short or in full. */
+private fun sameCommit(a: String, b: String) = a.startsWith(b) || b.startsWith(a)
+
+/** The update warning for a chosen build: it was made after the service's own build, from another commit. Unknown means none. */
+fun releaseWarning(release: ReleaseBuild, server: ServerBuild?): String? {
+    if (server == null) return null
+    val commit = server.commit ?: return null
+    val builtAt = server.builtAt ?: return null
+    return if (release.builtAt > builtAt && !sameCommit(release.commit, commit)) serverBehindWarning(commit, release.commit) else null
+}
+
+/** A row of "Other builds": a kept build with an APK, how it stands against this app, and what to tell the user. */
+data class BuildRow(
+    val release: ReleaseBuild,
+    val apk: UpdateAsset,
+    val relation: BuildRelation?,
+    /** Under an older build: it has to be uninstalled first. */
+    val note: String?,
+    val warning: String?,
+)
+
+/** The kept builds that have an Android asset, in the order the service gave them (newest first), at most `limit`. */
+fun buildRows(answer: UpdatesAnswer?, ownBuild: Long, limit: Int = MAX_BUILD_ROWS): List<BuildRow> {
+    if (answer == null) return emptyList()
+    return answer.releases.mapNotNull { r ->
+        val apk = r.apk ?: return@mapNotNull null
+        val relation = buildRelation(r.build, ownBuild)
+        BuildRow(r, apk, relation, if (relation == BuildRelation.OLDER) OLDER_BUILD_NOTE else null, releaseWarning(r, answer.server))
+    }.take(limit)
+}
+
+/** "build 1234 · 2026-11-30 · 76aa759". */
+fun buildRowLabel(release: ReleaseBuild): String = listOfNotNull("build ${release.build}", release.date, release.commit).joinToString(" · ")
