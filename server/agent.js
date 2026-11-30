@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { PORT, PR_GATE_BIN, LAUNCHES_FILE, SESSION_LAUNCH_FILE, DRIVEN_FILE, PERMISSION_MODES, LAUNCH_PERMISSION_MODES } from './config.js';
+import { PORT, LAUNCHES_FILE, SESSION_LAUNCH_FILE, DRIVEN_FILE, PERMISSION_MODES, LAUNCH_PERMISSION_MODES } from './config.js';
 import { findProfile, isValidModelForProfile, sessionEnvFor, planProfileMove, DEFAULT_PROFILE_ID } from './profiles.js';
 import { prepareAccountDir } from './accountDir.js';
 import { injectedMcpFor } from './mcpServers.js';
@@ -425,6 +425,13 @@ function clearPendingAsk(st) {
   st.sdkState = 'running';
   st.busy = true;
 }
+// Pushes the session's live snapshot now, for a change made outside the agent's own loop (a
+// pending ask set by an HTTP route, cf. server/prApprovals.js).
+function notifyAgent(st) {
+  if (!st) return;
+  if (st._emit) st._emit(true);
+  else emitAgent(st.id, () => streamSnapshot(st), true);
+}
 
 // Règle « ne me redemande plus pour ce genre d'appel ». Le bridge du CLI fournit d'ordinaire des
 // `suggestions` toutes prêtes (elles portent le bon `ruleContent`, ex. `Bash(kubectl:*)`) et il faut
@@ -486,8 +493,8 @@ function hookedMcpServer(launchKey) {
   const settings = readSettings();
   if (settings.showWork) env.HOOKED_SHOW_WORK = '1';
   if (settings.featureFlags?.showPanels) env.HOOKED_SHOW_PANELS = '1';
-  if (settings.featureFlags?.sessionSchedules) env.HOOKED_SESSION_SCHEDULES = '1';
-  if (settings.prGate && statSafe(PR_GATE_BIN)?.isFile()) env.HOOKED_PR_GATE = PR_GATE_BIN;
+  if (settings.sessionSchedules !== false) env.HOOKED_SESSION_SCHEDULES = '1';
+  if (settings.prGate) env.HOOKED_PR_GATE = '1';
   // The tools of the extensions switched on, decided now: a session keeps them until it restarts.
   env.HOOKED_EXTENSION_TOOLS = sessionToolFiles('id').join(',');
   return { command: 'node', args: [server], env };
@@ -557,6 +564,8 @@ function handleToolPermission(st, toolName, toolInput, ctx) {
   // `permissionMode: 'bypassPermissions'`, qui décide en amont du callback.
   const HANDOFF = toolName === 'AskUserQuestion' || toolName === 'ExitPlanMode';
   if (st.autoApprove && !HANDOFF) return Promise.resolve({ behavior: 'allow' });
+  // The PR approval is itself the question to the user: asking first whether it may ask is noise.
+  if (toolName === 'mcp__hooked__request_pr_approval') return Promise.resolve({ behavior: 'allow' });
   return new Promise((resolve) => {
     const finish = (result) => { clearPendingAsk(st); resolve(result); };
     if (ctx && ctx.signal) ctx.signal.addEventListener('abort', () => finish(null), { once: true });
@@ -1316,6 +1325,7 @@ function agentPendingAsk(id) {
     kind: a.kind, id: a.id, toolName: a.toolName || null,
     questions, plan: a.plan || null, input: a.input || null,
     reason: a.reason || null, askRule: a.askRule || null,
+    pr: a.pr || null,
   };
 }
 
@@ -1691,6 +1701,16 @@ function answerPendingSelection(id, selections, note, cb) {
     const choice = i === 0 ? 'allow' : i === 1 ? 'allow-always' : i === 2 ? 'deny' : null;
     if (!choice) return cb(err400('invalid permission selection'));
     return answerPermission(id, choice, note, cb);
+  }
+  if (ask.kind === 'pr') {
+    // Same order as the card: Open / Draft / Deny. Title and body stay as asked; edits go
+    // through /api/pr-approval.
+    const first = Array.isArray(selections) ? selections[0] : null;
+    const i = first && Array.isArray(first.indices) ? first.indices[0] : -1;
+    const decision = ['open', 'draft', 'denied'][i];
+    if (!decision) return cb(err400('invalid pull request selection'));
+    ask.resolve({ decision, note: typeof note === 'string' ? note.trim() : '' });
+    return cb(null, { sessionId: id, decision });
   }
   return cb(err400('the pending item is a plan: use /api/plan'));
 }
@@ -2202,7 +2222,7 @@ async function sideFork(id, { prompt, allowTool = () => false, maxTurns = 8, tim
 }
 
 export {
-  agentAlive, agentSession, liveSessionIds, liveSessionCwds,
+  agentAlive, agentSession, liveSessionIds, liveSessionCwds, notifyAgent,
   agentBusy, agentActivity, agentFollowup, agentLastProse, agentMode, agentAutoApprove, agentPendingAsk,
   agentSupportedCommands, agentToolCatalog,
   applyMessage, readLoop, waitForExit, permissionQuestion, handleToolPermission, makeInputQueue, userMessage, parseEnvBlock, loginEnv, withoutServerEnv, hookedMcpServer, sessionIdForLaunchKey,

@@ -118,7 +118,7 @@
     </nav>
     <GhDetail url={ghOpen} onfix={fixCheck} />
   {:else}
-  {#if settings.featureFlags?.sessionSchedules && tasksOf(id).length}
+  {#if settings.sessionSchedules !== false && tasksOf(id).length}
     <SessionSchedules {id} />
   {/if}
   {#if todos.length}

@@ -8,6 +8,7 @@ import { scanSessions, blankSummary } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
 import { engineForSession, providerConfigs } from './providers.js';
 import { repoSlug, worktreeOf } from './git.js';
+import { prApprovalForSession } from './prApprovals.js';
 import { readEvents, lastEventBySession, lastActivityEventBySession, modeForSession, liveQuestionForSession, liveQuestionBySession, livePlanForSession, livePlanBySession, eventSessionMeta, rcSessionIdsFromEvents } from './events.js';
 import { liveStateFor } from './live.js';
 import { profileOfSession, resolveLaunchForSession, agentAlive, agentSession, agentMode, agentAutoApprove, agentBusy, agentActivity, agentFollowup, agentLastProse, agentPendingAsk, agentCacheInfo } from './agent.js';
@@ -213,12 +214,15 @@ function buildSessions() {
     // les demandes de permission d'outil, nouvelles au dashboard) ; sinon on retombe sur les
     // évènements de hooks, seule source pour une session ouverte hors hooked.
     const ask = s.live ? agentPendingAsk(s.id) : null;
-    s.liveQuestion = (ask && ask.kind !== 'plan')
+    s.liveQuestion = (ask && ask.kind !== 'plan' && ask.kind !== 'pr')
       ? { id: ask.id, kind: ask.kind, questions: ask.questions }
       : (questions.get(s.id) || null);
     s.livePlan = (ask && ask.kind === 'plan')
       ? { id: ask.id, plan: ask.plan }
       : (plans.get(s.id) || null);
+    // Pull request waiting for approval (server/prApprovals.js): the session's ask, or one that
+    // could not take the ask slot because another ask held it.
+    s.livePr = s.live ? ((ask && ask.kind === 'pr' && ask.pr) || prApprovalForSession(s.id)) : null;
     // résumé compact de la TodoList (où en est la session) — léger, pour la sidebar.
     s.todo = todoSummary(eng.todos ? eng.todos(s) : null);
   }
@@ -226,7 +230,7 @@ function buildSessions() {
   visible.sort((a, b) => String(b.lastActivity || '').localeCompare(String(a.lastActivity || '')));
   // on n'expose pas byDay en entier dans la liste (lourd) — juste un flag + la question
   // (légère) pour permettre la réponse en 1 clic directement depuis la sidebar.
-  return visible.map(({ byDay, file, pendingQuestion, liveQuestion, livePlan,
+  return visible.map(({ byDay, file, pendingQuestion, liveQuestion, livePlan, livePr,
                          firstPrompt, prLinks, issueLinks, tools, lastPrompt, lastReply, ...rest }) => {
     const question = liveQuestion || pendingQuestion || null;
     // Payload léger pour la LISTE (inbox / board / overview). On retire les champs que seul le
@@ -239,6 +243,7 @@ function buildSessions() {
       lastPrompt: typeof lastPrompt === 'string' ? lastPrompt.slice(0, 160) : lastPrompt,
       lastReply: typeof lastReply === 'string' ? lastReply.slice(0, 240) : lastReply,
       hasQuestion: !!question, question, hasPlan: !!livePlan,
+      hasPr: !!livePr, pr: livePr || null,
     };
   });
 }
@@ -469,12 +474,13 @@ function buildSessionDetail(id) {
   // tmux) : elles arrivent ici sous la même forme qu'une question, options « Allow once / Allow
   // always / Deny ». Sinon (session non pilotée) on retombe sur les hooks puis le transcript.
   const ask = alive ? agentPendingAsk(id) : null;
-  const pendingQuestion = (ask && ask.kind !== 'plan')
+  const pendingQuestion = (ask && ask.kind !== 'plan' && ask.kind !== 'pr')
     ? { id: ask.id, kind: ask.kind, toolName: ask.toolName, questions: ask.questions }
     : (liveQuestionForSession(id) || s.pendingQuestion || null);
   const pendingPlan = (ask && ask.kind === 'plan')
     ? { id: ask.id, plan: ask.plan }
     : livePlanForSession(id);
+  const pendingPr = alive ? ((ask && ask.kind === 'pr' && ask.pr) || prApprovalForSession(id)) : null;
   // statut réel issu de la statusline (effort, rate limits du compte, contexte). Prioritaire.
   const status = sessionStatus(id);
   // Texte d'introduction de la question / du plan en attente.
@@ -515,7 +521,7 @@ function buildSessionDetail(id) {
   const runningCount = bgJobs.filter((j) => j.status === 'running').length;
   const state = withBackgroundState(refined, alive, runningCount, busy);
   return {
-    ...s, pendingQuestion, pendingPlan, pendingLeadIn, changeTurns,
+    ...s, pendingQuestion, pendingPlan, pendingPr, pendingLeadIn, changeTurns,
     state, currentTool: last ? last.tool : null,
     bgJobs,
     // outil en cours, publié par le flux SDK (remplace le gérondif animé du spinner du TUI).

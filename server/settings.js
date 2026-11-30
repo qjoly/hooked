@@ -31,7 +31,6 @@ const STATUS_BAR_KEYS = [
 const FEATURE_FLAGS = [
   'dockActions', // session actions (group, tags, pin, incognito, snooze, archive) at the bottom of the context panel
   'showPanels', // show_panel MCP tool: sandboxed Luau panels in the Rune desktop app; applies from the next launch or resume
-  'sessionSchedules', // scheduled tasks inside a session: /later, the dock card and the agent's schedule tools
 ];
 
 const DEFAULTS = {
@@ -147,6 +146,7 @@ const DEFAULTS = {
   // cleanup.inactiveDays 0 = never (server/worktreeCleanup.js).
   worktrees: { location: '', autoName: true, nameInstructions: '', cleanup: { onArchive: false, inactiveDays: 0 } },
   featureFlags: Object.fromEntries(FEATURE_FLAGS.map((k) => [k, false])),
+  sessionSchedules: true,
 };
 
 // The core pages of the navigation (src/lib/nav.js); extensions bring the others.
@@ -309,6 +309,9 @@ function sanitize(raw) {
     sidebarCache,
     worktrees,
     featureFlags,
+    // Scheduled tasks inside a session (server/sessionSchedules.js): /later, the dock card and the
+    // agent's schedule tools. On by default, out of featureFlags so a stored false flag does not keep it off.
+    sessionSchedules: o.sessionSchedules === undefined ? true : !!o.sessionSchedules,
     speechLang,
     speechEnabled: o.speechEnabled === undefined ? true : !!o.speechEnabled,
     showWork: o.showWork === undefined ? true : !!o.showWork,

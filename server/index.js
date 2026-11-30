@@ -64,6 +64,7 @@ export * from './editor.js';
 export * from './trash.js';
 export * from './worktrees.js';
 export * from './panels.js';
+export * from './prApprovals.js';
 export * from './worktreeCleanup.js';
 export * from './autoPull.js';
 export * from './pi.js';

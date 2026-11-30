@@ -172,15 +172,14 @@ pub mod native {
                 None => {
                     let built = TrayIconBuilder::new()
                         .with_id("hooked")
-                        .with_icon(glyph())
-                        .with_icon_as_template(true)
+                        .with_icon_templated(glyph())
                         .with_tooltip(&tip)
                         .with_menu(Box::new(m))
                         .build();
                     if let Ok(tray) = built {
                         tray.set_title(t.as_deref());
                         slot = Some((tray, sig));
-                        MenuEvent::set_event_handler(Some(on_menu));
+                        MenuEvent::set_event_handler(Some(std::sync::Arc::new(on_menu)));
                     }
                 }
             }

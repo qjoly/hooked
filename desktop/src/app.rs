@@ -3192,9 +3192,17 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
         loop {
             // A (re)connection may follow a restart of the service: its extensions may have changed.
             h.update(|s, _| s.load_extensions());
+            crate::prwin::sync();
             let r = api::follow("/api/stream", |payload| {
                 if payload.contains("\"extensionsChanged\"") {
                     h.update(|s, _| s.load_extensions());
+                    return true;
+                }
+                if payload.starts_with("{\"prApproval\"")
+                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
+                {
+                    crate::prwin::on_event(&v);
+                    let _ = tick.send(());
                     return true;
                 }
                 if payload.starts_with("{\"panel\"")

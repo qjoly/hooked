@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "launcher", "pr-gate", "ui"]
+members = [".", "launcher", "ui"]
 
 # Rune is pinned once, in Cargo.lock: every crate below comes from the same git source (no `rev`,
 # so Rune's default branch), and Cargo resolves one source to one commit. A crate cannot drift to
@@ -45,7 +45,7 @@ frame-profile = ["rune/frame-profile", "rune-kit/frame-profile"]
 knobs = ["rune-knobs/panel", "dep:rune-register", "hooked-ui/knobs"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
-tray-icon = "0.21"
+tray-icon = "0.27"
 
 # Rune builds these crates from its own patched copies, and Cargo does not inherit a dependency's
 # `[patch]`. Copy the `[patch.crates-io]` table of Rune's root Cargo.toml, at the commit Cargo.lock

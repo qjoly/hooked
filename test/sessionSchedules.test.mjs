@@ -72,7 +72,7 @@ vi.mock('../server/agent.js', () => ({
   sessionIdForLaunchKey: (k) => (k === 'key-a' ? 'sess-a' : null),
 }));
 vi.mock('../server/agentExtensions.js', () => ({ registerAgentExtension: (_id, e) => { ext = e; } }));
-vi.mock('../server/settings.js', () => ({ readSettings: () => ({ featureFlags: { sessionSchedules: true } }) }));
+vi.mock('../server/settings.js', () => ({ readSettings: () => ({ sessionSchedules: true }) }));
 vi.mock('../server/sessionMeta.js', () => ({ readSessionMeta: () => ({ 'sess-archived': { archived: true } }) }));
 
 const S = await import('../server/sessionSchedules.js');
