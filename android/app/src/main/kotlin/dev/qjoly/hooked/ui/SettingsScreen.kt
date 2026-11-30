@@ -147,8 +147,9 @@ class SettingsModel : PageModel() {
         val c = app.client ?: return
         quiet { claude = c.claudeInfo() }
         quiet { git = c.gitInfo() }
-        quiet { rc = c.remoteControl() }
-        quiet { warmup = c.warmupInfo() }
+        // Only the extensions switched on answer (an off one is a 404 `extension_off`).
+        if (app.moduleOn("remote-control")) quiet { rc = c.remoteControl() }
+        if (app.moduleOn("warmup")) quiet { warmup = c.warmupInfo() }
     }
 
     private fun quiet(block: suspend () -> Unit) {

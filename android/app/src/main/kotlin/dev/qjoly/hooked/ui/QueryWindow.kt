@@ -164,6 +164,8 @@ private var floatAt by mutableStateOf(Offset(16f, 16f))
 /** rune's floating query window: a draggable panel over the bottom right that charts the query and re-runs it. */
 @Composable
 fun QueryWindow(app: AppModel) {
+    // The Grafana views extension switched off takes its window with it.
+    if (!app.moduleOn("grafana")) return
     val req = app.queryRequest ?: return
     val client = app.client ?: return
     val w = remember(req) { QueryWinModel() }
