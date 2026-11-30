@@ -15,6 +15,10 @@
     "tags": [
       "pr-approved",
       "pr-changes-requested"
-    ]
+    ],
+    "settingsSection": {
+      "title": "GitHub",
+      "order": 45
+    }
   }
 }

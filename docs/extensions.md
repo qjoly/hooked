@@ -99,8 +99,9 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   Remote control). Its page and settings section are hidden where no provider uses that account
   (a pi-only install). `settingsSection.claudeAccount` hides the section only (Digest).
 - **Settings section** (`contributes.settingsSection: { title, order }` + `ui/Settings.svelte`, no
-  props): rendered as a card of Settings, after "Default project", by `order` (Remote control 10,
-  Digest 20, 5-hour window 30, Worktree cleanup 50, Auto-pull 60), with the anchor `pset-<id>` and
+  props): rendered as a card of Settings, after "Default project", by `order` (Auto-tags 5,
+  Show your work 6, Remote control 10, Digest 20, 5-hour window 30, PR approval gate 40, GitHub 45,
+  Worktree cleanup 50, Auto-pull 60, Panels 70), with the anchor `pset-<id>` and
   `title` in the section rail. It is compiled with the page (one build, shared code in a
   `chunk-*.js` next to them). The card offers the classes of the core cards to the section, whose
   own styles are scoped: `h2`, `hint`, `check`, `cmd-row`, `cmd-input`, `save`, `status`, `rc-list`,

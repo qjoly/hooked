@@ -6,5 +6,11 @@
   "description": "show_panel: small interactive Luau panels a session opens in the desktop app.",
   "icon": "activity",
   "default": true,
-  "toolsWhen": "featureFlags.showPanels"
+  "toolsWhen": "featureFlags.showPanels",
+  "contributes": {
+    "settingsSection": {
+      "title": "Panels",
+      "order": 70
+    }
+  }
 }

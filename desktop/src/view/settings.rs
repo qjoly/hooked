@@ -316,6 +316,9 @@ fn extension_setting(k: &Kit, id: &'static str, form: &SettingsForm, f: &Value) 
 fn flags_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let mut c = card(k, "set-flags", "FEATURE FLAGS");
     for &(key, title, hint) in &FEATURE_FLAGS {
+        if key == "showPanels" && !s.extension_on("panels") {
+            continue;
+        }
         let on = v["featureFlags"][key].as_bool().unwrap_or(false);
         c = c.child(line(
             k,
