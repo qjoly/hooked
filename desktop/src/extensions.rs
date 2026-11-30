@@ -92,6 +92,9 @@ pub struct ExtState {
     pub list_at: i64,
     pub views: HashMap<String, ExtView>,
     pub settings: HashMap<String, SettingsForm>,
+    /// `defaultPage` naming an extension the list did not hold at launch (a service still booting):
+    /// opened once it shows up, unless the user went somewhere first.
+    pub pending_page: Option<String>,
 }
 
 impl ExtState {
@@ -100,6 +103,22 @@ impl ExtState {
         self.list = v["extensions"].as_array().into_iter().flatten().filter_map(|e| api::decode(e.clone()).ok()).collect();
         self.rejected = v["rejected"].as_array().cloned().unwrap_or_default();
         self.pending = v["pending"].as_array().cloned().unwrap_or_default();
+    }
+
+    /// The page of the active extension whose page has `key`.
+    pub fn page_for(&self, key: &str) -> Option<Page> {
+        self.list.iter().filter(|e| e.active && e.page_key() == Some(key)).find_map(ExtInfo::app_page)
+    }
+
+    /// The pending default page, once the list holds it and the app still shows the Deck.
+    pub fn resolve_pending_page(&mut self, current: Page) -> Option<Page> {
+        if current != Page::Deck {
+            self.pending_page = None;
+            return None;
+        }
+        let page = self.page_for(self.pending_page.as_deref()?)?;
+        self.pending_page = None;
+        Some(page)
     }
 
     /// What the service's list says of an extension: off when rejected, its `active` when listed,
@@ -249,12 +268,15 @@ impl Hooked {
 
     /// The page of the extension whose page has `key` (a nav key, `defaultPage`, `--page`).
     pub fn ext_page_for(&self, key: &str) -> Option<Page> {
-        self.ext.list.iter().filter(|e| e.active && e.page_key() == Some(key)).find_map(ExtInfo::app_page)
+        self.ext.page_for(key)
     }
 
     fn apply_extensions(&mut self, v: &Value) {
         let before: HashMap<String, String> = self.ext.list.iter().map(|e| (e.id.clone(), e.hash.clone())).collect();
         self.ext.apply(v);
+        if let Some(page) = self.ext.resolve_pending_page(self.page) {
+            self.go(page);
+        }
         // By hash: `extensionsChanged` also follows every settings save, and reopening a view
         // drops what the user typed in it.
         let updated = |e: &ExtInfo| before.get(&e.id).is_some_and(|h| *h != e.hash);
@@ -468,6 +490,22 @@ mod tests {
         assert!(std::ptr::eq(icon_named("git-branch"), &icons::GIT_BRANCH));
         assert!(std::ptr::eq(icon_named("trash"), &icons::TRASH));
         assert!(std::ptr::eq(icon_named("plug"), &icons::PLUG));
+    }
+
+    #[test]
+    fn a_default_page_missing_at_launch_opens_once_listed() {
+        let listed = json!({ "extensions": [{ "id": "stats", "label": "Stats", "active": true, "page": { "key": "stats", "order": 20 } }] });
+        let mut st = ExtState { pending_page: Some("stats".into()), ..Default::default() };
+        assert_eq!(st.resolve_pending_page(Page::Deck), None);
+        assert!(st.pending_page.is_some());
+        st.apply(&listed);
+        assert_eq!(st.resolve_pending_page(Page::Deck), Some(Page::Stats));
+        assert_eq!(st.pending_page, None);
+        // The user went elsewhere first: the default page no longer applies.
+        let mut st = ExtState { pending_page: Some("stats".into()), ..Default::default() };
+        assert_eq!(st.resolve_pending_page(Page::Session), None);
+        st.apply(&listed);
+        assert_eq!(st.resolve_pending_page(Page::Deck), None);
     }
 
     #[test]

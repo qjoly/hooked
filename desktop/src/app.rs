@@ -666,9 +666,14 @@ impl Hooked {
         }
         if let Ok(v) = api::get("/api/settings") {
             s.apply_settings(v);
-            s.page = match s.setting("defaultPage").as_str().unwrap_or("deck") {
+            let default_page = s.setting("defaultPage").as_str().unwrap_or("deck").to_string();
+            s.page = match default_page.as_str() {
                 "sessions" => Page::Session,
-                other => s.ext_page_for(other).unwrap_or(Page::Deck),
+                "deck" => Page::Deck,
+                other => s.ext_page_for(other).unwrap_or_else(|| {
+                    s.ext.pending_page = Some(default_page.clone());
+                    Page::Deck
+                }),
             };
             s.new_mode = s
                 .setting("defaultMode")
@@ -1541,6 +1546,7 @@ pub fn composer_changed(&mut self) {
 
     pub fn open_session(&mut self, id: &str) {
         self.page = Page::Session;
+        self.ext.pending_page = None;
         self.palette_open = false;
         self.popup = None;
         if self.selected.as_deref() == Some(id) && self.detail.is_some() {
@@ -1700,6 +1706,7 @@ pub fn composer_changed(&mut self) {
 
     pub fn go_deck(&mut self) {
         self.page = Page::Deck;
+        self.ext.pending_page = None;
         self.popup = None;
     }
 
@@ -1723,6 +1730,7 @@ pub fn composer_changed(&mut self) {
 
     pub fn go_new(&mut self, project: Option<String>) {
         self.page = Page::New;
+        self.ext.pending_page = None;
         self.popup = None;
         if self.new_fallback() {
             self.new_model = Some("opus".into());

@@ -760,6 +760,7 @@ impl Hooked {
 
     pub fn go(&mut self, page: Page) {
         self.page = page;
+        self.ext.pending_page = None;
         self.popup = None;
         self.palette_open = false;
         match page {
