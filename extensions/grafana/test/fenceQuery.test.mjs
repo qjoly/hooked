@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { fenceQuery, mdSegments } from '../src/lib/format.js';
+import { fenceQuery } from '../lib/fence.js';
+import { mdSegments } from '../../../src/lib/format.js';
 
 describe('promql / logql fences', () => {
   it('reads the view options off the info-string', () => {

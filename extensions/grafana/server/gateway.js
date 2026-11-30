@@ -6,10 +6,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { HOOKED_DIR } from './config.js';
 import { parseQueryResult } from './queryResult.js';
 
-const STORE = path.join(HOOKED_DIR, 'grafana-gateway.json');
+// hooked's data folder (ctx.hookedDir), set by the lifecycle and by api.js.
+let hookedDir = null;
+export function useGatewayDir(dir) { hookedDir = dir; }
+
+// Where the tokens always lived: HOOKED_DIR/grafana-gateway.json (mode 0600).
+const store = () => path.join(hookedDir, 'grafana-gateway.json');
 const PROTOCOL = '2025-06-18';
 const g = (globalThis.__hookedGrafana ??= { pending: new Map(), session: null, rpcId: 0 });
 
@@ -21,10 +25,10 @@ export function gatewayUrl() {
   } catch (_) { return null; }
 }
 
-const readStore = () => { try { return JSON.parse(fs.readFileSync(STORE, 'utf8')); } catch (_) { return {}; } };
+const readStore = () => { try { return JSON.parse(fs.readFileSync(store(), 'utf8')); } catch (_) { return {}; } };
 function writeStore(s) {
-  fs.mkdirSync(HOOKED_DIR, { recursive: true });
-  fs.writeFileSync(STORE, JSON.stringify(s, null, 2), { mode: 0o600 });
+  fs.mkdirSync(hookedDir, { recursive: true });
+  fs.writeFileSync(store(), JSON.stringify(s, null, 2), { mode: 0o600 });
 }
 
 export class LoginRequired extends Error {

@@ -1,0 +1,33 @@
+{
+  "id": "grafana",
+  "label": "Grafana views",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Prometheus and Loki queries drawn live in a floating window: show_query, and View on a Grafana query of a session.",
+  "icon": "stats",
+  "default": true,
+  "contributes": {
+    "window": {
+      "title": "Grafana query"
+    },
+    "toolChip": [
+      {
+        "match": "__grafana_query_(prometheus|loki)$|^mcp__hooked__show_query$",
+        "label": "View",
+        "icon": "stats",
+        "title": "Show the result in a floating window",
+        "needsResult": true
+      }
+    ],
+    "codeBlock": [
+      {
+        "lang": "^(promql|logql)$",
+        "label": "View",
+        "icon": "stats",
+        "title": "Open a live chart of this query",
+        "needsMeta": "^(datasource|ds)$",
+        "disabledTitle": "Add datasource=\u2026 after the language to view it"
+      }
+    ]
+  }
+}

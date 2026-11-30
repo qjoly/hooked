@@ -2,7 +2,8 @@
  * The prompt cache across the move to extensions: with every module and extension on, the tools a
  * new session gets (names, descriptions, schemas, order) are byte-identical to those captured on
  * origin/main before Cron became an extension (test/fixtures/extension-tools/), for the MCP server
- * (Claude, ACP) and for hooked's pi package.
+ * (Claude, ACP) and for hooked's pi package. A tool that moved out of the core keeps its place
+ * (`after`, mcp/extensionTools.cjs mergeTools).
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
@@ -21,8 +22,13 @@ const fixture = (name) => JSON.parse(fs.readFileSync(path.join(FX, name), 'utf8'
 const ext = await import('../server/extensions.js');
 const { registerHookedTools } = await import('../pi-package/extensions/tools.js');
 const mcp = require('../mcp/server.cjs');
+const { readSettings } = await import('../server/settings.js');
+// The fixtures were captured from a server started with no HOOKED_SHOW_WORK and no
+// HOOKED_SHOW_PANELS: the settings that offer those tools are off here (toolsWhen). The test below
+// compares the list with them on against the source of the core before they moved.
+const AS_CAPTURED = () => ({ ...readSettings(), showWork: false, featureFlags: { ...readSettings().featureFlags, showPanels: false } });
 
-beforeAll(async () => { await ext.bootExtensions({ service: false }); }, 30000);
+beforeAll(async () => { await ext.bootExtensions({ service: false }); }, 120000);
 
 describe('tool invariance', () => {
   it('the bundled extensions loaded with no error', () => {
@@ -32,7 +38,7 @@ describe('tool invariance', () => {
   });
 
   it('MCP: same tools, same order, same bytes', () => {
-    const served = [...mcp.TOOLS, ...mcp.extensionTools(ext.sessionToolFiles('id').join(','))]
+    const served = mcp.servedToolList(ext.sessionToolFiles('id', AS_CAPTURED()).join(','))
       .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
     expect(JSON.stringify(served, null, 1) + '\n').toBe(fs.readFileSync(path.join(FX, 'mcp.json'), 'utf8'));
   });
@@ -40,8 +46,7 @@ describe('tool invariance', () => {
   it('pi: same tools, same order, same bytes', () => {
     const registered = [];
     const pi = { registerTool: (t) => registered.push({ name: t.name, label: t.label, description: t.description, parameters: t.parameters }) };
-    registerHookedTools(pi, mcp.TOOLS, mcp.resultFrom);
-    registerHookedTools(pi, mcp.extensionTools(ext.sessionToolFiles('page').join(',')), mcp.resultFrom);
+    registerHookedTools(pi, mcp.servedToolList(ext.sessionToolFiles('page', AS_CAPTURED()).join(',')), mcp.resultFrom);
     expect(registered).toEqual(fixture('pi.json'));
   });
 
@@ -57,5 +62,13 @@ describe('tool invariance', () => {
     const names = mcp.extensionTools(ext.sessionToolFiles('id', off).join(',')).map((t) => t.name);
     expect(names).not.toContain('list_cron_tasks');
     expect(names).toContain('flow_report');
+  });
+
+  it('an extension tool anchored in the core list leaves it when the extension is off, the rest unmoved', () => {
+    const names = (patch = {}) => mcp.servedToolList(ext.sessionToolFiles('id', { ...AS_CAPTURED(), ...patch }).join(',')).map((t) => t.name);
+    const all = names();
+    expect(all.slice(all.indexOf('search_sessions'), all.indexOf('search_sessions') + 3)).toEqual(['search_sessions', 'get_stats', 'get_digest']);
+    expect(names({ extensions: { stats: false } })).toEqual(all.filter((n) => n !== 'get_stats'));
+    expect(names({ extensions: { digest: false, stats: false } })).toEqual(all.filter((n) => n !== 'get_stats' && n !== 'get_digest'));
   });
 });

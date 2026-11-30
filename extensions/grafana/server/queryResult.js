@@ -2,9 +2,10 @@
 // to draw it in the dashboard. Nothing is re-queried: hooked has no access to the MCP server.
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROJECTS_DIR } from './config.js';
-import { agentTranscriptPath } from './transcript.js';
-import { sessionTranscriptPath } from './userFiles.js';
+
+// The core's transcript paths (ctx.sessionTranscriptPath, ctx.agentTranscriptPath, ctx.projectsDir).
+let ctx = null;
+export function useQueryContext(c) { ctx = c; }
 
 // Matched on the suffix: the same gateway is configured under different server names.
 export const QUERY_TOOL = /__grafana_query_(prometheus|loki)$/;
@@ -48,10 +49,10 @@ export function parseQueryResult(body) {
 
 const resultText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => b?.text || '').join('') : '');
 
-export function readQueryResult(sessionId, agentId, toolUseId, projectsDir = PROJECTS_DIR) {
+export function readQueryResult(sessionId, agentId, toolUseId, projectsDir = ctx.projectsDir) {
   if (!/^[A-Za-z0-9_-]+$/.test(toolUseId || '')) return null;
-  const main = sessionTranscriptPath(sessionId, projectsDir);
-  const fp = agentId ? agentTranscriptPath(sessionId, agentId, projectsDir) : main;
+  const main = ctx.sessionTranscriptPath(sessionId, projectsDir);
+  const fp = agentId ? ctx.agentTranscriptPath(sessionId, agentId, projectsDir) : main;
   if (!main || !fp) return null;
   let use = null, result = null;
   for (const line of fs.readFileSync(fp, 'utf8').split('\n')) {

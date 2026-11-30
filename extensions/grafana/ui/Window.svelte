@@ -2,12 +2,16 @@
   // A Grafana query (Prometheus or Loki) drawn in a floating window. It opens either on a query
   // Claude made (its result is shown first, then hooked can re-run it) or on a show_query spec.
   // hooked re-runs queries itself through mcp-gateway; a relative range slides with each refresh.
+  // The Grafana views extension's window (contributes.window). `props` is a tool call of a session
+  // ({ session, agent, id }, from the View button of its chip), a show_query spec ({ spec, session },
+  // from the server) or a ```promql / ```logql block ({ lang, meta, code }, from its View button).
   import { untrack } from 'svelte';
-  import Icon from './Icon.svelte';
-  import FloatingWindow from './FloatingWindow.svelte';
+  import { Icon, FloatingWindow } from '@hooked/ext/ui';
   import QueryChart from './QueryChart.svelte';
+  import { fenceQuery } from '../lib/fence.js';
 
-  let { q, onclose } = $props(); // q = { session, agent, id } | { spec, session }
+  let { props, onclose } = $props();
+  const q = props.lang ? { spec: fenceQuery(props.lang, props.meta, props.code) } : props;
 
   const REFRESH = [[0, 'Off'], [10, '10s'], [30, '30s'], [60, '1m'], [300, '5m']];
 
@@ -40,10 +44,11 @@
   }
 
   $effect(() => untrack(async () => {
+    if (props.lang && !q.spec) { err = 'Add datasource=… after the language to view it'; return; }
     if (q.spec) { spec = q.spec; refresh = q.spec.refresh ?? 30; return run(); }
     try {
       const p = new URLSearchParams({ session: q.session || '', agent: q.agent || '', id: q.id });
-      const j = await (await fetch(`/api/query-result?${p}`)).json();
+      const j = await (await fetch(`/api/grafana/result?${p}`)).json();
       if (j.error) { err = j.error; return; }
       spec = liveSpec(j.tool, j.input);
       if (j.data) d = j.data; // show_query has no result of its own

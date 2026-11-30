@@ -61,30 +61,24 @@ describe('readUserFile — show_* allowlist', () => {
   });
 });
 
-describe('MCP show tools gate', () => {
-  const list = (env) => {
+describe('MCP show tools and instructions (extensions show-work, pr-gate)', () => {
+  const rpc = (method, env) => {
     const out = execFileSync('node', ['mcp/server.cjs'], {
-      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n',
-      env: { ...process.env, ...env },
+      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} }) + '\n',
+      env: { ...process.env, HOOKED_EXTENSION_TOOLS: '', HOOKED_EXTENSION_INSTRUCTIONS: '', ...env },
     }).toString();
-    return JSON.parse(out.split('\n')[0]).result.tools.map((t) => t.name);
+    return JSON.parse(out.split('\n')[0]).result;
   };
-  it('lists show_image / show_video only with HOOKED_SHOW_WORK=1', () => {
-    expect(list({ HOOKED_SHOW_WORK: '1' })).toEqual(expect.arrayContaining(['show_image', 'show_video', 'show_audio']));
-    expect(list({ HOOKED_SHOW_WORK: '' })).not.toContain('show_image');
+  const SHOW = path.resolve('extensions/show-work/tools.cjs');
+  it('lists show_image / show_video / show_audio only when hooked passes the extension, after get_digest', () => {
+    const names = rpc('tools/list', { HOOKED_EXTENSION_TOOLS: [path.resolve('extensions/digest/tools.cjs'), SHOW].join(',') }).tools.map((t) => t.name);
+    expect(names.slice(names.indexOf('get_digest'), names.indexOf('get_digest') + 4)).toEqual(['get_digest', 'show_image', 'show_video', 'show_audio']);
+    expect(rpc('tools/list', {}).tools.map((t) => t.name)).not.toContain('show_image');
   });
-});
-
-describe('MCP pr-gate instructions', () => {
-  const instructions = (env) => {
-    const out = execFileSync('node', ['mcp/server.cjs'], {
-      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n',
-      env: { ...process.env, ...env },
-    }).toString();
-    return JSON.parse(out.split('\n')[0]).result.instructions;
-  };
-  it('asks for the pr-gate approval only with HOOKED_PR_GATE', () => {
-    expect(instructions({ HOOKED_PR_GATE: '/opt/hooked/bin/pr-gate' })).toContain('/opt/hooked/bin/pr-gate --input');
-    expect(instructions({ HOOKED_PR_GATE: '' })).not.toContain('pr-gate');
+  it('appends the instructions hooked passes (the PR approval gate), and nothing else', async () => {
+    const { prGateInstructions } = await import('../extensions/pr-gate/server/index.js');
+    const text = prGateInstructions('/opt/hooked/bin/pr-gate');
+    expect(rpc('initialize', { HOOKED_EXTENSION_INSTRUCTIONS: text }).instructions).toContain('/opt/hooked/bin/pr-gate --input');
+    expect(rpc('initialize', {}).instructions).not.toContain('pr-gate');
   });
 });

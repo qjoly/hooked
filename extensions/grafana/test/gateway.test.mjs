@@ -33,7 +33,8 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(dir, 'grafana-gateway.json'), JSON.stringify({
     url: process.env.HOOKED_GRAFANA_MCP_URL, tokens: { access_token: 'tok', refresh_token: 'r', expires_at: Date.now() + 3600e3 },
   }));
-  gw = await import('../server/grafanaGateway.js');
+  gw = await import('../server/gateway.js');
+  gw.useGatewayDir(dir);
 });
 afterAll(() => server?.close());
 

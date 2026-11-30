@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'node:http';
 import { execFile } from 'node:child_process';
-import { normalizePanel, showPanel, closePanel, listPanels, panelMessage, sendFromPanel, reportPanelError, PANEL_LIMITS } from '../server/panels.js';
+import path from 'node:path';
+import { normalizePanel, showPanel, closePanel, listPanels, panelMessage, sendFromPanel, reportPanelError, PANEL_LIMITS, usePanelsContext } from '../server/panels.js';
+
+// No session is driven here: a click has nowhere to go.
+usePanelsContext({ agentAlive: () => false, deliverReply: () => {} });
 
 const SRC = 'return { render = function() return nil end }';
 
@@ -89,8 +93,9 @@ describe('show_panel MCP tool', () => {
   });
   afterAll(() => server.close());
 
-  const rpc = (msg, env = { HOOKED_SHOW_PANELS: '1' }) => new Promise((resolve, reject) => {
-    const child = execFile('node', ['mcp/server.cjs'], {
+  const TOOLS = path.join(import.meta.dirname, '..', 'tools.cjs');
+  const rpc = (msg, env = { HOOKED_EXTENSION_TOOLS: TOOLS }) => new Promise((resolve, reject) => {
+    const child = execFile('node', [path.join(import.meta.dirname, '..', '..', '..', 'mcp', 'server.cjs')], {
       env: { ...process.env, HOOKED_MCP_URL: base, HOOKED_LAUNCH_KEY: 'k1', ...env },
       timeout: 10_000,
     }, (err, stdout) => (err ? reject(err) : resolve(JSON.parse(stdout.split('\n')[0]).result)));
@@ -98,7 +103,7 @@ describe('show_panel MCP tool', () => {
   });
 
   it('is listed only with the interactive panels setting on', async () => {
-    expect((await rpc({ method: 'tools/list' }, { HOOKED_SHOW_PANELS: '' })).tools.map((t) => t.name)).not.toContain('show_panel');
+    expect((await rpc({ method: 'tools/list' }, { HOOKED_EXTENSION_TOOLS: '' })).tools.map((t) => t.name)).not.toContain('show_panel');
   });
 
   it('posts the panel with the caller launch key', async () => {
@@ -108,7 +113,7 @@ describe('show_panel MCP tool', () => {
     const r = await rpc({ method: 'tools/call', params: { name: 'show_panel', arguments: { id: 'board', source: SRC, state: { n: 1 } } } });
     expect(r.isError).toBeFalsy();
     expect(r.content[0].text).toMatch(/Panel "board" shown/);
-    expect(requests).toEqual([{ url: '/api/panel', body: { op: 'show', input: { id: 'board', source: SRC, state: { n: 1 } }, launchKey: 'k1' } }]);
+    expect(requests).toEqual([{ url: '/api/panels', body: { op: 'show', input: { id: 'board', source: SRC, state: { n: 1 } }, launchKey: 'k1' } }]);
   });
 
   it('reports the previous version\'s error in its result', async () => {

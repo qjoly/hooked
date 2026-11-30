@@ -1,0 +1,15 @@
+{
+  "id": "pr-gate",
+  "label": "PR approval gate",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Sessions ask for your approval in the pr-gate window before they open a pull request.",
+  "icon": "github",
+  "default": true,
+  "contributes": {
+    "settingsSection": {
+      "title": "PR approval gate",
+      "order": 6
+    }
+  }
+}

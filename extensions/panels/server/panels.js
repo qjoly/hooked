@@ -1,4 +1,6 @@
-import { agentAlive, deliverReply } from './agent.js';
+// The core's facade (server/ext/context.js), handed over by api.js.
+let ctx = null;
+export function usePanelsContext(c) { ctx = c; }
 
 export const PANEL_LIMITS = Object.freeze({ files: 16, sourceBytes: 64 * 1024, stateBytes: 32 * 1024, sendBytes: 4 * 1024, sendGapMs: 2000 });
 
@@ -100,7 +102,7 @@ export function panelMessage(panel, label, value) {
 export function sendFromPanel(session, id, click, now = Date.now()) {
   const panel = registry().get(keyOf(session, id));
   if (!panel) return Promise.resolve({ code: 404, error: `no panel "${id}" for this session` });
-  if (!panel.session || !agentAlive(panel.session)) return Promise.resolve({ code: 409, error: 'the panel\'s session is not driven by hooked' });
+  if (!panel.session || !ctx.agentAlive(panel.session)) return Promise.resolve({ code: 409, error: 'the panel\'s session is not driven by hooked' });
   const label = typeof click?.label === 'string' ? click.label.trim().slice(0, 80) : '';
   if (!label) return Promise.resolve({ code: 400, error: 'a click carries its button label' });
   const text = panelMessage(panel, label, click.value);
@@ -108,6 +110,6 @@ export function sendFromPanel(session, id, click, now = Date.now()) {
   if (now - panel.lastSend < PANEL_LIMITS.sendGapMs) return Promise.resolve({ code: 429, error: 'the panel sends too fast' });
   panel.lastSend = now;
   return new Promise((resolve) => {
-    deliverReply(panel.session, text, (err, info) => resolve(err ? { code: 502, error: err.message || String(err) } : { ok: true, info }));
+    ctx.deliverReply(panel.session, text, (err, info) => resolve(err ? { code: 502, error: err.message || String(err) } : { ok: true, info }));
   });
 }

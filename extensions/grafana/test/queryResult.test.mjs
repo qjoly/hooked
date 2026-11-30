@@ -2,7 +2,11 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseQueryResult, readQueryResult } from '../server/queryResult.js';
+import { parseQueryResult, readQueryResult, useQueryContext } from '../server/queryResult.js';
+import { agentTranscriptPath } from '../../../server/transcript.js';
+import { sessionTranscriptPath } from '../../../server/userFiles.js';
+
+useQueryContext({ agentTranscriptPath, sessionTranscriptPath, projectsDir: null });
 
 const matrix = { status: 'success', data: { resultType: 'matrix', result: [
   { metric: { cluster: 'eu1', queue: 'active' }, values: [[100, '1'], [130, 'NaN']] },
