@@ -43,7 +43,15 @@ if (!dev || process.env.HOOKED_MODE) {
   // resumed once engines and extensions are loaded: an external provider needs its engine module,
   // and the tools a session gets are decided at its launch.
   // Then the extensions' afterResume (Flows adopts its runs once their sessions are back).
-  Promise.all([enginesReady, extensionsReady]).finally(() => resumeDrivenSessions(() => extensionsAfterResume()));
+  Promise.all([enginesReady, extensionsReady]).finally(() => {
+    try { resumeDrivenSessions(() => extensionsAfterResume()); } catch (e) {
+      console.error('[hooked] resume:', e?.message || e);
+      extensionsAfterResume();
+    }
+  });
+  // A resume that never calls back must not leave the extensions without their afterResume
+  // (Flows would never adopt its runs). It runs once: a later call is a no-op.
+  extensionsReady.finally(() => setTimeout(() => extensionsAfterResume(), 120_000).unref());
   startDrivenSnapshot();
 }
 // A bare `npm run live` resumes nothing: the extensions' afterResume runs once they are loaded.
