@@ -2,7 +2,7 @@
   import { untrack, onMount } from 'svelte';
   import { data, ui, settings, updateSettings, openModal, setTheme, setScheme, setCorners, setInterface, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
   import { tagColor } from '#lib/format.js';
-  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, pickFolder, getRemoteControl, getCapabilities, getPiOptions, getWarmup, runWarmup, listWorktrees, removeWorktree, cleanupWorktrees, pullCheckouts, getUserTheme } from '#lib/api.js';
+  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, getRemoteControl, getCapabilities, getPiOptions, getWarmup, runWarmup, listWorktrees, removeWorktree, cleanupWorktrees, pullCheckouts, getUserTheme } from '#lib/api.js';
   import { COMPACT_LEAD_MS, CACHED_READ_SHARE } from '#lib/promptCache.js';
   import { isHideableModel, isHideablePiModel } from '#lib/models.js';
   import { knownProjects } from '#lib/projects.js';
@@ -348,19 +348,11 @@
 
   // Projet de démarrage rapide : cwd utilisé quand une session est lancée sans dossier (p.ex. un
   // raccourci macOS qui POST /api/launch avec juste un prompt). Liste = projets connus (comme la
-  // Nouvelle session), + « Other folder… » via le sélecteur natif. '' = aucun (cwd requis comme avant).
+  // Nouvelle session), + « Other folder… » via le sélecteur de dossier du navigateur. '' = aucun (cwd requis comme avant).
   const projs = $derived(knownProjects(data.sessions));
   const quickProject = $derived(settings.quickLaunchProject || '');
-  let picking = $state(false);
-  async function browseQuickProject() {
-    if (picking) return;
-    picking = true;
-    try {
-      const r = await pickFolder(quickProject || undefined);
-      if (r.ok && r.data?.dir) updateSettings({ quickLaunchProject: r.data.dir });
-    } finally {
-      picking = false;
-    }
+  function browseQuickProject() {
+    openModal('folderPicker', { start: quickProject, title: 'Quick launch project', onPick: (dir) => updateSettings({ quickLaunchProject: dir }) });
   }
 
   // ── Remote control ────────────────────────────────────────────────────────────────────────────
@@ -370,7 +362,6 @@
   // per-project daemon status (up / down / missing path).
   const rcProjects = $derived(settings.remoteControlProjects || []);
   let rcStatus = $state([]);          // [{ project, name, running, exists }]
-  let rcPicking = $state(false);
   const rcStatusFor = (p) => rcStatus.find((r) => r.project === p) || null;
   async function loadRcStatus() {
     try { rcStatus = (await getRemoteControl()).projects || []; } catch (_) { rcStatus = []; }
@@ -382,15 +373,8 @@
   function removeRcProject(cwd) {
     updateSettings({ remoteControlProjects: rcProjects.filter((p) => p !== cwd) }).then(loadRcStatus);
   }
-  async function browseRcProject() {
-    if (rcPicking) return;
-    rcPicking = true;
-    try {
-      const r = await pickFolder();
-      if (r.ok && r.data?.dir) addRcProject(r.data.dir);
-    } finally {
-      rcPicking = false;
-    }
+  function browseRcProject() {
+    openModal('folderPicker', { title: 'Remote control project', onPick: addRcProject });
   }
   onMount(() => {
     loadRcStatus();
@@ -817,7 +801,7 @@
             <option value={quickProject}>{quickProject}</option>
           {/if}
         </select>
-        <button class="save" onclick={browseQuickProject} disabled={picking}>{#if picking}<Icon name="queued" size={14} />{:else}<Icon name="folder-open" size={14} />{/if} Browse…</button>
+        <button class="save" onclick={browseQuickProject}><Icon name="folder-open" size={14} /> Browse…</button>
       </div>
       <h2 style="margin-top:var(--space-18)">Providers</h2>
       <p class="hint">The agents hooked can drive. Built-ins: <strong>Claude</strong> (Claude Code through the Agent SDK) and <strong>Pi</strong> (the pi coding agent, any model it is signed in to). Add your own on an engine: <code>pi</code> narrowed to some models (<code>mistral/*</code>…), <code>acp</code> for any Agent Client Protocol agent (Gemini CLI, Codex, OpenCode, Goose…), or an external engine module. <strong>Auto</strong> = detect the agent; <strong>On</strong> = forced active (e.g. frozen PATH under launchd); <strong>Off</strong> = hidden and not launchable. Details in <code>docs/providers.md</code>.</p>
@@ -837,7 +821,7 @@
             {/if}
           {/each}
         </select>
-        <button class="save" onclick={browseRcProject} disabled={rcPicking}>{#if rcPicking}<Icon name="queued" size={14} />{:else}<Icon name="folder-open" size={14} />{/if} Browse…</button>
+        <button class="save" onclick={browseRcProject}><Icon name="folder-open" size={14} /> Browse…</button>
       </div>
       {#if rcProjects.length}
         <ul class="rc-list">
