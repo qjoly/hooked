@@ -161,7 +161,7 @@ async function up() {
 
   // ── hub: a password, then auth "login" ──
   const hub = state.machines.hub.url;
-  const password = 'sim-' + randomBytes(6).toString('hex');
+  const password = 'sim-' + randomBytes(6).toString('hex'); // ggignore: generated at runtime for the local simulation
   let r = await api(hub, 'POST', '/api/auth/password', { password });
   if (r.status !== 200) throw new Error(`hub password: ${r.status} ${r.data?.error}`);
   r = await api(hub, 'POST', '/api/settings', { auth: 'login' });
