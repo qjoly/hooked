@@ -8,6 +8,11 @@ final class SessionsStore {
     private(set) var sessions: [Session] = []
     /// Archived on the server (session-meta.json): left out of the list, as on the web.
     private(set) var archived: Set<String> = []
+    /// Server-side session tags (tags.json).
+    private(set) var tags: [String: [String]] = [:]
+    /// Pinned sessions: kept on the phone, like the web and Android keep theirs.
+    private(set) var pinned = Set(UserDefaults.standard.stringArray(forKey: SessionsStore.pinnedKey) ?? [])
+    private static let pinnedKey = "pinnedSessions"
     private(set) var loaded = false
     var error: String?
     /// A quick action from the list failed.
@@ -22,6 +27,13 @@ final class SessionsStore {
     }
 
     func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
+
+    func tags(of id: String) -> [String] { tags[id] ?? [] }
+
+    func togglePin(_ id: String) {
+        if pinned.contains(id) { pinned.remove(id) } else { pinned.insert(id) }
+        UserDefaults.standard.set(Array(pinned), forKey: Self.pinnedKey)
+    }
 
     /// Distinct project paths, most recently active first.
     var projects: [String] {
@@ -106,10 +118,15 @@ final class SessionsStore {
         lastRefresh = Date()
         do {
             async let meta = try? client.get("api/session-meta")
+            async let tagMap = try? client.get("api/tags")
             let list = try await client.sessions()
             if let m = await meta?["meta"].object {
                 let ids = Set(m.compactMap { $0.value["archived"].bool ? $0.key : nil })
                 if ids != archived { archived = ids }
+            }
+            if let t = await tagMap?["tags"].object {
+                let map = t.mapValues { $0.array.compactMap(\.text) }.filter { !$0.value.isEmpty }
+                if map != tags { tags = map }
             }
             if list != sessions { sessions = list }
             LiveActivities.update(list, serverId: client.config.id)
