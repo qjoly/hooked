@@ -141,6 +141,17 @@ enum Appearance: String, CaseIterable, Identifiable {
     var scheme: ColorScheme? { self == .light ? .light : self == .dark ? .dark : nil }
 }
 
+/// Six tag hues per scheme (--tag-0…5 in src/app.css): Coffee has its own, the other schemes share one set.
+extension Palette {
+    private static let coffeeTags: [Color] = [
+        .init(light: 0x665d00, dark: 0xc6c17c), .init(light: 0x006f5d, dark: 0x78d1c0), .init(light: 0x006c7b, dark: 0x71cfd9),
+        .init(light: 0x005f99, dark: 0x8cc4f4), .init(light: 0x41559e, dark: 0xa7bbf9), .init(light: 0x8a3a64, dark: 0xeba6c6),
+    ]
+    private static let schemeTags: [Color] = [0xc27a12, 0x0f8a7e, 0x2a9d63, 0xc62a9e, 0x7c4bd0, 0xd1493a].map { Color(hex: $0) }
+
+    var tags: [Color] { id == "default" ? Self.coffeeTags : Self.schemeTags }
+}
+
 enum Theme {
     static let schemeKey = "themeScheme"
     static let appearanceKey = "themeAppearance"
@@ -162,6 +173,40 @@ enum Theme {
     static var codeFg: Color { palette.codeFg }
     static var crema: Color { palette.crema }
     static var link: Color { palette.link }
+
+    /// A tag's stable colour, as the web's tagColor(): a few fixed names, else a hash of the name.
+    static func tag(_ name: String) -> Color {
+        let n = name.lowercased()
+        let fixed = ["chart": 0, "constant": 1, "azure": 3, "infra": 4, "urgent": 5]
+        var h: UInt32 = 0
+        for u in n.utf16 { h = h &* 31 &+ UInt32(u) }
+        return palette.tags[fixed[n] ?? Int(h % 6)]
+    }
+}
+
+/// Session tags as small tinted capsules; past `limit`, a "+n".
+struct TagChips: View {
+    let tags: [String]
+    var limit = 4
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(tags.prefix(limit), id: \.self) { t in
+                Text(t)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .foregroundStyle(Theme.tag(t))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Theme.tag(t).opacity(0.13), in: Capsule())
+            }
+            if tags.count > limit {
+                Text("+\(tags.count - limit)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Tags: \(tags.joined(separator: ", "))")
+    }
 }
 
 enum MarkShape {

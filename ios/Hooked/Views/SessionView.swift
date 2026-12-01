@@ -22,6 +22,60 @@ struct SessionView: View {
         return "\(d?.messages.count ?? 0)|\(d?.messages.last?.renderParts.count ?? 0)|\(store.snapshot?.text.count ?? -1)|\(store.outgoing ?? "")|\(d?.pendingLeadIn?.count ?? 0)"
     }
 
+    @ViewBuilder private var conversation: some View {
+        if let d = store.detail {
+            if d.messages.isEmpty { SystemLine(text: "Empty conversation") }
+            let liveLast = liveInLastTurn
+            ForEach(Array(d.messages.enumerated()), id: \.element.id) { i, m in
+                if let day = dayStart(d.messages, at: i) { DaySeparator(date: day) }
+                MessageRow(message: m, live: liveLast && m.id == d.messages.last?.id ? store.snapshot : nil).equatable()
+            }
+            if let leadIn = d.pendingLeadIn, d.session.live { AssistantBubble(parts: [.text(leadIn)]) }
+        } else if let err = store.loadError {
+            SystemLine(text: err)
+        } else {
+            ProgressView().padding(.top, 40)
+        }
+        if let o = store.outgoing {
+            let split = MessageImages.split(o)
+            UserBubble(text: split.text, images: split.images, queued: true)
+        }
+        if let snap = store.snapshot, snap.busy, !liveInLastTurn { LiveBubble(snapshot: snap) }
+        // iOS 17 only: on 18 the scroll geometry tells (BottomAnchor), and this marker
+        // vanishing as the conversation loads read as "scrolled up".
+        Color.clear.frame(height: 1).id("bottom")
+            .onAppear { if #unavailable(iOS 18) { atBottom = true } }
+            .onDisappear { if #unavailable(iOS 18) { atBottom = false } }
+    }
+
+    private func scroller(_ proxy: ScrollViewProxy) -> some View {
+        ScrollView {
+            Group {
+                // Few, very tall turns are measured at once: on estimates the bottom anchor could
+                // open the session at its top. Long conversations stay lazy.
+                if (store.detail?.messages.count ?? 0) > 40 {
+                    LazyVStack(spacing: 12) { conversation }
+                } else {
+                    VStack(spacing: 12) { conversation }
+                }
+            }
+            .padding(12)
+        }
+        .modifier(BottomAnchor(atBottom: $atBottom))
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.ground)
+        .onChange(of: scrollKey) {
+            if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
+        }
+    }
+
+    /// The message's day when it is the first dated message of that day.
+    private func dayStart(_ messages: [Message], at i: Int) -> Date? {
+        guard let ts = messages[i].ts else { return nil }
+        let previous = messages[..<i].last { $0.ts != nil }?.ts
+        return previous.map { Calendar.current.isDate($0, inSameDayAs: ts) } == true ? nil : ts
+    }
+
     /// The live turn joins the last assistant bubble, so one turn stays one bubble.
     private var liveInLastTurn: Bool {
         guard let snap = store.snapshot, snap.busy, store.outgoing == nil, store.detail?.pendingLeadIn == nil else { return false }
@@ -29,39 +83,7 @@ struct SessionView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 12) {
-                    if let d = store.detail {
-                        if d.messages.isEmpty { SystemLine(text: "Empty conversation") }
-                        let liveLast = liveInLastTurn
-                        ForEach(d.messages) { m in
-                            MessageRow(message: m, live: liveLast && m.id == d.messages.last?.id ? store.snapshot : nil).equatable()
-                        }
-                        if let leadIn = d.pendingLeadIn, d.session.live { AssistantBubble(parts: [.text(leadIn)]) }
-                    } else if let err = store.loadError {
-                        SystemLine(text: err)
-                    } else {
-                        ProgressView().padding(.top, 40)
-                    }
-                    if let o = store.outgoing {
-                        let split = MessageImages.split(o)
-                        UserBubble(text: split.text, images: split.images, queued: true)
-                    }
-                    if let snap = store.snapshot, snap.busy, !liveInLastTurn { LiveBubble(snapshot: snap) }
-                    Color.clear.frame(height: 1).id("bottom")
-                        .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
-                }
-                .padding(12)
-            }
-            .modifier(OpenAtBottom())
-            .scrollDismissesKeyboard(.interactively)
-            .background(Theme.ground)
-            .onChange(of: scrollKey) {
-                if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
-            }
-        }
+        ScrollViewReader { proxy in scroller(proxy) }
         // hooked session links in messages open in the app.
         .environment(\.openURL, OpenURLAction { url in
             guard let id = SessionLink.id(of: url) else { return .systemAction }
@@ -127,9 +149,11 @@ struct SessionView: View {
     @ViewBuilder private var relatedBar: some View {
         let items = related
         let links = links
-        if !items.isEmpty || !links.isEmpty {
+        let tags = sessions.tags(of: store.id)
+        if !items.isEmpty || !links.isEmpty || !tags.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    if !tags.isEmpty { TagChips(tags: tags, limit: 6) }
                     ForEach(links, id: \.self) { LinkChip(url: $0, repo: store.detail?.repo, info: store.ghLinks[$0]) }
                     ForEach(items, id: \.id) { r in
                         let style = r.session.map { $0.needsYou ? StateStyle.decision : StateStyle.of($0.state) } ?? StateStyle.of(.unknown)
@@ -264,6 +288,9 @@ struct SessionView: View {
                           systemImage: following ? "lock.slash" : "lock.rectangle.stack")
                 }
             }
+            Button { sessions.togglePin(store.id) } label: {
+                sessions.pinned.contains(store.id) ? Label("Unpin", systemImage: "pin.slash") : Label("Pin to the top", systemImage: "pin")
+            }
             Button { Task { await store.load() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
             if live && store.isBusy {
                 Button { Task { await store.interrupt() } } label: { Label("Interrupt", systemImage: "stop.circle") }
@@ -279,13 +306,23 @@ struct SessionView: View {
     }
 }
 
-/// Opens on the newest message. On iOS 18 the plain bottom anchor also pins the bottom on every
-/// content size change, so rows measured lazily while scrolling up made the view jump; following
-/// new messages at the bottom is done by hand (scrollKey).
-private struct OpenAtBottom: ViewModifier {
+/// Keeps the newest message in view while the reader is at the bottom: the conversation loading
+/// after the view, lazy rows measuring, new messages. Scrolled up, size changes are left alone:
+/// pinning the bottom then made the view jump back while reading older messages (iOS 18).
+private struct BottomAnchor: ViewModifier {
+    @Binding var atBottom: Bool
+
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
-            content.defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .alignment)
+            content
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)
+                .onScrollGeometryChange(for: Bool.self) { g in
+                    g.contentSize.height - g.visibleRect.maxY < 60
+                } action: { _, bottom in
+                    atBottom = bottom
+                }
         } else {
             content.defaultScrollAnchor(.bottom)
         }

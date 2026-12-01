@@ -9,12 +9,58 @@ struct MessageRow: View, Equatable {
         switch message.role {
         case "user" where !message.auto:
             let split = MessageImages.split(message.text)
-            UserBubble(text: split.text, images: split.images, truncated: message.truncated)
+            VStack(alignment: .trailing, spacing: 3) {
+                UserBubble(text: split.text, images: split.images, truncated: message.truncated)
+                MessageTime(date: message.ts).padding(.trailing, 6)
+            }
         case "assistant":
-            AssistantBubble(parts: message.renderParts, truncated: message.truncated, live: live)
+            VStack(alignment: .leading, spacing: 3) {
+                AssistantBubble(parts: message.renderParts, truncated: message.truncated, live: live)
+                if live == nil { MessageTime(date: message.ts).padding(.leading, 6) }
+            }
         default:
             SystemLine(text: message.auto ? "Automatic wake-up" : message.text, compact: message.kind == "compact")
         }
+    }
+}
+
+/// When a message was sent, under its bubble ("14:32").
+struct MessageTime: View {
+    let date: Date?
+
+    var body: some View {
+        if let date {
+            Text(date.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(Theme.muted)
+                .accessibilityLabel("Sent \(date.formatted(date: .abbreviated, time: .shortened))")
+        }
+    }
+}
+
+/// A centred day label where the conversation moves on to another day.
+struct DaySeparator: View {
+    let date: Date
+
+    private var label: String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        let sameYear = cal.isDate(date, equalTo: Date(), toGranularity: .year)
+        return sameYear ? date.formatted(.dateTime.weekday(.wide).day().month(.wide))
+                        : date.formatted(.dateTime.day().month(.wide).year())
+    }
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Theme.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(Theme.panel, in: Capsule())
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
     }
 }
 
