@@ -1,0 +1,17 @@
+{
+  "id": "trace",
+  "label": "Trace",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "The Trace lens of a session: its tool calls as a timed waterfall, input and output on click.",
+  "icon": "activity",
+  "default": true,
+  "contributes": {
+    "lens": {
+      "key": "trace",
+      "label": "Trace",
+      "icon": "activity",
+      "kbd": "5"
+    }
+  }
+}

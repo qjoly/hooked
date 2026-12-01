@@ -1,7 +1,8 @@
 <script>
   // In-browser folder picker: browses the folders of the machine that runs hooked through
   // /api/dirs, so it works from any browser (a native dialog would open on the server's screen).
-  // r = { start?, title?, onPick(dir) }
+  // r = { start?, title?, onPick(dir), onClose() }: onClose runs when it closes without a pick.
+  import { onDestroy } from 'svelte';
   import { closeModal } from '#lib/state.svelte.js';
   import { listDirs } from '#lib/api.js';
   import Icon from '#lib/components/Icon.svelte';
@@ -54,11 +55,15 @@
     return out;
   });
 
+  let picked = false;
   function pick(dir) {
     const cb = r?.onPick;
+    picked = !!dir;
     closeModal();
     if (dir && typeof cb === 'function') cb(dir);
   }
+  // Escape, the backdrop, the close button and Cancel all unmount the modal.
+  onDestroy(() => { if (!picked) r?.onClose?.(); });
 
   function onFilterKey(e) {
     if (e.key === 'Enter' && shown.length === 1) { e.preventDefault(); go(shown[0].path); }

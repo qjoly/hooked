@@ -28,7 +28,6 @@ export async function getSessionDelta(id, prev) {
 // <mark> tags around the match, ranked by bm25.
 export const searchTranscripts = (q, limit = 50) =>
   jget(`/api/search?q=${encodeURIComponent(q)}&limit=${limit}`);
-export const getStats = (range) => jget('/api/stats?range=' + encodeURIComponent(range));
 // Diff du working tree (git/jj) du projet de la session, dépôts imbriqués compris.
 // { vcs:'git'|'jj'|null, root, changes, truncated, repos:[{ kind, root, label, primary, changes }] }.
 export const getVcsDiff = (id) => jget('/api/session/vcs-diff?id=' + encodeURIComponent(id));
@@ -138,11 +137,8 @@ export const getSettings = () => jget('/api/settings');
 export const saveSettings = (patch) => jpost('/api/settings', patch);
 // Gestion de la fenêtre 5 h (Settings → 5-hour window) : plan du jour + décision courante du
 // planificateur ; le POST déclenche le ping tout de suite (bouton « Ping now »).
-export const getWarmup = () => jget('/api/warmup');
-export const runWarmup = () => jpost('/api/warmup', {});
 
 // Per-project status of the remote-control daemons (Settings → Remote control).
-export const getRemoteControl = () => jget('/api/remote-control');
 // Étiquettes de session persistées côté serveur (tags.json, partagées entre navigateurs).
 export const getTags = () => jget('/api/tags');
 export const saveTags = (id, tags) => jpost('/api/tags', { id, tags });
@@ -154,21 +150,12 @@ export const getSessionMeta = () => jget('/api/session-meta');
 export const saveSessionMeta = (id, patch) => jpost('/api/session-meta', { id, ...patch });
 // Session groups: op = 'join' ({ target }) | 'leave' | 'mother' | 'rename' ({ name }).
 export const groupOp = (op, id, extra = {}) => jpost('/api/session-meta', { op, id, ...extra });
-// Daily digests: an AI-written recap of a day's sessions. GET (no date) → history index + latest
-// date; getDigest(date) → one digest (or { status:'absent' }); generateDigest → kick off (async)
-// generation, poll getDigest until status is done/partial/error.
-export const getMemory = () => jget('/api/memory');
-const cwdQuery = (cwds) => (cwds || []).map((c) => '&cwd=' + encodeURIComponent(c)).join('');
-export const getSkills = (cwds, provider = 'all') => jget('/api/skills?provider=' + provider + (cwds && cwds.length ? '&' + cwdQuery(cwds).slice(1) : ''));
-export const getSkill = (id, cwds, provider = 'all') => jget('/api/skills?id=' + encodeURIComponent(id) + '&provider=' + provider + cwdQuery(cwds));
 // MCP servers of a project (health-checked list, scope, diagnostics) + the OAuth actions.
 // `cwd` selects the project: project- and local-scope servers are per-directory.
 // `profile`: the account of a connection profile (its own servers and connectors, plus the servers
 // hooked adds for it) instead of the default account's. Claude only: another provider has no profiles.
 export const getMcpServers = (cwd, cached = false, provider = 'claude', check = false, profile = '') => jget('/api/mcp?cwd=' + encodeURIComponent(cwd || '') + (cached ? '&cached=1' : '') + (provider && provider !== 'claude' ? '&provider=' + encodeURIComponent(provider) : '') + (check ? '&check=1' : '') + (profile ? '&profile=' + encodeURIComponent(profile) : ''));
 // Trace lens: tool-call spans grouped by turn, and one span's input/result on demand.
-export const getTrace = (id) => jget('/api/session/trace?id=' + encodeURIComponent(id));
-export const getTraceTool = (id, tool) => jget('/api/session/trace?id=' + encodeURIComponent(id) + '&tool=' + encodeURIComponent(tool));
 export const mcpAction = (body) => jpost('/api/mcp', body);
 
 // Signed-in Claude account (top bar avatar/menu) + the `claude auth login`/`logout` actions.
@@ -178,9 +165,6 @@ export const accountAction = (body) => jpost('/api/account', body);
 export const getPiAccounts = (fresh = false) => jget('/api/pi-accounts' + (fresh ? '?fresh=1' : ''));
 export const piAccountAction = (body) => jpost('/api/pi-accounts', body);
 
-export const getDigests = () => jget('/api/digest');
-export const getDigest = (date) => jget('/api/digest?date=' + encodeURIComponent(date));
-export const generateDigest = (date, force) => jpost('/api/digest', { date, force: !!force });
 
 // GitHub page: marks notification threads as done. → { ok, data: { done: [threadId…], error } }.
 
@@ -265,8 +249,6 @@ export const approvePr = (url) => jpost('/api/github/approve', { url });
 export const getWorktreeBases = (cwd) => jget('/api/worktrees/bases?cwd=' + encodeURIComponent(cwd));
 export const listWorktrees = ({ pr = true } = {}) => jget('/api/worktrees' + (pr ? '' : '?pr=0'));
 export const removeWorktree = (path, force = false) => jpost('/api/worktrees', { action: 'remove', path, force });
-export const cleanupWorktrees = () => jpost('/api/worktrees', { action: 'cleanup' });
-export const pullCheckouts = () => jpost('/api/worktrees', { action: 'pull' });
 // Folder browser (FolderPickerModal): subfolders of `path` on the machine that runs hooked.
 export const listDirs = (path, hidden = false) =>
   jget('/api/dirs?path=' + encodeURIComponent(path || '') + (hidden ? '&hidden=1' : ''));
@@ -311,9 +293,10 @@ export const getUserTheme = () => fetch('/api/theme.css', { cache: 'no-store' })
 }));
 
 // Flux SSE : appelle onTick() à chaque « tick » poussé par le serveur.
-export function connectSSE({ onTick, onOpen, onError, onShowQuery, onUserTheme }) {
+export function connectSSE({ onTick, onOpen, onError, onExtensionWindow, onExtensionsChanged, onUserTheme }) {
   const es = new EventSource('/api/stream');
-  es.addEventListener('showQuery', (e) => { try { onShowQuery?.(JSON.parse(e.data)); } catch (_) {} });
+  es.addEventListener('extensionsChanged', () => onExtensionsChanged?.());
+  es.addEventListener('extensionWindow', (e) => { try { onExtensionWindow?.(JSON.parse(e.data)); } catch (_) {} });
   es.addEventListener('userTheme', () => onUserTheme?.());
   es.onopen = () => onOpen && onOpen();
   es.onerror = () => onError && onError();

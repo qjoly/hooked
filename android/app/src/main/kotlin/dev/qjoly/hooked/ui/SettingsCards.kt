@@ -221,7 +221,9 @@ internal fun SessionsCard(app: AppModel, m: SettingsModel) {
         SetBlock("Visible models", "Which models the pickers offer. The list comes from your installed claude.") {
             Chips { models.forEach { o -> PageChip(o.label, o.id !in hidden) { m.toggleInList(app, "hiddenModels", o.id) } } }
         }
-        SetToggle("Show your work", "Ask Claude to narrate its steps between tool calls.", showWork) { m.save(app, "showWork", !showWork) }
+        if (app.moduleOn("show-work")) {
+            SetToggle("Show your work", "Ask Claude to narrate its steps between tool calls.", showWork) { m.save(app, "showWork", !showWork) }
+        }
     }
 }
 
@@ -275,9 +277,11 @@ internal fun ServiceCard(app: AppModel, m: SettingsModel) {
     val skip = wu["skipIfWeeklyOver"].int ?: 90
     val wuModel = wu["model"].str ?: "haiku"
     SetCard("HOOKED SERVICE") {
-        SetToggle("Daily digest", "Writes yesterday's summary every morning.", dgAuto) { m.saveNested(app, "digest", "auto", !dgAuto) }
-        SetLine("Digest time", "Hour of the day the digest is written.") {
-            Stepper(hourLabel(hour), { m.saveNested(app, "digest", "hour", (hour + 23) % 24) }, { m.saveNested(app, "digest", "hour", (hour + 1) % 24) })
+        if (app.moduleOn("digest")) {
+            SetToggle("Daily digest", "Writes yesterday's summary every morning.", dgAuto) { m.saveNested(app, "digest", "auto", !dgAuto) }
+            SetLine("Digest time", "Hour of the day the digest is written.") {
+                Stepper(hourLabel(hour), { m.saveNested(app, "digest", "hour", (hour + 23) % 24) }, { m.saveNested(app, "digest", "hour", (hour + 1) % 24) })
+            }
         }
         SetToggle(
             "Auto-compact",
@@ -287,11 +291,19 @@ internal fun ServiceCard(app: AppModel, m: SettingsModel) {
         SetLine("Only above", "Context size under which a cold resume is cheap anyway.") {
             Chips { COMPACT_SIZES.forEach { n -> PageChip(if (n == 0) "any size" else "${n}k", minK == n) { m.saveNested(app, "autoCompact", "minContextK", n) } } }
         }
-        SetToggle(
+        if (app.moduleOn("github")) SetToggle(
             "Pull request watch",
             "Wakes a driven session when the open PR you authored that it links last gets failing or passing checks, a merge conflict, or someone else's comment. Each wake is a turn.",
             prWatch,
         ) { m.save(app, "autoPrWatch", !prWatch) }
+        if (app.moduleOn("warmup")) WarmupLines(app, m, wuOn, days, skip, wuModel)
+    }
+}
+
+/** The 5-hour window's settings (the warmup extension), shown while it is on. */
+@Composable
+private fun WarmupLines(app: AppModel, m: SettingsModel, wuOn: Boolean, days: List<Int>, skip: Int, wuModel: String) {
+    run {
         SetLine("5-hour window", warmupHint(m.warmup)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KButton("Run now", { m.runWarmup(app) }, variant = Variant.GHOST_MUTED, size = Size.REGULAR, enabled = m.busy == null)
@@ -341,6 +353,15 @@ internal fun WorktreesCard(app: AppModel, m: SettingsModel) {
         SetLine("Naming instructions", "Added to the naming prompt, e.g. prefix with the Jira key when the prompt has one.") {
             FieldSave(m.wtNames, { m.wtNames = it }, "Extra instructions", 320.dp) { m.saveWtText(app, "nameInstructions") }
         }
+        if (app.moduleOn("worktree-cleanup")) CleanupLines(app, m, onArchive, idle, busy)
+        if (app.moduleOn("auto-pull")) PullLines(app, m, autoPull, busy)
+    }
+}
+
+/** The worktree-cleanup extension's settings, shown while it is on. */
+@Composable
+private fun CleanupLines(app: AppModel, m: SettingsModel, onArchive: Boolean, idle: Int, busy: Boolean) {
+    run {
         SetToggle(
             "Remove once archived",
             "Removes a worktree hooked created once every session in it is archived, a few seconds after the archive. A worktree with uncommitted or untracked files, or a running session, is kept; ignored files (.env, build output) go with it. The branch stays, and resuming a session checks its worktree out again.",
@@ -353,6 +374,13 @@ internal fun WorktreesCard(app: AppModel, m: SettingsModel) {
             KButton("Clean up", { m.cleanup(app) }, variant = Variant.OUTLINE, size = Size.REGULAR, icon = Lucide.Trash, enabled = !busy && (onArchive || idle > 0))
         }
         m.wtCleanup?.let { Report(cleanupReport(it)) }
+    }
+}
+
+/** The auto-pull extension's settings, shown while it is on. */
+@Composable
+private fun PullLines(app: AppModel, m: SettingsModel, autoPull: Boolean, busy: Boolean) {
+    run {
         SetToggle(
             "Keep main checkouts up to date",
             "Every 10 minutes, fast-forwards the main checkout of each repository used in the last 30 days. Only on its default branch, with no changed or untracked file, no local commit and no running session.",
@@ -373,8 +401,10 @@ internal fun TagsCard(app: AppModel, m: SettingsModel) {
     val only = if (app.prefs.incognito) app.visible.map { it.id }.toSet() else null
     val counts = tagCounts(m.localTags ?: app.tags, only)
     SetCard("TAGS") {
-        SetToggle("Auto tags", "Tag new sessions from their content (one Haiku call after the first turn).", autoTags) { m.save(app, "autoTags", !autoTags) }
-        SetToggle("PR review tags", "Tag a session pr-approved / pr-changes-requested when its pull request gets reviewed.", prTags) {
+        if (app.moduleOn("auto-tags")) {
+            SetToggle("Auto tags", "Tag new sessions from their content (one Haiku call after the first turn).", autoTags) { m.save(app, "autoTags", !autoTags) }
+        }
+        if (app.moduleOn("github")) SetToggle("PR review tags", "Tag a session pr-approved / pr-changes-requested when its pull request gets reviewed.", prTags) {
             m.save(app, "autoPrReviewTag", !prTags)
         }
         counts.forEach { (t, n) ->
@@ -445,6 +475,7 @@ private fun HuePicker(app: AppModel, tag: String) {
 
 @Composable
 internal fun RemoteCard(app: AppModel, m: SettingsModel) {
+    if (!app.moduleOn("remote-control")) return
     val on = strList(m.setting("remoteControlProjects"))
     val projects = remoteProjects(m.v, app.visible.mapNotNull { it.project }.distinct())
     SetCard("REMOTE CONTROL") {
@@ -484,10 +515,10 @@ private val SHORTCUTS = listOf(
 )
 
 @Composable
-internal fun ShortcutsCard() {
+internal fun ShortcutsCard(app: AppModel) {
     SetCard("KEYBOARD SHORTCUTS") {
         Text("With a hardware keyboard. Ctrl works wherever ⌘ is shown.", style = k.ty.textSmall, color = k.c.faint, modifier = Modifier.padding(bottom = 6.dp))
-        SHORTCUTS.forEach { (label, keys) -> SetLine(label) { Kbd(keys) } }
+        SHORTCUTS.filter { (label, _) -> label != "Trace lens" || app.moduleOn("trace") }.forEach { (label, keys) -> SetLine(label) { Kbd(keys) } }
     }
 }
 

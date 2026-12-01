@@ -1,9 +1,12 @@
 //! hooked-launcher: lists hooked's branches, builds one beside the running service and switches
-//! the service to it. A separate app so a restart of hooked does not take it down.
+//! the service to it; installs, updates and removes extensions. A separate app so a restart of
+//! hooked does not take it down.
 
 mod branches;
+mod extensions;
 mod flow;
 mod runner;
+mod search;
 mod sys;
 mod view;
 
@@ -15,11 +18,12 @@ use hooked_ui::logo;
 use hooked_ui::theme::{Look, PREFS_ID, Theme};
 use hooked_ui::widgets;
 use rune::prefs::Prefs;
-use rune::{AppHandle, AppSpec, Image, ImageCache, Tx};
+use rune::{AppHandle, AppSpec, Image, ImageCache, TextEdit, Tx};
 
 use crate::branches::Row;
+use crate::extensions::Ext;
 use crate::flow::Step;
-use crate::runner::{Control, Event};
+use crate::runner::{Control, Event, ExtChange};
 
 static HANDLE: OnceLock<AppHandle<State>> = OnceLock::new();
 
@@ -53,8 +57,19 @@ pub struct AppFailure {
     pub log: String,
 }
 
+/// What a run does, for its wording.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Switch,
+    Install,
+    Update,
+    Uninstall,
+}
+
 pub struct Run {
-    pub branch: String,
+    pub kind: Kind,
+    /// The branch, or the extension (its id, or the git URL until the fetch reads the id).
+    pub name: String,
     pub steps: Vec<(Step, Status)>,
     /// Sessions mid-turn, while waiting for them.
     pub busy: Option<usize>,
@@ -62,6 +77,11 @@ pub struct Run {
     /// The desktop app was not updated. Not a `failure`: the service runs the branch.
     pub app_failure: Option<AppFailure>,
     pub switched: bool,
+    /// The extension flow waits for the user to accept this text.
+    pub confirm: Option<String>,
+    /// Declined at the confirmation.
+    pub cancelled: bool,
+    pub notes: Vec<String>,
     pub control: Arc<Control>,
 }
 
@@ -71,19 +91,34 @@ fn plan(order: [Step; 6], app: bool) -> Vec<(Step, Status)> {
 
 impl Run {
     fn new(branch: String, app: bool, control: Arc<Control>) -> Self {
+        Self::with_steps(Kind::Switch, branch, plan(flow::order(false), app), control)
+    }
+
+    /// The desktop app step is not planned: it joins only for a Rust desktop page, which the fetch
+    /// tells.
+    fn extension(kind: Kind, name: String, control: Arc<Control>) -> Self {
+        let steps = flow::extension_order(kind == Kind::Uninstall).into_iter().map(|s| (s, Status::Pending)).collect();
+        Self::with_steps(kind, name, steps, control)
+    }
+
+    fn with_steps(kind: Kind, name: String, steps: Vec<(Step, Status)>, control: Arc<Control>) -> Self {
         Run {
-            branch,
-            steps: plan(flow::order(false), app),
+            kind,
+            name,
+            steps,
             busy: None,
             failure: None,
             app_failure: None,
             switched: false,
+            confirm: None,
+            cancelled: false,
+            notes: Vec::new(),
             control,
         }
     }
 
     pub fn finished(&self) -> bool {
-        self.switched || self.failure.as_ref().is_some_and(|f| f.rollback != Rollback::Running)
+        self.switched || self.cancelled || self.failure.as_ref().is_some_and(|f| f.rollback != Rollback::Running)
     }
 
     /// The service runs the branch, while the desktop app may still be updating.
@@ -105,7 +140,13 @@ impl Run {
                     .collect();
                 self.steps = steps;
             }
-            Event::Start(step) => self.set(step, Status::Running),
+            Event::Start(step) => {
+                if self.status(step).is_none() {
+                    self.steps.push((step, Status::Pending));
+                }
+                self.confirm = None;
+                self.set(step, Status::Running)
+            }
             Event::Done(step) => {
                 self.set(step, Status::Done);
                 if step == Step::WaitTurns {
@@ -130,6 +171,15 @@ impl Run {
                 self.app_failure = Some(AppFailure { error, log });
             }
             Event::Switched => self.switched = true,
+            Event::Confirm { id, text } => {
+                self.name = id;
+                self.confirm = Some(text);
+            }
+            Event::Cancelled => {
+                self.confirm = None;
+                self.cancelled = true;
+            }
+            Event::Note(note) => self.notes.push(note),
         }
     }
 
@@ -140,7 +190,19 @@ impl Run {
     }
 }
 
+/// The launcher's two tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Branches,
+    Extensions,
+}
+
 pub struct State {
+    pub tab: Tab,
+    /// Each tab's search field, kept across tab switches and runs.
+    pub branch_query: TextEdit,
+    pub ext_query: TextEdit,
     pub repo: PathBuf,
     pub rows: Vec<Row>,
     pub loading: bool,
@@ -148,6 +210,12 @@ pub struct State {
     pub stale: Option<String>,
     pub reachable: Option<bool>,
     pub run: Option<Run>,
+    pub exts: Vec<Ext>,
+    /// The extensions came from the service, so their switches work.
+    pub exts_live: bool,
+    /// The extension whose switch is being applied.
+    pub ext_busy: Option<String>,
+    pub ext_error: Option<String>,
     /// The desktop app's appearance setting; its scheme and corners live in `hooked_ui::theme`.
     pub theme: Theme,
     pub logo: Option<[Image; 2]>,
@@ -158,6 +226,9 @@ pub struct State {
 impl State {
     fn new() -> Self {
         State {
+            tab: Tab::Branches,
+            branch_query: TextEdit::default(),
+            ext_query: TextEdit::default(),
             repo: sys::repo(),
             rows: Vec::new(),
             loading: false,
@@ -165,6 +236,10 @@ impl State {
             stale: None,
             reachable: None,
             run: None,
+            exts: Vec::new(),
+            exts_live: false,
+            ext_busy: None,
+            ext_error: None,
             theme: Theme::System,
             logo: None,
             images: None,
@@ -186,6 +261,7 @@ impl State {
             return;
         }
         self.load_look();
+        self.refresh_extensions();
         self.loading = true;
         let repo = self.repo.clone();
         background(move || {
@@ -201,6 +277,67 @@ impl State {
                     Err(e) => s.list_error = Some(e),
                 }
             });
+        });
+    }
+
+    pub fn refresh_extensions(&mut self) {
+        let repo = self.repo.clone();
+        background(move || {
+            let listing = extensions::list(&repo);
+            update(move |s| {
+                s.exts = listing.exts;
+                s.exts_live = listing.live;
+            });
+        });
+    }
+
+    pub fn set_extension(&mut self, id: String, enabled: bool) {
+        if self.ext_busy.is_some() || !self.exts_live {
+            return;
+        }
+        self.ext_busy = Some(id.clone());
+        self.ext_error = None;
+        background(move || {
+            let r = extensions::set_enabled(&id, enabled);
+            update(move |s| {
+                s.ext_busy = None;
+                match r {
+                    Ok(exts) => s.exts = exts,
+                    Err(e) => {
+                        s.ext_error = Some(format!("Could not switch {id}: {e}"));
+                        s.refresh_extensions();
+                    }
+                }
+            });
+        });
+    }
+
+    /// Fetches the source recorded at install time again; the confirmation shows the new commit.
+    pub fn update_extension(&mut self, ext: &Ext) {
+        let Some(source) = ext.from.clone() else { return };
+        self.start_extension(Kind::Update, ext.id.clone(), ExtChange::Install { source, id: Some(ext.id.clone()) });
+    }
+
+    pub fn uninstall(&mut self, id: String) {
+        self.start_extension(Kind::Uninstall, id.clone(), ExtChange::Uninstall(id));
+    }
+
+    pub fn installed(&self, id: &str) -> bool {
+        self.exts.iter().any(|e| e.id == id && e.source == "installed")
+    }
+
+    fn start_extension(&mut self, kind: Kind, name: String, change: ExtChange) {
+        if self.run.as_ref().is_some_and(|r| !r.finished()) {
+            return;
+        }
+        let control = Arc::new(Control::default());
+        let app = sys::desktop_app_installed();
+        self.run = Some(Run::extension(kind, name, control.clone()));
+        let repo = self.repo.clone();
+        background(move || {
+            let root = extensions::installed_root();
+            let report = |ev| update(move |s: &mut State| s.apply(ev));
+            runner::apply_extension(&repo, &root, &change, app, &control, &extensions::Http, &report);
         });
     }
 
@@ -234,6 +371,11 @@ impl State {
 }
 
 fn background(work: impl FnOnce() + Send + 'static) {
+    // Unit tests press the view's buttons; the tasks behind them would reach git, the running
+    // service and the real extensions folder.
+    if cfg!(test) {
+        return;
+    }
     let _ = std::thread::Builder::new().name("launcher-task".into()).spawn(work);
 }
 
@@ -251,7 +393,11 @@ fn watch_service() {
             let up = sys::get_json("/api/capabilities", Duration::from_secs(3)).is_ok();
             if last != Some(up) {
                 last = Some(up);
-                update(move |s| s.reachable = Some(up));
+                // The service came back or went away: the extension list changes source.
+                update(move |s| {
+                    s.reachable = Some(up);
+                    s.refresh_extensions();
+                });
             }
             std::thread::sleep(Duration::from_secs(5));
         }
@@ -295,6 +441,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extensions::Source;
 
     fn run_with_app() -> Run {
         Run::new("feat/x".into(), true, Arc::new(Control::default()))
@@ -391,6 +538,44 @@ mod tests {
         assert_eq!(run.failure.as_ref().map(|f| &f.rollback), Some(&Rollback::Done(Ok(()))));
     }
 
+    /// Drives an extension install with the events `runner::apply_extension` reports.
+    fn install_in(repo: &std::path::Path, root: &std::path::Path, source: Source) -> Run {
+        struct NoService;
+        impl crate::extensions::Service for NoService {
+            fn listing(&self) -> Result<serde_json::Value, String> {
+                Err("no service in this test".into())
+            }
+            fn reload(&self, _: &str) -> Result<serde_json::Value, String> {
+                Err("no service in this test".into())
+            }
+        }
+        let control = Arc::new(Control::default());
+        let run = std::cell::RefCell::new(Run::extension(Kind::Install, "hello".into(), control.clone()));
+        let change = ExtChange::Install { id: None, source };
+        runner::apply_extension(repo, root, &change, false, &control, &NoService, &|ev| run.borrow_mut().apply(ev));
+        run.into_inner()
+    }
+
+    #[test]
+    fn an_extension_fetch_that_fails_says_nothing_was_changed() {
+        // The source repository does not exist: the clone fails before anything is staged.
+        let base = std::env::temp_dir().join(format!("hooked-launcher-ext-fetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("extensions");
+        std::fs::create_dir_all(&root).unwrap();
+        let source = Source {
+            repo: base.join("missing").to_string_lossy().into(),
+            r#ref: "main".into(),
+            path: ".".into(),
+        };
+        let run = install_in(&base, &root, source);
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(run.finished());
+        let f = run.failure.as_ref().expect("the run failed");
+        assert_eq!(f.step, Step::Fetch);
+        assert_eq!(f.rollback, Rollback::NotNeeded);
+    }
+
     #[test]
     fn a_failure_with_nothing_to_undo_finishes_at_once() {
         let mut run = run_with_app();
@@ -398,6 +583,36 @@ mod tests {
         run.apply(Event::Failed { step: Step::Fetch, error: "offline".into(), log: String::new(), rollback: false });
         assert!(run.finished());
         assert_eq!(run.failure.as_ref().map(|f| &f.rollback), Some(&Rollback::NotNeeded));
+    }
+
+    #[test]
+    fn an_extension_run_takes_its_name_at_the_confirmation_and_ends_when_declined() {
+        let mut run = Run::extension(Kind::Install, "https://x/h.git".into(), Arc::new(Control::default()));
+        run.apply(Event::Done(Step::Fetch));
+        run.apply(Event::Confirm { id: "hello".into(), text: "Source: x@abc".into() });
+        assert_eq!((run.name.as_str(), run.confirm.as_deref()), ("hello", Some("Source: x@abc")));
+        assert!(!run.finished());
+        run.apply(Event::Cancelled);
+        assert!(run.finished() && run.confirm.is_none());
+        assert!(!run.verified());
+    }
+
+    #[test]
+    fn the_app_step_joins_an_extension_run_when_it_starts() {
+        let mut run = Run::extension(Kind::Update, "hello".into(), Arc::new(Control::default()));
+        assert_eq!(run.status(Step::UpdateApp), None);
+        run.apply(Event::Confirm { id: "hello".into(), text: String::new() });
+        run.apply(Event::Start(Step::Place));
+        assert!(run.confirm.is_none());
+        run.apply(Event::Start(Step::UpdateApp));
+        assert_eq!(run.steps.last(), Some(&(Step::UpdateApp, Status::Running)));
+    }
+
+    #[test]
+    fn an_uninstall_run_has_no_fetch() {
+        let run = Run::extension(Kind::Uninstall, "hello".into(), Arc::new(Control::default()));
+        assert_eq!(run.status(Step::Fetch), None);
+        assert_eq!(run.steps.len(), 3);
     }
 
     #[test]

@@ -21,9 +21,9 @@ const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_INFO = { name: 'hooked', version: '2.0.0' };
 
 // The CLI adds these to the system prompt of every session that loads this server, so every session
-// hooked drives (hookedMcpServer in server/agent.js). It is hooked's only way in: hooked passes no
-// `systemPrompt` (the SDK then runs a bare one), and `append` only exists on the claude_code preset,
-// which would swap that prompt for Claude Code's. The language must match CodeBlock.svelte's `runnable`.
+// hooked drives (hookedMcpServer in server/agent.js), whatever the user's `systemPromptAppend`, which
+// goes through `systemPrompt.append` and only when it is set. The language must match
+// CodeBlock.svelte's `runnable`.
 const INSTRUCTIONS =
   'This session is shown in hooked, a web dashboard. There, a fenced code block labelled `bash` gets a ' +
   "Run button: one click runs the whole block in the session's working directory and sends you its " +
@@ -31,21 +31,14 @@ const INSTRUCTIONS =
   'alternatives in separate blocks. Never leave such a block unlabelled, and do not label `bash` ' +
   'anything that is not meant to run (output, logs, paths, commit messages): use ```text for those.';
 
-// Added when hooked launched the session with the `prGate` setting on (HOOKED_PR_GATE=1), along
-// with the request_pr_approval tool.
-const PR_GATE_INSTRUCTIONS =
-  'Never open a pull request (`gh pr create`) before the user approved it with the `request_pr_approval` tool. ' +
-  'A "yes" in the chat is not enough: several sessions run in parallel, and the approval card is where the user ' +
-  'checks the repo, the branch and the changes. Push the branch first, then call the tool with the title and the ' +
-  'full description you would open. It waits for the decision, and its answer says what to do: open the PR with ' +
-  'the title and body it returns (the user may have edited them), open it as a draft, or open nothing. Showing a ' +
-  'draft description the user only asked to see needs no approval.';
-
-const SERVER_INSTRUCTIONS = process.env.HOOKED_PR_GATE
-  ? INSTRUCTIONS + '\n\n' + PR_GATE_INSTRUCTIONS
+// Text the extensions switched on add for this session (PR approval gate…), decided by hooked at
+// launch (server/extensions.js sessionInstructions): part of the prompt prefix.
+const SERVER_INSTRUCTIONS = process.env.HOOKED_EXTENSION_INSTRUCTIONS
+  ? INSTRUCTIONS + '\n\n' + process.env.HOOKED_EXTENSION_INSTRUCTIONS
   : INSTRUCTIONS;
 
 const { httpRequest, resultFrom } = require('./http.cjs');
+const { parseToolFiles, toolsFromFiles, toolFilesOnDisk, mergeTools } = require('./extensionTools.cjs');
 
 // --- définition des outils ----------------------------------------------------
 
@@ -362,291 +355,7 @@ const TOOLS = [
       return httpRequest('GET', '/api/search?' + p.toString());
     },
   },
-  {
-    name: 'get_stats',
-    description: 'Statistiques d\'usage (coût, tokens) agrégées par jour / modèle / projet / outil.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        range: { type: 'string', description: 'fenêtre en jours (ex. "7", "30") ou "all" (défaut 7)' },
-      },
-      additionalProperties: false,
-    },
-    run: (a) => httpRequest('GET', '/api/stats' + (a.range ? '?range=' + encodeURIComponent(a.range) : '')),
-  },
-  {
-    name: 'get_digest',
-    description: 'Digest quotidien (récap IA de l\'activité des sessions un jour donné). Sans `date` : index des digests + dernier disponible. Avec `date` (YYYY-MM-DD) : le digest de ce jour.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        date: { type: 'string', description: 'jour au format YYYY-MM-DD (défaut : liste tous les digests)' },
-      },
-      additionalProperties: false,
-    },
-    run: (a) => httpRequest('GET', '/api/digest' + (a.date ? '?date=' + encodeURIComponent(a.date) : '')),
-  },
 ];
-
-// --- show your work (show_image / show_video / show_audio) -------------------
-// hooked renders these calls as a media card in the conversation, straight from the transcript
-// (server/util.js toolShowWork); the tool itself only checks that the file is there. Listed only
-// when hooked launched the session with the `showWork` setting on (HOOKED_SHOW_WORK=1).
-
-const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
-const VIDEO_EXT = ['.mp4', '.m4v', '.webm', '.mov'];
-const AUDIO_EXT = ['.mp3', '.m4a', '.aac', '.wav', '.ogg', '.oga', '.opus', '.flac'];
-
-function showFile(exts, kind) {
-  return (a) => {
-    for (const f of [a.path, a.compare]) {
-      if (f == null) continue;
-      if (typeof f !== 'string' || !path.isAbsolute(f)) return { error: `${f}: an absolute path is expected` };
-      if (!exts.includes(path.extname(f).toLowerCase())) return { error: `${f}: not a supported ${kind} (${exts.join(', ')})` };
-      let st;
-      try { st = fs.statSync(f); } catch (_) { return { error: `${f}: file not found` }; }
-      if (st.size > 50 * 1024 * 1024) return { error: `${f}: larger than 50 MB` };
-    }
-    return { ok: true, data: `Shown to the user in hooked. You do not see the ${kind}.` };
-  };
-}
-
-const CHANGES = {
-  type: 'array',
-  description: 'What changed, a few words each: { title, detail?, at? (seconds into the recording) }',
-  items: {
-    type: 'object',
-    properties: { title: { type: 'string' }, detail: { type: 'string' }, at: { type: 'number' } },
-    required: ['title'],
-  },
-};
-const SUMMARY = {
-  type: 'array',
-  description: 'Results of checks you actually ran, at most 3 lines: { label, ok, passed?, total? }',
-  items: {
-    type: 'object',
-    properties: { label: { type: 'string' }, ok: { type: 'boolean' }, passed: { type: 'number' }, total: { type: 'number' } },
-    required: ['label', 'ok'],
-  },
-};
-const SHOW_PROPS = {
-  path: { type: 'string', description: 'Absolute path of the file' },
-  title: { type: 'string', description: 'Short caption' },
-  url: { type: 'string', description: 'The page shown, if any (adds an Open page link)' },
-  compare: { type: 'string', description: 'Absolute path of the same view before the change' },
-  changes: CHANGES,
-  summary: SUMMARY,
-};
-
-const CHECKS = {
-  type: 'array',
-  description: 'Checks run: { name, ok, at? (seconds into the recording) }',
-  items: {
-    type: 'object',
-    properties: { name: { type: 'string' }, ok: { type: 'boolean' }, at: { type: 'number' } },
-    required: ['name', 'ok'],
-  },
-};
-// show_video / show_audio: same card, plus checks pinned to a moment in the recording.
-const TIMED_SCHEMA = {
-  type: 'object',
-  properties: { ...SHOW_PROPS, checks: CHECKS },
-  required: ['path'],
-  additionalProperties: false,
-};
-
-const SHOW_TOOLS = [
-  {
-    name: 'show_image',
-    description:
-      'Shows an image file to the user, inline in the hooked conversation. Accepts PNG, JPEG, WebP and GIF.\n\n' +
-      'Use it without being asked whenever you have made or changed something visual, before you say the work is done: ' +
-      'screenshot a page or component with headless Playwright, or show a design concept, chart, slide or generated image. ' +
-      "Do this instead of asking the user to open a file or a localhost URL. Don't use it when nothing visual changed.\n\n" +
-      'When the image shows work you changed, also pass `changes` and `compare` (an image of the same view from before the ' +
-      'change), so both are shown side by side. Pass `summary` only for checks you actually ran.\n\n' +
-      "The image goes to the user's screen, not to you. Read the file yourself only if you need to check it.",
-    inputSchema: { type: 'object', properties: SHOW_PROPS, required: ['path'], additionalProperties: false },
-    run: showFile(IMAGE_EXT, 'image'),
-  },
-  {
-    name: 'show_video',
-    description:
-      'Plays a video file to the user, inline in the hooked conversation. Accepts MP4, WebM and MOV.\n\n' +
-      'Use it without being asked to show recordings: after building or fixing an interactive feature, record a headless ' +
-      'Playwright run that clicks through it and play that, rather than asking the user to try it themselves. Also use it ' +
-      'for animations and video cuts you have made.\n\n' +
-      'When the video shows work you changed, pass `changes`, each with `at` (the second it appears), and `checks` for what ' +
-      'you tested, also with `at`. For a fix, record the same steps on the old version and pass that file as `compare`: ' +
-      'the two play side by side, in sync. Pass `summary` only for checks you actually ran.\n\n' +
-      'Keep clips short (50 MB max). You do not see the video.',
-    inputSchema: TIMED_SCHEMA,
-    run: showFile(VIDEO_EXT, 'video'),
-  },
-  {
-    name: 'show_audio',
-    description:
-      'Plays an audio file to the user, inline in the hooked conversation. Accepts MP3, M4A, WAV, OGG, Opus and FLAC.\n\n' +
-      'Use it without being asked whenever you have made or changed something audible: a generated or edited track, a ' +
-      'sound effect, a text-to-speech render, the output of an audio pipeline. Do this instead of asking the user to open ' +
-      'a file or a localhost URL.\n\n' +
-      'When the clip is work you changed, pass `changes`, each with `at` (the second it happens), and `checks` for what ' +
-      'you tested, also with `at`. For a fix, pass the old render as `compare`: the two are shown side by side, each ' +
-      'with its own player. Pass `summary` only for checks you actually ran.\n\n' +
-      'Keep clips short (50 MB max). You do not hear the audio.',
-    inputSchema: TIMED_SCHEMA,
-    run: showFile(AUDIO_EXT, 'audio'),
-  },
-];
-if (process.env.HOOKED_SHOW_WORK === '1') TOOLS.push(...SHOW_TOOLS);
-
-// show_query: a live Grafana chart in a floating window of the dashboard. hooked runs and refreshes
-// the query itself through mcp-gateway, so the series never go through the conversation.
-TOOLS.push({
-  name: 'show_query',
-  description:
-    'Opens a live Grafana-style view of a Prometheus/Mimir (PromQL) or Loki (LogQL) query in a floating window of the ' +
-    'hooked dashboard, refreshed automatically. Use it when the user asks to see, graph, chart or follow metrics or logs, ' +
-    'or when a chart says more than a table. hooked runs the query itself through mcp-gateway: you do not see the result, ' +
-    'so query mcp-gateway yourself if you need the numbers. Same label conventions as the mcp-gateway grafana_query_* tools.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      tool: { type: 'string', enum: ['prometheus', 'loki'], description: 'Query language: prometheus (PromQL) or loki (LogQL)' },
-      datasource: { type: 'string', description: 'Datasource, e.g. mimir-prod, loki-prod' },
-      query: { type: 'string', description: 'PromQL or LogQL query' },
-      title: { type: 'string', description: 'Short title of the view' },
-      range: { type: 'string', description: 'Time range ending now, e.g. 15m, 6h, 2d (default 1h)' },
-      step: { type: 'string', description: 'Range step, e.g. 1m (default: range/60)' },
-      limit: { type: 'number', description: 'Max log lines for a Loki log query' },
-      refresh: { type: 'number', description: 'Auto-refresh period in seconds, 0 to turn it off (default 30)' },
-    },
-    required: ['tool', 'datasource', 'query'],
-    additionalProperties: false,
-  },
-  run: async (a) => {
-    const spec = { range: '1h', refresh: 30, ...a };
-    const r = await httpRequest('POST', '/api/grafana/show', { spec, launchKey: process.env.HOOKED_LAUNCH_KEY || '' });
-    if (!r.ok) return r;
-    return { ok: true, data: `Shown to the user in hooked as a live view (last ${spec.range}, refreshed every ${spec.refresh || 'never'}${spec.refresh ? ' s' : ''}). You do not see it.` };
-  },
-});
-
-const PANEL_EXAMPLE = [
-  'local ui = require("@rune/ui")',
-  'local hooked = require("@hooked")',
-  'local state = hooked.state',
-  'hooked.changed:Connect(function(s) state = s end)',
-  'local picked = {}',
-  'return {',
-  '  render = function(view)',
-  '    local rows = {}',
-  '    for i, item in state.items do',
-  '      table.insert(rows, ui.row({ key = `item-{i}`, px = 8, py = 6, gap = 8, radius = 6,',
-  '        fill = if picked[i] then "hover" else nil, hover = "hover",',
-  '        onPress = function() picked[i] = not picked[i] end }, {',
-  '        ui.text(if item.done then "✓" else "○", { color = if item.done then "success" else "text-faint" }),',
-  '        ui.text(item.title, { size = 13, color = "text" }),',
-  '      }))',
-  '    end',
-  '    return ui.col({ w = "full", pad = 16, gap = 8 }, {',
-  '      ui.text(state.goal, { size = 15, weight = "semibold", color = "text" }),',
-  '      ui.col({ w = "full", gap = 2 }, rows),',
-  '    })',
-  '  end,',
-  '  actions = function()',
-  '    local list = {}',
-  '    for i, on in picked do if on then table.insert(list, state.items[i].title) end end',
-  '    return { { label = "Looks good", send = { action = "approve" } },',
-  '      if #list > 0 then { label = "Redo picked", send = { action = "redo", items = list } } else nil }',
-  '  end,',
-  '}',
-].join('\n');
-
-const SHOW_PANEL = {
-  name: 'show_panel',
-  description:
-    'Opens a small interactive panel in a floating window of the hooked desktop app (Rune), built by a sandboxed ' +
-    'Luau script you write: a progress board, a checklist, a small chart, a few buttons. Use it for live status of ' +
-    'long work or when the user should pick or confirm something visually.\n\n' +
-    'The script is `init.luau` (pass it as `source`, or several modules as `files`, required with ' +
-    '`require("@self/name")`). It returns a module whose `render(view)` builds nodes with `local ui = require("@rune/ui")`: ' +
-    '`ui.col/row/box(props, children)` (a string child is text, nil children are skipped), `ui.text(str, props)`, ' +
-    '`ui.spacer()`. Props: key, w/h (points or "full"), minW/maxW/minH/maxH, grow, shrink, pad, px, py, pt/pr/pb/pl, ' +
-    'gap, align, justify, center, wrap, fill, hover, press, border, borderWidth, radius, clip, scrollY, opacity, onPress; ' +
-    'for text: size, weight ("regular", "medium", "semibold", "bold"), color, mono, tabular, truncate, noWrap. ' +
-    'An onPress handler changes local variables and the panel re-renders. `task.wait(s)` / `task.delay(s, fn)` animate.\n\n' +
-    'Colours follow the user\'s hooked theme: text, text-muted, text-faint, text-accent, bg, bg-deep, surface, accent, ' +
-    'border, border-weak, border-strong, hover, press, control-off, success, warning, danger, info, and the tinted ' +
-    'backgrounds success-bg, warning-bg, danger-bg, info-bg; ui.hex("#rrggbb") for anything else.\n\n' +
-    'Buttons that answer you are drawn by hooked in its own footer, never by your script: export `actions()` returning ' +
-    '{ label, send } entries (4 at most). hooked reads it again whenever your script ran, so labels and `send` follow ' +
-    'the panel\'s state. Only a real click on one reaches you, as a message saying the user clicked that button in this ' +
-    'panel and what it sent (at most one every 2 s). There is no other way for a script to send anything.\n\n' +
-    '`local hooked = require("@hooked")` gives `hooked.state` (the `state` you passed) and ' +
-    '`hooked.changed:Connect(function(state) ... end)`, which fires when you call show_panel again with the same `id` ' +
-    'and only a new `state`: update live status that way rather than resending the source.\n\n' +
-    'hooked frames the window with its own header naming your session, so the panel cannot pass for hooked\'s own ' +
-    'cards; do not draw permission or approval prompts that imitate them.\n\n' +
-    'Sandbox: no files, network, os or require outside the script; each call into the script stops after 250 ms; heap ' +
-    'limited to 16 MB. You do not see the panel. If the script fails to compile, render or run a handler, the user ' +
-    'sees an error card and the result of your next show_panel call for this id says what failed.\n\n' +
-    'Example (state = { goal = "...", items = { { title = "...", done = true }, ... } }):\n```luau\n' + PANEL_EXAMPLE + '\n```',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      id: { type: 'string', description: 'Panel id, [A-Za-z0-9_-] (default "panel"). Call again with the same id to update it.' },
-      title: { type: 'string', description: 'Window title' },
-      source: { type: 'string', description: 'init.luau source. Omit on an update that only changes `state`.' },
-      files: { type: 'object', additionalProperties: { type: 'string' }, description: 'Several modules: relative path → Luau source, with an init.luau' },
-      state: { description: 'JSON the script reads as hooked.state (32 KB max)' },
-      close: { type: 'boolean', description: 'Close the panel with this id' },
-    },
-    additionalProperties: false,
-  },
-  run: async (a) => {
-    const launchKey = process.env.HOOKED_LAUNCH_KEY || '';
-    if (a.close) return httpRequest('POST', '/api/panel', { op: 'close', id: a.id || 'panel', launchKey });
-    const r = await httpRequest('POST', '/api/panel', { op: 'show', input: a, launchKey });
-    if (!r.ok) return r;
-    const note = r.data.session ? '' : ' This session is not driven by hooked, so clicks on send buttons have nowhere to go.';
-    const prev = r.data.previousError;
-    const failed = prev ? `\n\nThe previous version (rev ${prev.rev}) failed in the app: ${prev.message}` : '';
-    return { ok: true, data: `Panel "${r.data.id}" shown in the hooked desktop app (rev ${r.data.rev}). You do not see it.${note}${failed}` };
-  },
-};
-if (process.env.HOOKED_SHOW_PANELS === '1') TOOLS.push(SHOW_PANEL);
-
-const REQUEST_PR_APPROVAL = {
-  name: 'request_pr_approval',
-  description:
-    'Asks the user to approve a pull request before you open it. Call it after you pushed the branch and before ' +
-    '`gh pr create`. hooked shows the repo, the branch, the title, the description and the changes of the branch ' +
-    'in a card on the dashboard and in a window of the desktop app; the user can edit the title and the description. ' +
-    'The call waits for the decision. The answer says to open the PR (with the title and body it gives back), to open ' +
-    'it as a draft, or to open nothing.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      repo: { type: 'string', description: 'owner/name of the GitHub repository' },
-      head: { type: 'string', description: 'Branch the PR comes from (pushed already)' },
-      base: { type: 'string', description: 'Branch the PR goes into (default: the repo default branch)' },
-      title: { type: 'string', description: 'PR title' },
-      body: { type: 'string', description: 'Full PR description, in Markdown' },
-      context: { type: 'string', description: 'One line saying which worktree or task this is, so a wrong branch stands out' },
-      workdir: { type: 'string', description: 'Absolute path of the checkout (default: your working directory)' },
-    },
-    required: ['repo', 'head', 'title', 'body'],
-    additionalProperties: false,
-  },
-  run: async (a) => {
-    const input = { ...a, workdir: a.workdir || process.cwd() };
-    const r = await httpRequest('POST', '/api/pr-approval', { op: 'request', input, launchKey: process.env.HOOKED_LAUNCH_KEY || '' });
-    if (!r.ok) return r;
-    return { ok: true, data: r.data.text };
-  },
-};
-if (process.env.HOOKED_PR_GATE) TOOLS.push(REQUEST_PR_APPROVAL);
 
 // Scheduled tasks inside the calling session (server/sessionSchedules.js), named by its launch key.
 const scheduleCall = (body) => (process.env.HOOKED_LAUNCH_KEY
@@ -689,27 +398,66 @@ const SCHEDULE_TOOLS = [
 ];
 if (process.env.HOOKED_SESSION_SCHEDULES === '1') TOOLS.push(...SCHEDULE_TOOLS);
 
-// Tools of hooked's modules (modules/<id>/tools.cjs) that are switched on. hooked lists them in
-// HOOKED_MODULES when it spawns this server for a session; a server started without it (registered
-// by hand) offers every module that ships tools. pi sessions get the same tools from each module's
-// pi package instead (modules/<id>/pi), so TOOLS stays the core list the hooked pi package reads.
-function moduleTools(list = process.env.HOOKED_MODULES) {
-  const dir = path.join(__dirname, '..', 'modules');
-  const wanted = list == null ? null : new Set(String(list).split(',').map((x) => x.trim()).filter(Boolean));
+// Every core tool name, offered here or not: an extension tool may not take one.
+function coreToolNames() {
+  return new Set([...TOOLS, ...SCHEDULE_TOOLS].map((t) => t.name));
+}
+
+// Tools of the extensions switched on, after the core ones. hooked lists their files, in
+// order, in HOOKED_EXTENSION_TOOLS when it spawns this server for a session; a server started without
+// it (registered by hand) offers the ones found on disk that settings.json switches on. A tool whose name is already taken, by the
+// core or by an earlier extension, is skipped: it would shadow that tool.
+function hookedDataDir() {
+  return process.env.HOOKED_DATA_DIR || path.join(require('node:os').homedir(), '.claude', 'hooked');
+}
+
+// Without hooked's list, the switches and `toolsWhen` of settings.json still apply. An unreadable
+// file filters nothing.
+function switchedOnOnDisk(files) {
+  let s;
+  try { s = JSON.parse(fs.readFileSync(path.join(hookedDataDir(), 'settings.json'), 'utf8')); } catch (_) { return files; }
+  const sw = { ...(s.modules || {}), ...(s.extensions || {}) };
+  return files.filter((file) => {
+    let m;
+    try { m = JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'extension.json'), 'utf8')); } catch (_) { return true; }
+    const id = m.id || path.basename(path.dirname(file));
+    if ((sw[id] ?? m.default ?? true) === false) return false;
+    if (m.toolsWhen && String(m.toolsWhen).split('.').reduce((o, k) => (o == null ? o : o[k]), s) !== true) return false;
+    return true;
+  });
+}
+
+function extensionTools(list = process.env.HOOKED_EXTENSION_TOOLS) {
+  const files = list != null
+    ? parseToolFiles(list)
+    : switchedOnOnDisk(toolFilesOnDisk(path.join(__dirname, '..'), process.env.HOOKED_EXTENSIONS_DIR || path.join(hookedDataDir(), 'extensions')));
+  const taken = coreToolNames();
   const out = [];
-  let ids = [];
-  try { ids = fs.readdirSync(dir).sort(); } catch (_) { return out; }
-  for (const id of ids) {
-    if (wanted && !wanted.has(id)) continue;
-    const file = path.join(dir, id, 'tools.cjs');
-    if (!fs.existsSync(file)) continue;
-    out.push(...require(file).tools);
+  for (const file of files) {
+    for (const t of toolsFromFiles([file], { httpRequest, resultFrom })) {
+      if (taken.has(t.name)) { process.stderr.write(`[hooked] tool ${t.name} of ${file} skipped: the name is taken\n`); continue; }
+      taken.add(t.name);
+      out.push(t);
+    }
   }
   return out;
 }
 
-const SERVED = [...TOOLS, ...moduleTools()];
-const TOOL_BY_NAME = new Map(SERVED.map((t) => [t.name, t]));
+// A session's whole list: the core tools, the extension tools anchored at their place among them
+// (`after`), then the others in the order of `list` (mergeTools, mcp/extensionTools.cjs).
+function servedToolList(list = process.env.HOOKED_EXTENSION_TOOLS) {
+  return mergeTools(TOOLS, extensionTools(list));
+}
+
+// Computed on the first request: requiring this file (pi package, service) must not load every tools.cjs.
+let served = null;
+function servedTools() {
+  if (!served) {
+    const list = servedToolList();
+    served = { list, byName: new Map(list.map((t) => [t.name, t])) };
+  }
+  return served;
+}
 
 // --- boucle JSON-RPC sur stdio ------------------------------------------------
 
@@ -741,14 +489,14 @@ async function handle(msg) {
 
   if (method === 'tools/list') {
     return reply(id, {
-      tools: SERVED.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
+      tools: servedTools().list.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     });
   }
 
   if (method === 'tools/call') {
     const name = params && params.name;
     const args = (params && params.arguments) || {};
-    const tool = TOOL_BY_NAME.get(name);
+    const tool = servedTools().byName.get(name);
     if (!tool) return replyError(id, -32602, 'outil inconnu : ' + name);
     try {
       const r = await tool.run(args);
@@ -768,7 +516,7 @@ async function handle(msg) {
 
 // Required as a module (the hooked pi package, pi-package/extensions/hooked.js, registers these
 // same tools as native pi tools): export them and do not start the stdio server.
-module.exports = { TOOLS, INSTRUCTIONS, SERVER_INSTRUCTIONS, resultFrom, httpRequest, moduleTools };
+module.exports = { TOOLS, INSTRUCTIONS, SERVER_INSTRUCTIONS, resultFrom, httpRequest, extensionTools, servedToolList, coreToolNames };
 if (require.main === module) startStdio();
 
 function startStdio() {

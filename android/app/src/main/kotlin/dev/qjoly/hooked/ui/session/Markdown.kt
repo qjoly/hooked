@@ -65,7 +65,13 @@ import dev.qjoly.hooked.ui.kit.k
 // rune-kit's Markdown with hooked's `md_code` frame: rune's sizes, margins collapsed like CSS.
 
 /** Code block actions: Copy always, Run for shell blocks of a session. */
-class CodeActions(val onRun: ((String) -> Unit)? = null, val onCopy: (String) -> Unit, val onView: ((kotlinx.serialization.json.JsonObject) -> Unit)? = null)
+class CodeActions(
+    val onRun: ((String) -> Unit)? = null,
+    val onCopy: (String) -> Unit,
+    val onView: ((kotlinx.serialization.json.JsonObject) -> Unit)? = null,
+    // Read at render: the Grafana extension can be switched off while the conversation is open.
+    val viewOn: () -> Boolean = { true },
+)
 
 fun copyText(ctx: Context, text: String, label: String = "hooked") {
     ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -187,7 +193,7 @@ private fun CodeBlock(b: Md.Code, actions: CodeActions?) {
                     KButton("Run", { run(b.code) }, variant = Variant.GHOST_MUTED, size = Size.SMALL, icon = Lucide.Terminal)
                 }
                 val view = actions.onView
-                if (view != null && b.lang.lowercase() in QUERY_LANGS && !b.open) {
+                if (view != null && actions.viewOn() && b.lang.lowercase() in QUERY_LANGS && !b.open) {
                     val spec = remember(b.info, b.code) { dev.qjoly.hooked.state.fenceQuery(b.info, b.code) }
                     KButton("View", { spec?.let(view) }, variant = Variant.GHOST_MUTED, size = Size.SMALL, icon = Lucide.Chart, enabled = spec != null)
                 }

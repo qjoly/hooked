@@ -1810,6 +1810,9 @@ impl Hooked {
         if self.page != Page::Session {
             return false;
         }
+        if !self.lens_on(self.lens) {
+            self.lens = Lens::Converse;
+        }
         if self.lens == Lens::Review
             && self.lens_data.review_source == ReviewSource::Worktree
             && self

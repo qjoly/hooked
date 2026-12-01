@@ -1,0 +1,12 @@
+{
+  "id": "auto-pull",
+  "label": "Auto-pull",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Keeps the main checkout of each repository you work in up to date, fast-forward only.",
+  "icon": "git-branch",
+  "default": true,
+  "contributes": {
+    "settingsSection": { "title": "Main checkouts", "order": 60 }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "id": "skills",
+  "label": "Skills",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Every skill your agents can load (user, project, plugin, pi), with its body and files.",
+  "icon": "zap",
+  "default": true,
+  "page": { "key": "skills", "order": 70, "tint": "var(--accent)" }
+}

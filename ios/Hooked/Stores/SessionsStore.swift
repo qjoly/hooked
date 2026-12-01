@@ -8,8 +8,15 @@ final class SessionsStore {
     private(set) var sessions: [Session] = []
     /// Archived on the server (session-meta.json): left out of the list, as on the web.
     private(set) var archived: Set<String> = []
+    /// Server-side session tags (tags.json).
+    private(set) var tags: [String: [String]] = [:]
+    /// Pinned sessions: kept on the phone, like the web and Android keep theirs.
+    private(set) var pinned = Set(UserDefaults.standard.stringArray(forKey: SessionsStore.pinnedKey) ?? [])
+    private static let pinnedKey = "pinnedSessions"
     private(set) var loaded = false
     var error: String?
+    /// A quick action from the list failed.
+    var actionError: String?
 
     private var streamTask: Task<Void, Never>?
     private var pendingRefresh: Task<Void, Never>?
@@ -20,6 +27,13 @@ final class SessionsStore {
     }
 
     func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
+
+    func tags(of id: String) -> [String] { tags[id] ?? [] }
+
+    func togglePin(_ id: String) {
+        if pinned.contains(id) { pinned.remove(id) } else { pinned.insert(id) }
+        UserDefaults.standard.set(Array(pinned), forKey: Self.pinnedKey)
+    }
 
     /// Distinct project paths, most recently active first.
     var projects: [String] {
@@ -48,6 +62,38 @@ final class SessionsStore {
         await refresh()
     }
 
+    /// Picks an option of a session's pending question or permission without opening it. The list
+    /// can lag behind, so it first checks the ask is still the pending one.
+    func answer(_ s: Session, option: Int) async {
+        guard let ask = s.question, !ask.id.isEmpty else { return }
+        await refresh()
+        guard session(s.id)?.question?.id == ask.id else {
+            actionError = "Already answered."
+            return
+        }
+        let multi = ask.questions.first?.multiSelect ?? false
+        await act { [client] in try await client.answer(s.id, selections: [.init(multi: multi, indices: [option])], note: nil) }
+    }
+
+    /// Sends a message; a session that is not running is resumed with it.
+    func reply(_ s: Session, text: String) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        await act { [client] in
+            if s.live { try await client.reply(s.id, text: t) } else { try await client.resume(s.id, prompt: t, effort: s.effort) }
+        }
+    }
+
+    private func act(_ body: () async throws -> Void) async {
+        do {
+            try await body()
+            await refresh()
+        } catch is CancellationError {
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
     func stop() {
         streamTask?.cancel()
         streamTask = nil
@@ -72,10 +118,15 @@ final class SessionsStore {
         lastRefresh = Date()
         do {
             async let meta = try? client.get("api/session-meta")
+            async let tagMap = try? client.get("api/tags")
             let list = try await client.sessions()
             if let m = await meta?["meta"].object {
                 let ids = Set(m.compactMap { $0.value["archived"].bool ? $0.key : nil })
                 if ids != archived { archived = ids }
+            }
+            if let t = await tagMap?["tags"].object {
+                let map = t.mapValues { $0.array.compactMap(\.text) }.filter { !$0.value.isEmpty }
+                if map != tags { tags = map }
             }
             if list != sessions { sessions = list }
             LiveActivities.update(list, serverId: client.config.id)

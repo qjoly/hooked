@@ -109,7 +109,7 @@ class ConverseEnv(
     val code = CodeActions(onRun = { model.runCode(it) }, onCopy = {
         copyText(ctx, it)
         app.say("✓ Copied")
-    }, onView = { app.openQuerySpec(it) })
+    }, onView = { app.openQuerySpec(it) }, viewOn = { app.moduleOn("grafana") })
 
     fun forkHere(uuid: String) {
         val s = model.detail?.session
@@ -332,7 +332,7 @@ fun ToolChip(env: ConverseEnv, t: ToolCall) {
             if (big) Text("$changed lines", style = k.ty.textXsmall, color = c.faint)
         }
         val qid = t.id
-        if (qid != null && t.result != null && dev.qjoly.hooked.state.isQueryTool(t.name)) {
+        if (qid != null && t.result != null && dev.qjoly.hooked.state.isQueryTool(t.name) && env.app.moduleOn("grafana")) {
             Row(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp)) {
                 KButton("View the result", { env.app.openQueryResult(env.model.id, qid) }, variant = Variant.OUTLINE, size = Size.SMALL, icon = Lucide.Chart)
             }

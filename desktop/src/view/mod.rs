@@ -90,20 +90,21 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
     s.drop_live.borrow_mut().clear();
     let mut layer = Vec::new();
     let main = match s.page {
-        p if !s.page_on(p) => pages::module_off(&k, p),
+        p if !s.page_on(p) => pages::extension_off(s, &k, p),
         Page::Deck => deck::view(s, &k),
         Page::Session => session::view(s, &k, &mut layer),
         Page::New => new_session::view(s, &k, &mut layer),
         Page::Stats => pages::stats(s, &k),
         Page::Digest => pages::digest(s, &k),
         Page::Memory => pages::memory(s, &k),
-        Page::Cron => pages::cron(s, &k),
+        Page::Ext(id) => crate::extview::page(s, &k, id),
         Page::Flows => pages::flows(s, &k),
         Page::GitHub => pages::github(s, &k, &mut layer),
         Page::Incidents => incidents::view(s, &k),
         Page::Skills => pages::skills(s, &k),
         Page::Settings => settings::view(s, &k),
         Page::Prompts => pages::prompts(s, &k),
+        Page::Extensions => pages::extensions(s, &k),
     };
     let mut body = row().key("body").w_full().grow(1.0).min_h(0.0);
     body = if s.focus {
@@ -155,10 +156,10 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
     if let Some(w) = s.run_win.as_ref() {
         layer.push(ghrun::view(s, w, &k));
     }
-    if let Some(w) = s.query_win.as_ref() {
+    if let Some(w) = s.query_win.as_ref().filter(|_| s.extension_on("grafana")) {
         layer.push(querywin::view(s, w, &k));
     }
-    if let Some(w) = s.panel_win.as_ref() {
+    if let Some(w) = s.panel_win.as_ref().filter(|_| s.extension_on("panels")) {
         layer.push(panel::view(s, w, &k, cx));
     }
     if let Some(d) = s.dnd.as_ref() {
@@ -236,19 +237,13 @@ impl Shadows for El {
     }
 }
 
-/// The pages the top bar can show next to Deck and Sessions: (settings key, element key, label,
-/// icon, page), in tab order.
-const NAV_PAGES: [(&str, &str, &str, &Icon, Page); 9] = [
-    ("stats", "tb-stats", "Stats", &icons::CHART, Page::Stats),
-    ("digest", "tb-digest", "Digest", &icons::BOOK, Page::Digest),
-    ("memory", "tb-memory", "Memory", &icons::BRAIN, Page::Memory),
-    ("cron", "tb-cron", "Cron", &icons::TIMER, Page::Cron),
-    ("flows", "tb-flows", "Flows", &icons::WORKFLOW, Page::Flows),
-    ("github", "tb-github", "GitHub", &icons::GITHUB, Page::GitHub),
-    ("incidents", "tb-incidents", "Incidents", &icons::SIREN, Page::Incidents),
-    ("skills", "tb-skills", "Skills", &icons::SPARKLE, Page::Skills),
-    ("prompts", "tb-prompts", "Prompts", &icons::BOOK, Page::Prompts),
-];
+use crate::extensions::NavPage;
+
+/// The pages the top bar can show next to Deck and Sessions: those of the active extensions, by
+/// their `page.order` (Stats, Digest, Memory, Skills and Prompts are extensions too).
+pub(crate) fn nav_pages(s: &Hooked) -> Vec<NavPage> {
+    crate::extensions::nav_entries(&s.ext.list).into_iter().map(|(p, _)| p).collect()
+}
 
 fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
     let space = |key: &'static str,
@@ -460,6 +455,19 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
                 .key("tb-theme"),
         )
         .child(
+            IconButton::new(&icons::PLUG)
+                .variant(if s.page == Page::Extensions {
+                    IconButtonVariant::Neutral
+                } else {
+                    IconButtonVariant::GhostMuted
+                })
+                .label("Extensions")
+                .help("Extensions: switch them on or off")
+                .on_press(|s: &mut Hooked| s.go(Page::Extensions))
+                .build(k)
+                .key("tb-extensions"),
+        )
+        .child(
             IconButton::new(&icons::GEAR)
                 .variant(if s.page == Page::Settings {
                     IconButtonVariant::Neutral
@@ -504,12 +512,11 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
     // Pages picked in Settings → navigation are tabs; the others (and Incidents, once the
     // incident.io app is there) sit in a "More" menu, as on the web. The open page always shows
     // as a tab, so you can see where you are.
-    let (shown, hidden): (Vec<_>, Vec<_>) = NAV_PAGES
-        .iter()
-        .copied()
+    let (shown, hidden): (Vec<_>, Vec<_>) = nav_pages(s)
+        .into_iter()
         .filter(|t| t.4 != Page::Incidents || s.incidents_on() || s.page == Page::Incidents)
-        // A module switched off in Settings → Modules takes its page away.
-        .filter(|t| s.page_on(t.4) || s.page == t.4)
+        // An extension switched off in Settings → Extensions takes its page away.
+        .filter(|t| s.page_on(t.4))
         // Memory = ~/.claude (Claude only): no tab, not even in More, without the claude provider.
         .filter(|t| t.4 != Page::Memory || s.providers.claude_account())
         .partition(|t| s.nav_tab(t.0) || s.page == t.4);
@@ -796,6 +803,25 @@ pub(super) fn snooze_menu(
     m.build(k, layer)
 }
 
+/// The inline field of a session rename (sidebar row and session header); Esc cancels.
+pub(super) fn rename_input(k: &Kit, edit: &rune::TextEdit) -> El {
+    rune_kit::TextInput::new(edit)
+        .width(None)
+        .on_edit(|s: &mut Hooked| &mut s.renaming.as_mut().expect("renaming").1)
+        .on_submit(|s: &mut Hooked, _| s.commit_rename())
+        .on_key(|s: &mut Hooked, ev: &rune::KeyEvent, _| {
+            if ev.key == rune::Key::Escape {
+                s.renaming = None;
+                return true;
+            }
+            false
+        })
+        .build(k)
+        .key("rename")
+        .grow(1.0)
+        .min_w(0.0)
+}
+
 fn session_row(
     s: &Hooked,
     x: &Session,
@@ -843,21 +869,7 @@ fn session_row(
     let selected = s.page == Page::Session && s.selected.as_deref() == Some(x.id.as_str());
     let renaming = s.renaming.as_ref().filter(|(rid, _)| *rid == x.id);
     let title: El = match renaming {
-        Some((_, edit)) => rune_kit::TextInput::new(edit)
-            .width(None)
-            .on_edit(|s: &mut Hooked| &mut s.renaming.as_mut().expect("renaming").1)
-            .on_submit(|s: &mut Hooked, _| s.commit_rename())
-            .on_key(|s: &mut Hooked, ev: &rune::KeyEvent, _| {
-                if ev.key == rune::Key::Escape {
-                    s.renaming = None;
-                    return true;
-                }
-                false
-            })
-            .build(k)
-            .key("rename")
-            .grow(1.0)
-            .min_w(0.0),
+        Some((_, edit)) => rename_input(k, edit),
         None => list_row_title(k, label),
     };
     let mut line1 = row().grow(1.0).min_w(0.0).gap(6.0).center_y();
@@ -1952,11 +1964,13 @@ pub fn log_pane(k: &Kit, body: String, max_h: f32) -> El {
 
 /// Markdown whose code blocks carry Copy, and Run for shell blocks of a session. `runs` are that
 /// session's Runs by command (`Hooked::code_runs_in`): a block that ran shows its output under it.
+/// `grafana` (its extension is on) adds View to promql / logql blocks.
 pub fn md_code(
     src: impl Into<String>,
     k: &Kit,
     session: Option<String>,
     runs: BTreeMap<String, CodeRun>,
+    grafana: bool,
 ) -> rune_kit::Markdown {
     let k = k.clone();
     let src: String = src.into();
@@ -1964,7 +1978,7 @@ pub fn md_code(
     md(src).code_frame(move |card, c| {
         let code = c.source.to_string();
         let lang = c.language.unwrap_or("").to_string();
-        let query = matches!(lang.to_lowercase().as_str(), "promql" | "logql") && !c.open;
+        let query = grafana && matches!(lang.to_lowercase().as_str(), "promql" | "logql") && !c.open;
         let shell = matches!(
             lang.to_lowercase().as_str(),
             "sh" | "bash" | "shell" | "zsh"

@@ -20,6 +20,12 @@ targets:
       - path: Shared
     dependencies:
       - target: HookedWidgets
+      - target: HookedShare
+    entitlements:
+      path: Hooked/Hooked.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.qjoly.hooked.shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.qjoly.hooked.ios
@@ -34,6 +40,7 @@ targets:
         CFBundleDisplayName: hooked
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        HookedKeychainGroup: $(AppIdentifierPrefix)dev.qjoly.hooked.shared
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIApplicationSceneManifest:
@@ -77,3 +84,42 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  # Share sheet: send a link, text or photos to a new or existing session.
+  HookedShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: HookedShare
+      - path: Hooked/Net/HookedClient.swift
+      - path: Hooked/Net/ServerConfig.swift
+      - path: Hooked/Model/JSON.swift
+      - path: Hooked/Model/Models.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.qjoly.hooked.ios.share
+        PRODUCT_NAME: HookedShare
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+    entitlements:
+      path: HookedShare/HookedShare.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.qjoly.hooked.shared
+    info:
+      path: HookedShare/Info.plist
+      properties:
+        CFBundleDisplayName: hooked
+        HookedKeychainGroup: $(AppIdentifierPrefix)dev.qjoly.hooked.shared
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsImageWithMaxCount: 4

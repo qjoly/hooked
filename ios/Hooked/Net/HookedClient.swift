@@ -80,7 +80,10 @@ extension HookedClient {
     }
 
     func detail(_ id: String) async throws -> SessionDetail {
-        SessionDetail(try await get("api/session", query: ["id": id], timeout: 30))
+        let j = try await get("api/session", query: ["id": id], timeout: 30)
+        // An unreadable answer must not look like an empty session.
+        guard j["id"].string != nil else { throw HookedError.server(200, "The server's answer for this session could not be read.") }
+        return SessionDetail(j)
     }
 
     func capabilities() async throws -> Capabilities { Capabilities(try await get("api/capabilities")) }
@@ -132,6 +135,47 @@ extension HookedClient {
     func plan(_ id: String, action: String, feedback: String? = nil) async throws {
         _ = try await post("api/plan", ["id": JSON(id), "action": JSON(action), "feedback": JSON(feedback)])
     }
+
+    /// `decision` is open, draft or denied; title and body replace the requested ones.
+    func answerPr(_ id: String, decision: String, title: String, body: String, note: String) async throws {
+        _ = try await post("api/pr-approval", ["op": "answer", "id": JSON(id), "decision": JSON(decision),
+                                               "title": JSON(title), "body": JSON(body), "note": JSON(note)])
+    }
+
+    func prChanges(_ id: String) async throws -> PrChanges {
+        PrChanges(try await get("api/pr-approval/changes", query: ["id": id], timeout: 60))
+    }
+
+    func search(_ q: String) async throws -> [SearchHit] {
+        try await get("api/search", query: ["q": q, "limit": "40"])["results"].array.enumerated().compactMap { i, r in
+            guard let sid = r["sessionId"].text else { return nil }
+            return SearchHit(id: i, sessionId: sid, role: r["role"].string ?? "", ts: r["ts"].date, snippet: r["snippet"].string ?? "")
+        }
+    }
+
+    /// Skills of every agent, plus those of the given projects. The detail call must pass the same
+    /// projects: the server only resolves ids it listed.
+    func skills(projects: [String]) async throws -> [Skill] {
+        try await send(skillsRequest(projects: projects, id: nil)).array.compactMap(Skill.init)
+    }
+
+    func skill(_ id: String, projects: [String]) async throws -> SkillDetail? {
+        SkillDetail(try await send(skillsRequest(projects: projects, id: id)))
+    }
+
+    private func skillsRequest(projects: [String], id: String?) throws -> URLRequest {
+        var r = try request("api/skills")
+        guard let url = r.url, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw HookedError.badURL }
+        c.queryItems = [URLQueryItem(name: "provider", value: "all")] + projects.map { URLQueryItem(name: "cwd", value: $0) }
+            + (id.map { [URLQueryItem(name: "id", value: $0)] } ?? [])
+        r.url = c.url
+        return r
+    }
+
+    func ghLink(_ url: String) async throws -> GhLink? { GhLink(try await get("api/gh", query: ["url": url])["data"]) }
+
+    /// Where a message's attached image is served.
+    func imageURL(_ path: String) -> URL? { try? request("api/image", query: ["path": path]).url }
 
     func interrupt(_ id: String) async throws { _ = try await post("api/interrupt", ["id": JSON(id)]) }
 

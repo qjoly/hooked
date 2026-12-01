@@ -1,0 +1,12 @@
+{
+  "id": "worktree-cleanup",
+  "label": "Worktree cleanup",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Removes the worktrees hooked created once their sessions are archived, or after some idle days.",
+  "icon": "trash",
+  "default": true,
+  "contributes": {
+    "settingsSection": { "title": "Worktree cleanup", "order": 50 }
+  }
+}

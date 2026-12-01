@@ -1,0 +1,3 @@
+{
+  "autoPullProjects": { "type": "bool", "default": false }
+}

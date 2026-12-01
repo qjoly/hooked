@@ -52,6 +52,8 @@ pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 .color(k.c.text_faint),
         ),
         Lens::Mcp => super::lenses::mcp(s, d, k),
+        // Until `ensure_lens` falls back, an extension switched off shows Converse.
+        Lens::Trace if !s.lens_on(Lens::Trace) => converse(s, d, k, layer),
         Lens::Trace => super::lenses::trace(s, k),
     };
     // No shell for a session of a remote hooked instance: it would open on this machine.
@@ -131,15 +133,24 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                 .build(k)
                 .key("pane-back"),
         )
-        .child(
-            text(s.title_of(x))
-                .font(k.ty.body_medium)
-                .color(k.c.text_base)
-                .truncate()
-                .shrink()
-                .min_w(60.0)
-                .key("sess-name"),
-        )
+        .child(match s.renaming.as_ref().filter(|(rid, _)| *rid == x.id) {
+            Some((_, edit)) => super::rename_input(k, edit),
+            None => {
+                let rename = x.id.clone();
+                k.interactive(
+                    text(s.title_of(x))
+                        .font(k.ty.body_medium)
+                        .color(k.c.text_base)
+                        .truncate()
+                        .shrink()
+                        .min_w(60.0)
+                        .key("sess-name")
+                        .cursor(Cursor::Text),
+                )
+                .help("Rename this session")
+                .on_press(move |s: &mut Hooked| s.start_rename(&rename))
+            }
+        })
         .children(x.remote.iter().map(|r| super::remote_badge(k, r).key("remote-badge")))
         .children(
             x.profile
@@ -517,6 +528,20 @@ fn more_menu(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         })
     })
     .separator();
+    let actions = crate::extensions::session_actions(&s.ext.list, x.live);
+    let empty = actions.is_empty();
+    let m = actions.into_iter().fold(m, |m, (ext, a)| {
+        let (ext, post, id) = (ext.to_string(), a["post"].as_str().unwrap_or("").to_string(), x.id.clone());
+        m.item(
+            MenuItem::new(a["label"].as_str().unwrap_or(&post).to_string())
+                .icon(crate::extensions::icon_named(a["icon"].as_str().unwrap_or("")))
+                .on_select(move |s: &mut Hooked| {
+                    s.popup = None;
+                    s.run_session_action(&ext, &post, &id);
+                }),
+        )
+    });
+    let m = if empty { m } else { m.separator() };
     // An editor would open on the machine the session runs on: not offered for a remote one.
     let m = if x.remote.is_none() {
         m.item(
@@ -789,14 +814,10 @@ fn lenses(s: &Hooked, d: &Detail, k: &Kit) -> El {
                 .is_none()
                 .then(|| tab("lens-mcp", &icons::PLUG, "MCP", "4", 0, Lens::Mcp)),
         )
-        .child(tab(
-            "lens-trace",
-            &icons::ACTIVITY,
-            "Trace",
-            "5",
-            0,
-            Lens::Trace,
-        ))
+        .children(
+            s.lens_on(Lens::Trace)
+                .then(|| tab("lens-trace", &icons::ACTIVITY, "Trace", "5", 0, Lens::Trace)),
+        )
 }
 
 pub(super) fn hash_of(v: impl Hash) -> u64 {
@@ -1128,7 +1149,8 @@ pub(super) fn bubble_version(s: &Hooked, session: &str, m: &Message, k: &Kit) ->
         })
         .collect();
     hash_of((
-        (&m.text, runs),
+        // The View buttons of Grafana queries come and go with their extension.
+        (&m.text, runs, s.extension_on("grafana")),
         pty,
         media,
         full,
@@ -1233,7 +1255,7 @@ pub(super) fn bubble(s: &Hooked, session: &str, m: &Message, k: &Kit, i: usize) 
             }
             Part::Text(t) => {
                 let runs = s.code_runs_in(session, &t);
-                super::md_code(t, k, Some(session.to_string()), runs)
+                super::md_code(t, k, Some(session.to_string()), runs, s.extension_on("grafana"))
                     .selectable(true)
                     .build(k)
                     .key(format!("md-{i}-{pi}"))
@@ -2029,6 +2051,7 @@ fn tool_chip(s: &Hooked, session: &str, t: &Tool, k: &Kit, key: String) -> El {
         .fill(k.c.layer_01)
         .child(head);
     if crate::querywin::is_query_tool(&t.name)
+        && s.extension_on("grafana")
         && let Some(tid) = t.id.clone().filter(|_| t.result.is_some())
     {
         let session = session.to_string();

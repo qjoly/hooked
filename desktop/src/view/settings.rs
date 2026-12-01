@@ -1,4 +1,4 @@
-use rune::{Color, Cursor, El, Icon, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, Icon, TextEdit, Tx, col, el, row, text};
 use rune_kit::shell::{Sidebar, SidebarRow};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Switch, TextInput,
@@ -8,21 +8,13 @@ use serde_json::{Value, json};
 use super::pages::{loading, page, scroll};
 use super::section_title;
 use crate::app::{Hooked, Theme};
+use crate::extensions::{SettingsForm, intern};
 use crate::theme::{ColorScheme, Corners};
 use crate::{fmt, icons};
 
-const NAV: [(&str, &str); 10] = [
-    ("sessions", "Sessions"),
-    ("stats", "Stats"),
-    ("digest", "Digest"),
-    ("memory", "Memory"),
-    ("github", "GitHub"),
-    ("incidents", "Incidents"),
-    ("skills", "Skills"),
-    ("cron", "Cron"),
-    ("flows", "Flows"),
-    ("prompts", "Prompts"),
-];
+/// The core pages; the extensions' pages (Stats, Digest, Memory, Skills, Prompts among them) come
+/// from the service (`nav_keys`).
+const NAV: [(&str, &str); 1] = [("sessions", "Sessions")];
 const EDITORS: [(&str, &str); 6] = [
     ("vscode", "VS Code"),
     ("zed", "Zed"),
@@ -44,7 +36,7 @@ static SECTIONS: [(&str, &str, &Icon); 13] = [
     ("set-term", "Terminal", &icons::TERMINAL),
     ("set-keys", "Keyboard shortcuts", &icons::ZAP),
     ("set-maint", "Maintenance", &icons::TOOL),
-    ("set-modules", "Modules", &icons::PLUG),
+    ("set-extensions", "Extensions", &icons::PLUG),
     ("set-flags", "Feature flags", &icons::SPARKLE),
 ];
 const FEATURE_FLAGS: [(&str, &str, &str); 2] = [
@@ -66,6 +58,11 @@ const MENU: [(&str, &str); 2] = [
     ("modelEffort", "Model and effort"),
     ("permissionMode", "Permission mode"),
 ];
+
+/// (nav key, label) of the active extensions' pages.
+fn nav_keys(s: &Hooked) -> impl Iterator<Item = (&'static str, &'static str)> {
+    crate::extensions::nav_entries(&s.ext.list).into_iter().map(|((key, _, label, _, _), _)| (key, label))
+}
 
 fn card(k: &Kit, key: &str, title: &str) -> El {
     col()
@@ -255,27 +252,65 @@ fn flag(v: &Value, key: &str) -> bool {
     v[key].as_bool().unwrap_or(false)
 }
 
-/// The service's modules (modules/index.js on the server): id, title, what it brings. Each one is
-/// switched as a whole: page, background work and the tools sessions get.
-const MODULES: [(&str, &str, &str, &str); 4] = [
-    ("github", "module-github", "GitHub", "The GitHub page, PR watches that wake a session, and PR review tags."),
-    ("incidents", "module-incidents", "incident.io", "Incidents from the incident.io desktop app."),
-    ("cron", "module-cron", "Cron", "Scheduled sessions: a prompt launched on a five-field cron schedule."),
-    ("flows", "module-flows", "Flows", "Pipelines of driven sessions, walked like a CI pipeline."),
-];
-
-fn modules_card(s: &Hooked, k: &Kit) -> El {
-    let mut c = card(k, "set-modules", "MODULES");
-    for &(id, key, title, hint) in &MODULES {
-        let on = s.module_on(id);
-        c = c.child(line(
-            k,
-            title,
-            hint,
-            toggle(k, key, on, move |s| s.save_nested("modules", id, json!(!on))),
-        ));
+/// Settings → Extensions: one row per extension the service lists, with its declarative settings
+/// underneath, then what it could not load.
+fn extensions_card(s: &Hooked, k: &Kit) -> El {
+    let note = |msg: String, color: Color| text(msg).font(k.ty.text_xsmall).color(color).wrap().w_full();
+    let mut c = card(k, "set-extensions", "EXTENSIONS").child(note("Installs and updates go through the launcher.".into(), k.c.text_faint));
+    for e in &s.ext.list {
+        let (id, on) = (intern(&e.id), e.enabled);
+        let hint = [e.description.clone(), e.provenance()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
+        c = c
+            .child(line(k, &e.label, &hint, toggle(k, intern(&format!("ext-{id}")), on, move |s| s.set_extension_enabled(id, !on))))
+            .children((on && !e.active).then(|| note("On, but not available on this machine: no page, no background work.".into(), k.c.warning.fg)))
+            .children(e.errors.iter().map(|x| note(x.as_str().map_or_else(|| x.to_string(), str::to_string), k.c.danger.fg)));
+        if let Some(form) = s.ext.settings.get(id) {
+            c = c.child(col().w_full().pl(20.0).children(form.schema.iter().map(|f| extension_setting(k, id, form, f))));
+        }
     }
-    c
+    let named = |v: &Value, what: &str| format!("{} · {}", v["id"].as_str().unwrap_or("?"), v[what].as_str().unwrap_or(""));
+    c.children(s.ext.rejected.iter().map(|r| note(format!("Not loaded: {}", named(r, "error")), k.c.danger.fg)))
+        .children(s.ext.pending.iter().map(|p| note(named(p, "state"), k.c.text_muted)))
+}
+
+/// One declarative setting, rendered by its type. Switches and choices save at once, text fields
+/// on Enter.
+fn extension_setting(k: &Kit, id: &'static str, form: &SettingsForm, f: &Value) -> El {
+    let (kind, key) = (f["type"].as_str().unwrap_or(""), intern(f["key"].as_str().unwrap_or("")));
+    let label = f["label"].as_str().unwrap_or(key);
+    let mut hint = f["hint"].as_str().unwrap_or("").to_string();
+    if let (Some(min), Some(max)) = (f["min"].as_f64(), f["max"].as_f64()) {
+        hint = format!("{hint} From {min} to {max}.").trim().to_string();
+    }
+    let el_key = intern(&format!("ext-{id}-{key}"));
+    let value = &form.values[key];
+    let control = match (kind, form.drafts.get(key)) {
+        ("bool", _) => {
+            let on = value.as_bool().unwrap_or(false);
+            line(k, label, &hint, toggle(k, el_key, on, move |s| s.save_extension_setting(id, key, json!(!on))))
+        }
+        ("select", _) => {
+            let options = f["options"].as_array().into_iter().flatten().map(|o| {
+                let v = o["value"].clone();
+                let name = o["label"].as_str().or(v.as_str()).unwrap_or("").to_string();
+                chip(k, format!("{el_key}-{name}"), name, *value == v, move |s| s.save_extension_setting(id, key, v.clone()))
+            });
+            block(k, label, &hint, chips(options.collect()))
+        }
+        (_, Some(draft)) => {
+            let input = TextInput::new(draft)
+                .width(Some(280.0))
+                .placeholder(f["placeholder"].as_str().unwrap_or(if kind == "list" { "a, b, c" } else { "" }).to_string())
+                .on_edit(move |s: &mut Hooked| s.ext.settings.entry(id.into()).or_default().drafts.entry(key.into()).or_insert_with(|| TextEdit::new(String::new())))
+                .on_submit(move |s: &mut Hooked, _| s.submit_extension_setting(id, key))
+                .build(k)
+                .key(el_key);
+            line(k, label, format!("{hint} Enter saves.").trim_start(), input)
+        }
+        _ => line(k, label, "This setting needs a newer hooked desktop app.", el()),
+    };
+    let error = form.errors.get(key).map(|e| text(e.clone()).font(k.ty.text_xsmall).color(k.c.danger.fg).wrap());
+    col().w_full().child(control).children(error)
 }
 
 /// Which build this is, so that a test or a bug report can say which binary it was about.
@@ -400,6 +435,9 @@ fn server_line(s: &Hooked, k: &Kit) -> El {
 fn flags_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let mut c = card(k, "set-flags", "FEATURE FLAGS");
     for &(key, title, hint) in &FEATURE_FLAGS {
+        if key == "showPanels" && !s.extension_on("panels") {
+            continue;
+        }
         let on = v["featureFlags"][key].as_bool().unwrap_or(false);
         c = c.child(line(
             k,
@@ -616,7 +654,7 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
             k,
             "Navigation",
             &crate::fmt::keys("Which pages get a tab in the top bar. The others stay one search away (⌘K)."),
-            chips(NAV.iter().filter(|&&(key, _)| !MODULES.iter().any(|m| m.0 == key) || s.module_on(key)).map(|&(key, label)| chip(k, format!("nav-{key}"), label.into(), nav_on.iter().any(|x| x == key), move |s| s.toggle_in_list("navTabs", key))).collect()),
+            chips(NAV.iter().copied().chain(nav_keys(s)).map(|(key, label)| chip(k, format!("nav-{key}"), label.into(), nav_on.iter().any(|x| x == key), move |s| s.toggle_in_list("navTabs", key))).collect()),
         ))
         .child(block(
             k,
@@ -625,6 +663,7 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
             chips(
                 std::iter::once(("deck", "Deck"))
                     .chain(NAV.iter().copied())
+                    .chain(nav_keys(s))
                     .map(|(key, label)| chip(k, format!("home-{key}"), label.into(), home == key, move |s| s.save_setting("defaultPage", json!(key))))
                     .collect(),
             ),
@@ -791,24 +830,28 @@ fn sessions_card(s: &Hooked, k: &Kit, v: &Value) -> El {
             chips(pi_visible),
         ));
     }
-    c.child(line(
-        k,
-        "Show your work",
-        "Ask Claude to narrate its steps between tool calls.",
-        toggle(k, "set-showwork", flag(v, "showWork"), |s| {
-            let on = s.setting("showWork").as_bool().unwrap_or(false);
-            s.save_setting("showWork", json!(!on));
-        }),
-    ))
-    .child(line(
-        k,
-        "PR approval gate",
-        "Before it opens a pull request, the agent waits for your approval in a card and in the PR window.",
-        toggle(k, "set-prgate", flag(v, "prGate"), |s| {
-            let on = s.setting("prGate").as_bool().unwrap_or(true);
-            s.save_setting("prGate", json!(!on));
-        }),
-    ))
+    c.children(s.extension_on("show-work").then(|| {
+        line(
+            k,
+            "Show your work",
+            "Ask Claude to narrate its steps between tool calls.",
+            toggle(k, "set-showwork", flag(v, "showWork"), |s| {
+                let on = s.setting("showWork").as_bool().unwrap_or(false);
+                s.save_setting("showWork", json!(!on));
+            }),
+        )
+    }))
+    .children(s.extension_on("pr-gate").then(|| {
+        line(
+            k,
+            "PR approval gate",
+            "Before it opens a pull request, the agent waits for your approval in a card and in the PR window.",
+            toggle(k, "set-prgate", flag(v, "prGate"), |s| {
+                let on = s.setting("prGate").as_bool().unwrap_or(true);
+                s.save_setting("prGate", json!(!on));
+            }),
+        )
+    }))
 }
 
 /// Settings → Providers: the enabled mode of every provider (Auto / On / Off) and the default
@@ -980,28 +1023,34 @@ fn service_card(s: &Hooked, k: &Kit, v: &Value) -> El {
             .build(k)
             .key("wu-hours")
     });
-    card(k, "set-service", "HOOKED SERVICE")
-        .child(line(
-            k,
-            "Daily digest",
-            "Writes yesterday's summary every morning.",
-            toggle(k, "dg-auto", flag(dg, "auto"), |s| {
-                let on = flag(&s.setting("digest").clone(), "auto");
-                s.save_nested("digest", "auto", json!(!on));
-            }),
-        ))
-        .child(line(
-            k,
-            "Digest time",
-            "Hour of the day the digest is written.",
-            stepper(
-                k,
-                "dg-hour",
-                format!("{hour:02}:00"),
-                move |s| s.save_nested("digest", "hour", json!((hour + 23) % 24)),
-                move |s| s.save_nested("digest", "hour", json!((hour + 1) % 24)),
-            ),
-        ))
+    let c = card(k, "set-service", "HOOKED SERVICE")
+        .children(if s.extension_on("digest") {
+            vec![
+                line(
+                    k,
+                    "Daily digest",
+                    "Writes yesterday's summary every morning.",
+                    toggle(k, "dg-auto", flag(dg, "auto"), |s| {
+                        let on = flag(&s.setting("digest").clone(), "auto");
+                        s.save_nested("digest", "auto", json!(!on));
+                    }),
+                ),
+                line(
+                    k,
+                    "Digest time",
+                    "Hour of the day the digest is written.",
+                    stepper(
+                        k,
+                        "dg-hour",
+                        format!("{hour:02}:00"),
+                        move |s| s.save_nested("digest", "hour", json!((hour + 23) % 24)),
+                        move |s| s.save_nested("digest", "hour", json!((hour + 1) % 24)),
+                    ),
+                ),
+            ]
+        } else {
+            Vec::new()
+        })
         .child(line(
             k,
             "Auto-compact",
@@ -1023,7 +1072,7 @@ fn service_card(s: &Hooked, k: &Kit, v: &Value) -> El {
                     .collect(),
             ),
         ))
-        .children(if s.providers.claude_account() {
+        .children(if s.extension_on("warmup") && s.providers.claude_account() {
             // The 5 h window = the Claude account's: hidden when nothing uses that account.
             vec![line(
             k,
@@ -1065,8 +1114,11 @@ fn service_card(s: &Hooked, k: &Kit, v: &Value) -> El {
         )]
         } else {
             Vec::new()
-        })
-        .child(line(k, "Working hours", "Slots separated by commas. Enter to save.", hours))
+        });
+    if !s.extension_on("warmup") {
+        return c;
+    }
+    c.child(line(k, "Working hours", "Slots separated by commas. Enter to save.", hours))
         .child(line(
             k,
             "Days",
@@ -1115,24 +1167,28 @@ fn service_card(s: &Hooked, k: &Kit, v: &Value) -> El {
 
 fn tags_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let mut c = card(k, "set-tags", "TAGS")
-        .child(line(
-            k,
-            "Auto tags",
-            "Tag new sessions from their content (one Haiku call after the first turn).",
-            toggle(k, "set-autotags", flag(v, "autoTags"), |s| {
-                let on = s.setting("autoTags").as_bool().unwrap_or(false);
-                s.save_setting("autoTags", json!(!on));
-            }),
-        ))
-        .child(line(
-            k,
-            "PR review tags",
-            "Tag a session pr-approved / pr-changes-requested when its pull request gets reviewed.",
-            toggle(k, "set-prtags", flag(v, "autoPrReviewTag"), |s| {
-                let on = s.setting("autoPrReviewTag").as_bool().unwrap_or(false);
-                s.save_setting("autoPrReviewTag", json!(!on));
-            }),
-        ));
+        .children(s.extension_on("auto-tags").then(|| {
+            line(
+                k,
+                "Auto tags",
+                "Tag new sessions from their content (one Haiku call after the first turn).",
+                toggle(k, "set-autotags", flag(v, "autoTags"), |s| {
+                    let on = s.setting("autoTags").as_bool().unwrap_or(false);
+                    s.save_setting("autoTags", json!(!on));
+                }),
+            )
+        }))
+        .children(s.extension_on("github").then(|| {
+            line(
+                k,
+                "PR review tags",
+                "Tag a session pr-approved / pr-changes-requested when its pull request gets reviewed.",
+                toggle(k, "set-prtags", flag(v, "autoPrReviewTag"), |s| {
+                    let on = s.setting("autoPrReviewTag").as_bool().unwrap_or(false);
+                    s.save_setting("autoPrReviewTag", json!(!on));
+                }),
+            )
+        }));
     let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
     for t in s.tags.values().flatten() {
         *counts.entry(t.as_str()).or_default() += 1;
@@ -1497,7 +1553,7 @@ fn worktrees_card(s: &Hooked, k: &Kit, v: &Value) -> El {
             chip(k, format!("wt-idle-{d}"), label, idle == d, move |s| s.save_wt_cleanup("inactiveDays", json!(d)))
         })
         .collect();
-    card(k, "set-worktrees", "WORKTREES")
+    let mut c = card(k, "set-worktrees", "WORKTREES")
         .child(line(
             k,
             "Folder",
@@ -1518,54 +1574,61 @@ fn worktrees_card(s: &Hooked, k: &Kit, v: &Value) -> El {
             "Naming instructions",
             "Added to the naming prompt, e.g. prefix with the Jira key when the prompt has one.",
             input(&s.pages.wt_names, "nameInstructions", "Extra instructions", "set-wt-names"),
-        ))
-        .child(line(
-            k,
-            "Remove once archived",
-            "Removes a worktree hooked created once every session in it is archived, a few seconds after the archive. A worktree with uncommitted or untracked files, or a running session, is kept; ignored files (.env, build output) go with it. The branch stays, and resuming a session checks its worktree out again.",
-            toggle(k, "set-wt-onarchive", on_archive, |s| {
-                let on = s.setting("worktrees")["cleanup"]["onArchive"].as_bool().unwrap_or(false);
-                s.save_wt_cleanup("onArchive", json!(!on));
-            }),
-        ))
-        .child(block(k, "Remove idle worktrees", "After this long without activity in any of its sessions. Checked hourly.", chips(days)))
-        .child(line(
-            k,
-            "Clean up now",
-            "Runs the rules above once.",
-            Button::new("Clean up")
-                .icon(&icons::TRASH)
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .disabled(busy || !(on_archive || idle > 0))
-                .on_press(|s: &mut Hooked| s.cleanup_worktrees_now())
-                .build(k)
-                .key("set-wt-cleanup"),
-        ))
-        .child(cleanup_report(s, k))
-        .child(line(
-            k,
-            "Keep main checkouts up to date",
-            "Every 10 minutes, fast-forwards the main checkout of each repository used in the last 30 days. Only on its default branch, with no changed or untracked file, no local commit and no running session.",
-            toggle(k, "set-wt-autopull", flag(v, "autoPullProjects"), |s| {
-                let on = s.setting("autoPullProjects").as_bool().unwrap_or(false);
-                s.save_setting("autoPullProjects", json!(!on));
-            }),
-        ))
-        .child(line(
-            k,
-            "Pull now",
-            "Runs the pass once, whether the setting is on or not.",
-            Button::new("Pull")
-                .icon(&icons::GIT_BRANCH)
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .disabled(busy)
-                .on_press(|s: &mut Hooked| s.pull_checkouts_now())
-                .build(k)
-                .key("set-wt-pull"),
-        ))
-        .child(pull_report(s, k))
+        ));
+    if s.extension_on("worktree-cleanup") {
+        c = c
+            .child(line(
+                k,
+                "Remove once archived",
+                "Removes a worktree hooked created once every session in it is archived, a few seconds after the archive. A worktree with uncommitted or untracked files, or a running session, is kept; ignored files (.env, build output) go with it. The branch stays, and resuming a session checks its worktree out again.",
+                toggle(k, "set-wt-onarchive", on_archive, |s| {
+                    let on = s.setting("worktrees")["cleanup"]["onArchive"].as_bool().unwrap_or(false);
+                    s.save_wt_cleanup("onArchive", json!(!on));
+                }),
+            ))
+            .child(block(k, "Remove idle worktrees", "After this long without activity in any of its sessions. Checked hourly.", chips(days)))
+            .child(line(
+                k,
+                "Clean up now",
+                "Runs the rules above once.",
+                Button::new("Clean up")
+                    .icon(&icons::TRASH)
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .disabled(busy || !(on_archive || idle > 0))
+                    .on_press(|s: &mut Hooked| s.cleanup_worktrees_now())
+                    .build(k)
+                    .key("set-wt-cleanup"),
+            ))
+            .child(cleanup_report(s, k));
+    }
+    if s.extension_on("auto-pull") {
+        c = c
+            .child(line(
+                k,
+                "Keep main checkouts up to date",
+                "Every 10 minutes, fast-forwards the main checkout of each repository used in the last 30 days. Only on its default branch, with no changed or untracked file, no local commit and no running session.",
+                toggle(k, "set-wt-autopull", flag(v, "autoPullProjects"), |s| {
+                    let on = s.setting("autoPullProjects").as_bool().unwrap_or(false);
+                    s.save_setting("autoPullProjects", json!(!on));
+                }),
+            ))
+            .child(line(
+                k,
+                "Pull now",
+                "Runs the pass once, whether the setting is on or not.",
+                Button::new("Pull")
+                    .icon(&icons::GIT_BRANCH)
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .disabled(busy)
+                    .on_press(|s: &mut Hooked| s.pull_checkouts_now())
+                    .build(k)
+                    .key("set-wt-pull"),
+            ))
+            .child(pull_report(s, k));
+    }
+    c
 }
 
 pub fn view(s: &Hooked, k: &Kit) -> El {
@@ -1590,8 +1653,9 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
         worktrees_card(s, k, v),
         tags_card(s, k, v),
         // Remote control = `claude --remote-control` daemons, on the Claude account: hidden when
-        // nothing uses that account (the "set-rc" scroll anchor stays for the rail).
-        if s.providers.claude_account() {
+        // nothing uses that account or its extension is off (the "set-rc" scroll anchor stays for
+        // the rail).
+        if s.providers.claude_account() && s.extension_on("remote-control") {
             remote_card(s, k, v)
         } else {
             el().key("set-rc")
@@ -1599,7 +1663,7 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
         terminal_card(s, k),
         shortcuts_card(s, k),
         maintenance_card(s, k, v),
-        modules_card(s, k),
+        extensions_card(s, k),
         flags_card(s, k, v),
     ];
     let [_, view_h] = s.pages.settings_view;
@@ -1666,7 +1730,11 @@ pub fn toc(s: &Hooked, k: &Kit) -> El {
                 .center_y()
                 .child(section_title(k, "ON THIS PAGE")),
         );
+    let rc_shown = s.providers.claude_account() && s.extension_on("remote-control");
     for (i, &(key, label, icon)) in SECTIONS.iter().enumerate() {
+        if key == "set-rc" && !rc_shown {
+            continue;
+        }
         sb = sb.child(
             SidebarRow::new(label)
                 .icon(icon)
@@ -1793,7 +1861,7 @@ fn shortcuts_card(s: &Hooked, k: &Kit) -> El {
     use rune_kit::ShortcutRecorder;
     let mut c = card(k, "set-keys", "KEYBOARD SHORTCUTS");
     for (id, label, _) in crate::shortcuts::ACTIONS {
-        if id == "go-incidents" && !s.incidents_on() {
+        if crate::shortcuts::action_page(id).is_some_and(|p| !s.nav_page_on(p)) {
             continue;
         }
         let Some(state) = s.shortcuts.get(id) else {

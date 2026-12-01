@@ -143,11 +143,16 @@ struct NewSessionView: View {
         async let list = try? store.client.providers()
         async let usable = store.client.claudeUsable()
         async let d = try? store.client.defaults()
+        async let settings = try? store.client.get("api/settings")
         let (all, claudeOK, defs) = (await list ?? [], await usable, await d)
         defaults = defs
         // Claude is not offered while no Claude account can run it (a pod with only pi signed in).
         providers = claudeOK ? all : all.filter { !$0.isClaude }
-        if provider.isEmpty || !providers.contains(where: { $0.id == provider }) { provider = providers.first?.id ?? "" }
+        if provider.isEmpty || !providers.contains(where: { $0.id == provider }) {
+            // The server's default agent first, as a launch that names none would use.
+            let wanted = await settings?["defaultProvider"].text
+            provider = providers.first { $0.id == wanted }?.id ?? providers.first?.id ?? ""
+        }
         if isClaude { applyClaudeDefaults() }
     }
 

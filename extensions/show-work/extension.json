@@ -1,0 +1,16 @@
+{
+  "id": "show-work",
+  "label": "Show your work",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Gives sessions show_image, show_video and show_audio: screenshots, recordings and audio shown in the conversation.",
+  "icon": "image",
+  "default": true,
+  "toolsWhen": "showWork",
+  "contributes": {
+    "settingsSection": {
+      "title": "Show your work",
+      "order": 5
+    }
+  }
+}

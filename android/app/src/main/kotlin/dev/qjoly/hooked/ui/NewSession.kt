@@ -308,7 +308,7 @@ private fun PromptPills(app: AppModel, m: NewSessionModel) {
     ) {
         SectionTitle("PROMPTS")
         list.forEach { p -> PageChip(p.name, false) { m.addPrompt(p.text) } }
-        KButton("Manage", { app.page = Page.Prompts }, variant = Variant.GHOST_MUTED, size = Size.REGULAR)
+        if (app.moduleOn("prompts")) KButton("Manage", { app.page = Page.Prompts }, variant = Variant.GHOST_MUTED, size = Size.REGULAR)
     }
 }
 

@@ -1,0 +1,3 @@
+{
+  "featureFlags.showPanels": { "type": "bool", "strict": true, "default": false }
+}

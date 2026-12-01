@@ -21,7 +21,7 @@ function svelteFiles(dir) {
   return out;
 }
 
-const FILES = [APP_CSS, ...svelteFiles(path.join(ROOT, 'src')), ...svelteFiles(path.join(ROOT, 'modules'))];
+const FILES = [APP_CSS, ...svelteFiles(path.join(ROOT, 'src')), ...svelteFiles(path.join(ROOT, 'extensions'))];
 const DECL = /(?:^|[\s;{"'`])(border(?:-(?:top|bottom)-(?:left|right))?-radius|(?:padding|margin)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?|gap|row-gap|column-gap)\s*:\s*([^;}"'`\n]+)/gm;
 
 function scan(check) {

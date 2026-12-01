@@ -172,11 +172,12 @@ export default function hooked(pi) {
   };
 
   // ── hooked's tools ─────────────────────────────────────────────────────────────────────────
-  // The core ones; each module that is switched on brings its own in its pi package (modules/<id>/pi).
-  if (mcp && Array.isArray(mcp.TOOLS)) registerHookedTools(pi, mcp.TOOLS, mcp.resultFrom);
+  // The core ones, with the tools of the extensions switched on (HOOKED_EXTENSION_TOOLS) at their
+  // place (mcp/server.cjs servedToolList).
+  if (mcp && mcp.servedToolList) registerHookedTools(pi, mcp.servedToolList(process.env.HOOKED_EXTENSION_TOOLS || ''), mcp.resultFrom);
 
   // hooked's instructions (fenced bash blocks get a Run button…): one constant section. The
-  // server's full set, so the PR approval rule (HOOKED_PR_GATE) reaches pi sessions too.
+  // server's full set, so the extensions' instructions (the PR approval gate…) reach pi sessions too.
   const instructions = mcp && (mcp.SERVER_INSTRUCTIONS || mcp.INSTRUCTIONS);
   if (instructions) {
     pi.on('before_agent_start', (event) => {

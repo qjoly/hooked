@@ -24,7 +24,7 @@ import { piCatalog } from './piCatalog.js';
 import { PI_SESSIONS_DIR, PI_AGENT_DIR } from './config.js';
 import { syncCommonMcpToPi } from './piCommonMcp.js';
 import { hookedPiPackage, hookedPackageEnabled, hookedPackageEnv, handleUiRequest } from './piHooked.js';
-import { modulePiPackages } from './moduleState.js';
+import { sessionToolFiles } from './extensions.js';
 import { readSettings } from './settings.js';
 import { toolSignature } from '../src/lib/loopGuard.js';
 import { suggestFollowup } from './piFollowup.js';
@@ -404,8 +404,6 @@ function piArgsFor(st, { resumeId, model, effort, name }, provider) {
     const i = extra.findIndex((a) => a === '-xt' || a === '--exclude-tools');
     if (i >= 0 && extra[i + 1]) extra[i + 1] += ',' + HOOKED_MCP_TOOLS;
     else extra.push('--exclude-tools', HOOKED_MCP_TOOLS);
-    // Each module that is on brings its tools in a pi package of its own (modules/<id>/pi).
-    for (const pkg of modulePiPackages()) extra.push('-e', pkg);
   }
   args.push(...extra);
   return args;
@@ -421,6 +419,8 @@ async function piStart(st, opts, ctx) {
     ...piEnvFor(opts.env || process.env, provider),
     ...(withPackage ? hookedPackageEnv(st, ctx.hookedMcp ? ctx.hookedMcp() : null) : {}),
   };
+  // The package registers the extensions' tools after its own, in pi's historical order.
+  if (withPackage) env.HOOKED_EXTENSION_TOOLS = sessionToolFiles('page').join(',');
   // The common MCP servers (mcp-common.json) reach pi through its own mcp.json.
   try {
     const sync = syncCommonMcpToPi(env.PI_CODING_AGENT_DIR || PI_AGENT_DIR);

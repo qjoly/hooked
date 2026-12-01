@@ -1,0 +1,3 @@
+{
+  "showWork": { "type": "bool", "default": true }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "warmup",
+  "label": "5-hour window",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Opens Claude's 5-hour usage window before you start and keeps one open across your working hours.",
+  "icon": "clock",
+  "default": true,
+  "claudeAccount": true,
+  "contributes": {
+    "settingsSection": { "title": "5-hour window", "order": 30 }
+  }
+}

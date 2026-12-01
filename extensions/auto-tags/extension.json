@@ -1,0 +1,15 @@
+{
+  "id": "auto-tags",
+  "label": "Auto-tags",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Tags new sessions from their content (one Haiku call each), and suggests tags on demand.",
+  "icon": "tag",
+  "default": true,
+  "contributes": {
+    "settingsSection": {
+      "title": "Auto-tags",
+      "order": 40
+    }
+  }
+}

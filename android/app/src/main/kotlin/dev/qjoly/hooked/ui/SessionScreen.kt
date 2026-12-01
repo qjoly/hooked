@@ -112,6 +112,9 @@ fun SessionPane(app: AppModel, id: String, onBack: (() -> Unit)?) {
     val env = remember(model) { ConverseEnv(app, model, ui, media, toolsOpen, ctx) { modal = PaneModal.Fork(it) } }
     // Splits never show the main session twice.
     LaunchedEffect(id) { ui.splits.remove(id) }
+    // The Trace extension switched off: its lens goes back to Converse.
+    val traceOn = app.moduleOn("trace")
+    LaunchedEffect(traceOn) { if (!traceOn && ui.lens == Lens.TRACE) ui.lens = Lens.CONVERSE }
 
     BoxWithConstraints(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
@@ -122,7 +125,7 @@ fun SessionPane(app: AppModel, id: String, onBack: (() -> Unit)?) {
                 Key.Two -> ui.termOpen = !ui.termOpen
                 Key.Three -> ui.lens = Lens.REVIEW
                 Key.Four -> ui.lens = Lens.MCP
-                Key.Five -> ui.lens = Lens.TRACE
+                Key.Five -> if (app.moduleOn("trace")) ui.lens = Lens.TRACE else return@onPreviewKeyEvent false
                 else -> return@onPreviewKeyEvent false
             }
             true
@@ -142,7 +145,7 @@ fun SessionPane(app: AppModel, id: String, onBack: (() -> Unit)?) {
                     if (ui.splits.isNotEmpty()) ui.splits.clear() else splitWithRecent(app, ui, id)
                 }, open)
                 GroupTabs(app, id, open)
-                LensTabs(ui, model.conversation?.turns?.size ?: 0, model.conversation?.changes ?: 0)
+                LensTabs(ui, model.conversation?.turns?.size ?: 0, model.conversation?.changes ?: 0, trace = app.moduleOn("trace"))
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (ui.lens) {
                         Lens.CONVERSE -> Converse(env, ui)
@@ -150,7 +153,7 @@ fun SessionPane(app: AppModel, id: String, onBack: (() -> Unit)?) {
                             ReviewLens(app, model, Modifier.fillMaxSize())
                         }
                         Lens.MCP -> McpLens(app, model, Modifier.fillMaxSize())
-                        Lens.TRACE -> TraceLens(app, model, Modifier.fillMaxSize())
+                        Lens.TRACE -> if (app.moduleOn("trace")) TraceLens(app, model, Modifier.fillMaxSize()) else Converse(env, ui)
                     }
                 }
                 TerminalDrawer(app, ui, id, d.session.project)

@@ -6,7 +6,7 @@
  * a Send button on the Deck card. pi has no such thing, and pi-claude-bridge does not pass Claude
  * Code's on. So when a pi turn ends, one small headless call predicts it from the last exchange:
  * `claude -p` on Haiku, with no trace (no session file, no hooks, no tools, no MCP), as hooked's
- * other headless calls do (server/autoTags.js). Without a claude binary, pi's headless mode with
+ * other headless calls do (extensions/auto-tags). Without a claude binary, pi's headless mode with
  * the provider's small model does it.
  *
  * The suggestion is dropped when a new prompt went out in the meantime, when the session is busy

@@ -1,0 +1,13 @@
+{
+  "id": "remote-control",
+  "label": "Remote control",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Keeps a claude remote-control server running per project, so each shows up as an environment in the Claude app.",
+  "icon": "plug",
+  "default": true,
+  "claudeAccount": true,
+  "contributes": {
+    "settingsSection": { "title": "Remote control", "order": 10 }
+  }
+}

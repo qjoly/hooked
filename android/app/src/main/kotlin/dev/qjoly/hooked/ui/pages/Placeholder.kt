@@ -8,10 +8,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.qjoly.hooked.ui.kit.k
 
-/** The page of a module switched off in Settings → Modules (web or desktop app). */
+/** The page of an extension switched off in Settings → Extensions (web or desktop app). */
 @Composable
 fun ModuleOff(title: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("$title is off. Turn it on in Settings → Modules.", style = k.ty.body, color = k.c.muted) }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("$title is off. Turn it on in Settings → Extensions.", style = k.ty.body, color = k.c.muted) }
 }
 
 /** A page that is not built yet. */

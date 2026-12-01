@@ -18,37 +18,78 @@ struct SessionView: View {
     private var summary: Session? { store.session ?? sessions.session(store.id) }
 
     private var scrollKey: String {
-        "\(store.detail?.messages.count ?? 0)|\(store.snapshot?.text.count ?? -1)|\(store.outgoing ?? "")|\(store.detail?.pendingLeadIn?.count ?? 0)"
+        let d = store.detail
+        return "\(d?.messages.count ?? 0)|\(d?.messages.last?.renderParts.count ?? 0)|\(store.snapshot?.text.count ?? -1)|\(store.outgoing ?? "")|\(d?.pendingLeadIn?.count ?? 0)"
+    }
+
+    @ViewBuilder private var conversation: some View {
+        if let d = store.detail {
+            if d.messages.isEmpty { SystemLine(text: "Empty conversation") }
+            let liveLast = liveInLastTurn
+            ForEach(Array(d.messages.enumerated()), id: \.element.id) { i, m in
+                if let day = dayStart(d.messages, at: i) { DaySeparator(date: day) }
+                MessageRow(message: m, live: liveLast && m.id == d.messages.last?.id ? store.snapshot : nil).equatable()
+            }
+            if let leadIn = d.pendingLeadIn, d.session.live { AssistantBubble(parts: [.text(leadIn)]) }
+        } else if let err = store.loadError {
+            SystemLine(text: err)
+        } else {
+            ProgressView().padding(.top, 40)
+        }
+        if let o = store.outgoing {
+            let split = MessageImages.split(o)
+            UserBubble(text: split.text, images: split.images, queued: true)
+        }
+        if let snap = store.snapshot, snap.busy, !liveInLastTurn { LiveBubble(snapshot: snap) }
+        // iOS 17 only: on 18 the scroll geometry tells (BottomAnchor), and this marker
+        // vanishing as the conversation loads read as "scrolled up".
+        Color.clear.frame(height: 1).id("bottom")
+            .onAppear { if #unavailable(iOS 18) { atBottom = true } }
+            .onDisappear { if #unavailable(iOS 18) { atBottom = false } }
+    }
+
+    private func scroller(_ proxy: ScrollViewProxy) -> some View {
+        ScrollView {
+            Group {
+                // Few, very tall turns are measured at once: on estimates the bottom anchor could
+                // open the session at its top. Long conversations stay lazy.
+                if (store.detail?.messages.count ?? 0) > 40 {
+                    LazyVStack(spacing: 12) { conversation }
+                } else {
+                    VStack(spacing: 12) { conversation }
+                }
+            }
+            .padding(12)
+        }
+        .modifier(BottomAnchor(atBottom: $atBottom))
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.ground)
+        .onChange(of: scrollKey) {
+            if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
+        }
+    }
+
+    /// The message's day when it is the first dated message of that day.
+    private func dayStart(_ messages: [Message], at i: Int) -> Date? {
+        guard let ts = messages[i].ts else { return nil }
+        let previous = messages[..<i].last { $0.ts != nil }?.ts
+        return previous.map { Calendar.current.isDate($0, inSameDayAs: ts) } == true ? nil : ts
+    }
+
+    /// The live turn joins the last assistant bubble, so one turn stays one bubble.
+    private var liveInLastTurn: Bool {
+        guard let snap = store.snapshot, snap.busy, store.outgoing == nil, store.detail?.pendingLeadIn == nil else { return false }
+        return store.detail?.messages.last?.role == "assistant"
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 12) {
-                    if let d = store.detail {
-                        if d.messages.isEmpty { SystemLine(text: "Empty conversation") }
-                        ForEach(d.messages) { MessageRow(message: $0).equatable() }
-                        if let leadIn = d.pendingLeadIn, d.session.live { AssistantBubble(parts: [.text(leadIn)]) }
-                    } else if let err = store.loadError {
-                        SystemLine(text: err)
-                    } else {
-                        ProgressView().padding(.top, 40)
-                    }
-                    if let o = store.outgoing { UserBubble(text: o, queued: true) }
-                    if let snap = store.snapshot, snap.busy { LiveBubble(snapshot: snap) }
-                    Color.clear.frame(height: 1).id("bottom")
-                        .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
-                }
-                .padding(12)
-            }
-            .defaultScrollAnchor(.bottom)
-            .scrollDismissesKeyboard(.interactively)
-            .background(Theme.ground)
-            .onChange(of: scrollKey) {
-                if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
-            }
-        }
+        ScrollViewReader { proxy in scroller(proxy) }
+        // hooked session links in messages open in the app.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let id = SessionLink.id(of: url) else { return .systemAction }
+            app.path.append(id)
+            return .handled
+        })
         .safeAreaInset(edge: .top, spacing: 0) { relatedBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .navigationBarTitleDisplayMode(.inline)
@@ -56,6 +97,7 @@ struct SessionView: View {
             ToolbarItem(placement: .principal) { header }
             ToolbarItem(placement: .topBarTrailing) { menu }
         }
+        .task(id: links) { await store.loadLinks(links) }
         .onAppear { store.start() }
         .onDisappear { store.stop() }
         .onChange(of: scenePhase) { _, phase in
@@ -101,11 +143,18 @@ struct SessionView: View {
         }
     }
 
+    /// Linked PRs and issues, capped: a long session can mention dozens.
+    private var links: [String] { Array((store.detail?.links ?? []).prefix(8)) }
+
     @ViewBuilder private var relatedBar: some View {
         let items = related
-        if !items.isEmpty {
+        let links = links
+        let tags = sessions.tags(of: store.id)
+        if !items.isEmpty || !links.isEmpty || !tags.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    if !tags.isEmpty { TagChips(tags: tags, limit: 6) }
+                    ForEach(links, id: \.self) { LinkChip(url: $0, repo: store.detail?.repo, info: store.ghLinks[$0]) }
                     ForEach(items, id: \.id) { r in
                         let style = r.session.map { $0.needsYou ? StateStyle.decision : StateStyle.of($0.state) } ?? StateStyle.of(.unknown)
                         Button { app.path.append(r.id) } label: {
@@ -132,11 +181,20 @@ struct SessionView: View {
 
     @ViewBuilder private var bottomBar: some View {
         VStack(spacing: 6) {
-            if let d = store.detail, d.session.live, d.pendingPlan != nil || d.pendingQuestion != nil {
+            if let d = store.detail, d.session.live, let stuck = d.stuck { StuckBanner(stuck: stuck) }
+            if let todos = store.detail?.todos, todos.contains(where: { !$0.done }) { TodoStrip(todos: todos) }
+            if let jobs = store.detail?.bgJobs, jobs.contains(where: \.running) { JobsStrip(store: store, jobs: jobs) }
+            if let d = store.detail, d.session.live, d.hasPending {
                 ScrollView { PendingCard(store: store, detail: d) }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(maxHeight: 420)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let f = store.followup {
+                FollowupCard(text: f,
+                             send: { Task { _ = await store.send(f) } },
+                             edit: { store.draft = f; store.dismissFollowup() },
+                             dismiss: { withAnimation { store.dismissFollowup() } })
             }
             if store.detail != nil {
                 if !store.isLive {
@@ -176,6 +234,13 @@ struct SessionView: View {
         .frame(maxWidth: 260)
     }
 
+    /// "Context 11% · $3.62", shown in the controls menu.
+    private var usageLine: String? {
+        let parts = [store.detail?.contextPct.map { "Context \($0)%" },
+                     summary?.cost.map { String(format: "$%.2f", $0) }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var menu: some View {
         let d = store.detail
         let live = store.isLive
@@ -210,6 +275,7 @@ struct SessionView: View {
                 .pickerStyle(.menu)
                 .disabled(!live)
             }
+            if let usage = usageLine { Text(usage) }
             Toggle("Auto-approve tools", isOn: Binding(get: { d?.autoApprove ?? false }, set: { on in Task { await store.setAutoApprove(on) } }))
                 .disabled(!live)
             Divider()
@@ -221,6 +287,9 @@ struct SessionView: View {
                     Label(following ? "Stop following on Lock Screen" : "Follow on Lock Screen",
                           systemImage: following ? "lock.slash" : "lock.rectangle.stack")
                 }
+            }
+            Button { sessions.togglePin(store.id) } label: {
+                sessions.pinned.contains(store.id) ? Label("Unpin", systemImage: "pin.slash") : Label("Pin to the top", systemImage: "pin")
             }
             Button { Task { await store.load() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
             if live && store.isBusy {
@@ -234,5 +303,28 @@ struct SessionView: View {
         }
         .accessibilityLabel("Session controls")
         .onAppear { following = LiveActivities.isFollowing(store.id) }
+    }
+}
+
+/// Keeps the newest message in view while the reader is at the bottom: the conversation loading
+/// after the view, lazy rows measuring, new messages. Scrolled up, size changes are left alone:
+/// pinning the bottom then made the view jump back while reading older messages (iOS 18).
+private struct BottomAnchor: ViewModifier {
+    @Binding var atBottom: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)
+                .onScrollGeometryChange(for: Bool.self) { g in
+                    g.contentSize.height - g.visibleRect.maxY < 60
+                } action: { _, bottom in
+                    atBottom = bottom
+                }
+        } else {
+            content.defaultScrollAnchor(.bottom)
+        }
     }
 }

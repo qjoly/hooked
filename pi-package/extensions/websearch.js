@@ -5,7 +5,7 @@
  * pi has no search engine, and pi-claude-bridge runs Claude Code without its tools. Public search
  * pages refuse automated queries, so this asks Claude Code itself: one headless `claude -p` on
  * Haiku, on the user's own login, with WebSearch as its only tool. It leaves no trace, the same
- * way hooked's other headless calls do (server/autoTags.js): no session file, no hooks, no MCP
+ * way hooked's other headless calls do (extensions/auto-tags): no session file, no hooks, no MCP
  * servers, a neutral working directory. The answer is a list of results with links and a short
  * summary. Like Claude Code's, the tool asks for permission in the normal mode.
  */
