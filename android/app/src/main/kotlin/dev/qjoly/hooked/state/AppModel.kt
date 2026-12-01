@@ -367,7 +367,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * A pairing link: its token, or the token its one-time code is exchanged for
-     * (`POST /api/auth/pair`), else the token already stored. Returns the error, if any.
+     * (`POST /api/auth/pair`), else the token already stored when the link names the server in use
+     * (same scheme, host and port). Returns the error, if any.
      */
     suspend fun pairLink(link: PairingLink): String? {
         val token = when {
@@ -379,7 +380,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 return e.message ?: "Pairing failed"
             }
-            else -> Auth.token
+            // The stored token belongs to the server in use: a link (any web page can open one)
+            // naming another address, or the same one without TLS, must never receive it.
+            else -> Auth.token.takeIf { link.config.base == config?.base }
         }
         return pair(link.config, token)
     }

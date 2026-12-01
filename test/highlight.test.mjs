@@ -1,6 +1,6 @@
 /*
  * Tests du découpage markdown (mdSegments) et de la coloration syntaxique (highlight).
- * Le rendu markdown est délégué à markdown-it (GFM complet, html:true) ; on caractérise ici
+ * Le rendu markdown est délégué à markdown-it (GFM complet, html:false) ; on caractérise ici
  * l'intégration hooked : découpage texte/code, liens de session → cartes vivantes, langage des
  * fences (dont mermaid), et les grandes familles de la syntaxe GFM.
  * Imports relatifs : ces modules front n'ont pas de dépendance Svelte.
@@ -141,9 +141,11 @@ describe('mdInline — GFM (markdown-it)', () => {
     expect(h).toContain('loading="lazy"');
   });
 
-  it('laisse passer le HTML brut librement (html:true)', () => {
-    expect(mdInline('avant <span style="color:red">RED</span> après'))
-      .toContain('<span style="color:red">RED</span>');
+  it('échappe le HTML brut (html:false) : aucun handler ne peut s\'exécuter', () => {
+    const h = mdInline('avant <span style="color:red">RED</span> <img src=x onerror="alert(1)"> après');
+    expect(h).not.toContain('<span style');
+    expect(h).not.toContain('<img src=x');
+    expect(h).toContain('&lt;img src=x onerror=');
   });
 
   it('paragraphe unique : pas d\'enveloppe <p> ; multi-paragraphes : <p> conservés', () => {

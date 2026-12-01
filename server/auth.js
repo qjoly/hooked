@@ -354,7 +354,15 @@ function originMatches({ origin, referer, host, forwardedHost }) {
 const EXEMPT_PATHS = new Set(['/login', '/api/auth/login', '/api/auth/pair', '/api/hub/enroll', '/favicon.ico', '/manifest.webmanifest', '/service-worker.js', '/robots.txt']);
 const EXEMPT_PREFIXES = ['/_app/', '/fonts/', '/icon'];
 const isExemptPath = (p) => EXEMPT_PATHS.has(p) || EXEMPT_PREFIXES.some((x) => p.startsWith(x));
-const isApiPath = (p) => p === '/api' || p.startsWith('/api/');
+// `/api%2F…` cannot reach a route, but it is guarded as API anyway: fail closed.
+const isApiPath = (p) => p === '/api' || p.startsWith('/api/') || p.startsWith('/api%');
+
+// The path SvelteKit routes on: `event.url.pathname` keeps percent-escapes (`/%61pi/launch`) while
+// the router decodes them (kit's decode_pathname), so every decision about a request must be made
+// on this decoded path, never on the raw one. null when the path cannot be decoded (refuse it).
+function routedPath(pathname) {
+  try { return String(pathname).split('%25').map(decodeURI).join('%25'); } catch (_) { return null; }
+}
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 // A hub's per-machine API (`/n/<node>/api/…`, server/machineProxy.js) is guarded as the API it
@@ -548,7 +556,7 @@ export {
   createDeviceToken, listDeviceTokens, revokeDeviceToken, verifyDeviceToken, internalToken,
   registerTokenVerifier, unregisterTokenVerifier,
   rememberRequest, principalOf, requestAddress, requestRateKey, isOwner,
-  authenticate, hasScope, isLoopback, canManageCredentials, canChangeAuth, rateKeyOf, inRange, guardPath, clientAddressOf, originMatches, isExemptPath, guardDecision,
+  authenticate, hasScope, isLoopback, canManageCredentials, canChangeAuth, rateKeyOf, inRange, guardPath, routedPath, clientAddressOf, originMatches, isExemptPath, guardDecision,
   loginAllowed, noteLoginFailure, noteLoginSuccess,
   exposureWarning, accessControlOn, isAccessControlPath,
 };

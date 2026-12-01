@@ -3,7 +3,7 @@ import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
 import { readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startAutoCompactScheduler, applyGitSyncSetting, loadExternalEngines, bootExtensions, extensionsAfterResume, setExtensionsNotifier, startSessionSchedules } from '#lib/server/core.js';
 import { broadcastEvent } from '#lib/server/live.js';
-import { authMode, authenticate, rememberRequest, guardPath, guardDecision, exposureWarning, accessControlOn, isAccessControlPath } from '#server/auth.js';
+import { authMode, authenticate, rememberRequest, guardPath, routedPath, guardDecision, exposureWarning, accessControlOn, isAccessControlPath } from '#server/auth.js';
 import { hasSessionSources, ownerOf, sourceRequest, listSessionSources, localIdsKnown, mergeRemoteSessions, onSourceTick } from '#server/sessionSources.js';
 import { buildSessionsWarm } from '#server/stats.js';
 import { routeRemoteRequest, mergedMapKey, withMergedMap, invalidateMachineMaps } from '#server/remoteRoute.js';
@@ -82,7 +82,7 @@ startSessionSchedules({ service: !dev || !!process.env.HOOKED_MODE });
 
 // Authentication (settings → auth, server/auth.js). With auth 'off' every request goes through as
 // before; `locals.principal` is still filled when the request carries credentials.
-async function guard(event) {
+async function guard(event, path) {
   const mode = authMode();
   let principal = null;
   try {
@@ -97,7 +97,7 @@ async function guard(event) {
   const d = guardDecision({
     mode,
     method: event.request.method,
-    pathname: guardPath(event.url.pathname),
+    pathname: guardPath(path),
     search: event.url.search,
     principal,
     origin: h.get('origin'),
@@ -118,7 +118,8 @@ async function guard(event) {
 // machine is answered by that machine, streamed back as is. Only asked once a session source is
 // registered (the hub extension with a machine), so a hooked without machines never reads a body here.
 const driveOn = () => flagOn(readSettings(), 'multiMachineDrive');
-const routeRemote = (event) => routeRemoteRequest(event, {
+const routeRemote = (event, path) => routeRemoteRequest(event, {
+  path,
   ownerOf,
   sourceRequest,
   labelOf: (id) => listSessionSources().find((s) => s.id === id)?.label,
@@ -126,7 +127,7 @@ const routeRemote = (event) => routeRemoteRequest(event, {
 });
 // With driving on, the per-session maps (tags, session meta) are answered merged across machines,
 // so a write to a remote session's tags or archive flag shows up in the hub's list.
-const mergeMaps = (event, response) => withMergedMap(event.url.pathname, response, event.locals?.remoteNode ?? null, {
+const mergeMaps = (event, response, path) => withMergedMap(path, response, event.locals?.remoteNode ?? null, {
   ownerOf,
   sourceRequest,
   nodes: () => listSessionSources().filter((s) => s.status === 'online').map((s) => s.id),
@@ -136,11 +137,11 @@ const mergeMaps = (event, response) => withMergedMap(event.url.pathname, respons
 // A machine's tick means its maps may have changed (server/remoteRoute.js caches them). Subscribed
 // once per process (pinned: a Vite re-execution must not stack listeners).
 globalThis[Symbol.for('hooked.remoteRoute.tickSub')] ??= onSourceTick((node) => invalidateMachineMaps(node));
-const routed = async (event, resolve) => {
+const routed = async (event, resolve, path) => {
   if (!hasSessionSources()) return resolve(event);
-  const response = (await routeRemote(event)) || await resolve(event);
-  if (!mergedMapKey(event.url.pathname) || event.locals?.principal?.kind === 'node' || !driveOn()) return response;
-  return mergeMaps(event, response);
+  const response = (await routeRemote(event, path)) || await resolve(event);
+  if (!mergedMapKey(path) || event.locals?.principal?.kind === 'node' || !driveOn()) return response;
+  return mergeMaps(event, response, path);
 };
 
 // adapter-node does not compress responses, and the dashboard polls JSON that is mostly repetitive
@@ -148,23 +149,27 @@ const routed = async (event, resolve) => {
 // matters as soon as hooked is viewed over Wi-Fi. SSE streams are left alone (they must flush).
 const MIN_COMPRESS = 1024;
 export async function handle({ event, resolve }) {
+  // Every decision below is made on the path the router will use (server/auth.js routedPath):
+  // a percent-encoded `/%61pi/…` must be guarded as the /api/… it reaches.
+  const path = routedPath(event.url.pathname);
+  if (path === null) return new Response('Bad Request', { status: 400 });
   // Access control off (feature flag, server/auth.js): its page and API do not exist. Settings are
   // only read for those paths, so other requests pay nothing.
-  if (isAccessControlPath(event.url.pathname) && !accessControlOn()) {
-    if (!event.url.pathname.startsWith('/api/')) return new Response(null, { status: 303, headers: { Location: '/' } });
+  if (isAccessControlPath(path) && !accessControlOn()) {
+    if (!path.startsWith('/api/')) return new Response(null, { status: 303, headers: { Location: '/' } });
     return new Response(JSON.stringify({ ok: false, error: 'access control is off (Settings → Feature flags)' }), {
       status: 404, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
     });
   }
-  const denied = await guard(event);
+  const denied = await guard(event, path);
   if (denied) return denied;
   // Before the first routing decision, learn this hooked's own session ids once: a local session must
   // never be routed to a machine announcing the same id (server/sessionSources.js).
   if (hasSessionSources() && !localIdsKnown()) {
     try { mergeRemoteSessions(await buildSessionsWarm()); } catch (_) { /* routing stays conservative */ }
   }
-  const response = await routed(event, resolve);
-  if (!event.url.pathname.startsWith('/api/')) return response;
+  const response = await routed(event, resolve, path);
+  if (!path.startsWith('/api/')) return response;
   if (response.status === 304 || !response.body || response.headers.has('content-encoding')) return response;
   if (!/\bgzip\b/.test(event.request.headers.get('accept-encoding') || '')) return response;
   if (!/^application\/json/.test(response.headers.get('content-type') || '')) return response;

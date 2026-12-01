@@ -169,8 +169,11 @@ const jsonError = (status, error) => new Response(JSON.stringify({ ok: false, er
  * { ownerOf, sourceRequest, labelOf, drive }. The JSON body is read from a clone, so the local
  * handler still gets it intact.
  */
-async function routeRemoteRequest(event, { ownerOf, sourceRequest, labelOf, drive }) {
-  const { pathname, search, searchParams } = event.url;
+async function routeRemoteRequest(event, { ownerOf, sourceRequest, labelOf, drive, path = null }) {
+  // `path`: the decoded path the router uses (server/auth.js routedPath), so `/%61pi/…` is routed
+  // like the /api/… it reaches.
+  const { search, searchParams } = event.url;
+  const pathname = path ?? event.url.pathname;
   if (!routable(pathname)) return null;
   const req = event.request;
   let raw = null;

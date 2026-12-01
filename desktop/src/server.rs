@@ -289,8 +289,10 @@ impl crate::app::Hooked {
             );
             return;
         }
-        // Without a token in the link, the one already stored is kept.
-        let token = p.token.clone().or_else(token);
+        // Without a token in the link, the one already stored is kept, but only for the server it
+        // belongs to: a link naming another address must never receive this machine's token.
+        let same_server = p.url.trim_end_matches('/') == crate::api::base().trim_end_matches('/');
+        let token = p.token.clone().or_else(|| if same_server { token() } else { None });
         self.pages.server_link = rune::TextEdit::new("");
         self.switch_server(Some(p.url.clone()), token);
         self.flash(format!("✓ Connected to {}", p.url), false);

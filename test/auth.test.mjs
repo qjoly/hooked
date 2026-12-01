@@ -361,3 +361,23 @@ describe('guardPath (/n/<node>/api/… guarded as the API it proxies)', () => {
   });
 });
 
+
+describe('routedPath (the guard decides on the path the router uses)', () => {
+  it('decodes percent-escapes like SvelteKit, keeps %25 and reserved escapes', () => {
+    expect(auth.routedPath('/%61pi/launch')).toBe('/api/launch');
+    expect(auth.routedPath('/n/x/%61pi/settings')).toBe('/n/x/api/settings');
+    expect(auth.routedPath('/%2561pi/launch')).toBe('/%2561pi/launch');
+    expect(auth.routedPath('/api%2Flaunch')).toBe('/api%2Flaunch');
+    expect(auth.routedPath('/%E0%A4%A')).toBe(null);
+  });
+  it('so an encoded API path is guarded as the API', () => {
+    const g = (raw, o = {}) => auth.guardDecision({ mode: 'tokens', method: 'POST', host: 'localhost:4123', pathname: auth.guardPath(auth.routedPath(raw)), ...o });
+    expect(g('/%61pi/launch')).toMatchObject({ allow: false, status: 401 });
+    expect(g('/n/x/%61pi/launch')).toMatchObject({ allow: false, status: 401 });
+    expect(g('/api%2Flaunch')).toMatchObject({ allow: false, status: 401 });
+    const read = { kind: 'device', id: 'r', scopes: ['read'], via: 'bearer' };
+    expect(g('/%61pi/reply', { principal: read })).toMatchObject({ allow: false, status: 403 });
+    const node = { kind: 'node', id: 'laptop', scopes: ['node'] };
+    expect(g('/%61pi/launch', { principal: node })).toMatchObject({ allow: false, status: 403 });
+  });
+});

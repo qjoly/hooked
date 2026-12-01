@@ -282,12 +282,13 @@ function githubAlerts(mdit) {
 }
 
 // Moteur markdown : GitHub Flavored Markdown complet via markdown-it.
-// - html:true → le HTML brut d'un message passe LIBREMENT (choix assumé : dashboard local
-//   mono-utilisateur ; conséquence : un message peut injecter du HTML/handlers arbitraires).
+// - html:false → le HTML brut d'un message est échappé, jamais interprété : avec plusieurs machines,
+//   un transcript peut venir d'une machine non fiable (workspace Che sur un dépôt hostile) et un
+//   `<img onerror=…>` s'exécuterait sur l'origine du hub avec la session du propriétaire.
 // - linkify → URLs nues autolinkées ; breaks → un simple \n devient <br> (UX chat, comme GitHub
 //   dans les commentaires) ; typographer désactivé (pas de substitution de guillemets/tirets).
 // - task-lists → cases à cocher `- [ ]` / `- [x]` (désactivées) ; github-alerts → callouts.
-const md = new MarkdownIt({ html: true, linkify: true, breaks: true, typographer: false })
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false })
   .use(taskLists)
   .use(githubAlerts);
 
