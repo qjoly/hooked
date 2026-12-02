@@ -39,28 +39,51 @@ gateway (a service bound to `0.0.0.0` would). `install` refuses to go on if it f
 
 ## Adding your Mac
 
-Requirements: a Mac with Apple silicon on macOS 26 or newer (Softnet), Homebrew, `gh` logged in, and
+Requirements: a Mac with Apple silicon on macOS 26 or newer (Softnet), Homebrew, `gh` logged in (not
+needed with a registration token), and
 about 100 GB of free disk for the image (Xcode is in it). A VM takes `CPU` cores and `MEMORY` MB while it
 waits for a job, 6 and 8 GB by default: pass `--cpu` / `--memory` on a busy machine.
 
-**Registering a runner takes the admin role on the repository**, and GitHub has no lighter role for it.
-On a repository owned by a user only the owner is an admin; an organisation can hand the role to its
-maintainers. Without it the script stops at its first step and says so.
+Registering a runner takes the admin role on the repository, and GitHub has no lighter role for it.
+On a repository owned by a user only the owner is an admin. Two ways, depending on who you are:
+
+**You are an admin, `gh` logged in.** Nothing to pass. Every job gets a fresh VM and a one-use JIT
+configuration that the script asks GitHub for:
 
 ```bash
 scripts/mac-runner setup     # Tart, Softnet, the image, the runner, then the isolation check
 scripts/mac-runner install   # runs it at login (LaunchAgent), after checking again
 ```
 
+**You are not.** An admin gives you a registration token, which they get in Settings → Actions →
+Runners → New self-hosted runner (it is on the `./config.sh` line) or with
+`gh api -X POST repos/OWNER/NAME/actions/runners/registration-token --jq .token`. It expires after an
+hour, and the image takes longer than that to pull, so ask for it once `setup` says the image is ready:
+
+```bash
+scripts/mac-runner setup                       # no token: prepares everything, the slow part
+scripts/mac-runner register --token <TOKEN>    # a minute: registers the runner in the image
+scripts/mac-runner install
+```
+
+(`setup --token <TOKEN>` does both, for an image that is already there.) Nothing needs a GitHub
+credential after that, not even `gh`. Every job still runs in a fresh clone of the image and runs
+`run.sh --once`. What differs from the admin way is that the runner's own credentials sit in the
+image, so a job can read them and register another runner under that identity. The jobs are the
+ones of `prerelease.yml` on `main`, which is why this is acceptable, but it is the reason to prefer
+the JIT way when someone with the role is around. Leaving is the admin's too: the runner stays listed
+until they remove it in Settings → Actions → Runners.
+
 The first time, `setup` asks for your password once: Softnet needs the setuid bit to create the VM's
-network. Then, once per repository and not per Mac:
+network. Then, once per repository and not per Mac (an admin's step too):
 
 ```bash
 gh variable set HOOKED_MACOS_RUNNER --body hooked-macos
 ```
 
 Several maintainers can do this: their runners all carry the label `hooked-macos`, GitHub gives a job
-to whichever is idle, and the runner's name (`<login>-<host>-<time>`) says whose Mac took it. A runner
+to whichever is idle, and the runner's name (`<login>-<host>`, with the time added in the JIT way)
+says whose Mac took it. A runner
 serves one job at a time. If none is online, the macOS jobs of `prerelease.yml` wait: clear the
 variable to send them back to GitHub's runners.
 
@@ -69,7 +92,7 @@ variable to send them back to GitHub's runners.
 | `scripts/mac-runner status` | the service, the VMs on this Mac, the runners GitHub knows about |
 | `scripts/mac-runner run` | the same loop in the foreground (what the LaunchAgent runs) |
 | `scripts/mac-runner check` | the isolation check alone |
-| `scripts/mac-runner setup` | again: refreshes the runner binary in the image (do it now and then) |
+| `scripts/mac-runner setup` | again: refreshes the runner binary in the image (do it now and then; a registered runner keeps its registration) |
 | `scripts/mac-runner uninstall [--purge]` | stops it; `--purge` also deletes the image and the config |
 
 Settings (`--repo`, `--label`, `--image`, `--cpu`, `--memory`) are kept in
@@ -92,3 +115,9 @@ off idle sleep, a closed lid still sleeps.
   secret in the macOS jobs. Don't add one to them.
 - **The runner version drifts**: a runner too old updates itself at the start of each job, which
   costs time. `setup` again refreshes it.
+- **`--once` can race**: a registered runner exits after its job, and in rare cases GitHub hands it a
+  second job at that moment, which then fails and has to be rerun. A JIT runner has no such window.
+- **Between two jobs a registered runner is offline** for the time a VM takes to boot (under a
+  minute): a job queued then waits for it, it does not fail.
+- **A killed VM can leave a session open** on GitHub's side for a registered runner; the next VM
+  retries until it expires.

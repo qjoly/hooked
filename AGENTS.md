@@ -518,7 +518,8 @@ platform and moves the `edge` pre-release onto it. Full contract in `docs/update
 - **The macOS builds can run on a maintainer's Mac** (`scripts/mac-runner`, `docs/self-hosted-runner.md`),
   in a Tart VM behind Softnet, and only from `prerelease.yml` (repository variable
   `HOOKED_MACOS_RUNNER`). **Never pass a self-hosted runner from `ci.yml`**: the repository is public,
-  and a pull request's code would run on a maintainer's LAN. Registering a runner takes the admin role.
+  and a pull request's code would run on a maintainer's LAN. Registering a runner takes the admin role, or
+  a registration token an admin hands over (`mac-runner register --token`).
 - `actionlint` is the check for these workflows (`mise x actionlint@latest -- actionlint
   .github/workflows/*.yml`); a workflow cannot be run locally, and `workflow_dispatch` only exists
   once the file is on `main`.

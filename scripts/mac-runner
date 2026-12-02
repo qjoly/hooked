@@ -3,6 +3,7 @@
 # Tart VM. Reference: docs/self-hosted-runner.md.
 #
 #   mac-runner setup      install Tart + Softnet, pull the VM image, bake the runner into it, check
+#   mac-runner register   register the runner with a registration token an admin handed you
 #   mac-runner check      boot a throwaway VM and prove it cannot reach the LAN or this Mac
 #   mac-runner run        run the runner in the foreground (one fresh VM per job)
 #   mac-runner install    check, then run it at login (LaunchAgent)
@@ -16,15 +17,28 @@
 #   --image REF         IMAGE    the Tart image (default ghcr.io/cirruslabs/macos-tahoe-xcode:latest)
 #   --cpu N             CPU      cores of the VM (default 6)
 #   --memory MB         MEMORY   memory of the VM (default 8192)
+#   --token TOKEN       RUNNER_TOKEN  a registration token (see below); `setup` and `register` take it
 #   --skip-check                 install without the isolation check (don't)
+#
+# Two ways to register, depending on who you are:
+#   - You are an admin of the repository and `gh` is logged in: nothing to pass. Every job gets a
+#     fresh VM and a one-use JIT configuration that the script asks GitHub for.
+#   - You are not: an admin gives you a registration token (Settings -> Actions -> Runners -> New
+#     self-hosted runner, or `gh api -X POST repos/OWNER/NAME/actions/runners/registration-token
+#     --jq .token`; it expires after an hour). `register --token ...` configures the runner once, in
+#     the VM image. Every job still gets a fresh clone of that image, and nothing needs GitHub
+#     credentials afterwards. The cost: the runner's credentials live in the image, so a job could
+#     read them (a JIT runner has none to take). Only `main`'s code runs there, but know it.
 #
 # Why a VM: a job runs the code of whoever wrote the commit. On a bare Mac that code is a user of the
 # machine, with the LAN and every service on 127.0.0.1 within reach. In a Tart VM behind Softnet it
 # reaches the internet and nothing else, and the VM is deleted after the job. The GitHub token that
-# registers the runner stays on the host: the VM only gets a one-use JIT configuration.
+# registers the runner stays on the host: the VM only gets a one-use JIT configuration (or, with a
+# registration token, the runner's own credentials, see above).
 #
 # macOS ships bash 3.2: no associative arrays, no mapfile, no `wait -n`.
 # shellcheck disable=SC2016 # the single-quoted scripts handed to guest() are expanded by the guest
+# shellcheck disable=SC2329 # shellcheck loses the calls of the dispatch at the bottom
 set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" # launchd starts us with a bare PATH
@@ -51,7 +65,7 @@ load_config() {
   [ -f "$CONFIG" ] || return 0
   local k v
   while IFS='=' read -r k v; do
-    case "$k" in REPO | LABEL | IMAGE | CPU | MEMORY | GH_TOKEN) ;; *) continue ;; esac
+    case "$k" in REPO | LABEL | IMAGE | CPU | MEMORY | MODE | GH_TOKEN) ;; *) continue ;; esac
     [ -n "${!k:-}" ] || export "$k=$v"
   done <"$CONFIG"
 }
@@ -59,6 +73,8 @@ load_config() {
 parse_options() {
   SKIP_CHECK=0
   PURGE=0
+  TOKEN="${RUNNER_TOKEN:-}"
+  unset RUNNER_TOKEN
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) REPO="${2:?--repo needs a value}"; shift 2 ;;
@@ -66,6 +82,7 @@ parse_options() {
       --image) IMAGE="${2:?--image needs a value}"; shift 2 ;;
       --cpu) CPU="${2:?--cpu needs a value}"; shift 2 ;;
       --memory) MEMORY="${2:?--memory needs a value}"; shift 2 ;;
+      --token) TOKEN="${2:?--token needs a value}"; shift 2 ;;
       --skip-check) SKIP_CHECK=1; shift ;;
       --purge) PURGE=1; shift ;;
       *) die "unknown option: $1 (see the header of $SELF)" ;;
@@ -82,10 +99,12 @@ resolve_config() {
   case "$LABEL" in *[!A-Za-z0-9._-]* | "") die "LABEL may only hold letters, digits, '.', '_' and '-': $LABEL" ;; esac
   case "$CPU$MEMORY" in *[!0-9]*) die "CPU and MEMORY are numbers" ;; esac
   if [ -z "${REPO:-}" ]; then
-    command -v gh >/dev/null || die "gh is not installed (brew install gh), or pass --repo"
     REPO="$(cd "$(dirname "$SELF")" && gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)" ||
-      die "cannot tell which repository this checkout belongs to: pass --repo OWNER/NAME"
+      REPO="$(cd "$(dirname "$SELF")" && git remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')" ||
+      REPO=""
+    [ -n "$REPO" ] || die "cannot tell which repository this checkout belongs to: pass --repo OWNER/NAME"
   fi
+  : "${MODE:=jit}"
   case "$REPO" in */*) ;; *) die "REPO is OWNER/NAME: $REPO" ;; esac
 }
 
@@ -161,9 +180,10 @@ ensure_softnet_suid() {
   sudo sh -c "chown root '$bin' && chmod u+s '$bin'"
 }
 
-runner_url() {
-  gh api repos/actions/runner/releases/latest \
-    --jq '.assets[] | select(.name | test("^actions-runner-osx-arm64-[0-9.]+\\.tar\\.gz$")) | .browser_download_url'
+runner_url() { # no gh and no jq: a registration token holder may have neither
+  curl -fsSL https://api.github.com/repos/actions/runner/releases/latest |
+    grep -oE '"browser_download_url": *"[^"]*actions-runner-osx-arm64-[0-9.]+\.tar\.gz"' |
+    head -n 1 | sed -E 's/^[^:]*: *"//; s/"$//'
 }
 
 bake_runner() { # (re)install the runner binary into the base image
@@ -173,7 +193,176 @@ bake_runner() { # (re)install the runner binary into the base image
   say "installing the runner into $BASE ($(basename "$url"))"
   boot_vm "$BASE"
   # shellcheck disable=SC2016 # expanded by the guest's shell
-  guest "$BASE" 'set -e; rm -rf ~/actions-runner; mkdir ~/actions-runner; curl -fsSL "$1" | tar xz -C ~/actions-runner' _ "$url"
+  # Extracted over what is there: a registered runner's credentials are dotfiles of that directory.
+  guest "$BASE" 'set -e; mkdir -p ~/actions-runner; curl -fsSL "$1" | tar xz -C ~/actions-runner' _ "$url"
+  # The iOS build runs xcodegen; baking it saves a brew install in every job.
+  # shellcheck disable=SC2016
+  guest "$BASE" 'command -v xcodegen >/dev/null || brew install xcodegen'
+  destroy_vm
+}
+
+write_config() {
+  mkdir -p "$(dirname "$CONFIG")"
+  {
+    echo "REPO=$REPO"
+    echo "LABEL=$LABEL"
+    echo "IMAGE=$IMAGE"
+    echo "CPU=$CPU"
+    echo "MEMORY=$MEMORY"
+    echo "MODE=$MODE"
+  } >"$CONFIG"
+  chmod 600 "$CONFIG"
+}
+
+cmd_setup() {
+  require_host
+  trap 'destroy_vm' EXIT
+  say "repository: $REPO, label: $LABEL"
+  brew list tart >/dev/null 2>&1 || brew install openai/tools/tart
+  ensure_softnet_suid
+  if ! vm_exists "$BASE"; then
+    say "pulling $IMAGE (tens of GB, this takes a while)"
+    tart clone "$IMAGE" "$BASE"
+    tart set "$BASE" --cpu "$CPU" --memory "$MEMORY"
+  else
+    say "$BASE exists already: only refreshing the runner (tart delete $BASE to start over)"
+  fi
+  bake_runner
+  write_config
+  say "wrote $CONFIG"
+  cmd_check
+  if [ -n "$TOKEN" ]; then
+    cmd_register
+  elif [ "$MODE" = registered ]; then
+    say "the runner stays registered: nothing to do with GitHub"
+  else
+    cat >&2 <<EOF
+
+The image is ready. Registering the runner is the next step, and takes one of:
+  - the admin role on $REPO and gh logged in:   scripts/mac-runner install
+  - a registration token from an admin:         scripts/mac-runner register --token <TOKEN>
+    (valid one hour: ask for it once the image is ready, which is now)
+EOF
+  fi
+}
+
+# Registers the runner once, in the image, with a registration token. Every job still runs in a fresh
+# clone of that image; only the GitHub credentials are shared by those clones, one at a time.
+cmd_register() {
+  require_host
+  [ -n "$TOKEN" ] || die "register needs a registration token: --token TOKEN (or RUNNER_TOKEN). An admin gets one in
+  Settings -> Actions -> Runners -> New self-hosted runner, or with
+  gh api -X POST repos/$REPO/actions/runners/registration-token --jq .token"
+  vm_exists "$BASE" || die "no $BASE image: run 'scripts/mac-runner setup' first"
+  trap 'destroy_vm' EXIT
+  local name
+  name="$(id -un)-$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+  name="$(printf %s "$name" | tr -c 'A-Za-z0-9._-' '-')"
+  say "registering $name on $REPO with the label $LABEL"
+  boot_vm "$BASE"
+  # config.sh refuses a runner that is already configured: `remove` (with the same token) unregisters
+  # a previous one, and fails harmlessly when there is none. --replace takes over a registration of
+  # the same name that GitHub still lists.
+  guest "$BASE" 'cd ~/actions-runner && { ./config.sh remove --token "$2" >/dev/null 2>&1 || true; } &&
+    ./config.sh --unattended --replace --url "$1" --token "$2" --name "$3" --labels "$4" --work _work' \
+    _ "https://github.com/$REPO" "$TOKEN" "$name" "$LABEL" >/dev/null ||
+    die "config.sh failed: the token has expired (an hour), or it is for another repository"
+  destroy_vm
+  trap - EXIT
+  TOKEN=""
+  MODE=registered
+  write_config
+  say "registered. Next: scripts/mac-runner install"
+  say "and, once per repository: gh variable set HOOKED_MACOS_RUNNER --repo $REPO --body $LABEL"
+}
+
+# ---- checks ----------------------------------------------------------------------------------
+
+require_host() {
+  [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || die "this needs a Mac with Apple silicon"
+  local major
+  major="$(sw_vers -productVersion | cut -d. -f1)"
+  [ "$major" -ge 26 ] || die "Softnet needs macOS 26 or newer (this is $(sw_vers -productVersion))"
+  command -v brew >/dev/null || die "Homebrew is not installed (https://brew.sh)"
+}
+
+require_gh() {
+  command -v gh >/dev/null || die "gh is not installed (brew install gh)"
+  gh auth status >/dev/null 2>&1 || [ -n "${GH_TOKEN:-}" ] || die "gh is not logged in (gh auth login)"
+  local admin
+  admin="$(gh api "repos/$REPO" --jq '.permissions.admin' 2>/dev/null || echo false)"
+  [ "$admin" = true ] || die "you are not an admin of $REPO, and GitHub only lets an admin register a runner.
+  Ask one to run this script on their side, or to give you the admin role (or a fine-grained token
+  with 'Administration: write' on $REPO, exported as GH_TOKEN)."
+}
+
+vm_exists() { tart list --source local -q 2>/dev/null | grep -qx "$1"; }
+
+# ---- VM helpers ------------------------------------------------------------------------------
+
+VM_NAME=""
+VM_PID=""
+
+boot_vm() {
+  VM_NAME="$1"
+  mkdir -p "$STATE_DIR"
+  tart run "$VM_NAME" "${RUN_FLAGS[@]}" >"$STATE_DIR/$VM_NAME.log" 2>&1 &
+  VM_PID=$!
+  local i=0
+  # `tart exec` needs the guest agent, which answers once the guest has booted.
+  until tart exec "$VM_NAME" true >/dev/null 2>&1; do
+    kill -0 "$VM_PID" 2>/dev/null || {
+      cat "$STATE_DIR/$VM_NAME.log" >&2
+      die "the VM $VM_NAME stopped while booting"
+    }
+    i=$((i + 1))
+    [ "$i" -lt 120 ] || die "the VM $VM_NAME did not come up in 4 minutes (log: $STATE_DIR/$VM_NAME.log)"
+    sleep 2
+  done
+}
+
+destroy_vm() {
+  [ -n "$VM_NAME" ] || return 0
+  tart stop "$VM_NAME" --timeout 10 >/dev/null 2>&1 || true
+  [ -z "$VM_PID" ] || wait "$VM_PID" 2>/dev/null || true
+  tart delete "$VM_NAME" >/dev/null 2>&1 || true
+  rm -f "$STATE_DIR/$VM_NAME.log"
+  VM_NAME=""
+  VM_PID=""
+}
+
+guest() { # run a command in the guest through a login shell: Homebrew's PATH is set there
+  local vm="$1"
+  shift
+  tart exec "$vm" zsh -lc "$@"
+}
+
+# ---- setup -----------------------------------------------------------------------------------
+
+ensure_softnet_suid() {
+  command -v softnet >/dev/null || brew install cirruslabs/cli/softnet
+  local bin
+  bin="$(readlink -f "$(command -v softnet)")" # Homebrew's bin/ entry is a symlink into the Cellar
+  if [ -u "$bin" ] && [ "$(stat -f %Su "$bin")" = root ]; then return 0; fi
+  say "Softnet needs the setuid bit (it creates the VM's network); sudo will ask for your password"
+  sudo sh -c "chown root '$bin' && chmod u+s '$bin'"
+}
+
+runner_url() { # no gh and no jq: a registration token holder may have neither
+  curl -fsSL https://api.github.com/repos/actions/runner/releases/latest |
+    grep -oE '"browser_download_url": *"[^"]*actions-runner-osx-arm64-[0-9.]+\.tar\.gz"' |
+    head -n 1 | sed -E 's/^[^:]*: *"//; s/"$//'
+}
+
+bake_runner() { # (re)install the runner binary into the base image
+  local url
+  url="$(runner_url)"
+  [ -n "$url" ] || die "could not find the latest actions/runner release for osx-arm64"
+  say "installing the runner into $BASE ($(basename "$url"))"
+  boot_vm "$BASE"
+  # shellcheck disable=SC2016 # expanded by the guest's shell
+  # Extracted over what is there: a registered runner's credentials are dotfiles of that directory.
+  guest "$BASE" 'set -e; mkdir -p ~/actions-runner; curl -fsSL "$1" | tar xz -C ~/actions-runner' _ "$url"
   # The iOS build runs xcodegen; baking it saves a brew install in every job.
   # shellcheck disable=SC2016
   guest "$BASE" 'command -v xcodegen >/dev/null || brew install xcodegen'
@@ -302,10 +491,10 @@ reap_stale() { # VMs a crash left behind, and the runners that never took a job
 
 cmd_run() {
   require_host
-  require_gh
+  [ "$MODE" = registered ] || require_gh
   vm_exists "$BASE" || die "no $BASE image: run 'scripts/mac-runner setup' first"
   local who host fails=0 id jit out
-  who="$(gh api user --jq .login 2>/dev/null || echo unknown)"
+  who="$(gh api user --jq .login 2>/dev/null || id -un)"
   host="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
   who="$(printf %s "$who" | tr -c 'A-Za-z0-9._-' '-')" host="$(printf %s "$host" | tr -c 'A-Za-z0-9._-' '-')"
   trap shutdown INT TERM
@@ -317,26 +506,33 @@ cmd_run() {
 
   while true; do
     id="$(date +%s)"
-    # The name tells the maintainers apart in Settings -> Actions -> Runners.
-    out="$(gh api -X POST "repos/$REPO/actions/runners/generate-jitconfig" \
-      -f "name=$who-$host-$id" -F runner_group_id=1 \
-      -f 'labels[]=self-hosted' -f 'labels[]=macOS' -f 'labels[]=ARM64' -f "labels[]=$LABEL" \
-      --jq '[.runner.id, .encoded_jit_config] | @tsv' 2>&1)" || {
-      warn "could not get a runner configuration: $out"
-      fails=$((fails + 1))
-      sleep $((fails < 6 ? fails * 10 : 60))
-      continue
-    }
-    RUNNER_ID="${out%%$'\t'*}"
-    jit="${out#*$'\t'}"
+    jit=""
+    if [ "$MODE" != registered ]; then
+      # The name tells the maintainers apart in Settings -> Actions -> Runners.
+      out="$(gh api -X POST "repos/$REPO/actions/runners/generate-jitconfig" \
+        -f "name=$who-$host-$id" -F runner_group_id=1 \
+        -f 'labels[]=self-hosted' -f 'labels[]=macOS' -f 'labels[]=ARM64' -f "labels[]=$LABEL" \
+        --jq '[.runner.id, .encoded_jit_config] | @tsv' 2>&1)" || {
+        warn "could not get a runner configuration: $out"
+        fails=$((fails + 1))
+        sleep $((fails < 6 ? fails * 10 : 60))
+        continue
+      }
+      RUNNER_ID="${out%%$'\t'*}"
+      jit="${out#*$'\t'}"
+    fi
 
     if tart clone "$BASE" "$JOB_PREFIX$id" && boot_vm "$JOB_PREFIX$id"; then
       fails=0
       say "VM $VM_NAME up, waiting for a job"
-      # Returns when the job is done: a JIT runner takes one job and exits. In the background and
-      # waited for, so that a SIGTERM from launchd is handled at once and not after the job.
-      # shellcheck disable=SC2016
-      guest "$VM_NAME" 'cd ~/actions-runner && exec ./run.sh --jitconfig "$1"' _ "$jit" &
+      # Returns when the job is done: a JIT runner takes one job and exits, and so does --once. In
+      # the background and waited for, so that a SIGTERM from launchd is handled at once and not
+      # after the job.
+      if [ "$MODE" = registered ]; then
+        guest "$VM_NAME" 'cd ~/actions-runner && exec ./run.sh --once' &
+      else
+        guest "$VM_NAME" 'cd ~/actions-runner && exec ./run.sh --jitconfig "$1"' _ "$jit" &
+      fi
       wait $! || warn "the runner exited with an error"
     else
       fails=$((fails + 1))
@@ -352,7 +548,7 @@ cmd_run() {
 
 cmd_install() {
   require_host
-  require_gh
+  [ "$MODE" = registered ] || require_gh
   vm_exists "$BASE" || die "no $BASE image: run 'scripts/mac-runner setup' first"
   if [ "$SKIP_CHECK" = 1 ]; then warn "skipping the isolation check"; else cmd_check; fi
   mkdir -p "$(dirname "$PLIST")" "$STATE_DIR"
@@ -389,8 +585,12 @@ cmd_uninstall() {
     rm -f "$CONFIG"
     say "removed the VM image and $CONFIG"
   fi
-  say "uninstalled. Runners the service left registered disappear from GitHub by themselves within a day, or:"
-  say "  gh api repos/$REPO/actions/runners --jq '.runners[] | [.id, .name, .status] | @tsv'"
+  if [ "$MODE" = registered ]; then
+    say "uninstalled. The runner stays listed in Settings -> Actions -> Runners until an admin removes it"
+  else
+    say "uninstalled. Runners the service left registered disappear from GitHub by themselves within a day, or:"
+    say "  gh api repos/$REPO/actions/runners --jq '.runners[] | [.id, .name, .status] | @tsv'"
+  fi
 }
 
 cmd_status() {
@@ -409,10 +609,18 @@ cmd_status() {
 cmd="${1:-}"
 [ $# -eq 0 ] || shift
 case "$cmd" in
-  setup | check | run | install | uninstall | status)
+  setup | register | check | run | install | uninstall | status)
     parse_options "$@"
     resolve_config
-    "cmd_$cmd"
+    case "$cmd" in
+      setup) cmd_setup ;;
+      register) cmd_register ;;
+      check) cmd_check ;;
+      run) cmd_run ;;
+      install) cmd_install ;;
+      uninstall) cmd_uninstall ;;
+      status) cmd_status ;;
+    esac
     ;;
   "" | -h | --help | help) sed -n '2,/^set -euo/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $cmd (mac-runner --help)" ;;
