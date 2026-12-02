@@ -57,6 +57,23 @@ secrets:
 `GH_TOKEN` there signs `gh` in. `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
 `ANTHROPIC_API_KEY` replace the interactive Claude login.
 
+## Settings and password
+
+hooked's settings (`~/.claude/hooked/settings.json`, Settings in the dashboard) can be set from the
+chart: an init container merges `settings` into the file at each start, the keys given winning over
+what the dashboard saved (objects merged key by key, the rest untouched). A change restarts the pod.
+`auth.passwordSecret` sets the owner's password from an existing Secret, written to `auth.json` as a
+scrypt hash when it differs from the stored one (that signs every browser out).
+
+```yaml
+settings:
+  auth: login
+  extensions: { hub: true }
+  featureFlags: { accessControl: true, multiMachineDrive: true }
+auth:
+  passwordSecret: { name: hooked-auth, key: password }
+```
+
 ## MCP servers
 
 `mcpServers` is given to every session, whatever its account: the `mcpServers` of a project's
