@@ -33,6 +33,7 @@ mod profiles;
 mod prwin;
 mod querywin;
 mod quick;
+mod quote;
 mod remote;
 mod sections;
 mod shortcuts;

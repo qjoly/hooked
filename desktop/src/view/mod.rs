@@ -153,6 +153,15 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
     if let Some(spring) = crate::theme::layout_spring() {
         base = base.token_motion(spring);
     }
+    // The selection's boxes are read only while there is a passage to comment on: reading them
+    // re-runs the view on every frame of a drag.
+    if s.page == Page::Session
+        && s.reply_quote.is_some()
+        && let Some(transcript) = cx.layout("transcript")
+        && let Some(b) = session::comment_button(&k, &cx.selection_rects(), transcript)
+    {
+        layer.push(b);
+    }
     if let Some(w) = s.run_win.as_ref() {
         layer.push(ghrun::view(s, w, &k));
     }

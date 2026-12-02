@@ -257,6 +257,9 @@ pub struct Hooked {
     pub gh_page_view: Option<crate::ghdetail::GhView>,
     pub gh_dock_view: Option<crate::ghdetail::GhView>,
     pub plan_quote: Option<String>,
+    /// The passage selected in a reply of the agent, once the press making it has released:
+    /// what the floating "Comment" button quotes (`quote.rs`).
+    pub reply_quote: Option<String>,
     pub usage: Option<serde_json::Value>,
     pub logo: Option<([usize; 6], [rune::Image; 2])>,
     pub handle: Option<AppHandle<Hooked>>,
@@ -363,10 +366,7 @@ pub fn is_bang_command(text: &str) -> bool {
 pub fn compose_plan_feedback(comments: &[(String, String)]) -> String {
     let blocks: Vec<String> = comments
         .iter()
-        .map(|(quote, comment)| {
-            let q: Vec<String> = quote.lines().map(|l| format!("> {l}")).collect();
-            format!("{}\n{comment}", q.join("\n"))
-        })
+        .map(|(quote, comment)| crate::quote::quote_comment(quote, comment))
         .collect();
     format!(
         "Feedback on the plan — please keep planning and revise:\n\n{}",
@@ -594,6 +594,7 @@ impl Hooked {
             gh_page_view: None,
             gh_dock_view: None,
             plan_quote: None,
+            reply_quote: None,
             usage: None,
             logo: None,
             handle: None,
@@ -3218,7 +3219,7 @@ mod link_tests {
         let f = compose_plan_feedback(&[("step 1\nstep 2".into(), "merge these".into())]);
         assert_eq!(
             f,
-            "Feedback on the plan — please keep planning and revise:\n\n> step 1\n> step 2\nmerge these"
+            "Feedback on the plan — please keep planning and revise:\n\n> step 1\n> step 2\n\nmerge these"
         );
     }
 
