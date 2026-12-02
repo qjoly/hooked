@@ -527,19 +527,19 @@
   {@const collapsedU = groupCollapsed(u)}
   {@render row(u.mother, u.children.length ? u : null, collapsedU)}
   {#if u.children.length && !collapsedU}
-    {#each u.children as c (c.id)}{@render row(c, null, false, true)}{/each}
+    {#each u.children as c (c.id)}{@render row(c, null, false, u.depth.get(c.id))}{/each}
   {/if}
 {/snippet}
 
 <!-- One session row. `unit` is set on the head of a multi-session group (chevron + member count,
-     group name, summarized dot when collapsed); `child` indents a group member. Every row is
-     draggable, and a drop target: dropping a session on it joins that row's group. -->
-{#snippet row(s, unit, collapsedU, child = false)}
+     group name, summarized dot when collapsed); `depth` indents a group member. Every row is
+     draggable, and a drop target: dropping a session on it nests it under that row. -->
+{#snippet row(s, unit, collapsedU, depth = 0)}
   {@const left = cacheLeft(s)}
   {@const wake = isSnoozed(s) ? snoozeUntil(s.id) : 0}
   {@const sch = nextSchedule(s)}
   <div class="ssb-row" class:cur={s.id === currentId} class:dim={wake || (unit ? !unitHas(unit, isActive) : !isActive(s))}
-       class:child class:ghead={!!unit}
+       class:child={depth > 0} class:ghead={!!unit} style:--depth={depth || null}
        role="button" tabindex="0" onclick={() => open(s)}
        use:dragSession={s.id} use:dropSession={s.id}
        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(s); } }}>
@@ -737,8 +737,8 @@
   .ssb-row.dim { opacity: .6; }
   .ssb-row.dim:hover { opacity: 1; }
   /* groups: indented children hang off a guide line; drag/drop feedback */
-  .ssb-row.child { padding-left: var(--space-26); }
-  .ssb-row.child::before { content: ''; position: absolute; left: 14px; top: 0; bottom: 0; border-left: 1px solid var(--border2); }
+  .ssb-row.child { padding-left: calc(var(--space-26) + (var(--depth) - 1) * var(--space-12)); }
+  .ssb-row.child::before { content: ''; position: absolute; left: calc(14px + (var(--depth) - 1) * var(--space-12)); top: 0; bottom: 0; border-left: 1px solid var(--border2); }
   .ssb-row:global(.drop-over) { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
   .ssb-row:global(.dragging) { opacity: .4; }
   .ssb-gchev {
