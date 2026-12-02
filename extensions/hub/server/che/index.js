@@ -28,7 +28,7 @@ function effectiveConfig() {
   let problem = null;
   if (!flag('cheWorkspaces')) problem = 'Che workspaces are off (Settings → Extensions → Machines)';
   else if (!k) problem = 'no Kubernetes API: run the hub in a pod with the chart\'s che RBAC, or set HOOKED_CHE_KUBE_URL';
-  else problem = configProblem(cfg);
+  else problem = configProblem(cfg, { authMode: core().authMode() });
   return { ...cfg, problem, inCluster: !!k?.inCluster };
 }
 

@@ -91,10 +91,14 @@ describe('config', () => {
   });
 
   it('says what is missing', () => {
-    expect(configProblem({ namespace: '', hubUrl: 'https://h' })).toMatch(/namespace/);
-    expect(configProblem({ namespace: 'n', hubUrl: '' })).toMatch(/hub URL/);
-    expect(configProblem({ namespace: 'n', hubUrl: 'http://10.0.0.1:4123', clusterHttp: false, image: 'i' })).toMatch(/plain http/);
-    expect(configProblem({ namespace: 'n', hubUrl: 'https://hub.example', image: 'i' })).toBeNull();
+    // workspaces reach the hub past its ingress: never while authentication is off
+    expect(configProblem({ namespace: 'n', hubUrl: 'https://hub.example', image: 'i' }, { authMode: 'off' })).toMatch(/authentication is off/);
+    expect(configProblem({ namespace: 'n', hubUrl: 'https://hub.example', image: 'i' })).toMatch(/authentication is off/);
+    expect(configProblem({ namespace: '', hubUrl: 'https://h' }, { authMode: 'tokens' })).toMatch(/namespace/);
+    expect(configProblem({ namespace: 'n', hubUrl: '' }, { authMode: 'tokens' })).toMatch(/hub URL/);
+    expect(configProblem({ namespace: 'n', hubUrl: 'http://10.0.0.1:4123', clusterHttp: false, image: 'i' }, { authMode: 'tokens' })).toMatch(/plain http/);
+    expect(configProblem({ namespace: 'n', hubUrl: 'https://hub.example', image: 'i' }, { authMode: 'tokens' })).toBeNull();
+    expect(configProblem({ namespace: 'n', hubUrl: 'https://hub.example', image: 'i' }, { authMode: 'login' })).toBeNull();
     expect(validateConfig({ onIdle: 'nuke' }).error).toMatch(/onIdle/);
   });
 

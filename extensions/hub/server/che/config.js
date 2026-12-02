@@ -115,8 +115,12 @@ function saveConfig(patch, { env = process.env, file = configFile() } = {}) {
   return { ok: true };
 }
 
-// Why this configuration cannot create workspaces yet, or null.
-function configProblem(cfg) {
+// Why this configuration cannot create workspaces yet, or null. `authMode`: this hooked's (off |
+// login | tokens). Workspaces reach the hub's Service from inside the cluster, past any ingress in
+// front of it, and run an agent on a repository: with authentication off, code there could drive
+// the hub itself (and through it every machine) without credentials.
+function configProblem(cfg, { authMode = 'off' } = {}) {
+  if (authMode === 'off') return 'authentication is off: turn it on (Settings → Access) before creating workspaces, they reach this hub without going through its ingress';
   if (!cfg.namespace) return 'no namespace: set one (or run the hub in a pod, whose namespace is the default)';
   if (!cfg.hubUrl) return 'no hub URL: the address workspaces use to reach this hub (e.g. http://hooked.<namespace>.svc:4123)';
   try {
