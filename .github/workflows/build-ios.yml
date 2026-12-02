@@ -5,13 +5,18 @@ name: build-ios
 # ci.yml (a pull request touching ios/) and prerelease.yml.
 on:
   workflow_call:
+    inputs:
+      runner:
+        description: "`runs-on` label of the job. A label of a self-hosted runner (docs/self-hosted-runner.md) in place of the default makes the build run on a maintainer's Mac."
+        type: string
+        default: macos-latest
 
 permissions:
   contents: read
 
 jobs:
   ipa:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner }}
     steps:
       # The whole history: the build number is the commit count.
       - uses: actions/checkout@v7

@@ -29,8 +29,13 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # The macOS builds run on a maintainer's Mac when the repository variable HOOKED_MACOS_RUNNER holds
+  # the label of the self-hosted runners (docs/self-hosted-runner.md), on GitHub's otherwise. Only
+  # this workflow does it: it runs on `main` and by hand, never on a pull request's code.
   desktop:
     uses: ./.github/workflows/build-desktop.yml
+    with:
+      macos-runner: ${{ vars.HOOKED_MACOS_RUNNER || 'macos-latest' }}
 
   android:
     uses: ./.github/workflows/build-android.yml
@@ -38,6 +43,8 @@ jobs:
 
   ios:
     uses: ./.github/workflows/build-ios.yml
+    with:
+      runner: ${{ vars.HOOKED_MACOS_RUNNER || 'macos-latest' }}
 
   publish:
     if: github.ref == 'refs/heads/main'

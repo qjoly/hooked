@@ -53,6 +53,9 @@ Next to the assets, `edge` holds `SHA256SUMS`, `manifest.json` (the latest build
 The build release is created and filled before `index.json` names it, so the index never points at
 a download that is not there yet.
 
+The macOS builds can run on a maintainer's Mac, in a throwaway VM, instead of GitHub's runner: see
+[self-hosted-runner.md](self-hosted-runner.md). Only this workflow does it, never a pull request.
+
 ## `GET /api/updates`
 
 The service fetches `manifest.json` (once an hour; `?refresh=1` forces a fetch, at most every 30

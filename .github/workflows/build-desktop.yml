@@ -5,6 +5,11 @@ name: build-desktop
 # CI builds with what a developer's `mise run desktop` does.
 on:
   workflow_call:
+    inputs:
+      macos-runner:
+        description: "`runs-on` label of the macOS build. A label of a self-hosted runner (docs/self-hosted-runner.md) in place of the default makes it run on a maintainer's Mac. The other targets stay on GitHub's runners."
+        type: string
+        default: macos-latest
 
 permissions:
   contents: read
@@ -17,7 +22,7 @@ jobs:
       matrix:
         include:
           - name: macos-arm64
-            runner: macos-latest
+            runner: ${{ inputs.macos-runner }}
           # Cross-compiled with Zig standing in for MinGW, the way `mise run desktop-windows` does it,
           # which is also the build the Windows test pass was done on.
           - name: windows-x64
