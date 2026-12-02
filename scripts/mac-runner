@@ -175,7 +175,11 @@ boot_vm() {
 
 destroy_vm() {
   [ -n "$VM_NAME" ] || return 0
-  tart stop "$VM_NAME" --timeout 10 >/dev/null 2>&1 || true
+  # Past the timeout Tart pulls the plug, and the guest loses what it had not flushed yet: the
+  # base image is kept, so it gets the time to shut down.
+  local timeout=10
+  [ "$VM_NAME" != "$BASE" ] || timeout=180
+  tart stop "$VM_NAME" --timeout "$timeout" >/dev/null 2>&1 || true
   [ -z "$VM_PID" ] || wait "$VM_PID" 2>/dev/null || true
   [ "$VM_NAME" = "$BASE" ] || tart delete "$VM_NAME" >/dev/null 2>&1 || true
   rm -f "$STATE_DIR/$VM_NAME.log"
@@ -224,6 +228,8 @@ bake_runner() { # (re)install the runner binary into the base image
   # Extracted over what is there: a registered runner's credentials are dotfiles of that directory.
   guest "$BASE" 'set -eo pipefail; mkdir -p ~/actions-runner; curl -fsSL "$1" | tar xz -C ~/actions-runner' _ "$url" ||
     die "could not download the runner into $BASE"
+  guest "$BASE" 'cd ~/actions-runner && bin/Runner.Listener --version' >/dev/null ||
+    die "the runner installed in $BASE does not start"
   # The iOS build runs xcodegen; baking it saves a brew install in every job.
   # shellcheck disable=SC2016
   guest "$BASE" 'command -v xcodegen >/dev/null || brew install xcodegen'
@@ -295,7 +301,7 @@ cmd_register() {
   guest "$BASE" 'cd ~/actions-runner && { ./config.sh remove --token "$2" >/dev/null 2>&1 || true; } &&
     ./config.sh --unattended --replace --url "$1" --token "$2" --name "$3" --labels "$4" --work _work' \
     _ "https://github.com/$REPO" "$TOKEN" "$name" "$LABEL" >/dev/null ||
-    die "config.sh failed: the token has expired (an hour), or it is for another repository"
+    die "config.sh failed (its error is above): often a token that expired (an hour) or is for another repository"
   destroy_vm
   trap - EXIT
   TOKEN=""
