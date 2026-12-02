@@ -30,6 +30,7 @@ mod pages;
 mod panel;
 mod perf;
 mod profiles;
+mod prlog;
 mod prwin;
 mod querywin;
 mod quick;

@@ -15,6 +15,7 @@ use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 use serde_json::{Value, json};
 
 use crate::api;
+use crate::prlog::log;
 
 pub static PRWIN: OnceLock<AppHandle<PrWin>> = OnceLock::new();
 
@@ -83,6 +84,11 @@ impl PrWin {
         PrWin { me: Some(me), items: Vec::new(), sel: 0, tab: Tab::Description, scratch: TextEdit::new("") }
     }
 
+    /// The queued request ids, for the log.
+    fn ids(&self) -> String {
+        self.items.iter().map(|it| it.id()).collect::<Vec<_>>().join(", ")
+    }
+
     fn cur(&mut self) -> Option<&mut Item> {
         self.items.get_mut(self.sel)
     }
@@ -98,6 +104,7 @@ impl PrWin {
         let n = self.items.len() as isize;
         if n > 0 {
             self.sel = (self.sel as isize + delta).rem_euclid(n) as usize;
+            log(|| format!("step {delta:+} -> {} of {n}", self.sel + 1));
             self.ensure_diff();
         }
     }
@@ -106,9 +113,11 @@ impl PrWin {
     fn add(&mut self, a: Value) {
         let id = a["id"].as_str().unwrap_or("").to_string();
         if id.is_empty() || self.items.iter().any(|it| it.id() == id) {
+            log(|| format!("add {id:?}: skipped ({})", if id.is_empty() { "no id" } else { "already queued" }));
             return;
         }
         self.items.push(Item::new(a));
+        log(|| format!("add {id}: queue {} [{}], sel {}", self.items.len(), self.ids(), self.sel));
         if self.items.len() == 1 {
             self.sel = 0;
             self.tab = Tab::Description;
@@ -118,13 +127,18 @@ impl PrWin {
 
     /// A request answered elsewhere (or here), cancelled or gone.
     fn remove(&mut self, id: &str) {
-        let Some(i) = self.items.iter().position(|it| it.id() == id) else { return };
+        let Some(i) = self.items.iter().position(|it| it.id() == id) else {
+            log(|| format!("remove {id}: not in queue [{}]", self.ids()));
+            return;
+        };
         self.items.remove(i);
         if i < self.sel || self.sel >= self.items.len() {
             self.sel = self.sel.saturating_sub(1);
         }
+        log(|| format!("remove {id}: queue {} [{}], sel {}", self.items.len(), self.ids(), self.sel));
         if self.items.is_empty() {
             if let Some(me) = self.me.as_ref() {
+                log(|| "queue empty: AppHandle::close()".into());
                 me.close();
             }
         } else {
@@ -135,6 +149,7 @@ impl PrWin {
     /// Replaces the queue with the server's list, keeping the edits of requests still pending.
     fn sync(&mut self, list: Vec<Value>) {
         let ids: Vec<String> = list.iter().filter_map(|a| a["id"].as_str().map(String::from)).collect();
+        log(|| format!("sync: server [{}], window [{}]", ids.join(", "), self.ids()));
         let gone: Vec<String> = self.items.iter().map(|it| it.id().to_string()).filter(|id| !ids.contains(id)).collect();
         for id in gone {
             self.remove(&id);
@@ -153,7 +168,12 @@ impl PrWin {
         it.diff = Diff::Loading;
         let id = it.id().to_string();
         crate::app::spawn_named("hooked-pr-diff", move || {
+            log(|| format!("diff {id}: GET"));
             let r = api::get(&format!("/api/pr-approval/changes?id={}", urlencoding(&id)));
+            log(|| match &r {
+                Ok(v) => format!("diff {id}: {} file(s)", v["changes"].as_array().map_or(0, |c| c.len())),
+                Err(e) => format!("diff {id}: failed: {e}"),
+            });
             me.update(move |s: &mut PrWin, _| {
                 if let Some(it) = s.items.iter_mut().find(|it| it.id() == id) {
                     it.diff = match r {
@@ -171,9 +191,18 @@ impl PrWin {
     }
 
     fn decide(&mut self, decision: &'static str) {
-        let Some(me) = self.me.clone() else { return };
-        let Some(it) = self.cur() else { return };
+        let sel = self.sel;
+        let Some(me) = self.me.clone() else {
+            log(|| format!("decide {decision}: no app handle"));
+            return;
+        };
+        let Some(it) = self.cur() else {
+            log(|| format!("decide {decision}: no request at sel {sel}"));
+            return;
+        };
         if it.busy || (decision != "denied" && it.title.text.trim().is_empty()) {
+            let (id, busy) = (it.id().to_string(), it.busy);
+            log(|| format!("decide {decision} {id}: ignored ({})", if busy { "an answer is in flight" } else { "empty title" }));
             return;
         }
         it.busy = true;
@@ -187,8 +216,13 @@ impl PrWin {
             "body": it.body.text,
             "note": it.note.text.trim(),
         });
+        log(|| format!("decide {decision} {id}: POST"));
         crate::app::spawn_named("hooked-pr-answer", move || {
             let r = api::post_any("/api/pr-approval", body);
+            log(|| match &r {
+                Ok(v) => format!("decide {decision} {id}: answer {v}"),
+                Err(e) => format!("decide {decision} {id}: transport error: {e}"),
+            });
             me.update(move |s: &mut PrWin, _| match r {
                 Ok(v) if v["ok"] == true => s.remove(&id),
                 Ok(v) if v["error"].is_string() => {
@@ -435,6 +469,18 @@ fn detail(s: &PrWin, it: &Item, k: &Kit) -> El {
 }
 
 fn view(s: &PrWin, cx: &mut Cx<PrWin>) -> El {
+    // Once per change of what the window shows, not per frame: a window whose queue changed
+    // but that never logs the new state here is a window that stopped rebuilding its view.
+    if crate::prlog::enabled() {
+        use std::sync::Mutex;
+        static LAST: Mutex<String> = Mutex::new(String::new());
+        let now = format!("[{}] sel {}", s.ids(), s.sel);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != now {
+            log(|| format!("view: {now}"));
+            *last = now;
+        }
+    }
     let k = crate::theme::kit(cx.system_dark());
     let content = match s.items.get(s.sel) {
         Some(it) => detail(s, it, &k),
@@ -453,6 +499,9 @@ fn view(s: &PrWin, cx: &mut Cx<PrWin>) -> El {
 }
 
 fn on_key(s: &mut PrWin, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    if matches!(ev.key, Key::Enter | Key::Command(_)) {
+        log(|| format!("key {:?} cmd={}", ev.key, ev.mods.cmd));
+    }
     match ev.key {
         Key::Enter if ev.mods.cmd => s.decide("open"),
         Key::Command('d') => s.decide("draft"),
@@ -469,9 +518,11 @@ pub fn on_event(v: &Value) {
     let a = v["prApproval"].clone();
     let Some(id) = a["id"].as_str().map(String::from) else { return };
     if a["closed"] == true {
+        log(|| format!("event closed {id}"));
         h.update(move |s: &mut PrWin, _| s.remove(&id));
         return;
     }
+    log(|| format!("event opened {id} (session {}): AppHandle::open() + focus()", a["session"].as_str().unwrap_or("-")));
     let title = a["title"].as_str().unwrap_or("").to_string();
     let session = a["session"].as_str().map(String::from);
     h.update(move |s: &mut PrWin, _| s.add(a));
@@ -485,11 +536,18 @@ pub fn on_event(v: &Value) {
 /// The requests already pending when the event stream (re)connects.
 pub fn sync() {
     let Some(h) = PRWIN.get() else { return };
-    let Ok(v) = api::get("/api/pr-approval") else { return };
+    let v = match api::get("/api/pr-approval") {
+        Ok(v) => v,
+        Err(e) => {
+            log(|| format!("sync: GET failed: {e}"));
+            return;
+        }
+    };
     let list = v["approvals"].as_array().cloned().unwrap_or_default();
     let any = !list.is_empty();
     h.update(move |s: &mut PrWin, _| s.sync(list));
     if any {
+        log(|| "sync: AppHandle::open()".into());
         h.open();
     }
 }
@@ -502,6 +560,8 @@ pub fn app() -> rune::App<PrWin> {
     };
     let app = rune::App::new(spec)
         .windowless()
+        .on_close(|s: &mut PrWin, _| log(|| format!("on_close: the window closed, queue [{}]", s.ids())))
+        .on_focus(|s: &mut PrWin, focused, _| log(|| format!("on_focus {focused}, queue [{}]", s.ids())))
         .chrome(Chrome { traffic_lights: Some((PAD, PAD + (HEADER_H - Chrome::TRAFFIC_LIGHT) / 2.0)), ..Chrome::DEFAULT })
         .window_options(WindowOptions { always_on_top: true, visible: false, min_size: Some(MIN), ..Default::default() });
     let me = app.handle();
