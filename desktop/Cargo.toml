@@ -37,7 +37,7 @@ base64 = "0.23"
 libc = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "483ea3d5247b214060da58ef6037a95f30ae89fb", features = ["png"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [features]
 hot = ["rune/hot"]
