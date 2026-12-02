@@ -199,7 +199,7 @@ ensure_softnet_suid() {
   command -v softnet >/dev/null || brew_install openai/tools/softnet
   local bin
   bin="$(readlink -f "$(command -v softnet)")" # Homebrew's bin/ entry is a symlink into the Cellar
-  if [ -u "$bin" ] && [ "$(stat -f %Su "$bin")" = root ]; then return 0; fi
+  if [ -u "$bin" ] && [ "$(/usr/bin/stat -f %Su "$bin")" = root ]; then return 0; fi
   say "Softnet needs the setuid bit (it creates the VM's network); sudo will ask for your password"
   sudo sh -c "chown root '$bin' && chmod u+s '$bin'"
 }
