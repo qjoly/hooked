@@ -175,11 +175,10 @@ boot_vm() {
 
 destroy_vm() {
   [ -n "$VM_NAME" ] || return 0
-  # Past the timeout Tart pulls the plug, and the guest loses what it had not flushed yet: the
-  # base image is kept, so it gets the time to shut down.
-  local timeout=10
-  [ "$VM_NAME" != "$BASE" ] || timeout=180
-  tart stop "$VM_NAME" --timeout "$timeout" >/dev/null 2>&1 || true
+  # `tart stop` does not wait for a macOS guest to shut down: what the base image has not flushed
+  # is lost, such as the runner's credentials.
+  [ "$VM_NAME" != "$BASE" ] || guest "$VM_NAME" sync || warn "could not flush the disk of $BASE"
+  tart stop "$VM_NAME" --timeout 10 >/dev/null 2>&1 || true
   [ -z "$VM_PID" ] || wait "$VM_PID" 2>/dev/null || true
   [ "$VM_NAME" = "$BASE" ] || tart delete "$VM_NAME" >/dev/null 2>&1 || true
   rm -f "$STATE_DIR/$VM_NAME.log"
