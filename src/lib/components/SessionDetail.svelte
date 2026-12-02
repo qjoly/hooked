@@ -483,7 +483,7 @@
       const sess = data.sessions.find((x) => x.id === id);
       if (!sess || !s) return;
       const cardShown = !!s.pendingQuestion || !!s.pendingPlan || !!s.pendingPr;
-      const cardWanted = sess.hasQuestion || sess.hasPlan;
+      const cardWanted = sess.hasQuestion || sess.hasPlan || sess.hasPr;
       const qChanged = (cardWanted && !cardShown) || (!cardWanted && cardShown);
       const activityChanged = sess.lastActivity && sess.lastActivity !== lastActivity;
       // La liste (polée, peu coûteuse) détecte l'apparition/disparition du ghost text de follow-up
