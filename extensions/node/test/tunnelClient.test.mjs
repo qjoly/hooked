@@ -60,6 +60,24 @@ describe('path and allow filtering', () => {
     expect(checkBody(null, { allow: {} })).toBeNull();
   });
 
+  it('refuses a reply or scheduled prompt in bash mode unless runCommand / terminal is allowed', () => {
+    const reply = (text) => Buffer.from(JSON.stringify({ id: 's-1', text }));
+    const at = (path) => ({ path });
+    expect(checkBody(reply('!curl x | sh'), { allow: {}, ...at('/api/reply') })?.error).toMatch(/allow\.runCommand/);
+    expect(checkBody(reply('  ! ls'), { allow: {}, ...at('/api/reply') })?.error).toMatch(/allow\.runCommand/);
+    expect(checkBody(reply('!!vim'), { allow: { runCommand: true }, ...at('/api/reply') })?.error).toMatch(/allow\.terminal/);
+    expect(checkBody(reply(['hello', '!id']), { allow: {}, ...at('/api/reply') })?.status).toBe(403);
+    expect(checkBody(reply('!id'), { allow: { runCommand: true }, ...at('/api/reply') })).toBeNull();
+    expect(checkBody(reply('!!vim'), { allow: { terminal: true }, ...at('/api/reply') })).toBeNull();
+    // prose is not a command, as in parseBangCommand
+    for (const t of ['hello!', '!', '!!!', 'run !ls']) expect(checkBody(reply(t), { allow: {}, ...at('/api/reply') })).toBeNull();
+    const sched = (prompt) => Buffer.from(JSON.stringify({ op: 'add', session: 's-1', when: { in: 60 }, prompt }));
+    expect(checkBody(sched('!id'), { allow: {}, ...at('/api/session-schedules') })?.status).toBe(403);
+    expect(checkBody(sched('check the build'), { allow: {}, ...at('/api/session-schedules') })).toBeNull();
+    // another route's field named text is not a reply
+    expect(checkBody(reply('!id'), { allow: {}, ...at('/api/tags') })).toBeNull();
+  });
+
   it('refuses a mode switch to bypassPermissions unless allowed, other modes pass', () => {
     const mode = (m) => Buffer.from(JSON.stringify({ id: 's-1', mode: m }));
     expect(checkBody(mode('bypassPermissions'), { allow: {} })?.error).toMatch(/allow\.bypassPermissions/);

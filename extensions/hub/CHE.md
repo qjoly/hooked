@@ -11,6 +11,10 @@ or from an agent (`che_start_session`).
   `lib/devworkspace.js`, `lib/cheTools.cjs`, `ui/Workspaces.svelte`.
 - **Needs a Kubernetes API**: the hub in a pod with the chart's `che.enabled` (ServiceAccount
   token + Role), or `HOOKED_CHE_KUBE_URL` outside a cluster. Without one the page says so.
+- **Needs authentication on** (`auth: login` or `tokens`, Settings → Access): a workspace reaches
+  the hub's Service from inside the cluster, past any ingress in front of it, and runs an agent on
+  a repository. With authentication off, code there could drive the hub without credentials, so
+  the page refuses to create workspaces until it is on.
 - Works with the DevWorkspace Operator of Eclipse Che or Red Hat OpenShift Dev Spaces
   (`workspace.devfile.io/v1alpha2`).
 

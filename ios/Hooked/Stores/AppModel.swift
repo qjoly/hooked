@@ -95,9 +95,16 @@ final class AppModel {
     /// A pairing link: the server at that address is updated (or added), with the link's token, or
     /// the token its one-time code is exchanged for (`POST /api/auth/pair`), else the token already
     /// stored for it. A code that fails leaves everything as it was.
+    ///
+    /// The stored token goes only to the server it was stored for, scheme included: a link (any web
+    /// page can open one) naming a saved address without its TLS, or with TLS it did not have, is a
+    /// server of its own unless it brings its own credentials (token or code). Otherwise a link
+    /// without `https=1` would switch a saved HTTPS server to plain HTTP and send it the token in
+    /// clear.
     func pair(_ link: PairingLink) async throws {
         var c = link.config
-        if let known = servers.first(where: { $0.sameAddress(as: c) }) {
+        let bringsCredentials = link.token != nil || link.code != nil
+        if let known = servers.first(where: { $0.sameAddress(as: c) && ($0.https == c.https || bringsCredentials) }) {
             c.id = known.id
             if c.name.isEmpty { c.name = known.name }
         }

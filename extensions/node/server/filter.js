@@ -88,15 +88,45 @@ function mentionsBypass(v, depth = 0) {
   return false;
 }
 
+// A session's bash mode, as server/agent.js parseBangCommand reads it: `!cmd` runs a command here
+// (what allow.runCommand guards), `!!cmd` opens a terminal (allow.terminal). → 'runCommand' |
+// 'terminal' | null.
+function bangKind(v) {
+  if (typeof v !== 'string') return null;
+  const m = v.trim().match(/^(!!?)\s*(\S[\s\S]*)$/);
+  if (!m) return null;
+  const cmd = m[2].trim();
+  if (!cmd || cmd.startsWith('!')) return null;
+  return m[1] === '!!' ? 'terminal' : 'runCommand';
+}
+
+// The texts a write would hand to a session's input, where a leading `!` runs a command: a reply's
+// `text` (string or array) and a scheduled prompt (delivered as a reply when it fires).
+function sessionInputs(p, parsed) {
+  if (!parsed || typeof parsed !== 'object') return [];
+  const vals = p === '/api/reply' ? [parsed.text] : p === '/api/session-schedules' ? [parsed.prompt] : [];
+  return vals.flatMap((v) => (Array.isArray(v) ? v : [v]));
+}
+
 // Null, or a refusal for a request body the hub may not send: asking for bypassPermissions while
-// allow.bypassPermissions is off, or (path /api/claude) a Claude Code upgrade.
+// allow.bypassPermissions is off, a reply or scheduled prompt in bash mode (`!cmd`, `!!cmd`) while
+// allow.runCommand / allow.terminal is off, or (path /api/claude) a Claude Code upgrade.
 function checkBody(body, { allow = {}, path = '' } = {}) {
   if (!body || !body.length) return null;
   const text = Buffer.from(body).toString('utf8');
-  if (cleanPathname(path) === '/api/claude') {
+  const p = cleanPathname(path);
+  if (p === '/api/claude') {
     let action = null;
     try { action = JSON.parse(text)?.action ?? null; } catch (_) { action = null; }
     if (action !== 'restart' && action !== 'move') return refuse(403, 'the hub may only restart or move a session through /api/claude');
+  }
+  if (p === '/api/reply' || p === '/api/session-schedules') {
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch (_) { parsed = null; }
+    for (const v of sessionInputs(p, parsed)) {
+      const key = bangKind(v);
+      if (key && allow[key] !== true) return refuse(403, `this node does not allow ${key} from the hub (hub.json allow.${key}): a reply starting with ! runs it`);
+    }
   }
   if (allow.bypassPermissions === true) return null;
   if (!text.includes('bypassPermissions')) return null;
