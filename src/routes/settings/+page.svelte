@@ -2,7 +2,8 @@
   import { untrack, onMount, tick } from 'svelte';
   import { data, ui, settings, updateSettings, openModal, setTheme, setScheme, setCorners, setInterface, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
   import { tagColor } from '#lib/format.js';
-  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, pickFolder, getCapabilities, getPiOptions, listWorktrees, removeWorktree, getUserTheme } from '#lib/api.js';
+  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, getCapabilities, getPiOptions, listWorktrees, removeWorktree, getUserTheme } from '#lib/api.js';
+  import { pickFolder } from '#lib/folderPicker.js';
   import { COMPACT_LEAD_MS, CACHED_READ_SHARE } from '#lib/promptCache.js';
   import { isHideableModel, isHideablePiModel } from '#lib/models.js';
   import { knownProjects } from '#lib/projects.js';
@@ -294,7 +295,7 @@
 
   // Projet de démarrage rapide : cwd utilisé quand une session est lancée sans dossier (p.ex. un
   // raccourci macOS qui POST /api/launch avec juste un prompt). Liste = projets connus (comme la
-  // Nouvelle session), + « Other folder… » via le sélecteur natif. '' = aucun (cwd requis comme avant).
+  // Nouvelle session), + « Other folder… » via le sélecteur de dossier du navigateur. '' = aucun (cwd requis comme avant).
   const projs = $derived(knownProjects(data.sessions));
   const quickProject = $derived(settings.quickLaunchProject || '');
   let picking = $state(false);

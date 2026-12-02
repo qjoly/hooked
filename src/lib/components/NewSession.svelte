@@ -2,8 +2,8 @@
   import { onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { data, ui, settings, updateSettings, groupName, account } from '#lib/state.svelte.js';
-  import { getDefaults, pickFolder, getUsage, getWorktreeBases, getProviderOptions, getProfiles } from '#lib/api.js';
+  import { data, ui, settings, updateSettings, groupName, account, openModal } from '#lib/state.svelte.js';
+  import { getDefaults, getUsage, getWorktreeBases, getProviderOptions, getProfiles } from '#lib/api.js';
   import Composer from './Composer.svelte';
   import ModelEffort from './ModelEffort.svelte';
   import Icon from '#lib/components/Icon.svelte';
@@ -238,20 +238,11 @@
     if (p && composer && !prefilled) { prefilled = true; composer.fillText(p); }
   });
 
-  // « Other folder… » : ouvre le sélecteur de dossier natif de l'OS (macOS). En cas
-  // d'échec/annulation, on retombe sur la saisie manuelle du champ texte.
-  let picking = $state(false);
-  async function chooseFolder() {
+  // « Other folder… » : opens the in-browser folder picker (folders of the machine that runs
+  // hooked). Closing it leaves the text field for typing a path by hand.
+  function chooseFolder() {
     selected = '__custom';
-    if (picking) return;
-    picking = true;
-    try {
-      const r = await pickFolder(customCwd.trim() || undefined);
-      if (r.ok && r.data?.dir) customCwd = r.data.dir;
-    } catch (_) {
-    } finally {
-      picking = false;
-    }
+    openModal('folderPicker', { start: customCwd.trim() || claudeDefaults?.workspace || '', title: 'Select a project folder', onPick: (dir) => { customCwd = dir; } });
   }
 
   // après lancement : on guette l'apparition de la session neuve (cwd + activité postérieure)
@@ -337,8 +328,8 @@
         {#if selected === '__custom'}
           <div class="ns-custom-row">
             <input class="lf-input ns-custom" placeholder="/path/to/the/project" bind:value={customCwd} />
-            <button class="ns-browse" onclick={chooseFolder} disabled={picking} title="Pick a folder with the OS file explorer">
-              {#if picking}<Icon name="queued" size={14} />{:else}<Icon name="folder-open" size={14} />{/if} Browse…
+            <button class="ns-browse" onclick={chooseFolder} title="Browse the folders of the machine that runs hooked">
+              <Icon name="folder-open" size={14} /> Browse…
             </button>
           </div>
         {/if}

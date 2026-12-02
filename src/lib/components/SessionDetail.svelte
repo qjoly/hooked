@@ -24,6 +24,7 @@
   import Plan from './Plan.svelte';
   import PrApproval from './PrApproval.svelte';
   import Composer from './Composer.svelte';
+  import SelectionComment from './SelectionComment.svelte';
   import Review from './Review.svelte';
   import Dock from './Dock.svelte';
   import { watchSchedules, tasksOf } from '#lib/sessionSchedules.svelte.js';
@@ -49,6 +50,7 @@
   let tab = $state(lastLens.get(id) || 'chat');
   $effect(() => { const t = tab; untrack(() => lastLens.set(id, t)); });
   let body;                      // ref .pane-body (conteneur scrollable)
+  let chatEl = $state();         // the conversation, where a selected passage of a reply can be commented
   let composer = $state();       // ref Composer (pour déclencher interruption + édition via Échap)
   let lastActivity = null;
   let archiving = $state(false);
@@ -481,7 +483,7 @@
       const sess = data.sessions.find((x) => x.id === id);
       if (!sess || !s) return;
       const cardShown = !!s.pendingQuestion || !!s.pendingPlan || !!s.pendingPr;
-      const cardWanted = sess.hasQuestion || sess.hasPlan;
+      const cardWanted = sess.hasQuestion || sess.hasPlan || sess.hasPr;
       const qChanged = (cardWanted && !cardShown) || (!cardWanted && cardShown);
       const activityChanged = sess.lastActivity && sess.lastActivity !== lastActivity;
       // La liste (polée, peu coûteuse) détecte l'apparition/disparition du ghost text de follow-up
@@ -979,7 +981,7 @@
        onscroll={() => { if (body) stickToBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 60; }}>
     <!-- la conversation reste montée en lentille Build (colonne copilote à côté de l'IDE) -->
     <div class="pane" class:active={tab === 'chat'}>
-      <div class="chat">
+      <div class="chat" bind:this={chatEl}>
         <!-- Une seule définition : la même bulle est rendue soit au-dessus de son bloc (écho rattaché),
              soit en bas du fil tant que le bloc n'est pas arrivé. -->
         {#snippet commandBubble(q)}
@@ -1063,6 +1065,8 @@
         <Composer bind:this={composer} {id} project={s.project} lastPrompt={s.lastPrompt || ''} {onSent}
                   provider={s.provider || 'claude'}
                   followup={showFollowup ? followup : null} onFollowupDismiss={dismissFollowup} />
+        <!-- Comments pile up in the composer draft: nothing is sent until the reply is. -->
+        <SelectionComment root={chatEl} onadd={(comment) => composer?.fillText(comment)} />
       {/if}
     </div>
 
