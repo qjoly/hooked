@@ -40,6 +40,25 @@ ingress:
 # the ingress is enabled (the peer is then always the ingress pod), loopback only otherwise.
 trustedProxies: ""
 
+# hooked's own settings (Settings in the dashboard, ~/.claude/hooked/settings.json), merged into the
+# file by an init container at each start: the keys given here win over what the dashboard saved,
+# objects are merged key by key, the other keys are left as they are. A change restarts the pod.
+settings: {}
+#  auth: login                      # off | tokens | login (server/auth.js)
+#  extensions:
+#    hub: true                      # the Machines page: this hooked is a hub
+#  featureFlags:
+#    accessControl: true
+#    multiMachineDrive: true        # drive the machines' sessions, not only read them
+
+auth:
+  # The owner's password (auth `login`), from an existing Secret. Written to auth.json, as a scrypt
+  # hash, at each start where it differs from the stored one; that signs every browser out, as a
+  # password change from the dashboard does. At least 8 characters.
+  passwordSecret:
+    name: ""
+    key: password
+
 # Identity for the commits sessions make.
 git:
   name: ""
