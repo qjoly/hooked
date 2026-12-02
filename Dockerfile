@@ -1,7 +1,7 @@
 # hooked as a container (deploy/helm/hooked). HOME is meant to be a persistent volume: it holds
 # ~/.claude (hooked's state, transcripts, Claude's credentials) and the projects sessions work in.
 
-FROM node:24-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 # node-pty has no Linux prebuild: it compiles.
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ git ca-certificates \
   && rm -rf /var/lib/apt/lists/*
@@ -12,7 +12,7 @@ RUN npm ci --ignore-scripts
 COPY . .
 RUN npm rebuild node-pty && npm run prepare && npm run build && npm prune --omit=dev
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash ca-certificates curl git gnupg jq less openssh-client procps ripgrep tini unzip \
   && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli.gpg \
