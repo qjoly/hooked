@@ -4,6 +4,7 @@
   import Icon from '#lib/components/Icon.svelte';
   import { planAction } from '#lib/api.js';
   import { loadSessions, ui } from '#lib/state.svelte.js';
+  import { quoteComment } from '#lib/quoteComment.js';
 
   // Plan proposed by Claude via ExitPlanMode, awaiting approval. Captured by the hooks
   // (the tool_use only enters the transcript once approved/rejected), rendered as markdown.
@@ -62,10 +63,7 @@
   const fbCount = $derived(comments.length + ((drafting && sel && draftText.trim()) ? 1 : 0));
 
   function composeFeedback() {
-    const blocks = comments.map(({ quote, comment }) => {
-      const q = quote.split('\n').map((l) => '> ' + l).join('\n');
-      return q + '\n' + comment;
-    });
+    const blocks = comments.map(({ quote, comment }) => quoteComment(quote, comment));
     return 'Feedback on the plan — please keep planning and revise:\n\n' + blocks.join('\n\n');
   }
 

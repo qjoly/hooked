@@ -7,7 +7,8 @@ import { ui } from '../state.svelte.js';
 export { goto } from '$app/navigation';
 export { page } from '$app/state';
 
-export { jget, jpost, pickFolder } from '../api.js';
+export { jget, jpost } from '../api.js';
+export { pickFolder } from '../folderPicker.js';
 export { data, settings, updateSettings, sessionTitle } from '../state.svelte.js';
 export { extensionSettings } from '../extensions.svelte.js';
 export { providerListAll, providerEngine, effectiveProvider } from '../providers.js';

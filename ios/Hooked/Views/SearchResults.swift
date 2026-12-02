@@ -13,7 +13,8 @@ struct SearchResults: View {
     private var sessions: [Session] {
         store.sessions.filter { s in
             !store.archived.contains(s.id)
-                && [s.displayTitle, s.projectName, s.gitBranch].contains { $0?.localizedStandardContains(q) == true }
+                && ([s.displayTitle, s.projectName, s.gitBranch].contains { $0?.localizedStandardContains(q) == true }
+                    || store.tags(of: s.id).contains { $0.localizedStandardContains(q) })
         }
         .prefix(20).map { $0 }
     }
@@ -23,7 +24,7 @@ struct SearchResults: View {
         if !matches.isEmpty {
             Section("Sessions") {
                 ForEach(matches) { s in
-                    NavigationLink(value: s.id) { SessionRow(session: s) }.listRowBackground(Theme.card)
+                    NavigationLink(value: s.id) { SessionRow(session: s, tags: store.tags(of: s.id), pinned: store.pinned.contains(s.id)) }.listRowBackground(Theme.card)
                 }
             }
         }

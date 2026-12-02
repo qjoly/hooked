@@ -11,6 +11,7 @@
   import GroupPickerModal from './GroupPickerModal.svelte';
   import ReviewScopeModal from './ReviewScopeModal.svelte';
   import LlmToolsModal from './LlmToolsModal.svelte';
+  import FolderPickerModal from './FolderPickerModal.svelte';
 
   let card;
   let prevFocus = null;
@@ -70,6 +71,8 @@
           <ReviewScopeModal r={ui.modal.data} />
         {:else if ui.modal.type === 'llmTools'}
           <LlmToolsModal />
+        {:else if ui.modal.type === 'folderPicker'}
+          <FolderPickerModal r={ui.modal.data} />
         {/if}
       </div>
     </div>

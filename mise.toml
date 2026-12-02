@@ -416,7 +416,7 @@ run = "cargo run --features knobs"
 [tasks.desktop-windows]
 description = "Cross-compile the desktop app for Windows into desktop/target/x86_64-pc-windows-gnu/release/hooked-rune.exe"
 dir = "desktop"
-tools = { rust = "1.99.1", zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
+tools = { rust = "1.100.1", zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
 run = """
 set -e
 rustup target add x86_64-pc-windows-gnu
@@ -447,7 +447,7 @@ echo "published $(git rev-parse --short=7 HEAD) ($SUM) to $OUT"
 [tasks.android]
 description = "Build the Android tablet app and install it on the device adb sees"
 dir = "android"
-tools = { java = "temurin-21" }
+tools = { java = "temurin-27" }
 run = """
 set -e
 if [ -z "$ANDROID_HOME" ]; then

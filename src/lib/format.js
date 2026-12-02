@@ -440,7 +440,7 @@ export const ACTIVE_STATES = ['working', 'background', 'waiting', 'attention'];
 export const isActiveSession = (s) => ACTIVE_STATES.includes(s.state);
 export const needsDecision = (s) => !!(s.hasQuestion || s.hasPlan || s.state === 'attention' || s.state === 'waiting');
 export function sessionDot(s) {
-  if (s.hasQuestion || s.hasPlan || s.state === 'attention') return 'attention';
+  if (s.hasQuestion || s.hasPlan || s.hasPr || s.state === 'attention') return 'attention';
   if (s.state === 'working') return 'working';
   if (s.state === 'background') return 'bgjob';
   if (s.state === 'waiting') return 'waiting';
