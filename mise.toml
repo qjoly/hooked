@@ -410,7 +410,7 @@ run = "cargo run --features knobs"
 [tasks.desktop-windows]
 description = "Cross-compile the desktop app for Windows into desktop/target/x86_64-pc-windows-gnu/release/hooked-rune.exe"
 dir = "desktop"
-tools = { rust = "1.99.1", zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
+tools = { rust = "1.100.1", zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
 run = """
 set -e
 rustup target add x86_64-pc-windows-gnu
