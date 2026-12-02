@@ -27,6 +27,7 @@ import { promisify } from 'node:util';
 import { HOOKED_DIR } from './config.js';
 import { SETTINGS_FILE, AUTH_MODES, readSettings } from './settings.js';
 import { createAttemptLimiter } from './oneTimeCodes.js';
+import { proxyPrincipal } from './proxyAuth.js';
 
 const scrypt = promisify(scryptCb);
 
@@ -312,8 +313,9 @@ function bearerOf(headers) {
   return m ? m[1] : null;
 }
 
-// The principal behind a request, or null. A bearer token wins over the cookie; the cookie only
-// counts in 'login' mode (in 'tokens' mode the API takes tokens and nothing else).
+// The principal behind a request, or null. A bearer token wins over the rest; the reverse proxy's
+// signed identity (server/proxyAuth.js) and then the cookie only count in 'login' mode (in 'tokens'
+// mode the API takes tokens and nothing else).
 async function authenticate(event, mode = authMode()) {
   const headers = event?.request?.headers;
   const token = bearerOf(headers);
@@ -322,6 +324,8 @@ async function authenticate(event, mode = authMode()) {
     return p ? { ...p, via: 'bearer' } : null;
   }
   if (mode === 'login' || mode === 'off') {
+    const proxied = proxyPrincipal(headers);
+    if (proxied) return proxied;
     const sid = readCookie(headers?.get('cookie'), SESSION_COOKIE);
     if (sid) return sessionPrincipal(sid);
   }
@@ -406,7 +410,8 @@ function guardDecision({ mode, method = 'GET', pathname = '/', search = '', prin
     return crossNode ? { allow: true } : { allow: false, status: 403, error: 'node credentials only open the tunnel' };
   }
   if (!SAFE_METHODS.has(String(method).toUpperCase())) {
-    if (principal.via === 'cookie' && !originMatches({ origin, referer, host, forwardedHost })) {
+    // The browser sends both on its own, so a cross-site page could ride on them: same-origin only.
+    if ((principal.via === 'cookie' || principal.via === 'proxy') && !originMatches({ origin, referer, host, forwardedHost })) {
       return { allow: false, status: 403, error: 'cross-origin request refused' };
     }
     if (!hasScope(principal, 'drive')) return { allow: false, status: 403, error: 'this token is read-only' };

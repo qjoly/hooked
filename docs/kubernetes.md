@@ -74,6 +74,30 @@ auth:
   passwordSecret: { name: hooked-auth, key: password }
 ```
 
+## Behind an authenticating proxy
+
+An OIDC proxy in front of hooked (oauth2-proxy as a Traefik forwardAuth, for one) can sign the owner
+in: hooked trusts the access token the proxy passes on, once its signature, issuer, audience and
+expiry check out against the issuer's signing key (`server/proxyAuth.js`). Without that token, or
+with one that does not verify, hooked asks for its own login as usual. Only in `login` mode; a bearer
+token still wins.
+
+```yaml
+env:
+  HOOKED_PROXY_AUTH_KEY_FILE: /etc/hooked/secrets/hooked-proxy-auth/signing.pem  # PEM cert or public key
+  HOOKED_PROXY_AUTH_ISSUER: https://auth.example.com/application/o/hooked/
+  HOOKED_PROXY_AUTH_AUDIENCE: hooked                       # the OIDC client id
+  # HOOKED_PROXY_AUTH_HEADER: x-auth-request-access-token  # the default
+  # HOOKED_PROXY_AUTH_GROUP: admins                        # a group the `groups` claim must hold
+secrets:
+  files: [hooked-proxy-auth]
+```
+
+With oauth2-proxy: `--pass-access-token --set-xauthrequest`, and the forwardAuth middleware's
+`authResponseHeaders` listing `X-Auth-Request-Access-Token`. The token's lifetime bounds the proxy
+login: once it expires hooked falls back to its own login, so keep it as long as the proxy's session.
+Writes carry the same Origin check as cookie sessions.
+
 ## MCP servers
 
 `mcpServers` is given to every session, whatever its account: the `mcpServers` of a project's
