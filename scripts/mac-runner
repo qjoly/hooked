@@ -165,7 +165,7 @@ destroy_vm() {
   [ -n "$VM_NAME" ] || return 0
   tart stop "$VM_NAME" --timeout 10 >/dev/null 2>&1 || true
   [ -z "$VM_PID" ] || wait "$VM_PID" 2>/dev/null || true
-  tart delete "$VM_NAME" >/dev/null 2>&1 || true
+  [ "$VM_NAME" = "$BASE" ] || tart delete "$VM_NAME" >/dev/null 2>&1 || true
   rm -f "$STATE_DIR/$VM_NAME.log"
   VM_NAME=""
   VM_PID=""
@@ -189,7 +189,9 @@ ensure_softnet_suid() {
 }
 
 runner_url() { # no gh and no jq: a registration token holder may have neither
-  curl -fsSL https://api.github.com/repos/actions/runner/releases/latest |
+  local token="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}"
+  # Anonymous calls share a limit of 60 an hour per IP, which an office or a VPN exhausts.
+  curl -fsSL ${token:+-H "Authorization: Bearer $token"} https://api.github.com/repos/actions/runner/releases/latest |
     grep -oE '"browser_download_url": *"[^"]*actions-runner-osx-arm64-[0-9.]+\.tar\.gz"' |
     head -n 1 | sed -E 's/^[^:]*: *"//; s/"$//'
 }
@@ -200,9 +202,16 @@ bake_runner() { # (re)install the runner binary into the base image
   [ -n "$url" ] || die "could not find the latest actions/runner release for osx-arm64"
   say "installing the runner into $BASE ($(basename "$url"))"
   boot_vm "$BASE"
+  # The DNS relay vmnet hands out on the gateway can stay silent (a security agent on the host
+  # filtering the bridge), while public resolvers are reachable through Softnet. Clones inherit this.
+  # shellcheck disable=SC2016
+  guest "$BASE" 'networksetup -listallnetworkservices | tail -n +2 | tr -d "*" |
+    while IFS= read -r s; do sudo networksetup -setdnsservers "$s" 1.1.1.1 8.8.8.8; done' ||
+    die "could not set the DNS servers of $BASE"
   # shellcheck disable=SC2016 # expanded by the guest's shell
   # Extracted over what is there: a registered runner's credentials are dotfiles of that directory.
-  guest "$BASE" 'set -e; mkdir -p ~/actions-runner; curl -fsSL "$1" | tar xz -C ~/actions-runner' _ "$url"
+  guest "$BASE" 'set -eo pipefail; mkdir -p ~/actions-runner; curl -fsSL "$1" | tar xz -C ~/actions-runner' _ "$url" ||
+    die "could not download the runner into $BASE"
   # The iOS build runs xcodegen; baking it saves a brew install in every job.
   # shellcheck disable=SC2016
   guest "$BASE" 'command -v xcodegen >/dev/null || brew install xcodegen'
