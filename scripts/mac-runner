@@ -127,6 +127,15 @@ require_gh() {
   with 'Administration: write' on $REPO, exported as GH_TOKEN)."
 }
 
+# Homebrew only loads the formulae of a third-party tap once they are trusted (`brew trust`). That is
+# a decision for the person at the keyboard, all the more since Softnet ends up setuid root: the
+# script says what to run and does not run it.
+brew_install() {
+  brew install "$@" || die "brew could not install $*. If it says the formula is not trusted, read it,
+  then trust it and run this again:
+  brew trust --formula $*"
+}
+
 vm_exists() { tart list --source local -q 2>/dev/null | grep -qx "$1"; }
 
 # ---- VM helpers ------------------------------------------------------------------------------
@@ -171,7 +180,7 @@ guest() { # run a command in the guest through a login shell: Homebrew's PATH is
 # ---- setup -----------------------------------------------------------------------------------
 
 ensure_softnet_suid() {
-  command -v softnet >/dev/null || brew install cirruslabs/cli/softnet
+  command -v softnet >/dev/null || brew_install openai/tools/softnet
   local bin
   bin="$(readlink -f "$(command -v softnet)")" # Homebrew's bin/ entry is a symlink into the Cellar
   if [ -u "$bin" ] && [ "$(stat -f %Su "$bin")" = root ]; then return 0; fi
@@ -217,7 +226,7 @@ cmd_setup() {
   require_host
   trap 'destroy_vm' EXIT
   say "repository: $REPO, label: $LABEL"
-  brew list tart >/dev/null 2>&1 || brew install openai/tools/tart
+  brew list tart >/dev/null 2>&1 || brew_install openai/tools/tart
   ensure_softnet_suid
   if ! vm_exists "$BASE"; then
     say "pulling $IMAGE (tens of GB, this takes a while)"

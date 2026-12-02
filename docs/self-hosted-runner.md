@@ -102,6 +102,11 @@ off idle sleep, a closed lid still sleeps.
 
 ## Traps
 
+- **Homebrew asks you to trust the taps.** Tart and Softnet come from `openai/tools`, a third-party tap,
+  and recent Homebrew refuses to load its formulae until `brew trust --formula openai/tools/tart
+  openai/tools/softnet` (read them first: Softnet ends up setuid root). The script prints the command
+  and does not run it. If `brew` is not on your shell's PATH, it is `/opt/homebrew/bin/brew`: the script
+  finds it by itself.
 - **launchd's PATH is bare**: the script sets Homebrew's itself, and guest commands go through
   `zsh -lc` for the same reason.
 - **`tart exec` needs the guest agent**, present in Cirrus Labs' non-vanilla images. A custom `--image`
