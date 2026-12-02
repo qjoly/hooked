@@ -146,19 +146,31 @@ VM_PID=""
 boot_vm() {
   VM_NAME="$1"
   mkdir -p "$STATE_DIR"
-  tart run "$VM_NAME" "${RUN_FLAGS[@]}" >"$STATE_DIR/$VM_NAME.log" 2>&1 &
-  VM_PID=$!
-  local i=0
-  # `tart exec` needs the guest agent, which answers once the guest has booted.
-  until tart exec "$VM_NAME" true >/dev/null 2>&1; do
-    kill -0 "$VM_PID" 2>/dev/null || {
-      cat "$STATE_DIR/$VM_NAME.log" >&2
-      die "the VM $VM_NAME stopped while booting"
-    }
-    i=$((i + 1))
-    [ "$i" -lt 120 ] || die "the VM $VM_NAME did not come up in 4 minutes (log: $STATE_DIR/$VM_NAME.log)"
-    sleep 2
+  local i attempt
+  # vmnet gives every run a random private subnet, and a VPN on the host (Cloudflare WARP) may route
+  # some of them into its tunnel: the guest then has no network at all. Another run draws another one.
+  for attempt in 1 2 3 4 5 6 7 8; do
+    tart run "$VM_NAME" "${RUN_FLAGS[@]}" >"$STATE_DIR/$VM_NAME.log" 2>&1 &
+    VM_PID=$!
+    i=0
+    # `tart exec` needs the guest agent, which answers once the guest has booted.
+    until tart exec "$VM_NAME" true >/dev/null 2>&1; do
+      kill -0 "$VM_PID" 2>/dev/null || {
+        cat "$STATE_DIR/$VM_NAME.log" >&2
+        die "the VM $VM_NAME stopped while booting"
+      }
+      i=$((i + 1))
+      [ "$i" -lt 120 ] || die "the VM $VM_NAME did not come up in 4 minutes (log: $STATE_DIR/$VM_NAME.log)"
+      sleep 2
+    done
+    # By IP: the base image may not have its DNS servers yet.
+    guest "$VM_NAME" 'for i in 1 2 3 4 5; do curl -s -m 3 -o /dev/null http://1.1.1.1 && exit 0; sleep 1; done; exit 1' &&
+      return 0
+    say "the VM $VM_NAME has no network on this subnet: restarting it ($attempt/8)"
+    tart stop "$VM_NAME" --timeout 10 >/dev/null 2>&1 || true
+    wait "$VM_PID" 2>/dev/null || true
   done
+  die "the VM $VM_NAME got no network in 8 boots (a VPN routing the private ranges vmnet uses?)"
 }
 
 destroy_vm() {
@@ -337,7 +349,7 @@ cmd_check() {
   if [ -n "$gw" ]; then
     exposed=0
     for port in 22 80 443 3000 4123 5173 5900 8080; do
-      if guest "$vm" 'nc -z -w 3 "$1" "$2"' _ "$gw" "$port" >/dev/null 2>&1; then
+      if guest "$vm" 'nc -z -G 3 "$1" "$2"' _ "$gw" "$port" >/dev/null 2>&1; then
         echo "  FAIL  a service of this Mac answers to the VM on $gw:$port (bound to 0.0.0.0?)" >&2
         exposed=1
         failed=1
