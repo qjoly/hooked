@@ -249,8 +249,9 @@ export const approvePr = (url) => jpost('/api/github/approve', { url });
 export const getWorktreeBases = (cwd) => jget('/api/worktrees/bases?cwd=' + encodeURIComponent(cwd));
 export const listWorktrees = ({ pr = true } = {}) => jget('/api/worktrees' + (pr ? '' : '?pr=0'));
 export const removeWorktree = (path, force = false) => jpost('/api/worktrees', { action: 'remove', path, force });
-// Ouvre le sélecteur de dossier natif de l'OS (macOS) ; renvoie { dir } ou { canceled }.
-export const pickFolder = (start) => jpost('/api/pick-folder', start ? { start } : {});
+// Folder browser (FolderPickerModal): subfolders of `path` on the machine that runs hooked.
+export const listDirs = (path, hidden = false) =>
+  jget('/api/dirs?path=' + encodeURIComponent(path || '') + (hidden ? '&hidden=1' : ''));
 // Fork d'une session à partir d'un message (uuid de la bulle) : crée une branche
 // indépendante (copie du préfixe du transcript) et la reprend dans une nouvelle session.
 export const fork = (payload) => jpost('/api/fork', payload);

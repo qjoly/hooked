@@ -23,8 +23,13 @@ struct SessionsListView: View {
         }
     }
 
-    /// Groups as units under their mother, filed by their most urgent member.
-    private var groups: (needs: [SessionUnit], working: [SessionUnit], idle: [SessionUnit], ended: [SessionUnit]) {
+    struct Groups {
+        var pinned: [SessionUnit] = [], needs: [SessionUnit] = [], working: [SessionUnit] = [], idle: [SessionUnit] = [], ended: [SessionUnit] = []
+    }
+
+    /// Groups as units under their mother, filed by their most urgent member. A unit with a pinned
+    /// member goes on top and never ages out.
+    private var groups: Groups {
         let cutoff = Date().addingTimeInterval(-86400)
         let visible = store.sessions.filter { !store.archived.contains($0.id) }
         let byId = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -34,7 +39,7 @@ struct SessionsListView: View {
             if buckets[s.motherId] == nil { order.append(s.motherId) }
             buckets[s.motherId, default: []].append(s)
         }
-        var g: ([SessionUnit], [SessionUnit], [SessionUnit], [SessionUnit]) = ([], [], [], [])
+        var g = Groups()
         for m in order {
             let members = buckets[m] ?? []
             guard let mother = byId[m] ?? members.first else { continue }
@@ -42,14 +47,15 @@ struct SessionsListView: View {
             let kids = members.filter { $0.id != mother.id }
                 .sorted { (rank.firstIndex(of: $0.id) ?? .max) < (rank.firstIndex(of: $1.id) ?? .max) }
             let unit = SessionUnit(mother: mother, children: kids)
+            if unit.all.contains(where: { store.pinned.contains($0.id) }) { g.pinned.append(unit); continue }
             // A group with any member still at work is working: a mother waiting on her
             // children's results isn't waiting on you yet.
             let busy = unit.all.contains { $0.state == .working || $0.state == .background }
             switch busy ? 1 : unit.all.compactMap({ bucket($0, cutoff: cutoff) }).min() {
-            case 0: g.0.append(unit)
-            case 1: g.1.append(unit)
-            case 2: g.2.append(unit)
-            case 3: g.3.append(unit)
+            case 0: g.needs.append(unit)
+            case 1: g.working.append(unit)
+            case 2: g.idle.append(unit)
+            case 3: g.ended.append(unit)
             default: break
             }
         }
@@ -142,7 +148,7 @@ struct SessionsListView: View {
         }
     }
 
-    @ViewBuilder private func lists(_ g: (needs: [SessionUnit], working: [SessionUnit], idle: [SessionUnit], ended: [SessionUnit])) -> some View {
+    @ViewBuilder private func lists(_ g: Groups) -> some View {
         if let err = store.error {
             Section {
                 Label(err, systemImage: "wifi.exclamationmark")
@@ -150,6 +156,7 @@ struct SessionsListView: View {
                     .foregroundStyle(Theme.muted)
             }
         }
+        section("Pinned", g.pinned)
         section("Needs you", g.needs)
         section("Working", g.working)
         section("Idle", g.idle)
@@ -200,14 +207,16 @@ struct SessionsListView: View {
 
     @ViewBuilder private func rows(_ list: [SessionUnit]) -> some View {
         ForEach(list) { u in
-            NavigationLink(value: u.mother.id) { SessionRow(session: u.mother) }
+            NavigationLink(value: u.mother.id) {
+                SessionRow(session: u.mother, tags: store.tags(of: u.mother.id), pinned: store.pinned.contains(u.mother.id))
+            }
                 .listRowBackground(Theme.card)
                 // Archiving a group's mother archives the whole group, as on the web.
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveButton(u.all) }
                 .swipeActions(edge: .leading, allowsFullSwipe: true) { allowButton(u.mother) }
                 .contextMenu { quickActions(u.mother) }
             ForEach(u.children) { c in
-                NavigationLink(value: c.id) { ChildRow(session: c) }
+                NavigationLink(value: c.id) { ChildRow(session: c, tags: store.tags(of: c.id), pinned: store.pinned.contains(c.id)) }
                     .listRowBackground(Theme.card)
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveButton([c]) }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) { allowButton(c) }
@@ -249,6 +258,9 @@ struct SessionsListView: View {
             Button { Task { await store.reply(s, text: f) } } label: { Label(f, systemImage: "sparkles") }
         }
         Button { replyText = ""; replyTo = s } label: { Label(s.live ? "Reply…" : "Resume with a message…", systemImage: "arrowshape.turn.up.left") }
+        Button { withAnimation { store.togglePin(s.id) } } label: {
+            store.pinned.contains(s.id) ? Label("Unpin", systemImage: "pin.slash") : Label("Pin to the top", systemImage: "pin")
+        }
     }
 
     private func archiveButton(_ sessions: [Session]) -> some View {
@@ -270,6 +282,8 @@ struct SessionUnit: Identifiable {
 /// A group member, listed under its mother.
 struct ChildRow: View {
     let session: Session
+    var tags: [String] = []
+    var pinned = false
 
     var body: some View {
         let style = session.needsYou ? StateStyle.decision : StateStyle.of(session.state)
@@ -282,7 +296,9 @@ struct ChildRow: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
+            if !tags.isEmpty { TagChips(tags: tags, limit: 2) }
             Spacer()
+            if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Theme.muted).accessibilityLabel("Pinned") }
             if let d = session.lastActivity {
                 Text(d.shortAge).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
             }
@@ -295,6 +311,8 @@ struct ChildRow: View {
 
 struct SessionRow: View {
     let session: Session
+    var tags: [String] = []
+    var pinned = false
 
     private var pill: (StateStyle, String?) {
         if session.hasPlan { return (.decision, "Plan") }
@@ -309,6 +327,12 @@ struct SessionRow: View {
             HStack {
                 StatePill(style: pill.0, label: pill.1)
                 Spacer()
+                if pinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.muted)
+                        .accessibilityLabel("Pinned")
+                }
                 if !session.live {
                     Image(systemName: "pause.circle")
                         .font(.caption2)
@@ -332,6 +356,7 @@ struct SessionRow: View {
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
             }
+            if !tags.isEmpty { TagChips(tags: tags) }
             if session.state == .working, let act = session.activity ?? session.currentTool ?? session.todo?.current {
                 Text(act)
                     .font(.system(size: 12))

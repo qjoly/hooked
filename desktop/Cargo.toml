@@ -37,7 +37,7 @@ base64 = "0.23"
 libc = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "483ea3d5247b214060da58ef6037a95f30ae89fb", features = ["png"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [features]
 hot = ["rune/hot"]
@@ -49,7 +49,7 @@ knobs = ["rune-knobs/panel", "dep:rune-register", "hooked-ui/knobs"]
 tray-icon = "0.27"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Rune builds these crates from its own patched copies, and Cargo does not inherit a dependency's
 # `[patch]`. Copy the `[patch.crates-io]` table of Rune's root Cargo.toml, at the commit Cargo.lock

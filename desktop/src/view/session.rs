@@ -941,7 +941,9 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         chat = chat.child(w);
     }
-    let chat = chat.on_layout_tx(|s: &mut Hooked, r, tx| s.chat_moved(0, r[1] + r[3], tx));
+    let chat = chat
+        .on_selection_change(|s: &mut Hooked, change, tx| s.reply_selection_changed(change, tx))
+        .on_layout_tx(|s: &mut Hooked, r, tx| s.chat_moved(0, r[1] + r[3], tx));
     let scroller = col()
         .key("transcript")
         .w_full()
@@ -993,6 +995,40 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         );
     }
     out
+}
+
+/// The "Comment" button floating over the passage selected in a reply, `None` while that
+/// passage is scrolled out of the conversation (`transcript`, its viewport). `rects` are the
+/// selection's line boxes, in window points.
+pub(super) fn comment_button(k: &Kit, rects: &[[f32; 4]], transcript: [f32; 4]) -> Option<El> {
+    const H: f32 = 26.0;
+    const GAP: f32 = 6.0;
+    let [x, y, w, _] = *rects.first()?;
+    let [tx, ty, tw, th] = transcript;
+    if y < ty || y > ty + th {
+        return None;
+    }
+    // Above the first line; below it when that would cover the header.
+    let top = if y - H - GAP >= ty { y - H - GAP } else { y + rects[0][3] + GAP };
+    let left = (x + w / 2.0 - 48.0).clamp(tx, (tx + tw - 96.0).max(tx));
+    Some(
+        row()
+            .key("reply-comment")
+            .absolute(left, top)
+            // A press must leave the selection alone: it is what the button quotes.
+            .keeps_text_selection()
+            .radius(k.radius.md)
+            .box_shadows(&k.elevation.overlay)
+            .child(
+                Button::new("Comment")
+                    .icon(&icons::CONVERSE)
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .help("Quote this passage in your reply")
+                    .on_press_tx(|s: &mut Hooked, tx| s.comment_on_reply(tx))
+                    .build(k),
+            ),
+    )
 }
 
 fn bubble_corners(user: bool) -> [f32; 4] {

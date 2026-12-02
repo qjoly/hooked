@@ -1,7 +1,8 @@
 import { pickFolder } from '#lib/server/core.js';
 import { ok, fail, toPromise, readJson } from '#lib/server/respond.js';
 
-// Ouvre le sélecteur de dossier natif de l'OS et renvoie le chemin choisi ({ dir } ou { canceled }).
+// Native OS folder dialog ({ dir } or { canceled }). Only the desktop app uses it (it runs on the
+// same machine); the web UI browses folders in the page through /api/dirs.
 export async function POST({ request }) {
   const body = (await readJson(request)) || {};
   const { err, info } = await toPromise((cb) => pickFolder(body.start, cb));
