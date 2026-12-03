@@ -28,6 +28,20 @@ pub fn gh_tab_after_pick(tab: usize, was_picked: bool, picked: bool) -> usize {
     }
 }
 
+/// The open pull requests of every picked repository that has loaded, newest first.
+pub fn gh_merge_repo_prs(
+    picked: &[String],
+    loaded: &std::collections::HashMap<String, Value>,
+) -> Vec<Value> {
+    let mut out: Vec<Value> = picked
+        .iter()
+        .filter_map(|r| loaded.get(r))
+        .flat_map(|v| v["prs"].as_array().cloned().unwrap_or_default())
+        .collect();
+    out.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+    out
+}
+
 pub const GITHUB_TABS: [(&str, &str); 5] = [
     ("review", "Review requested"),
     ("mine", "My pull requests"),
@@ -253,9 +267,10 @@ pub struct PageData {
     pub github_loading: bool,
     pub github_tab: usize,
     pub gh_query: TextEdit,
-    pub gh_repo: Option<String>,
-    /// `{ repo, total, prs }` (or `{ repo, error }`) for the picked repository.
-    pub gh_repo_prs: Option<Value>,
+    /// The picked repositories, in the order they were picked. Empty = every repository.
+    pub gh_repos: Vec<String>,
+    /// `{ repo, total, prs }` (or `{ repo, error }`) per picked repository, once loaded.
+    pub gh_repo_prs: std::collections::HashMap<String, Value>,
     /// The next GitHub load waits for fresh data instead of taking the server's cached copy.
     pub github_force: bool,
     /// Pull request actions in flight or done, by URL: "approving", "approved", "reviewing".
@@ -634,8 +649,10 @@ impl Hooked {
                             l.retain(|p| p["url"].as_str() != Some(url.as_str()));
                         }
                     }
-                    if let Some(l) = s.pages.gh_repo_prs.as_mut().and_then(|g| g["prs"].as_array_mut()) {
-                        l.retain(|p| p["url"].as_str() != Some(url.as_str()));
+                    for g in s.pages.gh_repo_prs.values_mut() {
+                        if let Some(l) = g["prs"].as_array_mut() {
+                            l.retain(|p| p["url"].as_str() != Some(url.as_str()));
+                        }
                     }
                 }
                 Err(e) => s.flash(format!("✗ Close: {e}"), true),
@@ -663,15 +680,29 @@ impl Hooked {
         );
     }
 
-    /// Picks (or clears, with `None`) the repository filter, and loads its open pull requests.
-    pub fn pick_gh_repo(&mut self, repo: Option<String>) {
+    /// Adds a repository to the filter (and loads its open pull requests), or removes it.
+    pub fn toggle_gh_repo(&mut self, repo: String) {
         let pd = &mut self.pages;
-        pd.github_tab = gh_tab_after_pick(pd.github_tab, pd.gh_repo.is_some(), repo.is_some());
-        pd.gh_repo = repo.clone();
-        pd.gh_repo_prs = None;
-        if let Some(r) = repo {
-            self.load_gh_repo(r, false);
+        let was = !pd.gh_repos.is_empty();
+        let add = !pd.gh_repos.contains(&repo);
+        if add {
+            pd.gh_repos.push(repo.clone());
+        } else {
+            pd.gh_repos.retain(|r| r != &repo);
+            pd.gh_repo_prs.remove(&repo);
         }
+        pd.github_tab = gh_tab_after_pick(pd.github_tab, was, !pd.gh_repos.is_empty());
+        if add {
+            self.load_gh_repo(repo, false);
+        }
+    }
+
+    /// Drops the repository filter: every repository again.
+    pub fn clear_gh_repos(&mut self) {
+        let pd = &mut self.pages;
+        pd.github_tab = gh_tab_after_pick(pd.github_tab, !pd.gh_repos.is_empty(), false);
+        pd.gh_repos.clear();
+        pd.gh_repo_prs.clear();
     }
 
     pub fn load_gh_repo(&self, repo: String, refresh: bool) {
@@ -683,13 +714,14 @@ impl Hooked {
         self.spawn(
             move || api::get(&path),
             move |s, r, _| {
-                if s.pages.gh_repo.as_deref() != Some(repo.as_str()) {
-                    return; // another repository was picked meanwhile
+                if !s.pages.gh_repos.contains(&repo) {
+                    return; // unpicked meanwhile
                 }
-                s.pages.gh_repo_prs = Some(match r {
+                let v = match r {
                     Ok(v) => v,
                     Err(e) => json!({ "repo": repo, "error": e.to_string() }),
-                });
+                };
+                s.pages.gh_repo_prs.insert(repo, v);
             },
         );
     }
@@ -697,12 +729,7 @@ impl Hooked {
     pub fn gh_items(&self, key: &str) -> Vec<Value> {
         if key == "repo" {
             let q = self.pages.gh_query.text.clone();
-            return self
-                .pages
-                .gh_repo_prs
-                .as_ref()
-                .and_then(|v| v["prs"].as_array().cloned())
-                .unwrap_or_default()
+            return gh_merge_repo_prs(&self.pages.gh_repos, &self.pages.gh_repo_prs)
                 .into_iter()
                 .filter(|x| gh_keep(&q, x))
                 .collect();
@@ -716,11 +743,10 @@ impl Hooked {
             v[key].as_array().cloned().unwrap_or_default()
         };
         let q = self.pages.gh_query.text.clone();
-        let repo = self.pages.gh_repo.clone();
+        let repos = &self.pages.gh_repos;
         all.into_iter()
             .filter(|x| {
-                repo.as_deref()
-                    .is_none_or(|r| x["repo"].as_str() == Some(r))
+                repos.is_empty() || repos.iter().any(|r| x["repo"].as_str() == Some(r.as_str()))
             })
             .filter(|x| gh_keep(&q, x))
             .collect()
@@ -1464,6 +1490,21 @@ mod gh_tests {
         assert_eq!(gh_tab_after_pick(3, true, false), 2);
         assert_eq!(gh_tab_after_pick(0, true, false), 0);
         assert_eq!(gh_tab_after_pick(2, true, true), 2);
+    }
+
+    #[test]
+    fn merges_the_prs_of_every_picked_repo_newest_first() {
+        let mut loaded = std::collections::HashMap::new();
+        loaded.insert("o/a".to_string(), json!({ "prs": [{ "url": "a1", "updatedAt": "2026-01-01" }] }));
+        loaded.insert("o/b".to_string(), json!({ "prs": [{ "url": "b1", "updatedAt": "2026-02-01" }] }));
+        loaded.insert("o/c".to_string(), json!({ "prs": [{ "url": "c1", "updatedAt": "2026-03-01" }] }));
+        loaded.insert("o/err".to_string(), json!({ "error": "boom" }));
+        let picked = ["o/a", "o/b", "o/err", "o/missing"].map(String::from);
+        let urls: Vec<_> = gh_merge_repo_prs(&picked, &loaded)
+            .iter()
+            .map(|p| p["url"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(urls, ["b1", "a1"]);
     }
 }
 

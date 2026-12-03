@@ -954,7 +954,7 @@ pub fn github(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_press(|s: &mut Hooked| {
             s.pages.github = None;
             s.pages.github_force = true;
-            if let Some(r) = s.pages.gh_repo.clone() {
+            for r in s.pages.gh_repos.clone() {
                 s.load_gh_repo(r, true);
             }
         })
@@ -963,7 +963,7 @@ pub fn github(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(v) = pd.github.as_ref() else {
         return page(k, "github", "GitHub", refresh, loading(k));
     };
-    let tabs_shown = gh_tabs(pd.gh_repo.is_some());
+    let tabs_shown = gh_tabs(!pd.gh_repos.is_empty());
     let tab = pd.github_tab.min(tabs_shown.len() - 1);
     let labels: Vec<String> = tabs_shown
         .iter()
@@ -1022,7 +1022,7 @@ pub fn github(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
             .key("gh-query"),
     );
     for (r, n, _) in repos.into_iter().take(16) {
-        let on = pd.gh_repo.as_deref() == Some(r.as_str());
+        let on = pd.gh_repos.contains(&r);
         let name = r.rsplit('/').next().unwrap_or(&r).to_string();
         let pick = r.clone();
         rail = rail.child(
@@ -1058,11 +1058,18 @@ pub fn github(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                             .color(k.c.text_faint),
                     ),
             )
-            .on_press(move |s: &mut Hooked| {
-                let next =
-                    (s.pages.gh_repo.as_deref() != Some(pick.as_str())).then(|| pick.clone());
-                s.pick_gh_repo(next);
-            }),
+            .on_press(move |s: &mut Hooked| s.toggle_gh_repo(pick.clone())),
+        );
+    }
+    if pd.gh_repos.len() > 1 {
+        rail = rail.child(
+            Button::new(format!("Clear {} repos", pd.gh_repos.len()))
+                .icon(&icons::CLOSE)
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut Hooked| s.clear_gh_repos())
+                .build(k)
+                .key("gh-repos-clear"),
         );
     }
     list = list.child(rail);
@@ -1079,40 +1086,55 @@ pub fn github(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
             ),
         );
     }
-    if let (true, Some(repo)) = (key == "repo", pd.gh_repo.clone()) {
-        let on = s.gh_watched(&repo);
+    let several = pd.gh_repos.len() > 1;
+    let mut watch_row = row().pb(4.0).gap(6.0).flex_wrap();
+    for repo in pd.gh_repos.iter().filter(|_| key == "repo") {
+        let on = s.gh_watched(repo);
         let r2 = repo.clone();
-        list = list.child(
-            row().pb(4.0).child(
-                Button::new(if on {
-                    "Notifying on new PRs"
-                } else {
-                    "Notify on new PRs"
-                })
-                .icon(if on { &icons::BELL } else { &icons::BELL_OFF })
-                .variant(if on {
-                    ButtonVariant::Outline
-                } else {
-                    ButtonVariant::GhostMuted
-                })
-                .control_size(ControlSize::Small)
-                .help(format!("A native notification for each new pull request in {repo}"))
-                .on_press(move |s: &mut Hooked| s.toggle_gh_watch(r2.clone()))
-                .build(k)
-                .key("gh-watch"),
-            ),
+        let name = repo.rsplit('/').next().unwrap_or(repo);
+        let label = match (on, several) {
+            (true, false) => "Notifying on new PRs".to_string(),
+            (false, false) => "Notify on new PRs".to_string(),
+            (true, true) => format!("Notifying: {name}"),
+            (false, true) => format!("Notify: {name}"),
+        };
+        watch_row = watch_row.child(
+            Button::new(label)
+            .icon(if on { &icons::BELL } else { &icons::BELL_OFF })
+            .variant(if on {
+                ButtonVariant::Outline
+            } else {
+                ButtonVariant::GhostMuted
+            })
+            .control_size(ControlSize::Small)
+            .help(format!("A native notification for each new pull request in {repo}"))
+            .on_press(move |s: &mut Hooked| s.toggle_gh_watch(r2.clone()))
+            .build(k)
+            .key(format!("gh-watch-{repo}")),
         );
     }
-    let repo_state = (key == "repo").then_some(pd.gh_repo_prs.as_ref());
-    if let Some(Some(e)) = repo_state.map(|v| v.and_then(|v| v["error"].as_str())) {
-        list = list.child(
-            text(format!("GitHub: {e}"))
-                .font(k.ty.body)
-                .color(k.c.danger.fg),
-        );
-    } else if repo_state == Some(None) {
+    if key == "repo" && !pd.gh_repos.is_empty() {
+        list = list.child(watch_row);
+    }
+    let mut repo_errors = Vec::new();
+    let mut repo_loading = false;
+    for r in pd.gh_repos.iter().filter(|_| key == "repo") {
+        match pd.gh_repo_prs.get(r).map(|v| v["error"].as_str()) {
+            None => repo_loading = true,
+            Some(Some(e)) => {
+                let who = if several { format!("{r}: ") } else { String::new() };
+                repo_errors.push(format!("GitHub: {who}{e}"));
+            }
+            Some(None) => {}
+        }
+    }
+    for e in &repo_errors {
+        list = list.child(text(e.clone()).font(k.ty.body).color(k.c.danger.fg));
+    }
+    let errors_explain = !repo_errors.is_empty() && !repo_loading;
+    if repo_loading && items.is_empty() {
         list = list.child(text("Loading…").font(k.ty.body).color(k.c.text_faint));
-    } else if items.is_empty() {
+    } else if items.is_empty() && !errors_explain {
         list = list.child(text("Nothing here.").font(k.ty.body).color(k.c.text_faint));
     }
     for (i, x) in items.iter().enumerate() {
