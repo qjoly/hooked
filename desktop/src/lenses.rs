@@ -1829,7 +1829,8 @@ impl Hooked {
         let activity = d.session.last_activity.clone().unwrap_or_default();
         let project = d.session.project.clone();
         match self.lens {
-            Lens::Converse => false,
+            // The artifacts are polled whatever lens is open: a new one opens the tab.
+            Lens::Converse | Lens::Artifacts => false,
             Lens::Review => {
                 let ld = &self.lens_data;
                 let compact = self.review_compact;

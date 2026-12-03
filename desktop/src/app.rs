@@ -70,11 +70,13 @@ pub enum Lens {
     Review,
     Mcp,
     Trace,
+    Artifacts,
 }
 
 pub fn lens_extension(lens: Lens) -> Option<&'static str> {
     match lens {
         Lens::Trace => Some("trace"),
+        Lens::Artifacts => Some("artifacts"),
         _ => None,
     }
 }
@@ -94,6 +96,8 @@ pub enum Popup {
     HintMode,
     HintModel,
     HintEffort,
+    /// The Artifacts lens's pick among the session's artifacts.
+    Artifacts,
 }
 
 pub struct Attachment {
@@ -260,6 +264,7 @@ pub struct Hooked {
     /// The passage selected in a reply of the agent, once the press making it has released:
     /// what the floating "Comment" button quotes (`quote.rs`).
     pub reply_quote: Option<String>,
+    pub artifacts: crate::artifacts::Artifacts,
     pub usage: Option<serde_json::Value>,
     pub logo: Option<([usize; 6], [rune::Image; 2])>,
     pub handle: Option<AppHandle<Hooked>>,
@@ -595,6 +600,7 @@ impl Hooked {
             gh_dock_view: None,
             plan_quote: None,
             reply_quote: None,
+            artifacts: Default::default(),
             usage: None,
             logo: None,
             handle: None,
@@ -784,6 +790,7 @@ impl Hooked {
                 Some("review") => Lens::Review,
                 Some("mcp") => Lens::Mcp,
                 Some("trace") => Lens::Trace,
+                Some("artifacts") => Lens::Artifacts,
                 _ => Lens::Converse,
             };
         }
@@ -2929,7 +2936,7 @@ pub fn composer_changed(&mut self) {
         }
     }
 
-    /// Whether a session lens can be shown: Trace belongs to the `trace` extension.
+    /// Whether a session lens can be shown: Trace and Artifacts belong to their extensions.
     pub fn lens_on(&self, lens: Lens) -> bool {
         lens_extension(lens).is_none_or(|id| self.extension_on(id))
     }

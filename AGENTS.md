@@ -63,6 +63,13 @@ Claude Code sessions run inside the hooked process, through the Agent SDK's `que
   pending questions and plans, todos, background jobs and the statusline in one go. Checked end to
   end: a session launched through the SDK does write `SessionStart` / `UserPromptSubmit` / `Stop`
   to `events.jsonl`.
+- **A driven session gets the terminal's tools back through its environment.** Launched by an SDK,
+  the CLI keeps Artifact (claude.ai artifacts, slides and designs) and the task tools (`TaskCreate`…,
+  read by `server/todos.js`) off. `withTerminalTools()` sets `CLAUDE_CODE_ARTIFACT=1` and
+  `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, unless the profile sets them. The other built-in tools a
+  session lacks (WebFetch, Projects, ClaudeDesign, SendUserFile…) are off by account or
+  organisation policy, which hooked cannot lift. Changing this list costs every session launched or
+  resumed afterwards one re-cache.
 - **Two layers deliberately overlap for state.** The registry is authoritative for a driven
   session: the `canUseTool` promise is the wait itself, so the two cannot drift apart. Hook events
   remain the fallback, and the only source for a session opened outside hooked. That session stays
@@ -237,7 +244,7 @@ Every optional feature is an extension: one folder each (`extensions/<id>/` with
 `extension.json`), switched as a whole in Settings → Extensions (`settings.extensions`). Pages:
 Stats, Digest, Memory, Skills, Prompts, Cron, GitHub, incident.io, Flows, Learning (off by default: a
 `featureFlags.learning` left on carries over to its switch, `learningFromFlag` in
-`server/settings.js`). Session lens: Trace.
+`server/settings.js`). Session lens: Trace, and Artifacts (desktop app only).
 Window: Grafana views. Agent tools only: Show your work, Panels. Tool and instructions: PR approval gate (its wait, `/api/pr-approval`, stays in the core and answers `extension_off` while it is off).
 Settings and background work: the 5-hour window (`warmup`), Remote control, Auto-pull, Worktree
 cleanup, Auto-tags. The full list, the contract and what stays in the core and why are in

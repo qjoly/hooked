@@ -1,3 +1,4 @@
+mod artifacts;
 mod deck;
 mod dock;
 mod fleet;

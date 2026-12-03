@@ -17,6 +17,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | Prompts | `extensions/prompts` | full contract | The Prompts page (the library the New session page offers) |
 | Cron | `extensions/cron` | full contract | Scheduled sessions: a prompt launched on a five-field cron schedule |
 | Trace | `extensions/trace` | full contract | The Trace lens of a session (tool calls as a timed waterfall) |
+| Artifacts | `extensions/artifacts` | full contract | `/api/artifacts`: the claude.ai artifacts a session produced, for the desktop app's Artifacts lens |
 | Grafana views | `extensions/grafana` | full contract | `show_query`, and View on a Grafana tool call or a promql/logql block: a live chart window |
 | Show your work | `extensions/show-work` | full contract | `show_image`, `show_video`, `show_audio` (while `showWork` is on) |
 | Panels | `extensions/panels` | full contract | `show_panel`: Luau panels in the desktop app (while the `showPanels` flag is on) |
