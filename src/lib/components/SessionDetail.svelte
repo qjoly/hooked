@@ -24,6 +24,7 @@
   import Plan from './Plan.svelte';
   import PrApproval from './PrApproval.svelte';
   import Composer from './Composer.svelte';
+  import SideQuests from './SideQuests.svelte';
   import SelectionComment from './SelectionComment.svelte';
   import Review from './Review.svelte';
   import Dock from './Dock.svelte';
@@ -291,6 +292,7 @@
     (s && s.followupSuggestion && !s.pendingQuestion && !s.pendingPlan && !s.pendingPr) ? s.followupSuggestion : null,
   );
   const showFollowup = $derived(followup && followup !== dismissedFollowup && !queued.length);
+  const sideQuestsOn = $derived(extensions.list.some((e) => e.id === 'side-quests' && e.active));
 
   // Visibility of the ⋯ menu's optional controls (settings.statusBar). Read BEFORE any guard
   // (Svelte 5 reactivity rule: a dependency behind a short-circuit is not tracked).
@@ -1064,7 +1066,11 @@
              faire dépendre de ce `{#if}`. Seul le masquage remonte ici, car il est persisté. -->
         <Composer bind:this={composer} {id} project={s.project} lastPrompt={s.lastPrompt || ''} {onSent}
                   provider={s.provider || 'claude'}
-                  followup={showFollowup ? followup : null} onFollowupDismiss={dismissFollowup} />
+                  followup={showFollowup ? followup : null} onFollowupDismiss={dismissFollowup}>
+          {#snippet above()}
+            {#if sideQuestsOn}<SideQuests {id} project={s.project} provider={s.provider || 'claude'} messages={s.messages} states={s.sideQuests || {}} />{/if}
+          {/snippet}
+        </Composer>
         <!-- Comments pile up in the composer draft: nothing is sent until the reply is. -->
         <SelectionComment root={chatEl} onadd={(comment) => composer?.fillText(comment)} />
       {/if}

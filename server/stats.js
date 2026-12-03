@@ -533,6 +533,7 @@ function buildSessionDetail(id) {
     // la session est-elle pilotable depuis le dashboard ? (elle tourne dans ce processus hooked)
     live: alive,
     group: groupInfo(id),
+    sideQuests: readSessionMeta()[id]?.sideQuests || {},
     // deep-link relatif vers cette session (à émettre par un agent en markdown : `[label](/session/<id>)`).
     link: '/session/' + encodeURIComponent(id),
     // mode courant : lu dans le registre quand la session est pilotée (le SDK le publie sur

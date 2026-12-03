@@ -244,6 +244,7 @@ export const setMode = (id, mode) => jpost('/api/mode', { id, mode });
 // `force` confirms a model switch the server held because the prompt cache was still warm.
 export const setModelEffort = (id, model, effort, force = false) => jpost('/api/model', { id, model, effort, force });
 export const launch = (payload) => jpost('/api/launch', payload);
+export const setSideQuest = (id, key, state) => jpost('/api/session-meta', { id, sideQuest: { key, state } });
 export const reviewPrInSession = (url) => jpost('/api/github/review', { url });
 export const approvePr = (url) => jpost('/api/github/approve', { url });
 export const getWorktreeBases = (cwd) => jget('/api/worktrees/bases?cwd=' + encodeURIComponent(cwd));

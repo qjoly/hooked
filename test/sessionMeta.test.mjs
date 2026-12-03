@@ -83,6 +83,19 @@ describe('setSessionMeta', () => {
   });
 });
 
+describe('side quests', () => {
+  it('records a dismissed or started quest, keyed by tool call id, keeping the others', () => {
+    setSessionMeta('sq-1', { sideQuest: { key: 'toolu_1', state: 'dismissed' } });
+    const map = setSessionMeta('sq-1', { sideQuest: { key: 'toolu_2', state: 'started:abc-123' } });
+    expect(map['sq-1']).toEqual({ sideQuests: { toolu_1: 'dismissed', toolu_2: 'started:abc-123' } });
+  });
+
+  it('drops an unknown state', () => {
+    const map = setSessionMeta('sq-2', { sideQuest: { key: 'toolu_1', state: '<script>' } });
+    expect(map['sq-2']).toBeUndefined();
+  });
+});
+
 describe('writeSessionMeta', () => {
   it('sanitizes the whole map: drops empty/expired entries, keeps real facts', () => {
     const until = inOneHour();

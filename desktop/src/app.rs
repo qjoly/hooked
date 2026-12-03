@@ -2367,6 +2367,90 @@ pub fn composer_changed(&mut self) {
         })
     }
 
+    /// The open side quests of the session shown, newest last, at most 3.
+    pub fn side_quests(&self) -> Vec<(String, api::SideQuest)> {
+        let Some(d) = self.detail.as_ref().filter(|_| self.extension_on("side-quests")) else {
+            return Vec::new();
+        };
+        let open: Vec<_> = d
+            .messages
+            .iter()
+            .flat_map(|m| m.side_quests())
+            .filter(|(k, _)| !d.side_quests.contains_key(k))
+            .collect();
+        open[open.len().saturating_sub(3)..].to_vec()
+    }
+
+    fn mark_side_quest(&mut self, id: String, key: String, state: String) {
+        if let Some(d) = self.detail.as_mut().filter(|d| d.session.id == id) {
+            d.side_quests.insert(key.clone(), state.clone());
+        }
+        self.spawn(
+            move || api::set_side_quest(&id, &key, &state),
+            |s, r, _| {
+                if let Err(e) = r {
+                    s.flash(format!("✗ Side quest: {e}"), true);
+                }
+            },
+        );
+    }
+
+    pub fn dismiss_side_quest(&mut self, key: String) {
+        let Some(id) = self.detail.as_ref().map(|d| d.session.id.clone()) else { return };
+        self.mark_side_quest(id, key, "dismissed".into());
+    }
+
+    pub fn start_side_quest(&mut self, key: String, q: api::SideQuest) {
+        let Some(d) = self.detail.as_ref() else { return };
+        if self.sending {
+            return;
+        }
+        let parent = d.session.id.clone();
+        let parent_for_mark = parent.clone();
+        let cwd = Some(q.cwd.clone())
+            .filter(|c| !c.is_empty())
+            .or_else(|| d.session.project.clone())
+            .unwrap_or_default();
+        let provider = d.session.provider.clone();
+        let mode = self
+            .setting("defaultMode")
+            .as_str()
+            .filter(|m| !m.is_empty())
+            .unwrap_or("default")
+            .to_string();
+        let incognito = self.incognito;
+        self.sending = true;
+        self.spawn(
+            move || {
+                api::launch(&api::Launch {
+                    cwd,
+                    prompt: q.prompt,
+                    model: None,
+                    effort: None,
+                    permission_mode: mode,
+                    incognito,
+                    worktree: false,
+                    ephemeral: false,
+                    provider,
+                    profile: None,
+                    group_with: Some(parent),
+                })
+            },
+            move |s, r, _| {
+                s.sending = false;
+                match r {
+                    Ok(id) => {
+                        s.mark_side_quest(parent_for_mark, key, format!("started:{id}"));
+                        s.flash("✓ Side quest started", false);
+                        s.refresh_sessions();
+                        s.open_session(&id);
+                    }
+                    Err(e) => s.flash(format!("✗ Side quest: {e}"), true),
+                }
+            },
+        );
+    }
+
     pub fn use_followup(&mut self, text: String) {
         self.composer = TextEdit::new(text);
         self.composer.focused = true;
@@ -2843,6 +2927,7 @@ pub fn composer_changed(&mut self) {
                     ephemeral,
                     provider,
                     profile,
+                    group_with: None,
                 })
             },
             |s, r, _| {
