@@ -25,6 +25,14 @@ describe('remoteRouteDecision', () => {
     expect(decide('HEAD', '/api/session/vcs-diff?sessionId=r-3')).toEqual(FORWARD('box'));
   });
 
+  it('sends a PR approval of a remote session to its machine (the approval id names no session)', () => {
+    // The card sends the approval id with its session: the wait lives on the session's machine.
+    expect(decide('POST', '/api/pr-approval', { op: 'answer', id: 'pr-abc-1', session: 'r-1', decision: 'open' }, { drive: true })).toEqual(FORWARD('mini'));
+    expect(decide('GET', '/api/pr-approval/changes?id=pr-abc-1&session=r-3')).toEqual(FORWARD('box'));
+    // Without it, the hub answers itself: "no pending pull request approval with this id".
+    expect(decide('POST', '/api/pr-approval', { op: 'answer', id: 'pr-abc-1', decision: 'open' }, { drive: true })).toEqual(LOCAL);
+  });
+
   it('keeps local and session-less requests local', () => {
     expect(decide('GET', '/api/session?id=l-1')).toEqual(LOCAL);
     expect(decide('GET', '/api/sessions')).toEqual(LOCAL);

@@ -63,13 +63,13 @@
           </div>
           <div class="pr" title={t.prompt}>{t.prompt}</div>
           <div class="acts">
-            <button onclick={() => op({ op: 'run', id: t.id })} disabled={t.inFlight} title="Run now">Run</button>
+            <button onclick={() => op({ op: 'run', id: t.id, session: t.session })} disabled={t.inFlight} title="Run now">Run</button>
             {#if t.paused}
-              <button onclick={() => op({ op: 'resume', id: t.id })}>Resume</button>
+              <button onclick={() => op({ op: 'resume', id: t.id, session: t.session })}>Resume</button>
             {:else}
-              <button onclick={() => op({ op: 'pause', id: t.id })}>Pause</button>
+              <button onclick={() => op({ op: 'pause', id: t.id, session: t.session })}>Pause</button>
             {/if}
-            <button onclick={() => op({ op: 'cancel', id: t.id })}>Cancel</button>
+            <button onclick={() => op({ op: 'cancel', id: t.id, session: t.session })}>Cancel</button>
             {#if t.createdBy === 'agent'}<span class="by">set by the agent</span>{/if}
           </div>
         </div>

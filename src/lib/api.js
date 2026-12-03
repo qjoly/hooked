@@ -264,10 +264,14 @@ export const replyQuestion = (id, selections, note) => jpost('/api/reply', { id,
 // `feedback` (bundled review comments) is required for keep-feedback. Drives the TUI approval menu.
 export const planAction = (id, action, feedback) => jpost('/api/plan', { id, action, feedback });
 // Pull request approvals (request_pr_approval tool): the decision, with the edited title and body.
-export const answerPrApproval = (id, decision, title, body, note = '') =>
-  jpost('/api/pr-approval', { op: 'answer', id, decision, title, body, note });
+// `session` names the session the approval belongs to: an approval id alone names none, so on a
+// multi-machine hub the request would stay here while the wait lives on the session's machine
+// (server/remoteRoute.js routes on the session keys).
+export const answerPrApproval = (id, decision, title, body, note = '', session = null) =>
+  jpost('/api/pr-approval', { op: 'answer', id, decision, title, body, note, ...(session ? { session } : {}) });
 // The branch's changes against its base, for the approval card.
-export const getPrApprovalChanges = (id) => jget('/api/pr-approval/changes?id=' + encodeURIComponent(id));
+export const getPrApprovalChanges = (id, session = null) =>
+  jget('/api/pr-approval/changes?id=' + encodeURIComponent(id) + (session ? '&session=' + encodeURIComponent(session) : ''));
 // `node`: the machine whose session the image goes to (it has to be on that machine's disk).
 export const uploadImage = (dataUrl, node = null) => jpost(apiBase(node) + '/api/upload-image', { dataUrl });
 // URL to display an attached image (served from hooked's images dir) by its absolute path, on the

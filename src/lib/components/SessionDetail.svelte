@@ -136,7 +136,9 @@
   ));
   // The Scheduled card only shows in a session that has a task (opt-in through /later or the agent).
   const hasSchedules = $derived(!!settings.sessionSchedules !== false && !!s && tasksOf(s.id).length > 0);
-  $effect(() => { if (settings.sessionSchedules !== false) return watchSchedules(); });
+  // The pane's session id (a primitive: the effect re-runs on a session switch, not on each refresh).
+  const scheduleSid = $derived(s?.id || null);
+  $effect(() => { const sid = scheduleSid; if (settings.sessionSchedules !== false) return watchSchedules(sid); });
   const showDock = $derived(!!s && (dockHasContent || !!settings.featureFlags?.dockActions || hasSchedules));
 
   // Lentilles du workspace : Converse, Ship, Branch et MCP. Le panneau Shell (mirroir xterm d'un
