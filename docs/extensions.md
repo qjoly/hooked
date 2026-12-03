@@ -95,7 +95,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 - **Core events** (`on`): `session:start`, `turn:end`, `session:end`, `session:archived`,
   `settings:changed`. Called later, never awaited, with ids only; a listener that throws only logs.
   `turn:end` carries `{ sessionId, project, usage, engine, toolIters, waiting, isError, ephemeral,
-  closing, compact }` (`compact`: hooked's own `/compact`, not a turn of the user's).
+  closing, compact, noop }` (`compact`: hooked's own `/compact`, not a turn of the user's; `noop`:
+  a pi session settled after an extension command, with no model turn).
   Session events cover sessions driven by hooked. On a non-Claude engine, `session:end` comes from a
   kill or restart by hooked, not from the agent exiting on its own.
 - **`claudeAccount: true`**: the extension is about the Claude account (Memory, the 5-hour window,
@@ -143,7 +144,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   `npm run live`, once the extensions loaded), and at the start of an extension switched on later:
   where work that needs the sessions back is adopted (Flows' runs).
 - **`plugins(ctx)`** (lifecycle → `[{ type: 'local', path }]`): Claude Code plugins every driven
-  Claude session loads, decided at its launch like the tools (Learning's library).
+  Claude session loads, decided at its launch like the tools (Learning's library). A pi session
+  loads the plugin's `skills/` folder through `--skill`, also decided at launch.
 - **Tags** (`contributes.tags`): status tags the extension owns (GitHub's `pr-approved`…); tag
   suggestions leave them out (`ctx.reservedTags()`, with the core's `incognito`).
 - **`suggestTags(sessionId)`** (lifecycle): the core's Suggest (`POST /api/tags { suggest }`) asks
@@ -231,7 +233,7 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   (`settings` (its own keys), `hookedSettings`, `writeHookedSettings` (its own keys only), `LAUNCH_PERMISSION_MODES`,
   `isValidModelArg`); sessions (`launchSession`, `killSession`, `deliverReply`,
   `interruptSession`, `agentAlive`, `agentBusy`, `agentPendingAsk`, `agentLastProse`,
-  `liveSessionCwds`, `liveSessionIds`, `agentSession` (`{ engine, cwd }` or null), `sideFork`,
+  `liveSessionCwds`, `liveSessionIds`, `agentSession` (`{ engine, cwd, sideFork }` or null; `sideFork`: the engine can fork it), `sideFork` (Claude and pi),
   `extensionActive`, `sessionIdForLaunchKey`, `findSessionAny`, `scanAllSessions`,
   `sessionTranscriptPath`, `agentTranscriptPath`, `buildConversation`, `engineOf`,
   `engineForSession`); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,

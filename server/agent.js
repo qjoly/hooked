@@ -1059,17 +1059,25 @@ function launchSession(opts, cb) {
   }
   // End of a turn on a non-Claude driver (readLoop handles the Claude one): an ephemeral session
   // that called archive_this_session closes now.
+  // A driver that knows more sets st.turnToolIters, st.turnError and st.turnNoop (no model turn
+  // ran: an extension command settled), cleared here once reported.
   st.onTurnEnd = () => {
     if (st.id) {
+      const toolIters = st.turnToolIters || 0;
+      const isError = !!st.turnError;
       emitExtensionEvent('turn:end', {
-        sessionId: st.id, project: st.cwd || null, usage: null, engine: st.engine, toolIters: 0,
-        waiting: !!st.pendingAsk, isError: false, ephemeral: !!st.ephemeral, closing: !!st.closeAfterTurn, compact: false,
+        sessionId: st.id, project: st.cwd || null, usage: null, engine: st.engine, toolIters,
+        waiting: !!st.pendingAsk, isError, ephemeral: !!st.ephemeral, closing: !!st.closeAfterTurn, compact: false,
+        noop: !!st.turnNoop,
       });
       emitTurnEnd({
-        id: st.id, cwd: st.cwd, engine: st.engine, toolIters: 0, waiting: !!st.pendingAsk,
-        text: st.lastProse, isError: false, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,
+        id: st.id, cwd: st.cwd, engine: st.engine, toolIters, waiting: !!st.pendingAsk,
+        text: st.lastProse, isError, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,
       });
     }
+    st.turnToolIters = 0;
+    st.turnError = false;
+    st.turnNoop = false;
     if (!st.closeAfterTurn || !st.id) return;
     try { setSessionMeta(st.id, { archived: true }); } catch (_) {}
     killSession(st.id, () => {});
@@ -2210,9 +2218,18 @@ function clearAgentState() {
 // extensions/learning). Same options as the parent, so the request reuses its cached prefix; tools are
 // refused by a PreToolUse hook rather than removed, since removing them would change that prefix.
 // Not persisted, and hook.cjs skips it (HOOKED_SIDE_FORK), so no session shows up in the dashboard.
+// Another engine serves it through its driver's `sideFork(st, opts)` (pi: piSideFork), same answer.
+function canSideFork(st) {
+  if (!st || !st.id) return false;
+  const drv = driverFor(st);
+  return drv ? typeof drv.sideFork === 'function' : (st.engine === 'claude' && !!st.sdkLaunch);
+}
+
 async function sideFork(id, { prompt, allowTool = () => false, maxTurns = 8, timeoutMs = 5 * 60_000 } = {}) {
   const st = agentSession(id);
-  if (!st || st.engine !== 'claude' || !st.sdkLaunch || !st.id) throw err400('no live Claude session for this id');
+  if (!canSideFork(st)) throw err400('no live session with a side fork for this id');
+  const drv = driverFor(st);
+  if (drv) return drv.sideFork(st, { prompt, allowTool, maxTurns, timeoutMs });
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   timer.unref?.();
@@ -2275,5 +2292,5 @@ export {
   isRequestStart, shouldAutoCompact, autoCompactTick, startAutoCompactScheduler, agentCacheInfo, decideModelSwitch,
   runInteractiveCommand, formatInteractiveCommand, whenReady, settleReady,
   parseBangCommand, formatLocalCommand, stripAnsi, runLocalCommand,
-  PLAN_ACTIONS, err400, sideFork, trackClaudeTools,
+  PLAN_ACTIONS, err400, sideFork, canSideFork, trackClaudeTools,
 };

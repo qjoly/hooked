@@ -110,7 +110,7 @@
           <button class="btn primary" disabled={busy || !reviewId} onclick={review}>Review</button>
         </div>
       {:else}
-        <p class="hint">No Claude session driven by hooked is running.</p>
+        <p class="hint">No Claude or pi session driven by hooked is running.</p>
       {/if}
       {#if notice}<p class="hint">{notice}</p>{/if}
       {#if lib}<p class="hint">Library: <code>{lib.dir}</code>. Loaded as <code>hooked-learned:&lt;name&gt;</code> by sessions launched or resumed while this extension is on.</p>{/if}
