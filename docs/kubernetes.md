@@ -80,9 +80,14 @@ An OIDC proxy in front of hooked (oauth2-proxy as a Traefik forwardAuth, for one
 in: hooked trusts the access token the proxy passes on, once its signature, issuer, audience and
 expiry check out against the issuer's signing key (`server/proxyAuth.js`). Without that token, or
 with one that does not verify, hooked asks for its own login as usual. Only in `login` mode; a bearer
-token still wins.
+token still wins. It ships behind the `proxyAuth` feature flag: the environment below configures it,
+`featureFlags.proxyAuth: true` (in `settings`, or Settings → Feature flags) switches it on.
 
 ```yaml
+settings:
+  auth: login
+  featureFlags:
+    proxyAuth: true
 env:
   HOOKED_PROXY_AUTH_KEY_FILE: /etc/hooked/secrets/hooked-proxy-auth/signing.pem  # PEM cert or public key
   HOOKED_PROXY_AUTH_ISSUER: https://auth.example.com/application/o/hooked/

@@ -1203,6 +1203,11 @@
                onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, accessControl: e.currentTarget.checked } })} />
         <span>Access control: password login and device tokens for this hooked (Settings → Access). Stays on while authentication is on, even with this unchecked.</span>
       </label>
+      <label class="check">
+        <input type="checkbox" checked={!!settings.featureFlags?.proxyAuth}
+               onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, proxyAuth: e.currentTarget.checked } })} />
+        <span>Sign in through the proxy: an authenticating proxy in front of hooked (oauth2-proxy…) signs the owner in, without the password. Needs <code>HOOKED_PROXY_AUTH_*</code> on the server (docs/kubernetes.md) and the login mode.</span>
+      </label>
     </div>
     </div>
 

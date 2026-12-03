@@ -109,14 +109,29 @@ function saveStore(data) {
 
 const sanitizeAuthMode = (v) => (AUTH_MODES.includes(v) ? v : 'off');
 
-// `settings` given: its mode. Otherwise the current one, read from settings.json only when the
-// file changed (the guard asks on every request, and the dashboard polls a lot).
-function authMode(settings) {
-  if (settings) return sanitizeAuthMode(settings.auth);
+// What the guard needs from settings.json, read again only when the file changed (the guard asks
+// on every request, and the dashboard polls a lot).
+function guardSettings() {
   let mtimeMs = 0;
   try { mtimeMs = fs.statSync(SETTINGS_FILE).mtimeMs; } catch (_) {}
-  if (!G.settings || G.settings.mtimeMs !== mtimeMs) G.settings = { mtimeMs, mode: sanitizeAuthMode(readSettings().auth) };
-  return G.settings.mode;
+  if (!G.settings || G.settings.mtimeMs !== mtimeMs) {
+    const s = readSettings();
+    G.settings = { mtimeMs, mode: sanitizeAuthMode(s.auth), proxyAuth: s.featureFlags?.proxyAuth === true };
+  }
+  return G.settings;
+}
+
+// `settings` given: its mode. Otherwise the current one.
+function authMode(settings) {
+  if (settings) return sanitizeAuthMode(settings.auth);
+  return guardSettings().mode;
+}
+
+// The proxyAuth feature flag: server/proxyAuth.js only counts while it is on, whatever the
+// environment says (HOOKED_PROXY_AUTH_* configure it, the flag switches it on).
+function proxyAuthOn(settings) {
+  if (settings) return settings.featureFlags?.proxyAuth === true;
+  return guardSettings().proxyAuth;
 }
 
 const authRequired = (settings) => authMode(settings) !== 'off';
@@ -314,8 +329,8 @@ function bearerOf(headers) {
 }
 
 // The principal behind a request, or null. A bearer token wins over the rest; the reverse proxy's
-// signed identity (server/proxyAuth.js) and then the cookie only count in 'login' mode (in 'tokens'
-// mode the API takes tokens and nothing else).
+// signed identity (server/proxyAuth.js, behind the proxyAuth feature flag) and then the cookie only
+// count in 'login' mode (in 'tokens' mode the API takes tokens and nothing else).
 async function authenticate(event, mode = authMode()) {
   const headers = event?.request?.headers;
   const token = bearerOf(headers);
@@ -324,7 +339,7 @@ async function authenticate(event, mode = authMode()) {
     return p ? { ...p, via: 'bearer' } : null;
   }
   if (mode === 'login' || mode === 'off') {
-    const proxied = proxyPrincipal(headers);
+    const proxied = proxyAuthOn() ? proxyPrincipal(headers) : null;
     if (proxied) return proxied;
     const sid = readCookie(headers?.get('cookie'), SESSION_COOKIE);
     if (sid) return sessionPrincipal(sid);

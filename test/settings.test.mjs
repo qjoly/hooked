@@ -254,17 +254,17 @@ describe('sidebarCache', () => {
 
 describe('featureFlags', () => {
   it('defaults every flag to off', () => {
-    expect(readSettings().featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false, showPanels: false });
+    expect(readSettings().featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false, proxyAuth: false, showPanels: false });
   });
 
   it('round-trips a flag switched on', () => {
-    expect(writeSettings({ featureFlags: { dockActions: true } }).featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, showPanels: false });
-    expect(readSettings().featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, showPanels: false });
+    expect(writeSettings({ featureFlags: { dockActions: true } }).featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, proxyAuth: false, showPanels: false });
+    expect(readSettings().featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, proxyAuth: false, showPanels: false });
   });
 
   it('drops unknown flags and treats anything but true as off', () => {
-    expect(writeSettings({ featureFlags: { dockActions: 'yes', bogus: true } }).featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false, showPanels: false });
-    expect(writeSettings({ featureFlags: 'on' }).featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false, showPanels: false });
+    expect(writeSettings({ featureFlags: { dockActions: 'yes', bogus: true } }).featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false, proxyAuth: false, showPanels: false });
+    expect(writeSettings({ featureFlags: 'on' }).featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false, proxyAuth: false, showPanels: false });
   });
 });
 
@@ -317,7 +317,7 @@ describe('sessionSchedules', () => {
 
 describe('showPanels feature flag', () => {
   it('turns on alone', () => {
-    expect(writeSettings({ featureFlags: { showPanels: true } }).featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false, showPanels: true });
+    expect(writeSettings({ featureFlags: { showPanels: true } }).featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false, proxyAuth: false, showPanels: true });
     expect(writeSettings({ featureFlags: { showPanels: false } }).featureFlags.showPanels).toBe(false);
   });
 });
