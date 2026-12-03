@@ -15,7 +15,7 @@ import {
   piSubagents, piBackgroundJobs, piSubSessions, piScreenshots, piContext, piToolPaths, piSetArchived,
 } from '../pi.js';
 import {
-  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piOptions,
+  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piSideFork, piOptions,
   piBinaryAvailable, piSessionsDirFor,
 } from '../piAgent.js';
 import { hookedPackageEnabled } from '../piHooked.js';
@@ -95,6 +95,8 @@ const piEngine = {
     setConfig: (st, { model, effort }) => piSetConfig(st, { model, thinking: effort }),
     kill: piKill,
     fork: piFork,
+    // One prompt on a throwaway fork, tools refused (cf. sideFork in agent.js, extensions/learning).
+    sideFork: (st, opts) => piSideFork(st, opts),
     // A question card of the hooked package (or another extension's dialog), cf. piHooked.js.
     answerQuestion: (st, ask, { answers }) => ask.resolve({ behavior: 'allow', answers }),
     setAutoApprove: piSetAutoApprove,

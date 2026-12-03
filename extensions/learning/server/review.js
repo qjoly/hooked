@@ -1,5 +1,5 @@
 /*
- * The review loop: counts each driven Claude session's turns and tool iterations, and once enough
+ * The review loop: counts each driven session's (Claude or pi) turns and tool iterations, and once enough
  * went by, asks a side fork of the session (cf. ctx.sideFork) what it learned. The fork answers in
  * JSON; hooked validates and writes. The existing skills are in the prompt and every tool is refused,
  * so the review is one turn: each extra turn would re-read the whole conversation.
@@ -23,8 +23,10 @@ function counter(id) {
 }
 
 // The `turn:end` event (docs/extensions.md); hooked's own /compact is not a turn of the session.
-export function onTurnEnd({ sessionId: id, engine, toolIters, waiting, isError, ephemeral, closing, compact }) {
-  if (!id || engine !== 'claude' || isError || ephemeral || closing || compact) return;
+// `noop`: an extension command settled a pi session with no model turn.
+export function onTurnEnd({ sessionId: id, toolIters, waiting, isError, ephemeral, closing, compact, noop }) {
+  if (!id || isError || ephemeral || closing || compact || noop) return;
+  if (!ctx?.agentSession(id)?.sideFork) return;
   const c = counter(id);
   c.turns += 1;
   c.toolIters += toolIters || 0;
@@ -34,7 +36,7 @@ export function onTurnEnd({ sessionId: id, engine, toolIters, waiting, isError, 
 
 export async function runReview(id, { trigger = 'manual', focus = '' } = {}) {
   const st = ctx.agentSession(id);
-  if (!st || st.engine !== 'claude') throw Object.assign(new Error('not a live Claude session driven by hooked'), { code: 400 });
+  if (!st || !st.sideFork) throw Object.assign(new Error('not a live session driven by hooked on an engine with side forks (Claude, pi)'), { code: 400 });
   const c = counter(id);
   if (c.running) throw Object.assign(new Error('a review of this session is already running'), { code: 409 });
   c.running = true;
@@ -65,11 +67,11 @@ export async function runReview(id, { trigger = 'manual', focus = '' } = {}) {
   }
 }
 
-// Live Claude sessions with their counters, for the page.
+// Live sessions a review can run on, with their counters, for the page.
 export function liveCounters() {
   return ctx.liveSessionIds()
-    .filter((id) => ctx.agentSession(id)?.engine === 'claude')
-    .map((id) => ({ id, cwd: ctx.agentSession(id).cwd, ...counter(id) }));
+    .filter((id) => ctx.agentSession(id)?.sideFork)
+    .map((id) => ({ id, cwd: ctx.agentSession(id).cwd, engine: ctx.agentSession(id).engine, ...counter(id) }));
 }
 
 export function forgetEnded() {

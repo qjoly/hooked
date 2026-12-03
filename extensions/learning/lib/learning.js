@@ -75,7 +75,7 @@ export function reviewPrompt({ skills, locked, dir, focus }) {
   return [
     '[hooked learning review] This is not a request from the user. Do not continue their task.',
     '',
-    `Review the conversation above and decide whether it taught something worth keeping as a skill in hooked's learned library (${dir}). These skills are loaded into future sessions as \`hooked-learned:<name>\`.`,
+    `Review the conversation above and decide whether it taught something worth keeping as a skill in hooked's learned library (${dir}). These skills are loaded into future sessions (as \`hooked-learned:<name>\` in Claude Code).`,
     '',
     'Worth keeping:',
     '- the user corrected your approach, style or format ("stop doing X", "don\'t", "remember this");',

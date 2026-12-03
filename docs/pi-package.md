@@ -98,6 +98,15 @@ Free-text dialogs of other extensions are cancelled (no card for them yet).
 The driver side is `server/piHooked.js`. The pending card is the same `pendingAsk` as on the Claude
 path, so `Question.svelte`, `Plan.svelte` and the desktop app render it with no change.
 
+## Side forks
+
+`pi-package/side-fork.js` is not part of the package manifest. hooked loads it only into a side
+fork (`piSideFork` in `server/piAgent.js`, used by the Learning extension). The fork runs
+`pi --fork <session> --session-dir <tmp>` with the parent's command line and environment, so its
+system prompt and tool list are the same as the parent's. The guard refuses every tool call
+instead of removing the tools, because a changed tool list is a cache miss. The fork runs with
+`HOOKED_DRIVEN=0`, so the package opens no card, and the temporary folder is removed afterwards.
+
 ## Prompt cache
 
 The package never changes the system prompt between turns: hooked's instructions are one constant
