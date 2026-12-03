@@ -508,6 +508,19 @@ function sessionIdForLaunchKey(launchKey) {
   return null;
 }
 
+// Claude Code tools the CLI keeps off when an SDK launches it, though a terminal session has them:
+// Artifact (with ArtifactComments / ArtifactData: claude.ai artifacts, slides and designs, the
+// desktop app's Artifacts lens) and the task list (TaskCreate / TaskGet / TaskList / TaskUpdate,
+// read back by server/todos.js). A value the user's profile sets wins, so CLAUDE_CODE_ARTIFACT=0
+// there still keeps Artifact off. The account and organisation gates (WebFetch, Projects,
+// ClaudeDesign…) stay the CLI's to decide. Adding a tool changes the cached prefix: a session
+// launched or resumed after this list changes re-caches once.
+const TERMINAL_TOOLS_ENV = { CLAUDE_CODE_ARTIFACT: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' };
+
+function withTerminalTools(env) {
+  return { ...TERMINAL_TOOLS_ENV, ...env };
+}
+
 // Options SDK communes. `settingSources` est laissé par défaut (tous) : c'est ce qui fait que les
 // hooks globaux de ~/.claude/settings.json — donc hook.cjs, donc events.jsonl — continuent de
 // s'exécuter pour les sessions lancées par hooked, exactement comme pour le CLI interactif. Sans ça
@@ -515,7 +528,8 @@ function sessionIdForLaunchKey(launchKey) {
 function sdkOptions({ cwd, model, effort, permissionMode, resumeId, input, st, env, mcp }) {
   const opts = {
     cwd,
-    env,
+    // `env` replaces the CLI's environment, so the bare process env stands in when none is given.
+    env: withTerminalTools(env || process.env),
     // Aperçu live des messages assistant (évènements `stream_event`) → c'est ce qui permet de voir
     // la réponse s'écrire au fil de l'eau au lieu d'attendre le flush du message. Coût : beaucoup
     // plus de trafic sur le transport stdio, négligeable en local.
@@ -2257,6 +2271,7 @@ export {
   deliverReply, answerQuestion, questionAnswers, answerQuestionFreeText, answerPlan, answerPermission, answerPendingSelection,
   interruptSession, setMode, setModelEffort, setAutoApprove, alwaysAllowRules, clearAgentState,
   closeAfterTurn, resumeDrivenSessions, startDrivenSnapshot, pickResumable, saveDriven, failStartup, resumeLaunchArgs,
+  withTerminalTools,
   isRequestStart, shouldAutoCompact, autoCompactTick, startAutoCompactScheduler, agentCacheInfo, decideModelSwitch,
   runInteractiveCommand, formatInteractiveCommand, whenReady, settleReady,
   parseBangCommand, formatLocalCommand, stripAnsi, runLocalCommand,

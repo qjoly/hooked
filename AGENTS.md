@@ -63,6 +63,13 @@ Claude Code sessions run inside the hooked process, through the Agent SDK's `que
   pending questions and plans, todos, background jobs and the statusline in one go. Checked end to
   end: a session launched through the SDK does write `SessionStart` / `UserPromptSubmit` / `Stop`
   to `events.jsonl`.
+- **A driven session gets the terminal's tools back through its environment.** Launched by an SDK,
+  the CLI keeps Artifact (claude.ai artifacts, slides and designs) and the task tools (`TaskCreate`…,
+  read by `server/todos.js`) off. `withTerminalTools()` sets `CLAUDE_CODE_ARTIFACT=1` and
+  `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, unless the profile sets them. The other built-in tools a
+  session lacks (WebFetch, Projects, ClaudeDesign, SendUserFile…) are off by account or
+  organisation policy, which hooked cannot lift. Changing this list costs every session launched or
+  resumed afterwards one re-cache.
 - **Two layers deliberately overlap for state.** The registry is authoritative for a driven
   session: the `canUseTool` promise is the wait itself, so the two cannot drift apart. Hook events
   remain the fallback, and the only source for a session opened outside hooked. That session stays
