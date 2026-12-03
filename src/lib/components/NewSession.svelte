@@ -9,7 +9,7 @@
   import Composer from './Composer.svelte';
   import ModelEffort from './ModelEffort.svelte';
   import Icon from '#lib/components/Icon.svelte';
-  import { defaultModelForQuota, isFableModel, isQuotaExhausted } from '#lib/models.js';
+  import { DEFAULT_EFFORT, defaultModelForQuota, isFableModel, isQuotaExhausted } from '#lib/models.js';
   import { knownProjects } from '#lib/projects.js';
   import { multiProvider, effectiveProvider, enabledProviderIds, providerInfo, providerEngine, can } from '#lib/providers.js';
   import { isCompatible } from '#lib/profiles.js';
@@ -84,7 +84,7 @@
   // Défauts provisoires, remplacés par ceux des Réglages hooked (settings) puis, à défaut, ceux
   // de ~/.claude (config Claude Code). L'utilisateur peut ensuite les changer à la main.
   let model = $state('opus');
-  let effort = $state('high');
+  let effort = $state(DEFAULT_EFFORT);
   let mode = $state('default'); // mode de permission au lancement (claude --permission-mode)
   // Agent provider (any provider of the settings, cf. #lib/providers.js): starts on the settings'
   // default provider, and is pinned to the only one when a single provider is enabled (the picker
@@ -201,7 +201,7 @@
       // we read can be minutes old — Claude Code's cache is the fallback source — and the user may
       // know better than we do).
       model = defaultModelForQuota(sm || d?.model || 'opus', q);
-      effort = se || d?.effort || 'high';
+      effort = se || d?.effort || DEFAULT_EFFORT;
       mode = smo || d?.mode || 'default';
     });
   });

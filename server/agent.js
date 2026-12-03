@@ -914,7 +914,7 @@ function driverCtx(st, done) {
 function launchSession(opts, cb) {
   // The tools a session gets are decided at its launch: wait for the extensions still loading.
   if (extensionsBooting()) return extensionsReady().then(() => launchSession(opts, cb), () => launchSession(opts, cb));
-  const { resumeId, cwd, prompt, model, effort, worktree, permissionMode, autoApprove, parentKey, groupWith, group, incognito, ephemeral } = opts;
+  const { resumeId, cwd, prompt, model, worktree, permissionMode, autoApprove, parentKey, groupWith, group, incognito, ephemeral } = opts;
   let profileArg = opts.profile;
   let dir = cwd && typeof cwd === 'string' ? cwd : null;
   let id = null;
@@ -963,6 +963,11 @@ function launchSession(opts, cb) {
       : 'unknown profile: ' + profileArg));
   }
   if (!claudePath && profile.id !== DEFAULT_PROFILE_ID) return cb(err400('connection profiles only apply to Claude sessions'));
+  // A resumed Claude session keeps its own effort unless the caller names one: the CLI does not
+  // restore it (claude-code#66005), so leaving it out silently fell back to another level, and a
+  // different effort also empties the prompt cache. Not on a compatible server, which has none.
+  let effort = opts.effort;
+  if (!effort && id && claudePath && profile.kind !== 'compatible') effort = resolveLaunchForSession(id)?.effort || undefined;
   // Model / effort: Claude's own grammar on the built-in path (a model of the profile's server on a
   // compatible one), the engine's elsewhere (pi takes `provider/id` refs and thinking levels; an ACP
   // agent, whatever it advertised).

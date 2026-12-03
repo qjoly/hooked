@@ -3,7 +3,7 @@
   import { MODE_OPTS, shortModel } from '#lib/format.js';
   import { getCapabilities, getProfiles, getProfileModels } from '#lib/api.js';
   import { settings } from '#lib/state.svelte.js';
-  import { filterModelGroups, filterModelOpts } from '#lib/models.js';
+  import { DEFAULT_EFFORT, filterModelGroups, filterModelOpts } from '#lib/models.js';
   import { isCompatible, profileModelGroups } from '#lib/profiles.js';
   import Icon from '#lib/components/Icon.svelte';
   // `compact` : pilules en ligne (sous une chatbox) plutôt que le formulaire des modales.
@@ -18,7 +18,7 @@
   // les capacités Claude quand elles sont fournies.
   // `node`: the machine the session runs (or is launched) on, multi-machine hub; null = this one.
   // Its models, efforts and profiles are that machine's.
-  let { node = null, profile = '', model = $bindable('opus'), effort = $bindable('high'), mode = $bindable('default'), compact = false, showMode = false, allowInherit = false, onchange = null, disabled = false, modelOpts = null, effortList = null, modelOptsLabel = null, hiddenExtra = null } = $props();
+  let { node = null, profile = '', model = $bindable('opus'), effort = $bindable(DEFAULT_EFFORT), mode = $bindable('default'), compact = false, showMode = false, allowInherit = false, onchange = null, disabled = false, modelOpts = null, effortList = null, modelOptsLabel = null, hiddenExtra = null } = $props();
   const fire = () => onchange && onchange();
 
   // Modèles & efforts dérivés LIVE du binaire claude (cf. server/capabilities.js), chargés une fois

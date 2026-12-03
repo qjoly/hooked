@@ -88,6 +88,20 @@ describe('launchSession — resuming a session', () => {
     expect(err.message).toBe('unknown profile: nope'); // the explicit one was looked up, not the recorded one
   });
 
+  // A bogus recorded level makes the inheritance visible without spawning a CLI: it is validated
+  // like an effort the caller passed.
+  it('keeps the effort it ran on when the caller names none', async () => {
+    fs.appendFileSync(RECORDS, JSON.stringify({ ts: 't', session_id: SESSION, model: null, effort: 'bogus', profile: 'default' }) + '\n');
+    const { err } = await resume();
+    expect(err.message).toBe('unknown effort: bogus');
+  });
+
+  it('lets the caller name another effort', async () => {
+    fs.appendFileSync(RECORDS, JSON.stringify({ ts: 't', session_id: SESSION, model: null, effort: 'bogus', profile: 'default' }) + '\n');
+    const { err } = await resume({ effort: 'nope' });
+    expect(err.message).toBe('unknown effort: nope');
+  });
+
   it('treats a session with no record as the default profile', async () => {
     const { err } = await resume({ model: 'qwen/qwen3-coder-30b' });
     expect(err.message).toBe('unknown model: qwen/qwen3-coder-30b');

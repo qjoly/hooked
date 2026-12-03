@@ -12,6 +12,7 @@
   import { goto } from '$app/navigation';
   import { extensions, sessionMenuActions, runSessionAction } from '#lib/extensions.svelte.js';
   import ExtensionLens from './ExtensionLens.svelte';
+  import { DEFAULT_EFFORT } from '#lib/models.js';
   import { ui, data, settings, loadSessions, openModal, sessionTitle, sessionTags, renameSession, toggleFocus, splitWithMostRecent, canSplit, toggleArchive, isArchived, unarchive } from '#lib/state.svelte.js';
   import { getSessionDelta, setMode, setModelEffort, setAutoApprove, openInEditor, openInGhostty, fork, launch, deleteSession, removeWorktree, restartClaudeSession, connectSessionStream, listTerminals, openTerminal, killTerminal, getProviderOptions } from '#lib/api.js';
   import { promptCacheState } from '#lib/promptCache.js';
@@ -600,7 +601,7 @@
     if (!s || meBusy) return;
     // launchModel (persisté, reflète notre dernier /model) prioritaire ; sinon modèle du transcript.
     const m = sessionModelKey(s) || (s.profile ? '' : 'opus');
-    const e = s.effort || 'high';
+    const e = s.effort || DEFAULT_EFFORT;
     untrack(() => { editModel = m; editEffort = e; });
   });
   async function applyModelEffort(force = false) {
