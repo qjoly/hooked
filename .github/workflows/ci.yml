@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       pull-requests: read
@@ -45,7 +45,7 @@ jobs:
   # The back end and the web front end. 24 is what the image runs, 26 what mise.toml gives a developer.
   server:
     name: server (node ${{ matrix.node }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -62,7 +62,7 @@ jobs:
   desktop-test:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/desktop-setup
@@ -79,7 +79,7 @@ jobs:
   android-test:
     needs: changes
     if: needs.changes.outputs.android == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -112,7 +112,7 @@ jobs:
       ${{ !cancelled()
       && github.event.pull_request.head.repo.full_name == github.repository
       && (needs.desktop.result != 'skipped' || needs.android.result != 'skipped' || needs.ios.result != 'skipped') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       actions: read
       contents: read
