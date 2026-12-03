@@ -66,6 +66,12 @@ echo "Dans hooked, providers.pi = 'auto' (défaut) suffit alors ; 'on' force, 'o
 description = "Bring the global CLAUDE.md, the Claude skills and MCP servers to pi"
 run = "node scripts/pi-migrate.mjs"
 
+# A GitHub Actions runner for the macOS builds, in a Tart VM (docs/self-hosted-runner.md).
+# `mise run mac-runner setup|check|install|status|uninstall`.
+[tasks.mac-runner]
+description = "Add this Mac as a self-hosted runner for the macOS builds, in a throwaway VM"
+run = "bash scripts/mac-runner"
+
 [tasks.setup]
 description = "Installation complète : deps + build + hooks Claude Code"
 depends = ["build", "setup-hooks"]

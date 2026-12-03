@@ -17,6 +17,14 @@ dashboard uses.
 - **Grafana query window**, opened from a query tool or `show_query`.
 - **Background notifications**: a foreground service follows `/api/stream` and notifies when a
   session starts waiting on you. On by default, off in Settings.
+- **Updates**: the app asks its hooked service about the latest build of the rolling `edge`
+  pre-release a few seconds after it connects, every 6 hours, and on "Check now" in Settings. When
+  that build is newer than this one (the APK's `versionCode` is the commit count), a chip appears in
+  the top bar and the Updates card offers "Download update": the browser fetches the APK from
+  GitHub and the system installer takes over. A service that runs an older build than the app gets
+  a warning next to the offer. A development build (`versionCode` below 100) is never offered one.
+  "Other builds" lists the kept builds (newest 20) and opens the chosen APK's link; Android only
+  installs a higher `versionCode`, so an older build needs hooked uninstalled first, and the list says so.
 - **Pairing**: host, port and HTTPS, or `hooked://connect?host=192.168.1.20&port=4123` (add
   `&https=1` behind TLS).
 

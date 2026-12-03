@@ -10,6 +10,8 @@ final class AppModel {
     private(set) var sessions: SessionsStore?
     var capabilities = Capabilities()
     var path: [String] = []
+    /// Whether a newer pre-release exists, asked of the connected service.
+    let updates = UpdatesStore()
 
     init() {
         let saved = ServerList.load()
@@ -56,6 +58,7 @@ final class AppModel {
         let store = SessionsStore(client: client)
         sessions = store
         store.start()
+        updates.attach(client)
         Task { [weak self] in
             if let caps = try? await client.capabilities(), self?.activeId == c.id { self?.capabilities = caps }
         }
@@ -63,6 +66,7 @@ final class AppModel {
 
     private func disconnect() {
         sessions?.stop()
+        updates.detach()
         sessions = nil
         client = nil
         activeId = nil

@@ -1,0 +1,46 @@
+name: build-ios
+
+# The iOS app as an unsigned IPA. Signing needs a paid Apple account; this one is meant to be signed
+# on the way in by AltStore, SideStore, Sideloadly or ios-keepalive (see ios/README.md). Called by
+# ci.yml (a pull request touching ios/) and prerelease.yml.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: "`runs-on` label of the job. A label of a self-hosted runner (docs/self-hosted-runner.md) in place of the default makes the build run on a maintainer's Mac."
+        type: string
+        default: macos-latest
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      # The whole history: the build number is the commit count.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: brew install xcodegen
+      - name: Archive
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild archive \
+            -project Hooked.xcodeproj -scheme Hooked -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Hooked.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)"
+      - name: Package
+        run: |
+          mkdir Payload
+          cp -R "$RUNNER_TEMP/Hooked.xcarchive/Products/Applications/Hooked.app" Payload/
+          zip -qry hooked-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
+          path: hooked-ios-unsigned.ipa
+          if-no-files-found: error
+          # A rerun of every job uploads the same name again.
+          overwrite: true

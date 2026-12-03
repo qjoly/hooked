@@ -132,23 +132,28 @@ pub fn get_from(base: &str, path: &str) -> Result<Value, String> {
     read(a.get(&format!("{base}{path}")).call())
 }
 
-/// The desktop build the service holds for `platform`.
-pub fn desktop_latest(platform: &str) -> Result<Value, String> {
-    get(&format!("/api/desktop/latest?platform={}", enc(platform)))
+/// What the service says the latest pre-release build is (`GET /api/updates`, docs/updates.md).
+/// `refresh` makes the service look at GitHub again instead of answering from its hourly copy.
+pub fn updates(refresh: bool) -> Result<Value, String> {
+    get(if refresh { "/api/updates?refresh=1" } else { "/api/updates" })
 }
 
-/// Saves what the service serves at `path` into `dest`, and returns its SHA-256 as hex. The file is
-/// streamed to disk and hashed on the way: a build is tens of megabytes.
-#[cfg(windows)]
-pub fn download(path: &str, dest: &std::path::Path) -> Result<String, String> {
+/// Saves what `url` serves into `dest`, and returns its SHA-256 as hex. The file is streamed to
+/// disk and hashed on the way: a build is tens of megabytes. The caller has already checked the
+/// URL is GitHub's: this asks nothing of the hooked service.
+pub fn download(url: &str, dest: &std::path::Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
-    use std::io::{Read, Write};
-    let a: Agent = config()
+    use std::io::Write;
+    // Not `config()`: that one skips the proxy because the service is local, while GitHub may well
+    // be reachable through the proxy of the environment only.
+    let a: Agent = Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(600)))
+        .http_status_as_error(false)
         .build()
         .into();
-    let (url, _) = target(path, None)?;
-    let resp = success(a.get(&url).call())?;
+    // A release asset is a redirect to the storage behind it, which ureq follows.
+    let resp = success(a.get(url).call())?;
     let mut body = resp.into_body().into_with_config().limit(u64::MAX).reader();
     let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
     let (mut hash, mut buf) = (Sha256::new(), vec![0u8; 64 * 1024]);
