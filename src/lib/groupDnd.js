@@ -1,10 +1,10 @@
 // Drag-and-drop of sessions into and out of groups (sidebar rows, fleet cards, group tabs). Three
 // Svelte actions sharing one private MIME type: `use:dragSession={id}` on anything that represents
 // a session, `use:dropSession={targetId}` on anything a session can be dropped onto — the dragged
-// session then joins the target's group — and `use:dropDetach` on a zone that takes a session OUT
+// session then nests under the target, sub-sessions included — and `use:dropDetach` on a zone that takes a session OUT
 // of its group. While hovering, the target gets the `drop-over` class. `dnd.id` mirrors the drag
 // so panels can reveal their detach zone only while a grouped session is in flight.
-import { joinGroup, leaveGroup, groupMotherOf, isGrouped, dnd } from './state.svelte.js';
+import { ui, joinGroup, leaveGroup, isGrouped, dnd } from './state.svelte.js';
 
 const MIME = 'application/x-hooked-session';
 let dragging = null; // id being dragged — dataTransfer is unreadable during dragover
@@ -28,8 +28,14 @@ export function dragSession(node, id) {
   };
 }
 
-// A drop is useful only when the dragged session isn't already in the target's group.
-const accepts = (target) => !!(dragging && target && groupMotherOf(dragging) !== groupMotherOf(target));
+const parentOf = (id) => ui.meta[id] && (ui.meta[id].groupParent || ui.meta[id].groupOf);
+// A drop is useful only when the target isn't already the parent, and refused onto the dragged
+// session's own sub-tree (a cycle).
+function accepts(target) {
+  if (!dragging || !target || parentOf(dragging) === target) return false;
+  for (let p = target; p; p = parentOf(p)) if (p === dragging) return false;
+  return true;
+}
 
 // Generic drop target: `ok()` says whether the current drag is welcome, `act(id)` handles it.
 function dropTarget(node, ok, act) {
