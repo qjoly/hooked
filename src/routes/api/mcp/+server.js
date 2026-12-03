@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import {
   listMcp, getMcp, logoutMcp, startLogin, loginStatus, sendLoginInput, cancelLogin, listMcpPi,
-  getMcpPi, saveMcpPi, removeMcpPi, engineOf, migrateLegacyToml, startPiLogin, logoutMcpPi,
+  getMcpPi, saveMcpPi, removeMcpPi, engineOf, migrateLegacyToml, startMcpPiLogin, logoutMcpPi,
 } from '#lib/server/core.js';
 import { fail, readJson } from '#lib/server/respond.js';
 
@@ -66,7 +66,7 @@ export async function POST({ request }) {
         return json({ ok: true, ...(await logoutMcp(cwd, name, profile)) });
       case 'login':
         if (!name) return fail(400, 'name required');
-        if (isPi) return json({ ok: true, login: await startPiLogin(cwd, name) });
+        if (isPi) return json({ ok: true, login: await startMcpPiLogin(cwd, name) });
         return json({ ok: true, login: await startLogin(cwd, name, profile) });
       case 'login-status': {
         const st = loginStatus(id);
