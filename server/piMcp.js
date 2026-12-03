@@ -84,7 +84,7 @@ function scopeFlag(cwd, name) {
 // `pi mcp login` opens the browser itself (it has no --no-browser), prints the URL, and under a
 // TTY asks for the redirect URL when the browser cannot reach this machine. The lens shows that
 // URL as a link and the paste field, as for `claude mcp login`.
-export async function startPiLogin(cwd, name) {
+export async function startMcpPiLogin(cwd, name) {
   if (!name || !NAME_RE.test(String(name))) throw new Error('invalid server name');
   const env = { ...process.env, ...(await loginEnv()) };
   return startPtyLogin({ bin: resolvePiBin(null), args: ['mcp', 'login', name, ...scopeFlag(cwd, name)], cwd, env, name });
