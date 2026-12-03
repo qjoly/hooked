@@ -128,16 +128,17 @@ describe('session groups', () => {
     expect(groupMotherOf('g-c')).toBe('g-a');
   });
 
-  it('joining a child resolves to its mother (one level only)', () => {
+  it('joining a child nests under it, in the top mother group', () => {
     const map = joinGroup('g-d', 'g-b');
-    expect(map['g-d'].groupOf).toBe('g-a');
+    expect(map['g-d']).toMatchObject({ groupOf: 'g-a', groupParent: 'g-b' });
+    expect(map['g-b'].groupParent).toBeUndefined();
   });
 
   it('joining a mother merges its whole group', () => {
     joinGroup('g-y', 'g-x');
     const map = joinGroup('g-x', 'g-a');
     expect(map['g-x'].groupOf).toBe('g-a');
-    expect(map['g-y'].groupOf).toBe('g-a');
+    expect(map['g-y']).toMatchObject({ groupOf: 'g-a', groupParent: 'g-x' });
   });
 
   it('keeps other facts on a session that joins a group', () => {
@@ -193,5 +194,63 @@ describe('session groups', () => {
     expect(map.l1).toBeUndefined();
     expect(map.l2).toBeUndefined();
     expect(map.self).toBeUndefined();
+  });
+});
+
+describe('nested session groups', () => {
+  it('nests without a depth limit', () => {
+    joinGroup('n-b', 'n-a');
+    joinGroup('n-c', 'n-b');
+    const map = joinGroup('n-d', 'n-c');
+    expect(map['n-d']).toMatchObject({ groupOf: 'n-a', groupParent: 'n-c' });
+    expect(groupMotherOf('n-d')).toBe('n-a');
+  });
+
+  it('refuses to put a session under its own sub-session', () => {
+    const before = readSessionMeta();
+    expect(joinGroup('n-b', 'n-d')).toEqual(before);
+  });
+
+  it('a moved session takes its sub-sessions along', () => {
+    joinGroup('n-y', 'n-x');
+    const map = joinGroup('n-b', 'n-y');
+    expect(map['n-b']).toMatchObject({ groupOf: 'n-x', groupParent: 'n-y' });
+    expect(map['n-c']).toMatchObject({ groupOf: 'n-x', groupParent: 'n-b' });
+    expect(map['n-d']).toMatchObject({ groupOf: 'n-x', groupParent: 'n-c' });
+    expect(map['n-a']).toBeUndefined();
+  });
+
+  it('a child leaving heads a new group with its sub-sessions', () => {
+    const map = leaveGroup('n-b');
+    expect(map['n-b']).toBeUndefined();
+    expect(map['n-c']).toEqual({ groupOf: 'n-b', groupAt: expect.any(Number) });
+    expect(map['n-d']).toMatchObject({ groupOf: 'n-b', groupParent: 'n-c' });
+  });
+
+  it('a new mother keeps her sub-sessions; the rest stays under the former mother', () => {
+    joinGroup('n-e', 'n-b');
+    const map = setGroupMother('n-c');
+    expect(map['n-c']).toBeUndefined();
+    expect(map['n-d']).toEqual({ groupOf: 'n-c', groupAt: expect.any(Number) });
+    expect(map['n-b']).toEqual({ groupOf: 'n-c', groupAt: expect.any(Number) });
+    expect(map['n-e']).toMatchObject({ groupOf: 'n-c', groupParent: 'n-b' });
+  });
+
+  it('the mother leaving promotes her oldest direct child', () => {
+    const map = leaveGroup('n-c');
+    expect(map['n-b']).toBeUndefined();
+    expect(map['n-d']).toEqual({ groupOf: 'n-b', groupAt: expect.any(Number) });
+    expect(map['n-e']).toEqual({ groupOf: 'n-b', groupAt: expect.any(Number) });
+  });
+
+  it('drops parents outside the group and parent cycles on read', () => {
+    const map = writeSessionMeta({
+      p1: { groupOf: 'm', groupParent: 'other' }, other: { groupOf: 'm2' },
+      p2: { groupOf: 'm', groupParent: 'p3' }, p3: { groupOf: 'm', groupParent: 'p2' },
+      p4: { groupOf: 'm', groupParent: 'm' },
+    });
+    expect(map.p1.groupParent).toBeUndefined();
+    expect([map.p2.groupParent, map.p3.groupParent].filter(Boolean).length).toBe(1);
+    expect(map.p4.groupParent).toBeUndefined();
   });
 });
