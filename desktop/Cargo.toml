@@ -47,7 +47,7 @@ frame-profile = ["rune/frame-profile", "rune-kit/frame-profile"]
 knobs = ["rune-knobs/panel", "dep:rune-register", "hooked-ui/knobs"]
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
-tray-icon = "0.27"
+tray-icon = "0.28"
 
 # The Artifacts lens's web view (`src/webview.rs`): a WKWebView laid over the window.
 [target.'cfg(target_os = "macos")'.dependencies]
