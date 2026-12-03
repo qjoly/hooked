@@ -25,18 +25,23 @@ state.offSourceTick = onSourceTick((id) => {
   const t = setTimeout(() => {
     state.nodeTicks.delete(id);
     const msg = encoder.encode(`data: ${JSON.stringify({ node: id })}\n\n`);
-    for (const c of state.clients) {
-      try { c.enqueue(msg); } catch (_) { state.clients.delete(c); }
-    }
+    pushAll(msg);
   }, 250);
   t.unref?.();
   state.nodeTicks.set(id, t);
 });
 
-function broadcast() {
+// Clients are sse.js sinks: `send` is false once a client was cut (too far behind) or closed.
+function pushAll(msg) {
   for (const c of state.clients) {
-    try { c.enqueue(TICK); } catch (_) { state.clients.delete(c); }
+    let ok = false;
+    try { ok = c.send(msg); } catch (_) {}
+    if (!ok) state.clients.delete(c);
   }
+}
+
+function broadcast() {
+  pushAll(TICK);
 }
 // pousse à chaque écriture d'évènement de hook (débounce 250 ms) + heartbeat régulier
 function pushSoon() {
@@ -97,16 +102,13 @@ function onUserTheme(cur, prev) {
 
 // A named event for the open dashboards (e.g. a chart Claude asked to show), next to the ticks.
 export function broadcastEvent(name, data) {
-  const msg = encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
-  for (const c of state.clients) {
-    try { c.enqueue(msg); } catch (_) { state.clients.delete(c); }
-  }
+  pushAll(encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
 }
 
-// Enregistre un client SSE (le controller d'un ReadableStream). Démarre les watchers
-// au premier client. Renvoie une fonction de désinscription (appelée à la fermeture).
-export function addClient(controller) {
+// Registers an SSE client (an sse.js sink). Starts the watchers with the first client. Returns
+// the unregister function (run when the stream ends).
+export function addClient(sink) {
   ensureStarted();
-  state.clients.add(controller);
-  return () => state.clients.delete(controller);
+  state.clients.add(sink);
+  return () => state.clients.delete(sink);
 }
