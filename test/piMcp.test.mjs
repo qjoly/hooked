@@ -51,6 +51,22 @@ describe('listMcpPi', () => {
     fs.rmSync(projectFile, { force: true });
   });
 
+  it('offers sign-in only for HTTP servers without an Authorization header', async () => {
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.writeFileSync(userFile, JSON.stringify({
+      mcpServers: {
+        oauth: { url: 'https://o.example.com', type: 'http' },
+        token: { url: 'https://t.example.com', headers: { authorization: 'Bearer x' } },
+        local: { command: 'x' },
+        off: { url: 'https://d.example.com', enabled: false },
+      },
+    }));
+    const { servers } = await listMcpPi(project, { check: false });
+    const authable = Object.fromEntries(servers.map((s) => [s.name, s.authable]));
+    expect(authable).toEqual({ oauth: true, token: false, local: false, off: false });
+    fs.rmSync(userFile, { force: true });
+  });
+
   it('lists enabled:false servers as disabled instead of hiding them', async () => {
     fs.mkdirSync(path.dirname(projectFile), { recursive: true });
     fs.writeFileSync(projectFile, JSON.stringify({
