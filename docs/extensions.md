@@ -30,6 +30,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | GitHub | `extensions/github` | full contract | The GitHub page (notifications, your PRs, reviews), PR watches that wake a session, PR review tags |
 | incident.io | `extensions/incidents` | full contract | Incidents from the incident.io desktop app: lists, detail, "Investigate in a session" |
 | Flows | `extensions/flows` | full contract | Pipelines of driven sessions, walked like a CI pipeline |
+| Side quests | `extensions/side-quests` | full contract | `suggest_session`: an off-task finding offered as a session to start, above the composer (off by default) |
 | Learning | `extensions/learning` | full contract | Driven sessions review themselves into a skill library of hooked's own (off by default) |
 
 Everything else is the core: see "What stays in the core" below. Each extension's README holds its

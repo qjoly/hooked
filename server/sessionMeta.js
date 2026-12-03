@@ -3,7 +3,7 @@
  * across browsers — the data model behind the redesign's decision queue (PR #74). Previously
  * this state lived per-browser in localStorage ('hooked.ui'.archived + 'hooked.snooze').
  * Shape: { [sessionId]: { archived?: true, snoozeUntil?: epochMs, groupOf?: id, groupParent?: id,
- * groupAt?: epochMs, groupName?: string, incognito?: true } }. The server always re-normalizes:
+ * groupAt?: epochMs, groupName?: string, incognito?: true, sideQuests?: { [toolUseId]: state } } }. The server always re-normalizes:
  * expired snoozes are pruned, empty entries dropped — the file only keeps meaningful facts, and
  * this layer is the source of truth.
  *
@@ -23,6 +23,17 @@ const SESSION_META_FILE = path.join(HOOKED_DIR, 'session-meta.json');
 // A snooze can't be pushed further than this (anti-abuse bound on client payloads).
 const MAX_SNOOZE_MS = 30 * 24 * 3600_000; // 30 days
 const MAX_GROUP_NAME = 120;
+const MAX_SIDE_QUESTS = 100;
+const SIDE_QUEST_STATE = /^(dismissed|started(:[\w-]{1,100})?)$/;
+
+// { [tool call id]: 'dismissed' | 'started' | 'started:<session id>' } of the Side quests extension.
+function cleanSideQuests(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = Object.entries(raw)
+    .filter(([k, v]) => k && k.length <= 200 && typeof v === 'string' && SIDE_QUEST_STATE.test(v))
+    .slice(-MAX_SIDE_QUESTS);
+  return out.length ? Object.fromEntries(out) : null;
+}
 
 // Normalizes one session's metadata. Returns null when nothing meaningful remains
 // (not archived, snooze absent/expired) so the entry gets dropped from the file.
@@ -43,6 +54,8 @@ function cleanEntry(raw, now) {
     if (typeof o.groupParent === 'string' && o.groupParent) out.groupParent = o.groupParent;
   }
   if (typeof o.groupName === 'string' && o.groupName.trim()) out.groupName = o.groupName.trim().slice(0, MAX_GROUP_NAME);
+  const quests = cleanSideQuests(o.sideQuests);
+  if (quests) out.sideQuests = quests;
   return Object.keys(out).length ? out : null;
 }
 
@@ -164,6 +177,9 @@ function setSessionMeta(id, patch) {
   if ('snoozeUntil' in p) {
     if (p.snoozeUntil == null) delete merged.snoozeUntil;
     else merged.snoozeUntil = p.snoozeUntil;
+  }
+  if (p.sideQuest && typeof p.sideQuest.key === 'string') {
+    merged.sideQuests = { ...merged.sideQuests, [p.sideQuest.key]: p.sideQuest.state };
   }
   const clean = cleanEntry(merged, Date.now());
   if (clean) map[id] = clean;
