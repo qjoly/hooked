@@ -9,6 +9,7 @@ mod new_session;
 mod organize;
 mod pages;
 mod palette;
+#[cfg(not(target_arch = "wasm32"))]
 mod panel;
 mod querywin;
 pub(crate) mod session;
@@ -168,6 +169,7 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
     if let Some(w) = s.query_win.as_ref().filter(|_| s.extension_on("grafana")) {
         layer.push(querywin::view(s, w, &k));
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(w) = s.panel_win.as_ref().filter(|_| s.extension_on("panels")) {
         layer.push(panel::view(s, w, &k, cx));
     }

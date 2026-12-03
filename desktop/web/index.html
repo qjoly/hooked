@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>hooked</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none}#status{font:14px system-ui;padding:24px;color:#888}</style>
+<div id="status">Loading…</div>
+<script type="module">
+import init, { start, start_jspi } from './app.js';
+try {
+    await init();
+    // With JS Promise Integration (Chromium), requests wait without holding the page.
+    const jspi = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
+    document.querySelector('#status').remove();
+    console.info(`hooked web: ${jspi ? 'JSPI' : 'synchronous'} requests`);
+    if (jspi) await start_jspi(); else start();
+} catch (error) {
+    document.querySelector('#status').textContent = String(error);
+    console.error(error);
+}
+</script>
+</html>

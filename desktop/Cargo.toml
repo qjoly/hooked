@@ -25,19 +25,31 @@ hooked-ui = { path = "ui" }
 rune = { workspace = true }
 rune-kit = { workspace = true, features = ["markdown", "mermaid"] }
 rune-notify = { workspace = true }
-rune-luau = { workspace = true, features = ["serde"] }
 rune-perf = { workspace = true }
 procwatch = { workspace = true }
 rune-knobs = { workspace = true }
 rune-register = { workspace = true, optional = true }
-ureq = { version = "3", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.23"
-libc = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "483ea3d5247b214060da58ef6037a95f30ae89fb", features = ["png"] }
 sha2 = "0.11"
+
+# Native-only: blocking HTTP, the Ghostty terminal, Luau panels (its C++ needs the WASI SDK on
+# the web) and libc. The web build (`src/web.rs`) reaches the server through the browser instead.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rune-luau = { workspace = true, features = ["serde"] }
+ureq = { version = "3", features = ["json"] }
+libc = "0.2"
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "483ea3d5247b214060da58ef6037a95f30ae89fb", features = ["png"] }
+
+# `webgl`: browsers without WebGPU (or a page served over plain HTTP off localhost) fall back to it.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rune = { workspace = true, features = ["webgl"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Location", "XmlHttpRequest", "RequestInit", "Response", "ReadableStream", "ReadableStreamDefaultReader"] }
 
 [features]
 hot = ["rune/hot"]

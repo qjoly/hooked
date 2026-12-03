@@ -1,13 +1,22 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
 use ureq::config::ConfigBuilder;
+#[cfg(not(target_arch = "wasm32"))]
 use ureq::http::Response;
+#[cfg(not(target_arch = "wasm32"))]
 use ureq::typestate::AgentScope;
+#[cfg(not(target_arch = "wasm32"))]
 use ureq::{Agent, Body};
 
+#[cfg(target_arch = "wasm32")]
+pub use crate::web::Reply;
+
+#[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_BASE: &str = "http://localhost:4123";
 
 /// The address saved in Settings → This app → Server, kept here so that every worker thread reads
@@ -23,7 +32,18 @@ pub fn base() -> String {
         .ok()
         .filter(|u| !u.is_empty())
         .or_else(|| SERVER.read().ok().and_then(|s| s.clone()))
-        .unwrap_or_else(|| DEFAULT_BASE.into())
+        .unwrap_or_else(default_base)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn default_base() -> String {
+    DEFAULT_BASE.into()
+}
+
+/// The page's origin, which serves the API too.
+#[cfg(target_arch = "wasm32")]
+fn default_base() -> String {
+    crate::web::origin()
 }
 
 /// Sets (or, with `None`, clears) the address saved in Settings.
@@ -73,15 +93,49 @@ pub fn normalize_server(raw: &str) -> Option<String> {
     })
 }
 
+/// A finished request: the status and the whole body.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Reply {
+    pub status: u16,
+    pub body: String,
+}
+
+/// GET `url`, or POST `body` as JSON to it.
+#[cfg(not(target_arch = "wasm32"))]
+fn send(url: &str, body: Option<Value>, timeout: Duration) -> Result<Reply, String> {
+    let a: Agent = config().timeout_global(Some(timeout)).build().into();
+    let resp = match body {
+        Some(b) => a.post(url).send_json(b),
+        None => a.get(url).call(),
+    }
+    .map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    // ureq caps a body it reads at 10 MB, and a long conversation or a CI log can be larger.
+    let body = resp
+        .into_body()
+        .into_with_config()
+        .limit(u64::MAX)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    Ok(Reply { status, body })
+}
+
+/// The browser has its own timeouts.
+#[cfg(target_arch = "wasm32")]
+fn send(url: &str, body: Option<Value>, _timeout: Duration) -> Result<Reply, String> {
+    crate::web::request(url, body.map(|b| b.to_string()).as_deref())
+}
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+#[cfg(not(target_arch = "wasm32"))]
 fn agent() -> Agent {
-    config()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into()
+    config().timeout_global(Some(TIMEOUT)).build().into()
 }
 
 /// hooked runs on this machine or the LAN, so a proxy from the environment stays out of the way.
 /// A 4xx/5xx comes back as a response: its JSON body says why.
+#[cfg(not(target_arch = "wasm32"))]
 fn config() -> ConfigBuilder<AgentScope> {
     Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(3)))
@@ -120,16 +174,12 @@ pub fn base_of(session: &str) -> String {
 
 pub fn get(path: &str) -> Result<Value, String> {
     let (url, _) = target(path, None)?;
-    read(agent().get(&url).call())
+    read(send(&url, None, TIMEOUT))
 }
 
 /// A read from one given service, whatever the path names: how a remote instance is polled.
 pub fn get_from(base: &str, path: &str) -> Result<Value, String> {
-    let a: Agent = config()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .build()
-        .into();
-    read(a.get(&format!("{base}{path}")).call())
+    read(send(&format!("{base}{path}"), None, Duration::from_secs(8)))
 }
 
 /// What the service says the latest pre-release build is (`GET /api/updates`, docs/updates.md).
@@ -141,6 +191,7 @@ pub fn updates(refresh: bool) -> Result<Value, String> {
 /// Saves what `url` serves into `dest`, and returns its SHA-256 as hex. The file is streamed to
 /// disk and hashed on the way: a build is tens of megabytes. The caller has already checked the
 /// URL is GitHub's: this asks nothing of the hooked service.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn download(url: &str, dest: &std::path::Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     use std::io::Write;
@@ -169,6 +220,16 @@ pub fn download(url: &str, dest: &std::path::Path) -> Result<String, String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
+    let (url, _) = target(path, None)?;
+    match crate::web::bytes(&url)? {
+        (code @ 400.., _) => Err(format!("HTTP {code}")),
+        (_, bytes) => Ok(bytes),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
     let (url, _) = target(path, None)?;
     let resp = success(agent().get(&url).call())?;
@@ -183,28 +244,23 @@ pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
 /// The JSON body whatever the status, for endpoints that explain a refusal in it.
 pub fn post_any(path: &str, body: Value) -> Result<Value, String> {
     let (url, _) = target(path, Some(&body))?;
-    json(
-        agent()
-            .post(&url)
-            .send_json(body)
-            .map_err(|e| e.to_string())?,
-    )
+    json(&send(&url, Some(body), TIMEOUT)?)
 }
 
 pub fn post(path: &str, body: Value) -> Result<Value, String> {
     let (url, remote) = target(path, Some(&body))?;
-    let r = read(agent().post(&url).send_json(body));
+    let r = read(send(&url, Some(body), TIMEOUT));
     if let (Some(base), Ok(v)) = (&remote, &r) {
         crate::remote::store_answer(base, path, v);
     }
     r
 }
 
-fn read(r: Result<Response<Body>, ureq::Error>) -> Result<Value, String> {
-    let resp = r.map_err(|e| e.to_string())?;
-    match resp.status().as_u16() {
+fn read(r: Result<Reply, String>) -> Result<Value, String> {
+    let resp = r?;
+    match resp.status {
         code @ 400.. => {
-            let v = json(resp).unwrap_or(Value::Null);
+            let v = json(&resp).unwrap_or(Value::Null);
             Err(v
                 .get("error")
                 .and_then(Value::as_str)
@@ -212,7 +268,7 @@ fn read(r: Result<Response<Body>, ureq::Error>) -> Result<Value, String> {
                 .unwrap_or_else(|| format!("HTTP {code}")))
         }
         _ => {
-            let v = json(resp)?;
+            let v = json(&resp)?;
             if v.get("ok") == Some(&Value::Bool(false)) {
                 return Err(v
                     .get("error")
@@ -226,6 +282,7 @@ fn read(r: Result<Response<Body>, ureq::Error>) -> Result<Value, String> {
 }
 
 /// The response, or its status as the error when its body is of no use to the caller.
+#[cfg(not(target_arch = "wasm32"))]
 fn success(r: Result<Response<Body>, ureq::Error>) -> Result<Response<Body>, String> {
     let resp = r.map_err(|e| e.to_string())?;
     match resp.status().as_u16() {
@@ -234,15 +291,25 @@ fn success(r: Result<Response<Body>, ureq::Error>) -> Result<Response<Body>, Str
     }
 }
 
-/// ureq caps a body it reads at 10 MB, and a long conversation or a CI log can be larger.
-fn json(resp: Response<Body>) -> Result<Value, String> {
-    resp.into_body()
-        .into_with_config()
-        .limit(u64::MAX)
-        .read_json()
-        .map_err(|e| e.to_string())
+fn json(resp: &Reply) -> Result<Value, String> {
+    serde_json::from_str(&resp.body).map_err(|e| e.to_string())
 }
 
+/// The URL a stream at `path` is read from: the web build follows it with
+/// `crate::web::follow`, which can't block like [`follow`].
+#[cfg(target_arch = "wasm32")]
+pub fn stream_url(path: &str) -> Result<String, String> {
+    target(path, None).map(|(url, _)| url)
+}
+
+/// Only the terminal still calls this blocking form on the web, and no terminal opens there
+/// (`crate::ghostty`): the other streams go through `crate::web::follow`.
+#[cfg(target_arch = "wasm32")]
+pub fn follow(_path: &str, _on_data: impl FnMut(&str) -> bool) -> Result<(), String> {
+    Err("no blocking stream on the web".into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn follow(path: &str, mut on_data: impl FnMut(&str) -> bool) -> Result<(), String> {
     let a: Agent = config()
         .timeout_per_read(Some(Duration::from_secs(45)))
@@ -1227,11 +1294,8 @@ pub fn reply(id: &str, text: &str) -> Result<(), String> {
 
 /// Runs a shell block Claude proposed: `on_output` gets the output while the command runs, and
 /// the result is the closing line, which carries `localCommand` when hooked ran it itself.
-pub fn run_command(
-    id: &str,
-    command: &str,
-    mut on_output: impl FnMut(&str),
-) -> Result<Value, String> {
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_command(id: &str, command: &str, on_output: impl FnMut(&str)) -> Result<Value, String> {
     // The service stops a command after 120 s, and a quiet one sends nothing until then.
     let a: Agent = config()
         .timeout_per_read(Some(Duration::from_secs(150)))
@@ -1241,10 +1305,40 @@ pub fn run_command(
     let (url, _) = target("/api/run-command", Some(&body))?;
     let resp = a.post(&url).send_json(body).map_err(|e| e.to_string())?;
     if resp.status().as_u16() >= 400 {
+        return read(send_failed(resp));
+    }
+    let lines = BufReader::new(resp.into_body().into_reader()).lines();
+    command_result(lines.map(|l| l.map_err(|e| e.to_string())), on_output)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn send_failed(resp: Response<Body>) -> Result<Reply, String> {
+    let status = resp.status().as_u16();
+    let body = resp.into_body().read_to_string().unwrap_or_default();
+    Ok(Reply { status, body })
+}
+
+/// The web build gets the output in one piece, once the command is over: a synchronous request
+/// can't stream.
+#[cfg(target_arch = "wasm32")]
+pub fn run_command(id: &str, command: &str, on_output: impl FnMut(&str)) -> Result<Value, String> {
+    let body = json!({ "id": id, "command": command });
+    let (url, _) = target("/api/run-command", Some(&body))?;
+    let resp = send(&url, Some(body), Duration::from_secs(150))?;
+    if resp.status >= 400 {
         return read(Ok(resp));
     }
-    for line in BufReader::new(resp.into_body().into_reader()).lines() {
-        let line = line.map_err(|e| e.to_string())?;
+    let lines = resp.body.lines().map(|l| Ok(l.to_string()));
+    command_result(lines, on_output)
+}
+
+/// Reads `/api/run-command`'s NDJSON lines: output chunks, then a closing `done` line.
+fn command_result(
+    lines: impl Iterator<Item = Result<String, String>>,
+    mut on_output: impl FnMut(&str),
+) -> Result<Value, String> {
+    for line in lines {
+        let line = line?;
         if line.is_empty() {
             continue;
         }

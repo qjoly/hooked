@@ -95,7 +95,7 @@ pub fn group_face<'a>(members: &[&'a Session]) -> &'a Session {
         .expect("a group has at least its mother")
 }
 
-fn local(ms: i64) -> libc::tm {
+fn local(ms: i64) -> fmt::Tm {
     fmt::local_tm(ms / 1000)
 }
 

@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::time::Instant;
+use rune::time::Instant;
 
 use rune::{FrameEncoded, FrameOutcome, Tx};
 use rune_perf::{Config, Frame, Outcome, Recorder};
