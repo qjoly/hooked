@@ -201,12 +201,13 @@ export const folderOp = (op, extra) => jpost('/api/folders', { op, ...extra });
 // `cwd` selects the project: project- and local-scope servers are per-directory.
 // `profile`: the account of a connection profile (its own servers and connectors, plus the servers
 // hooked adds for it) instead of the default account's (providers with the `profiles` capability).
+// `node`: a session of another machine (multi-machine hub): its own config, through /n/<node>.
 // `cached`: the last result at once; `check`: the health check of an engine that lists its config first.
-export const getMcpServers = (cwd, provider, { cached = false, check = false, profile = '' } = {}) => jget('/api/mcp?cwd=' + encodeURIComponent(cwd || '')
+export const getMcpServers = (cwd, provider, { cached = false, check = false, profile = '', node = null } = {}) => jget(apiBase(node) + '/api/mcp?cwd=' + encodeURIComponent(cwd || '')
   + (provider ? '&provider=' + encodeURIComponent(provider) : '') + (cached ? '&cached=1' : '') + (check ? '&check=1' : '')
   + (profile ? '&profile=' + encodeURIComponent(profile) : ''));
 // Trace lens: tool-call spans grouped by turn, and one span's input/result on demand.
-export const mcpAction = (body) => jpost('/api/mcp', body);
+export const mcpAction = (body, node = null) => jpost(apiBase(node) + '/api/mcp', body);
 
 // Signed-in Claude account (top bar avatar/menu) + the `claude auth login`/`logout` actions.
 // `profile`: the account of a connection profile that has one of its own (default: the main one).
