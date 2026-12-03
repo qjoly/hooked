@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   apk:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       # The whole history: the build number is the commit count.
       - uses: actions/checkout@v7
