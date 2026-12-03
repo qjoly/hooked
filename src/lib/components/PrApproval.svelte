@@ -42,7 +42,7 @@
     showDiff = !showDiff;
     if (!showDiff || diff) return;
     try {
-      diff = await getPrApprovalChanges(pr.id);
+      diff = await getPrApprovalChanges(pr.id, pr.session);
       if (diff.changes?.length === 1) openFile = diff.changes[0].file;
     } catch (e) {
       diffError = 'Could not read the changes: ' + e.message;
@@ -52,7 +52,7 @@
   async function act(decision) {
     if (busy) return;
     busy = true; status = '';
-    const res = await answerPrApproval(pr.id, decision, title, body, note);
+    const res = await answerPrApproval(pr.id, decision, title, body, note, pr.session);
     busy = false;
     if (res.ok) setTimeout(() => { loadSessions(); ui.tick++; }, 300);
     else status = (res.data && res.data.error) || ('HTTP ' + res.status);
