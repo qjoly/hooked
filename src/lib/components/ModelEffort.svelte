@@ -3,7 +3,7 @@
   import { MODE_OPTS, shortModel } from '#lib/format.js';
   import { getProviderOptions, getProfiles, getProfileModels } from '#lib/api.js';
   import { data, settings } from '#lib/state.svelte.js';
-  import { filterModelOpts } from '#lib/models.js';
+  import { DEFAULT_EFFORT, filterModelOpts } from '#lib/models.js';
   import { isCompatible, profileModelGroups } from '#lib/profiles.js';
   import { providerInfo, hiddenModelsFor } from '#lib/providers.js';
   import Icon from '#lib/components/Icon.svelte';
@@ -18,7 +18,7 @@
   // `modelOpts`/`effortList`: external lists ([[id, label]], [level]) that replace the provider's.
   // `node`: the machine the session runs (or is launched) on, multi-machine hub; null = this one.
   // Its models, efforts and profiles are that machine's.
-  let { provider = null, node = null, profile = '', model = $bindable('opus'), effort = $bindable('high'), mode = $bindable('default'), compact = false, showMode = false, allowInherit = false, onchange = null, disabled = false, modelOpts = null, effortList = null, modelOptsLabel = null } = $props();
+  let { provider = null, node = null, profile = '', model = $bindable('opus'), effort = $bindable(DEFAULT_EFFORT), mode = $bindable('default'), compact = false, showMode = false, allowInherit = false, onchange = null, disabled = false, modelOpts = null, effortList = null, modelOptsLabel = null } = $props();
   const fire = () => onchange && onchange();
 
   const info = $derived(providerInfo(provider, data.providerList));

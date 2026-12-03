@@ -1112,7 +1112,7 @@ async function claudeToolCatalog(st) {
 function launchSession(opts, cb) {
   // The tools a session gets are decided at its launch: wait for the extensions still loading.
   if (extensionsBooting()) return extensionsReady().then(() => launchSession(opts, cb), () => launchSession(opts, cb));
-  const { resumeId, cwd, prompt, model, effort, worktree, permissionMode, autoApprove, parentKey, groupWith, group, folder, incognito, ephemeral } = opts;
+  const { resumeId, cwd, prompt, model, worktree, permissionMode, autoApprove, parentKey, groupWith, group, folder, incognito, ephemeral } = opts;
   let profileArg = opts.profile;
   let dir = cwd && typeof cwd === 'string' ? cwd : null;
   let id = null;
@@ -1165,6 +1165,11 @@ function launchSession(opts, cb) {
   if (profile.id !== DEFAULT_PROFILE_ID && !capabilitiesOf(provider).profiles) {
     return cb(err400(`connection profiles do not apply to ${(pconf && pconf.label) || provider} sessions`));
   }
+  // A resumed Claude session keeps its own effort unless the caller names one: the CLI does not
+  // restore it (claude-code#66005), so leaving it out silently fell back to another level, and a
+  // different effort also empties the prompt cache. Not on a compatible server, which has none.
+  let effort = opts.effort;
+  if (!effort && id && engine && engine.id === 'claude' && profile.kind !== 'compatible') effort = resolveLaunchForSession(id)?.effort || undefined;
   // Model / effort: the engine's grammar (Claude: a model of the profile's server; pi: `provider/id`
   // refs and thinking levels; an ACP agent: whatever it advertised).
   const argErr = badLaunchArg(engine, 'model', model, { profile }) || badLaunchArg(engine, 'effort', effort, { profile });
