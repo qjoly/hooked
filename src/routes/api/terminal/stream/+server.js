@@ -1,4 +1,5 @@
 import { subscribeTerminal, getTerminal, terminalScrollback } from '#lib/server/core.js';
+import { sseStream } from '#lib/server/sse.js';
 
 // Flux SSE de la sortie d'un terminal.
 //
@@ -18,30 +19,19 @@ export function GET({ url }) {
   const enc = new TextEncoder();
   const frame = (b64) => enc.encode(`data: ${b64}\n\n`);
   const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
-  let unsubscribe;
-  let heartbeat;
-
-  const stream = new ReadableStream({
-    start(controller) {
-      controller.enqueue(enc.encode('retry: 2000\n\n'));
-      const back = terminalScrollback(id);
-      if (back) controller.enqueue(frame(b64(back)));
-      unsubscribe = subscribeTerminal(id, (chunk) => {
-        try {
-          // `null` = le terminal a été fermé : on clôt proprement plutôt que de laisser le client
-          // se reconnecter en boucle sur un id qui n'existe plus.
-          if (chunk === null) { controller.close(); return; }
-          controller.enqueue(frame(b64(chunk)));
-        } catch (_) { if (unsubscribe) unsubscribe(); }
-      });
-      heartbeat = setInterval(() => {
-        try { controller.enqueue(enc.encode(': ping\n\n')); } catch (_) {}
-      }, 15000);
-    },
-    cancel() {
-      if (unsubscribe) unsubscribe();
-      clearInterval(heartbeat);
-    },
+  // Backlog bounded (sse.js): a client too far behind is cut, and gets the scrollback on reconnect.
+  const stream = sseStream((sink) => {
+    sink.send(enc.encode('retry: 2000\n\n'));
+    const back = terminalScrollback(id);
+    if (back) sink.send(frame(b64(back)));
+    const unsubscribe = subscribeTerminal(id, (chunk) => {
+      // `null` = le terminal a été fermé : on clôt proprement plutôt que de laisser le client
+      // se reconnecter en boucle sur un id qui n'existe plus.
+      if (chunk === null) sink.close();
+      else sink.send(frame(b64(chunk)));
+    });
+    const heartbeat = setInterval(() => { sink.send(enc.encode(': ping\n\n')); }, 15000);
+    return () => { unsubscribe(); clearInterval(heartbeat); };
   });
 
   return new Response(stream, {
