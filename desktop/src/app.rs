@@ -483,6 +483,7 @@ impl Hooked {
         crate::perf::set_enabled(
             crate::perf::env_override().unwrap_or(prefs.get("perfDiagnostics").unwrap_or(false)),
         );
+        crate::prlog::set_enabled(prefs.get("prWindowLog").unwrap_or(false));
         let incognito = prefs.get("incognito").unwrap_or(false);
         let usage_view = api::UsageView::from_key(prefs.get::<String>("usageView").as_deref());
         // The address of the service, before anything below talks to it.
