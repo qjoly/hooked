@@ -1611,6 +1611,20 @@ pub fn trace(id: &str) -> Result<Vec<TraceTurn>, String> {
     decode(v.get("turns").cloned().unwrap_or(Value::Array(Vec::new())))
 }
 
+/// A claude.ai artifact a session handed to the user (the `artifacts` extension).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ArtifactLink {
+    pub url: String,
+    pub title: Option<String>,
+}
+
+/// Oldest first.
+pub fn artifacts(id: &str) -> Result<Vec<ArtifactLink>, String> {
+    let v = get(&format!("/api/artifacts?id={}", enc(id)))?;
+    decode(v.get("artifacts").cloned().unwrap_or(Value::Array(Vec::new())))
+}
+
 pub fn trace_tool(id: &str, tool: &str) -> Result<(String, String), String> {
     let v = get(&format!(
         "/api/session/trace?id={}&tool={}",

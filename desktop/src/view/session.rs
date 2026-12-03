@@ -55,6 +55,8 @@ pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         // Until `ensure_lens` falls back, an extension switched off shows Converse.
         Lens::Trace if !s.lens_on(Lens::Trace) => converse(s, d, k, layer),
         Lens::Trace => super::lenses::trace(s, k),
+        Lens::Artifacts if !s.lens_on(Lens::Artifacts) => converse(s, d, k, layer),
+        Lens::Artifacts => super::artifacts::view(s, k, layer),
     };
     // No shell for a session of a remote hooked instance: it would open on this machine.
     let shell = d.session.remote.is_none();
@@ -818,6 +820,12 @@ fn lenses(s: &Hooked, d: &Detail, k: &Kit) -> El {
             s.lens_on(Lens::Trace)
                 .then(|| tab("lens-trace", &icons::ACTIVITY, "Trace", "5", 0, Lens::Trace)),
         )
+        // Only once the session has produced one: most never do.
+        .children({
+            let n = s.session_artifacts().len();
+            (s.lens_on(Lens::Artifacts) && n > 0)
+                .then(|| tab("lens-artifacts", &icons::IMAGE, "Artifacts", "6", n, Lens::Artifacts))
+        })
 }
 
 pub(super) fn hash_of(v: impl Hash) -> u64 {

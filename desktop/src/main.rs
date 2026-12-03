@@ -4,6 +4,7 @@
 mod account;
 mod api;
 mod app;
+mod artifacts;
 mod coderun;
 mod extensions;
 mod extview;
@@ -43,6 +44,7 @@ mod terminal;
 mod update;
 mod tray;
 mod view;
+mod webview;
 
 use std::time::Duration;
 
@@ -174,6 +176,7 @@ fn on_key(s: &mut Hooked, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "3" => Some(Lens::Review),
             "4" => Some(Lens::Mcp),
             "5" => Some(Lens::Trace),
+            "6" => Some(Lens::Artifacts),
             _ => None,
         };
         if let Some(l) = lens.filter(|l| s.lens_on(*l)) {
@@ -209,6 +212,8 @@ fn poll(s: &mut Hooked, clock: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= s.ensure_lens();
+    s.poll_artifacts();
+    s.sync_webview();
     s.stash_review_place();
     s.poll_threads(now, tx);
     changed |= s.fit_review();
