@@ -38,7 +38,7 @@ beforeAll(async () => {
   await (await import('./bundledSettings.mjs')).registerBundledSettings();
 });
 // Core flags added after the capture (multiple machines, access control): absent from it, off by default.
-const ADDED_FLAGS = ['multiMachineDrive', 'accessControl'];
+const ADDED_FLAGS = ['multiMachineDrive', 'accessControl', 'proxyAuth'];
 const asCaptured = (k, v) => (k === 'featureFlags' && v && typeof v === 'object'
   ? Object.fromEntries(Object.entries(v).filter(([f, on]) => !(ADDED_FLAGS.includes(f) && on === false)))
   : v);
@@ -80,7 +80,7 @@ describe('an extension switched off', () => {
     expect(off).not.toHaveProperty('warmup');
     expect(off).not.toHaveProperty('prGate');
     expect(off.worktrees).toEqual({ location: '/wt', autoName: true, nameInstructions: '' });
-    expect(off.featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false });
+    expect(off.featureFlags).toEqual({ dockActions: false, multiMachineDrive: false, accessControl: false, proxyAuth: false });
     expect(S.readSettings()).toEqual(off);
     expect(disk().warmup).toMatchObject({ enabled: true, at: '07:00', mode: 'fixed' });
     expect(disk().worktrees.cleanup).toEqual({ onArchive: true, inactiveDays: 3 });
@@ -92,13 +92,13 @@ describe('an extension switched off', () => {
     expect(after).not.toHaveProperty('warmup');
     expect(disk().warmup.enabled).toBe(true);
     expect(disk().prGate).toBe(false);
-    expect(disk().featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, showPanels: true });
+    expect(disk().featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, proxyAuth: false, showPanels: true });
     expect(disk().worktrees).toMatchObject({ location: '/wt2', cleanup: { onArchive: true, inactiveDays: 3 } });
 
     const on = S.writeSettings({ extensions: { warmup: true, 'worktree-cleanup': true, panels: true, 'pr-gate': true } });
     expect(on.warmup).toMatchObject({ enabled: true, at: '07:00', mode: 'fixed' });
     expect(on.worktrees.cleanup).toEqual({ onArchive: true, inactiveDays: 3 });
-    expect(on.featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, showPanels: true });
+    expect(on.featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, proxyAuth: false, showPanels: true });
     expect(on.prGate).toBe(false);
   });
 
@@ -118,7 +118,7 @@ describe('an extension switched off', () => {
   it('a client with a view from before the extension was on does not reset its nested key', () => {
     reset({ worktrees: { cleanup: { onArchive: true, inactiveDays: 5 } }, featureFlags: { showPanels: true } });
     expect(S.writeSettings({ worktrees: { location: '/x' } }).worktrees.cleanup).toEqual({ onArchive: true, inactiveDays: 5 });
-    expect(S.writeSettings({ featureFlags: { dockActions: true } }).featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, showPanels: true });
+    expect(S.writeSettings({ featureFlags: { dockActions: true } }).featureFlags).toEqual({ dockActions: true, multiMachineDrive: false, accessControl: false, proxyAuth: false, showPanels: true });
   });
 
   it('leaves navTabs unwritten until set, so the default follows the extensions loaded', () => {

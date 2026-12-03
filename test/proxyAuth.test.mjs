@@ -30,10 +30,11 @@ function jwt(claims, { alg = 'RS256', key = rsa.privateKey } = {}) {
 }
 const good = (extra = {}) => ({ iss: ISS, aud: AUD, sub: 'u1', preferred_username: 'max', exp: now() + 300, groups: ['weebo_admin'], ...extra });
 
-let proxy, auth;
+let proxy, auth, settings;
 beforeAll(async () => {
   proxy = await import('../server/proxyAuth.js');
   auth = await import('../server/auth.js');
+  settings = await import('../server/settings.js');
 });
 afterAll(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
 
@@ -81,15 +82,30 @@ describe('authenticate with proxy auth', () => {
     const url = 'http://localhost:4123/api/sessions';
     return { url: new URL(url), request: new Request(url, { headers }), getClientAddress: () => '10.0.0.5' };
   };
-  const on = () => {
+  const flag = (proxyAuth) => settings.writeSettings({ featureFlags: { ...settings.readSettings().featureFlags, proxyAuth } });
+  const configure = () => {
     fs.writeFileSync(KEY_FILE, rsa.publicKey.export({ type: 'spki', format: 'pem' }));
     process.env.HOOKED_PROXY_AUTH_KEY_FILE = KEY_FILE;
     process.env.HOOKED_PROXY_AUTH_ISSUER = ISS;
     process.env.HOOKED_PROXY_AUTH_AUDIENCE = AUD;
   };
-  afterEach(() => { for (const k of ENV) delete process.env[k]; });
+  const on = () => { configure(); flag(true); };
+  afterEach(() => { for (const k of ENV) delete process.env[k]; flag(false); });
 
   it('is off without a key file: the header proves nothing', async () => {
+    expect(await auth.authenticate(ev({ 'x-auth-request-access-token': jwt(good()) }), 'login')).toBeNull();
+  });
+
+  it('is off while the proxyAuth feature flag is off, even fully configured', async () => {
+    configure();
+    flag(false);
+    expect(await auth.authenticate(ev({ 'x-auth-request-access-token': jwt(good()) }), 'login')).toBeNull();
+    flag(true);
+    expect(await auth.authenticate(ev({ 'x-auth-request-access-token': jwt(good()) }), 'login')).toMatchObject({ via: 'proxy' });
+  });
+
+  it('is off with the flag on but no key file', async () => {
+    flag(true);
     expect(await auth.authenticate(ev({ 'x-auth-request-access-token': jwt(good()) }), 'login')).toBeNull();
   });
 

@@ -3,7 +3,8 @@
  * Traefik forwardAuth, for one), trusted only as a JWT whose signature, issuer, audience and expiry
  * check out against a key hooked holds. A request without it, or with one that does not verify,
  * falls back to hooked's own credentials (bearer, cookie): the login page then asks for the
- * password. Off unless HOOKED_PROXY_AUTH_KEY_FILE is set.
+ * password. Off unless HOOKED_PROXY_AUTH_KEY_FILE is set and the proxyAuth feature flag is on
+ * (settings.json featureFlags.proxyAuth, checked by server/auth.js: authenticate).
  *
  *   HOOKED_PROXY_AUTH_KEY_FILE   PEM public key or certificate of the issuer's signing key
  *   HOOKED_PROXY_AUTH_ISSUER     the `iss` the token must carry (required)
