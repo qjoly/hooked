@@ -348,15 +348,22 @@ function finish(entry, exitCode) {
 // `profile`: log in as the account of that connection profile. An MCP server's credentials live with
 // the account (in its own Keychain item or credentials file), so each account signs in on its own.
 export async function startLogin(cwd, name, profile = null) {
+  if (!name || typeof name !== 'string') throw new Error('name required');
+  const scope = await mcpScope(profile);
+  return startPtyLogin({ bin: claudeBin(), args: ['mcp', 'login', name, '--no-browser'], cwd, env: scope.env, name });
+}
+
+// Runs any CLI login flow under a PTY and tracks it in the login registry, so the lens drives it
+// the same way (poll, paste back, cancel) whatever the CLI. Used by `pi mcp login` (server/piMcp.js).
+export async function startPtyLogin({ bin, args, cwd, env, name }) {
   const dir = validCwd(cwd);
   if (!name || typeof name !== 'string') throw new Error('name required');
   for (const [id, e] of logins) if (e.done && Date.now() - e.startedAt > 5 * 60_000) logins.delete(id);
   if (logins.size >= MAX_LOGINS) throw new Error('too many logins in flight');
   const pty = await loadPty();
-  const scope = await mcpScope(profile);
   const id = crypto.randomUUID();
-  const child = pty.spawn(claudeBin(), ['mcp', 'login', name, '--no-browser'], {
-    name: 'xterm-256color', cols: 120, rows: 40, cwd: dir, env: scope.env,
+  const child = pty.spawn(bin, args, {
+    name: 'xterm-256color', cols: 120, rows: 40, cwd: dir, env,
   });
   const entry = { id, name, cwd: dir, child, buf: '', url: null, done: false, exitCode: null, startedAt: Date.now() };
   entry.timer = setTimeout(() => { try { child.kill(); } catch (_) {} finish(entry, -1); }, LOGIN_TIMEOUT_MS);
