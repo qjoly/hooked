@@ -149,12 +149,24 @@ export function toggleIncognitoMode() {
 // Every session belongs to one group; a lone session is an implicit one-member group. A group is
 // identified by its MOTHER: children carry `groupOf: motherId`, ordered by `groupAt`.
 export function groupMotherOf(id) { return (ui.meta[id] && ui.meta[id].groupOf) || id; }
-// Mother first, then the children in join order (ids — members may be missing from data.sessions).
+// Mother first, then the children depth-first, siblings in join order (ids — members may be
+// missing from data.sessions). `groupParent` nests a child under another member.
 export function groupMemberIds(motherId) {
-  const kids = Object.keys(ui.meta)
-    .filter((k) => ui.meta[k].groupOf === motherId)
-    .sort((a, b) => (ui.meta[a].groupAt || 0) - (ui.meta[b].groupAt || 0));
-  return [motherId, ...kids];
+  const byParent = new Map();
+  for (const k of Object.keys(ui.meta)) {
+    const e = ui.meta[k];
+    if (e.groupOf !== motherId) continue;
+    const p = e.groupParent || motherId;
+    if (!byParent.has(p)) byParent.set(p, []);
+    byParent.get(p).push(k);
+  }
+  const out = [];
+  const walk = (id) => {
+    out.push(id);
+    for (const k of (byParent.get(id) || []).sort((a, b) => (ui.meta[a].groupAt || 0) - (ui.meta[b].groupAt || 0))) walk(k);
+  };
+  walk(motherId);
+  return out;
 }
 // Session objects of `id`'s group (mother first), limited to known sessions.
 export function groupSessions(id) {
@@ -165,7 +177,8 @@ export function isGrouped(id) { return groupSessions(id).length > 1; }
 // Folds a session list into groups — the unit every list panel renders. Order is preserved: a
 // group ranks where its first member in `list` ranked (so a pre-sorted list yields groups sorted
 // by their most pressing member). The mother always heads her group, even when she's not in
-// `list` herself (filtered out, archived…) while a child is. → [{ key, mother, children, all }]
+// `list` herself (filtered out, archived…) while a child is. `depth` maps each child to its nesting
+// level, counting only the ancestors present in `list`. → [{ key, mother, children, all, depth }]
 export function groupUnits(list) {
   const byId = new Map(data.sessions.map((x) => [x.id, x]));
   const buckets = new Map();
@@ -178,7 +191,12 @@ export function groupUnits(list) {
     const mother = byId.get(m) || members[0];
     const inList = new Set(members.map((x) => x.id));
     const children = groupMemberIds(m).filter((k) => k !== mother.id && inList.has(k)).map((k) => byId.get(k));
-    return { key: m, mother, children, all: [mother, ...children] };
+    const depth = new Map(children.map((c) => {
+      let d = 1;
+      for (let p = ui.meta[c.id].groupParent; p && p !== mother.id; p = ui.meta[p]?.groupParent) if (inList.has(p)) d++;
+      return [c.id, d];
+    }));
+    return { key: m, mother, children, all: [mother, ...children], depth };
   });
 }
 // True when every known member of `id`'s group is (effectively) archived.

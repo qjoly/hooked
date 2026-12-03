@@ -213,12 +213,15 @@ Every session belongs to exactly one group. A session on its own is an implicit 
 
 - **A group is identified by its parent session.** Storage is in `session-meta.json`: each child
   carries `groupOf: <parent>` (plus `groupAt`, which orders the children), and the parent carries
-  the optional `groupName`. Groups are one level deep: chains are flattened and cycles dropped on
-  read.
+  the optional `groupName`. `groupOf` always names the top parent (chains are flattened and cycles
+  dropped on read), so a client that only reads `groupOf` (Android, desktop, MCP) sees a flat
+  group. Nesting has no depth limit and lives in `groupParent`, the direct parent when it is
+  another member (absent = child of the top parent). Moving or detaching a session takes its
+  sub-sessions with it; only the sidebar indents the tree.
 - **Automatic MCP link.** The CLI exposes no session id to its MCP servers, so hooked injects
   `HOOKED_LAUNCH_KEY` (the registry entry's `launchKey`) into the env of the `mcp/server.cjs`
-  proxy. `start_session` sends it back as `parentKey`, and `launchSession` puts the new session in
-  the caller's group. This only works when the caller is driven by hooked; a session opened by
+  proxy. `start_session` sends it back as `parentKey`, and `launchSession` nests the new session
+  under the caller. This only works when the caller is driven by hooked; a session opened by
   hand has no key. `start_session` with `group: false` skips the join (the key is still sent, so
   incognito is inherited either way).
 - **MCP tools** `group_sessions`, `ungroup_session`, `set_group_mother`, `rename_group` wrap the
