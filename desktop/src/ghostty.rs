@@ -1,20 +1,17 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use libghostty_vt::color::{Palette, Rgb};
-use libghostty_vt::effect::ClipboardWrite;
+use libghostty_vt::effect::{self, ClipboardWrite};
 use libghostty_vt::key::{self, Key as GKey, Mods};
-use libghostty_vt::kitty::graphics::{self, ImageFormat};
+use libghostty_vt::kitty::graphics::ImageFormat;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::point::{Coordinate, Point};
 use libghostty_vt::render::{
-    CellIterator, CursorVisualStyle, Dirty, ImageIterator, ImageLayer, ImageProtocol, RowIterator,
+    CellIterator, Dirty, ImageIterator, ImageLayer, ImageProtocol, RowIterator,
 };
 use libghostty_vt::screen::CellWide;
 use libghostty_vt::search::Search;
 use libghostty_vt::style::{StyleColor, Underline};
-use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{RenderState, Terminal, mouse, paste};
+use libghostty_vt::terminal::{CursorStyle, ScrollViewport};
+use libghostty_vt::{RenderState, Terminal, mouse, paste, sys};
 use rune::{Color, Key, KeyEvent, PhysicalKeyCode, Span};
 
 pub const FG: Rgb = Rgb {
@@ -83,8 +80,6 @@ fn crop(rgba: &[u8], w: u32, [x, y, cw, ch]: [u32; 4]) -> Vec<u8> {
         })
         .collect()
 }
-
-static PNG_DECODER: std::sync::Once = std::sync::Once::new();
 
 const fn rgb(v: u32) -> Rgb {
     Rgb {
@@ -251,16 +246,48 @@ pub struct CursorAt {
     pub blinking: bool,
 }
 
+/// What the terminal hands over while it parses output, kept until the owner takes it.
+#[derive(Default)]
+struct Effects {
+    /// Answers to the program's queries, which belong on the shell's input.
+    replies: Vec<u8>,
+    bells: u32,
+    /// Texts a program put on the clipboard (OSC 52).
+    clips: Vec<String>,
+}
+
+impl effect::OnPtyWrite for Effects {
+    fn on_pty_write(&mut self, _: &Terminal<'_>, data: &[u8]) {
+        self.replies.extend_from_slice(data);
+    }
+}
+
+impl effect::OnBell for Effects {
+    fn on_bell(&mut self, _: &Terminal<'_>) {
+        self.bells += 1;
+    }
+}
+
+impl effect::OnClipboardWrite for Effects {
+    fn on_clipboard_write<'t>(
+        &mut self,
+        _: &'t Terminal<'_>,
+        write: ClipboardWrite<'t>,
+    ) -> effect::Replied {
+        if let Some(text) = clipboard_text(&write) {
+            self.clips.push(text);
+        }
+        write.reply(Ok(())).finish()
+    }
+}
+
 /// One shell's screen, parsed by Ghostty's VT core and kept as styled lines for Rune.
 pub struct Vt {
-    search: Option<Search<'static, 'static>>,
-    terminal: Terminal<'static, 'static>,
+    search: Option<Search<'static>>,
+    terminal: Terminal<'static>,
     render: RenderState<'static>,
     row_iter: RowIterator<'static>,
     cell_iter: CellIterator<'static>,
-    replies: Rc<RefCell<Vec<u8>>>,
-    bells: Rc<std::cell::Cell<u32>>,
-    clips: Rc<RefCell<Vec<String>>>,
     keys: key::Encoder<'static>,
     pub lines: Vec<Line>,
     pub images: Vec<Placement>,
@@ -283,40 +310,21 @@ pub fn color(c: Rgb) -> Color {
 
 impl Vt {
     pub fn new(cols: u16, rows: u16) -> Option<Vt> {
-        let replies = Rc::new(RefCell::new(Vec::new()));
-        let bells = Rc::new(std::cell::Cell::new(0));
-        let clips = Rc::new(RefCell::new(Vec::new()));
-        PNG_DECODER.call_once(|| {
-            // SAFETY: set once, before any terminal decodes an image.
-            let _ = unsafe {
-                graphics::set_png_decoder(Some(Box::new(graphics::RustPngDecoder::new())))
-            };
-        });
+        // Process-wide: the first terminal installs the decoder, the next ones find it there.
+        let _ = sys::PNG_DECODER.install_with(|| Box::leak(Box::new(sys::RustPngDecoder::new())));
         let mut terminal = Terminal::new(cols, rows).ok()?;
         terminal.resize(cols, rows, CELL_PX.0, CELL_PX.1).ok()?;
-        terminal.set_kitty_image_storage_limit(IMAGE_STORAGE).ok()?;
         terminal
-            .on_clipboard_write({
-                let clips = Rc::clone(&clips);
-                move |_, w| {
-                    if let Some(text) = clipboard_text(&w) {
-                        clips.borrow_mut().push(text);
-                    }
-                    w.reply(Ok(()), false);
-                }
-            })
+            .set_kitty_image_storage_limit(Some(IMAGE_STORAGE))
             .ok()?;
         terminal
-            .on_bell({
-                let bells = Rc::clone(&bells);
-                move |_| bells.set(bells.get() + 1)
-            })
-            .ok()?;
-        terminal
-            .on_pty_write({
-                let replies = Rc::clone(&replies);
-                move |_, bytes| replies.borrow_mut().extend_from_slice(bytes)
-            })
+            .register_effects(Effects::default())
+            .ok()?
+            .with_on_clipboard_write()
+            .ok()?
+            .with_on_bell()
+            .ok()?
+            .with_on_pty_write()
             .ok()?;
         terminal.set_scrollback_max_lines(Some(SCROLLBACK)).ok()?;
         terminal.set_default_fg_color(Some(FG)).ok()?;
@@ -327,9 +335,6 @@ impl Vt {
             render: RenderState::new().ok()?,
             row_iter: RowIterator::new().ok()?,
             cell_iter: CellIterator::new().ok()?,
-            replies,
-            bells,
-            clips,
             keys: key::Encoder::new().ok()?,
             lines: Vec::new(),
             images: Vec::new(),
@@ -354,7 +359,13 @@ impl Vt {
     pub fn write(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.terminal.vt_write(bytes);
         self.refresh();
-        std::mem::take(&mut *self.replies.borrow_mut())
+        self.effects()
+            .map(|e| std::mem::take(&mut e.replies))
+            .unwrap_or_default()
+    }
+
+    fn effects(&mut self) -> Option<&mut Effects> {
+        self.terminal.effect_handler_mut().ok()
     }
 
     /// Looks for `needle` across the scrollback and selects the newest match; returns
@@ -365,37 +376,33 @@ impl Vt {
             return (0, None);
         }
         if self.search.is_none() {
-            self.search = Search::new(&mut self.terminal).ok();
+            self.search = Search::new(&self.terminal).ok();
         }
         let Some(search) = self.search.as_mut() else {
             return (0, None);
         };
         let _ = search.set_needle(&mut self.terminal, needle.as_bytes());
-        let _ = search.run(&mut self.terminal);
-        let _ = search.select_next(&mut self.terminal);
-        let found = (
-            search.total_matches().unwrap_or(0),
-            search.selected_index().ok().flatten(),
-        );
-        self.refresh();
-        found
+        self.select_match(true)
     }
 
     /// The next match toward older output (`older`) or newer, scrolling to it.
     pub fn search_step(&mut self, older: bool) -> (usize, Option<usize>) {
+        self.select_match(older)
+    }
+
+    /// Catches the search up with the screen and moves the selection one match.
+    fn select_match(&mut self, older: bool) -> (usize, Option<usize>) {
         let Some(search) = self.search.as_mut() else {
             return (0, None);
         };
-        let _ = search.run(&mut self.terminal);
-        let _ = if older {
-            search.select_next(&mut self.terminal)
+        let _ = search.run(&self.terminal);
+        let selected = if older {
+            search.select_next(&self.terminal)
         } else {
-            search.select_prev(&mut self.terminal)
+            search.select_prev(&self.terminal)
         };
-        let found = (
-            search.total_matches().unwrap_or(0),
-            search.selected_index().ok().flatten(),
-        );
+        let index = selected.ok().flatten().and_then(|m| m.index().ok());
+        let found = (search.total_matches().unwrap_or(0), index);
         self.refresh();
         found
     }
@@ -407,7 +414,7 @@ impl Vt {
     /// Bells rung since the last call.
     /// The last text a program put on the clipboard (OSC 52) since the previous call.
     pub fn take_clipboard(&mut self) -> Option<String> {
-        let mut clips = self.clips.borrow_mut();
+        let clips = &mut self.effects()?.clips;
         let last = clips.pop();
         clips.clear();
         last
@@ -432,23 +439,18 @@ impl Vt {
                 y: u32::try_from(y).unwrap_or(u32::MAX),
             }))
         };
-        let sel = Selection::new(at(a).ok()?, at(b).ok()?, false);
-        self.terminal.set_selection(Some(&sel)).ok()?;
-        let text = Formatter::new_selection(&self.terminal)
-            .ok()
-            .flatten()
-            .and_then(|mut f| {
-                f.set_format(Format::Plain)
-                    .ok()?
-                    .set_unwrap(true)
-                    .ok()?
-                    .set_trim(true)
-                    .ok()?;
-                let bytes = f.format_alloc(None).ok()?;
-                Some(String::from_utf8_lossy(&bytes).into_owned())
-            });
-        let _ = self.terminal.set_selection(None);
-        text
+        let sel = Selection::new(&self.terminal, at(a).ok()?, at(b).ok()?, false);
+        let mut f = Formatter::new(&self.terminal).ok()?;
+        f.set_format(Format::Plain)
+            .ok()?
+            .set_unwrap(true)
+            .ok()?
+            .set_trim(true)
+            .ok()?
+            .set_selection(Some(sel))
+            .ok()?;
+        let bytes = f.format_alloc(None).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// The OSC 8 target under a viewport cell.
@@ -505,7 +507,7 @@ impl Vt {
     }
 
     pub fn take_bells(&mut self) -> u32 {
-        self.bells.replace(0)
+        self.effects().map_or(0, |e| std::mem::take(&mut e.bells))
     }
 
     /// `(rows above the viewport, viewport rows, total rows)` when there is scrollback.
@@ -533,12 +535,12 @@ impl Vt {
     }
 
     pub fn scroll(&mut self, rows: isize) {
-        self.terminal.scroll_viewport(ScrollViewport::Delta(rows));
+        let _ = self.terminal.scroll_viewport(ScrollViewport::Delta(rows));
         self.refresh();
     }
 
     pub fn scroll_to_bottom(&mut self) {
-        self.terminal.scroll_viewport(ScrollViewport::Bottom);
+        let _ = self.terminal.scroll_viewport(ScrollViewport::Bottom);
         self.refresh();
     }
 
@@ -570,11 +572,11 @@ impl Vt {
         {
             let shape = match snapshot
                 .cursor_visual_style()
-                .unwrap_or(CursorVisualStyle::Block)
+                .unwrap_or(CursorStyle::Block)
             {
-                CursorVisualStyle::Bar => CursorShape::Bar,
-                CursorVisualStyle::Underline => CursorShape::Underline,
-                CursorVisualStyle::BlockHollow => CursorShape::Hollow,
+                CursorStyle::Bar => CursorShape::Bar,
+                CursorStyle::Underline => CursorShape::Underline,
+                CursorStyle::BlockHollow => CursorShape::Hollow,
                 _ => CursorShape::Block,
             };
             let c = colors.as_ref().and_then(|c| c.cursor).unwrap_or(fg);
@@ -591,7 +593,7 @@ impl Vt {
             self.image_gen = image_gen;
             let mut images = Vec::new();
             let mut keep = std::collections::HashSet::new();
-            if let (Ok(mut list), Ok(Some(store))) = (
+            if let (Ok(mut list), Ok(store)) = (
                 self.image_iter.update(&snapshot),
                 self.terminal.kitty_graphics(),
             ) {
