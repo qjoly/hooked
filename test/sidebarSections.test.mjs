@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { sectionOf, snoozePresets, wakeLabel } from '../src/lib/sidebarSections.js';
+import { sectionOf, snoozePresets, wakeLabel, sessionAfter } from '../src/lib/sidebarSections.js';
 
 const s = (id, state, extra = {}) => ({ id, state, ...extra });
 const flags = (archivedIds = [], snoozedIds = []) => ({
@@ -76,5 +76,28 @@ describe('wakeLabel', () => {
     expect(wakeLabel(new Date(2026, 10, 12, 9, 0).getTime(), now)).toBe('tmrw 9:00');
     expect(wakeLabel(new Date(2026, 10, 16, 9, 0).getTime(), now)).toBe('Mon 9:00');
     expect(wakeLabel(new Date(2026, 10, 25, 9, 0).getTime(), now)).toBe('25/11');
+  });
+});
+
+describe('sessionAfter', () => {
+  const order = ['a', 'b', 'c', 'd'];
+
+  it('opens the session listed below the one leaving', () => {
+    expect(sessionAfter(order, 'b', ['b'])).toBe('c');
+  });
+
+  it('falls back to the nearest one above at the end of the list', () => {
+    expect(sessionAfter(order, 'd', ['d'])).toBe('c');
+  });
+
+  it('skips every session leaving with it or already on screen', () => {
+    expect(sessionAfter(order, 'b', ['b', 'c'])).toBe('d');
+    expect(sessionAfter(order, 'c', ['b', 'c', 'd'])).toBe('a');
+  });
+
+  it('gives nothing when the session is not listed or nothing else stays', () => {
+    expect(sessionAfter(order, 'x', ['x'])).toBeNull();
+    expect(sessionAfter(['a'], 'a', ['a'])).toBeNull();
+    expect(sessionAfter([], 'a', ['a'])).toBeNull();
   });
 });

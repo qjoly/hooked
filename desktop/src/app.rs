@@ -10,6 +10,7 @@ use crate::api::{self, Capabilities, Detail, Gauge, LiveSnapshot, Meta, Session}
 use crate::coderun::CodeRun;
 use crate::fmt;
 use crate::lenses::ReviewSource;
+use crate::sections::session_after;
 
 pub static HANDLE: OnceLock<AppHandle<Hooked>> = OnceLock::new();
 
@@ -1682,21 +1683,24 @@ pub fn composer_changed(&mut self) {
         self.load_terms();
     }
 
-    /// Opens the most recently active session not already on screen beside the others.
-    pub fn split_with_recent(&mut self) {
+    /// The most recently active session neither archived nor already on screen.
+    fn most_recent_free(&self) -> Option<String> {
         let shown: Vec<&str> = self
             .selected
             .iter()
             .map(String::as_str)
             .chain(self.splits.iter().map(|p| p.id.as_str()))
             .collect();
-        let mut others: Vec<&Session> = self
-            .sessions
+        self.sessions
             .iter()
             .filter(|x| !shown.contains(&x.id.as_str()) && !self.is_archived(x))
-            .collect();
-        others.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
-        if let Some(id) = others.first().map(|x| x.id.clone()) {
+            .min_by(|a, b| b.last_activity.cmp(&a.last_activity))
+            .map(|x| x.id.clone())
+    }
+
+    /// Opens the most recently active session not already on screen beside the others.
+    pub fn split_with_recent(&mut self) {
+        if let Some(id) = self.most_recent_free() {
             self.open_split(id);
         }
     }
@@ -2488,18 +2492,42 @@ pub fn composer_changed(&mut self) {
     }
 
     pub fn toggle_archive(&mut self, id: &str) {
-        if self.group_of(id).is_none() {
-            let members = self.group_members(id);
-            if members.len() > 1 {
-                for m in members.iter().filter(|m| *m != id) {
-                    let archived = self.meta.get(id).is_some_and(|x| x.archived);
-                    if self.meta.get(m.as_str()).is_some_and(|x| x.archived) == archived {
-                        self.archive_one(m);
-                    }
-                }
+        let archived = self.meta.get(id).is_some_and(|x| x.archived);
+        let ids = if self.group_of(id).is_none() {
+            self.group_members(id)
+        } else {
+            vec![id.to_string()]
+        };
+        // The sidebar keeps the open session listed, so archiving it changed nothing on screen.
+        let leave_open = !archived
+            && self.page == Page::Session
+            && self.selected.as_ref().is_some_and(|x| ids.contains(x));
+        // Read before archiving: the archive moves the open row out of the list.
+        let order = leave_open.then(|| self.sidebar_order());
+        for m in ids.iter().filter(|m| *m != id) {
+            if self.meta.get(m.as_str()).is_some_and(|x| x.archived) == archived {
+                self.archive_one(m);
             }
         }
         self.archive_one(id);
+        if let Some(order) = order {
+            match self.next_after(&order, &ids) {
+                Some(next) => self.open_session(&next),
+                None => self.go_deck(),
+            }
+        }
+    }
+
+    /// Where the open session's archive leads: the row below it, else the one above, else the
+    /// most recently active session.
+    fn next_after(&self, order: &[String], archived: &[String]) -> Option<String> {
+        let open = self.selected.as_deref()?;
+        let leaving: Vec<&str> = archived
+            .iter()
+            .chain(self.splits.iter().map(|p| &p.id))
+            .map(String::as_str)
+            .collect();
+        session_after(order, open, &leaving).or_else(|| self.most_recent_free())
     }
 
     fn archive_one(&mut self, id: &str) {
