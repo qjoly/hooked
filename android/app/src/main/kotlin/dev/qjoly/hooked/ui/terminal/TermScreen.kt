@@ -122,7 +122,7 @@ internal fun TermScreen(deck: TermDeck, t: Term, ime: TermIme, focus: FocusReque
     LaunchedEffect(px, font) {
         if (px.width > 0 && px.height > 0) {
             val (cols, rows) = fitGrid(px.width.toFloat(), px.height.toFloat(), font.cellW, font.cellH, pad)
-            deck.fit(cols, rows)
+            deck.fit(cols, rows, font.cell)
         }
     }
     var bell by remember { mutableStateOf(false) }
