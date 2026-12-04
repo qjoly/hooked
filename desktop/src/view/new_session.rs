@@ -503,7 +503,7 @@ pub fn view(s: &Hooked, k: &Kit, _layer: &mut Vec<El>) -> El {
                 ),
         );
     let placeholder = crate::fmt::keys(&format!(
-        "What should {} do? (⌘Enter to launch)",
+        "What should {} do? (Enter to launch, ⇧Enter for a new line)",
         s.providers.info(&s.new_provider).label
     ));
     let prompt = prompt_field(s, k, &placeholder);
@@ -531,7 +531,7 @@ pub fn view(s: &Hooked, k: &Kit, _layer: &mut Vec<El>) -> El {
             Button::new(if s.sending { "Launching…" } else { "Launch" })
                 .icon(&icons::PLAY)
                 .variant(ButtonVariant::Contrast)
-                .shortcut(crate::fmt::keys("⌘↵"))
+                .shortcut(crate::fmt::keys("↵"))
                 .disabled(
                     s.sending
                         || project.is_empty()
@@ -659,8 +659,12 @@ fn prompt_field(s: &Hooked, k: &Kit, placeholder: &str) -> El {
             true
         })
         .on_input_key(|s: &mut Hooked, ev: &rune::KeyEvent, _| {
-            if ev.key == rune::Key::Enter && ev.mods.cmd {
-                s.launch();
+            // Enter launches, like the session composer; Shift/Alt+Enter insert a new line.
+            if ev.key == rune::Key::Enter && !ev.mods.shift && !ev.mods.alt {
+                let empty = s.new_prompt.text.trim().is_empty() && s.attachments.is_empty();
+                if !s.sending && !empty {
+                    s.launch();
+                }
                 return true;
             }
             false
