@@ -2105,61 +2105,178 @@ code.path { color: var(--muted); font-size: var(--t-micro); word-break: break-al
 /* éditeur modèle/effort sur une session live (à la suite du sélecteur de mode) */
 
 
-/* ---------- écran « nouvelle session » (chat plein écran) ---------- */
+/* ---------- New session screen ("composer first") ---------- */
 .newsession { flex: 1 1 auto; overflow-y: auto; display: flex; justify-content: center; padding: var(--space-28); }
-.ns-inner { width: 100%; max-width: 920px; margin: auto; container-type: inline-size; }
-.ns-title { font-family: var(--font-display); font-size: var(--t-display); line-height: var(--lh-display); font-weight: 750; letter-spacing: -.02em; text-align: center; margin: 0 0 var(--space-6); color: var(--text); }
-.ns-sub { color: var(--muted); font-size: var(--t-ui); line-height: 1.6; text-align: center; margin: 0 0 var(--space-22); }
-/* Écran « nouvelle session » : pas de transcript derrière → ni dock collé, ni fondu. */
-.newsession .composer-dock { position: relative; bottom: auto; margin-top: 0; background: none; }
+.ns-inner { width: 100%; max-width: 820px; margin: auto; container-type: inline-size; }
+.ns-title { font-family: var(--font-display); font-size: var(--t-display); line-height: var(--lh-display); font-weight: 750; letter-spacing: -.03em; text-align: center; margin: 0 0 var(--space-18); color: var(--text); }
+/* No transcript behind it: no sticky dock and no fade. */
+.newsession .composer-dock { position: relative; bottom: auto; margin-top: 0; background: none; padding-bottom: 0; }
 .newsession .composer-dock::before { display: none; }
-.ns-grid { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 0 var(--space-22); align-items: start; }
-.ns-col { min-width: 0; }
-.ns-options { display: flex; flex-direction: column; gap: var(--space-8); }
-/* provider picker on the New session screen (one pill per enabled provider, cf. #lib/providers.js) */
-.ns-provider { display: flex; gap: var(--space-6); flex-wrap: wrap; }
-.ns-prov-btn { cursor: pointer; opacity: .65; }
-.ns-prov-btn.on { opacity: 1; border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
-.ns-prov-btn.colored.on { border-color: var(--prov); background: color-mix(in srgb, var(--prov) 14%, transparent); }
-.ns-pi-opts { display: flex; flex-direction: column; gap: var(--space-6); }
-.ns-pi-opts .lf-input { width: 100%; }
+
+/* The composer as one card: text area on top, a bar of chips under a hairline. */
+.composer.has-bar { display: flex; flex-direction: column; gap: 0; padding: 0; border-radius: var(--radius-16); }
+.composer.has-bar textarea { padding: var(--space-18) var(--space-20) var(--space-10); min-height: 108px; max-height: 320px; font-size: var(--t-body); }
+.composer.has-bar .img-tray { padding: 0 var(--space-20) var(--space-10); }
+.composer-bar {
+  display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-6); min-width: 0;
+  padding: var(--space-10) var(--space-12); border-top: 1px solid var(--border);
+}
+.composer-bar-sp { flex: 1 1 0; }
+.composer-bar .composer-actions { align-items: center; flex: none; }
+/* One line on a wide card: chips shrink and ellipsize. A narrow one wraps instead. */
+.composer-bar > * { min-width: 0; }
+@container (max-width: 640px) { .composer-bar { flex-wrap: wrap; } }
+.composer-bar .reply-mic { width: 34px; height: 34px; border-radius: var(--radius-pill); background: var(--bg3); }
+.composer-bar .reply-send {
+  height: 34px; padding: 0 var(--space-8) 0 var(--space-16); border-radius: var(--radius-pill); font-size: var(--t-ui);
+  display: inline-flex; align-items: center; gap: var(--space-8);
+}
+.send-kbd {
+  font: 11px/1 var(--mono); padding: var(--space-3) var(--space-5); border-radius: var(--radius-4);
+  background: color-mix(in srgb, currentColor 16%, transparent); color: inherit; border: none;
+}
+.composer-foot.bare { display: none; }
+.has-bar ~ .composer-foot { margin-top: var(--space-8); }
+
+/* Chips of the bar */
+.ns-chip {
+  position: relative; display: inline-flex; align-items: center; gap: var(--space-6); max-width: 260px; min-width: 0; flex: 0 1 auto;
+  height: 30px; padding: 0 var(--space-9); border-radius: var(--radius-pill);
+  background: var(--bg3); border: 1px solid transparent; color: var(--text);
+  font: inherit; font-size: var(--t-ui); font-weight: 600; white-space: nowrap; cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.ns-chip:hover { border-color: var(--border2); }
+.ns-chip:focus-visible, .ns-chip:has(.ns-chip-sel:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ns-chip[aria-expanded="true"] { border-color: var(--accent); }
+.ns-chip > svg { flex: none; }
+.ns-chip-txt { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ns-chip-sub { color: var(--muted); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.ns-chip .ns-caret { color: var(--muted); margin-right: calc(-1 * var(--space-2)); }
+/* A native <select> laid over the chip: the chip shows a short label, the browser does the menu. */
+.ns-chip-sel { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font: inherit; }
+.ns-chip-proj { background: var(--pbg); }
+.ns-chip-proj .ns-chip-txt { color: var(--text); }
+.ns-prov-dot { width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--prov, var(--muted)); flex: none; }
+.ns-toggle { flex: none; background: transparent; border: 1px dashed var(--border2); color: var(--muted); }
+.ns-toggle:hover { color: var(--text); }
+.ns-toggle.on { background: var(--accent-soft); border: 1px solid var(--accent); color: var(--text); }
+
+/* Popovers anchored under a chip */
+.ns-popwrap { position: relative; display: inline-flex; min-width: 0; flex: 0 1 auto; }
+.ns-popwrap > .ns-chip { max-width: 100%; }
+.ns-pop {
+  position: absolute; left: 0; top: calc(100% + var(--space-8)); z-index: 30;
+  background: var(--surface); border: 1px solid var(--border2); border-radius: var(--radius-14);
+  box-shadow: var(--shadow); padding: var(--space-6);
+}
+.ns-pop-proj { width: 360px; }
+.ns-pop-model { min-width: 260px; display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-10); }
+.ns-pop-model .me-inline { flex-direction: column; align-items: stretch; gap: var(--space-6); }
+.ns-pop-model .me-pill select { flex: 1 1 auto; min-width: 0; }
+.ns-pop-field { display: flex; flex-direction: column; gap: var(--space-4); font-size: var(--t-micro); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.ns-pop-field .lf-input { width: 100%; text-transform: none; letter-spacing: normal; font-weight: 500; }
+.ns-pop-search {
+  display: flex; align-items: center; gap: var(--space-8); padding: var(--space-6) var(--space-10);
+  border-radius: var(--radius-8); background: var(--bg3); color: var(--muted); margin-bottom: var(--space-4);
+}
+.ns-pop-search input, .ns-pop-search input:focus { flex: 1 1 auto; min-width: 0; border: none; background: transparent; color: var(--text); font: inherit; font-size: var(--t-ui); outline: none; box-shadow: none; padding: var(--space-2) 0; }
+.ns-pop-search:focus-within { box-shadow: 0 0 0 1px var(--accent); }
+.ns-pop-list { max-height: 380px; overflow-y: auto; }
+.ns-pop-group { padding: var(--space-8) var(--space-8) var(--space-4); font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.ns-pop-sep { height: 1px; background: var(--border); margin: var(--space-6) var(--space-4); }
+.ns-pop-row { display: flex; align-items: center; gap: var(--space-10); padding: var(--space-6) var(--space-8); border-radius: var(--radius-8); cursor: pointer; }
+.ns-pop-row:hover, .ns-pop-row:focus-visible { background: var(--bg2); outline: none; }
+.ns-pop-row.sel { background: var(--accent-soft); }
+.ns-pop-row.muted .pn { color: var(--muted); font-weight: 500; }
+.ns-pop-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.ns-pop-main .pn { font-size: var(--t-ui); font-weight: 650; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ns-pop-main .pp { font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ns-pop-row .lf-star { opacity: 0; }
+.ns-pop-row:hover .lf-star, .ns-pop-row:focus-within .lf-star, .ns-pop-row .lf-star.on { opacity: 1; }
+.ns-fchip { width: 26px; height: 26px; border-radius: var(--radius-7); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+/* "N live": a working state pill (label + disc + hue). */
+.ns-live {
+  display: inline-flex; align-items: center; gap: var(--space-5); flex: none;
+  padding: var(--space-2) var(--space-8) var(--space-2) var(--space-6); border-radius: var(--radius-pill);
+  background: rgba(var(--info-rgb), .14); color: var(--working-ink); font-size: var(--t-micro); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.ns-live-dot { width: 7px; height: 7px; border-radius: var(--radius-round); background: var(--working); }
+
+/* Secondary fields inside the card, under the bar (worktree base / branch, a typed folder). */
+.ns-sub-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8);
+  padding: var(--space-8) var(--space-14) var(--space-10); border-top: 1px dashed var(--border); color: var(--muted);
+}
+.ns-sub-row .ns-custom { flex: 1 1 260px; margin: 0; font-family: var(--mono); font-size: var(--t-ui); padding: var(--space-5) var(--space-8); }
+.ns-wt-field { display: inline-flex; align-items: center; gap: var(--space-6); font-size: var(--t-meta); color: var(--muted); white-space: nowrap; }
+.ns-wt-field .lf-input { font-family: var(--mono); font-size: var(--t-ui); padding: var(--space-5) var(--space-8); width: 200px; }
+.ns-wt-err { display: inline-flex; align-items: center; gap: var(--space-6); font-size: var(--t-meta); color: var(--warn); }
 .ns-pi-loading { color: var(--muted); font-size: var(--t-micro); }
-.ns-options .lf-label { margin-bottom: 0; }
-.ns-options .me-inline { flex-direction: column; align-items: stretch; }
-.ns-options .me-pill select { flex: 1 1 auto; min-width: 0; }
-@container (max-width: 640px) { .ns-grid { grid-template-columns: minmax(0, 1fr); } }
+.ns-browse {
+  flex: 0 0 auto; white-space: nowrap; padding: var(--space-5) var(--space-12); border-radius: var(--radius-pill);
+  border: 1px solid var(--border2); background: var(--bg3); color: var(--text);
+  font-weight: 600; font-size: var(--t-ui); cursor: pointer;
+}
+.ns-browse:hover { border-color: var(--accent); }
+
+/* Target line under the card */
+.ns-target { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-4) var(--space-8); margin: var(--space-10) var(--space-6) 0; font-size: var(--t-meta); color: var(--muted); min-height: 18px; }
+.ns-target .mono { font-family: var(--mono); font-size: var(--t-micro); }
+.ns-target .sep { opacity: .45; }
+.ns-target-branch { display: inline-flex; align-items: center; gap: var(--space-4); }
+
 /* "Fable quota spent" banner: the default model was rolled back to Opus (cf.
-   defaultModelForQuota) — say so, otherwise the selector would look like it ignores the settings. */
+   defaultModelForQuota). Say so, otherwise the selector would look like it ignores the settings. */
 .ns-quota {
   display: flex; align-items: flex-start; gap: var(--space-8); margin: var(--space-12) var(--space-4) 0;
   padding: var(--space-8) var(--space-11); border-radius: var(--radius-10); font-size: var(--t-ui); line-height: 1.45;
   border: 1px solid rgba(var(--warn-rgb), .35); background: rgba(var(--warn-rgb), .1); color: var(--text);
 }
 .ns-quota b { font-weight: 650; }
-.ns-custom-row { display: flex; gap: var(--space-8); margin-top: var(--space-10); }
-.ns-custom-row .ns-custom { margin-top: 0; flex: 1 1 auto; }
-.ns-browse {
-  flex: 0 0 auto; white-space: nowrap; padding: 0 var(--space-14); border-radius: var(--radius-10);
-  border: 1px solid var(--border2); background: var(--bg3); color: var(--accent);
-  font-weight: 600; font-size: var(--t-ui); cursor: pointer;
-}
-.ns-browse:hover:not(:disabled) { background: var(--bg2); border-color: var(--accent-d); }
-.ns-browse:disabled { opacity: 0.6; cursor: default; }
-.ns-watch { margin: var(--space-14) var(--space-4) 0; font-size: var(--t-ui); color: var(--accent-d); font-family: var(--mono); }
-.ns-group { display: flex; align-items: center; gap: var(--space-6); margin: 0 var(--space-4) var(--space-10); font-size: var(--t-ui); color: var(--muted); }
+.ns-watch { margin: var(--space-12) var(--space-6) 0; font-size: var(--t-ui); color: var(--accent-d); font-family: var(--mono); }
+.ns-group { display: flex; align-items: center; justify-content: center; gap: var(--space-6); margin: 0 var(--space-4) var(--space-12); font-size: var(--t-ui); color: var(--muted); }
 .ns-group b { color: var(--text); }
-.ns-worktree { cursor: pointer; user-select: none; }
-.ns-prompts { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; margin: 0 var(--space-4) var(--space-10); }
-.ns-prompt { cursor: pointer; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ns-prompt:hover { color: var(--accent-d); border-color: var(--accent); }
-.ns-prompts-edit { color: var(--muted); display: inline-flex; padding: var(--space-4); }
-.ns-prompts-edit:hover { color: var(--accent-d); }
-.ns-worktree input { margin: 0 var(--space-2) 0 0; cursor: pointer; accent-color: var(--accent-d); }
-.ns-worktree:has(input:checked) { color: var(--text); border-color: var(--accent-d); }
-.ns-wt-row { display: flex; flex-direction: column; gap: var(--space-6); padding-left: var(--space-10); }
-.ns-wt-field { display: flex; align-items: center; gap: var(--space-6); font-size: var(--t-meta); color: var(--muted); white-space: nowrap; }
-.ns-wt-field .lf-input { font-family: var(--mono); font-size: var(--t-ui); padding: var(--space-5) var(--space-8); }
-.ns-wt-err { display: flex; align-items: center; gap: var(--space-6); font-size: var(--t-meta); color: var(--warn); }
+
+/* Sections under the composer */
+.ns-section { margin-top: var(--space-34); }
+.ns-label { display: flex; align-items: center; gap: var(--space-6); font-size: var(--t-micro); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.ns-prompts-edit { color: var(--muted); display: inline-flex; padding: var(--space-2); border-radius: var(--radius-4); }
+.ns-prompts-edit:hover { color: var(--text); background: var(--bg3); }
+.ns-recent { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-10); }
+.ns-pchip {
+  display: inline-flex; align-items: center; gap: var(--space-8); max-width: 280px;
+  padding: var(--space-6) var(--space-12) var(--space-6) var(--space-6); border-radius: var(--radius-12);
+  background: var(--bg2); border: 1px solid var(--border); color: var(--text);
+  font: inherit; font-size: var(--t-ui); font-weight: 600; cursor: pointer; transition: border-color .12s, box-shadow .12s;
+}
+.ns-pchip:hover { border-color: var(--border2); }
+.ns-pchip.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.ns-pchip .ns-fchip { width: 24px; height: 24px; border-radius: var(--radius-6); }
+.ns-pchip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ns-pchip-star { color: var(--muted); fill: currentColor; flex: none; }
+.ns-pchip-n { font-size: var(--t-micro); color: var(--working-ink); font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
+.ns-pchip.other { background: transparent; border-style: dashed; color: var(--muted); padding-left: var(--space-12); }
+.ns-pchip.other:hover { color: var(--text); }
+.ns-prompts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-10); margin-top: var(--space-10); }
+.ns-prompt {
+  display: flex; flex-direction: column; gap: var(--space-4); text-align: left; min-width: 0;
+  padding: var(--space-12) var(--space-14); border-radius: var(--radius-12);
+  background: var(--bg2); border: 1px solid var(--border); color: var(--text); font: inherit; cursor: pointer;
+  transition: border-color .12s;
+}
+.ns-prompt:hover { border-color: var(--accent); }
+.ns-prompt b { display: flex; align-items: center; gap: var(--space-6); font-size: var(--t-ui); font-weight: 650; min-width: 0; }
+.ns-prompt b span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ns-prompt b svg { flex: none; color: var(--muted); }
+.ns-prompt-line {
+  font-size: var(--t-meta); color: var(--muted); line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+@container (max-width: 640px) {
+  .ns-prompts { grid-template-columns: minmax(0, 1fr); }
+  .ns-pop-proj { width: min(360px, 86vw); }
+}
 
 /* ---------- images collées (tray du composer) ---------- */
 .img-tray { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-8); align-items: center; }

@@ -17,7 +17,11 @@
   // Seul le masquage remonte (`onFollowupDismiss`), parce qu'il est persisté par session.
   let { id, project = null, lastPrompt = '',
         onSent = null, newSession = false, model = '', effort = '', mode = 'default', profile = '', provider = 'claude', worktree = false, ephemeral = false, onLaunched = null, groupWith = null,
-        followup = null, onFollowupDismiss = null, above = null } = $props();
+        followup = null, onFollowupDismiss = null, above = null, toolbar = null, below = null } = $props();
+  // `toolbar` (snippet): renders the composer as one card, text area on top and a bar of chips
+  // under it that also carries the mic and the send button (the New session page). `below` is
+  // rendered inside the card, under that bar (secondary fields of a chip). Without `toolbar`, the
+  // composer keeps its compact layout (text area beside the buttons).
 
   // Reprendre la suggestion pour la retoucher : on la pose dans la saisie sans envoyer, et la carte
   // s'efface — le texte est désormais dans la zone de saisie, l'y laisser en double n'apporte rien.
@@ -399,20 +403,27 @@
     </div>
   </div>
 {/if}
-<div class="composer" class:drag-over={dragOver} role="group" ondragover={onDragOver} ondragleave={() => (dragOver = false)} ondrop={onDrop}>
-  <textarea bind:this={ta} bind:value={text} id="reply-text" rows="1" disabled={busy}
+{#snippet actions()}
+  {#if speechState !== 'disabled' && speechState !== 'failed'}
+    {@const listening = speechState === 'listening'}
+    {@const downloading = speechState === 'downloading'}
+    <button class="reply-mic" class:listening class:downloading type="button" disabled={busy}
+            title={listening ? 'Stop dictation' : downloading ? 'Downloading speech model…' : speechState === 'need-download' ? 'Download speech model' : 'Dictate (speech to text)'}
+            aria-label="Dictate" onclick={toggleSpeech}><Icon name={listening ? 'square-filled' : downloading ? 'working' : 'mic'} size={16} tint={false} /></button>
+  {/if}
+  {#if toolbar}
+    <button class="reply-send" disabled={busy || uploading > 0} onclick={send} title="Launch (Enter)">{newSession ? 'Launch' : 'Send'} <kbd class="send-kbd">↵</kbd></button>
+  {:else}
+    <button class="reply-send" disabled={busy || uploading > 0} onclick={send}>{#if newSession}Launch <Icon name="external" size={14} />{:else}Send <Icon name="send" size={14} />{/if}</button>
+  {/if}
+{/snippet}
+<div class="composer" class:has-bar={!!toolbar} class:drag-over={dragOver} role="group" ondragover={onDragOver} ondragleave={() => (dragOver = false)} ondrop={onDrop}>
+  <textarea bind:this={ta} bind:value={text} id="reply-text" rows={toolbar ? 3 : 1} disabled={busy}
             placeholder={newSession ? 'Describe your task to start the session…' : `Reply to ${agentName(provider, data.providerList)}…`}
             oninput={onInput} onkeydown={onKeydown} onblur={() => setTimeout(closeAc, 150)}></textarea>
-  <div class="composer-actions">
-    {#if speechState !== 'disabled' && speechState !== 'failed'}
-      {@const listening = speechState === 'listening'}
-      {@const downloading = speechState === 'downloading'}
-      <button class="reply-mic" class:listening class:downloading type="button" disabled={busy}
-              title={listening ? 'Stop dictation' : downloading ? 'Downloading speech model…' : speechState === 'need-download' ? 'Download speech model' : 'Dictate (speech to text)'}
-              aria-label="Dictate" onclick={toggleSpeech}><Icon name={listening ? 'square-filled' : downloading ? 'working' : 'mic'} size={16} tint={false} /></button>
-    {/if}
-    <button class="reply-send" disabled={busy || uploading > 0} onclick={send}>{#if newSession}Launch <Icon name="external" size={14} />{:else}Send <Icon name="send" size={14} />{/if}</button>
-  </div>
+  {#if !toolbar}
+    <div class="composer-actions">{@render actions()}</div>
+  {/if}
   {#if images.length || uploading}
     <div class="img-tray">
       {#each images as im, i}
@@ -423,6 +434,14 @@
       {/each}
       {#if uploading}<div class="img-up"><Icon name="paperclip" size={13} /> upload…</div>{/if}
     </div>
+  {/if}
+  {#if toolbar}
+    <div class="composer-bar">
+      {@render toolbar()}
+      <span class="composer-bar-sp"></span>
+      <div class="composer-actions">{@render actions()}</div>
+    </div>
+    {@render below?.()}
   {/if}
   <div class="at-pop" class:hidden={!acOpen}>
     {#each acItems as it, i}
@@ -437,12 +456,12 @@
   <!-- Aide-mémoire SOUS le cadre, toujours visible (avant, ces raccourcis vivaient dans le
        placeholder → ils disparaissaient dès la première frappe). Le message de statut prend
        sa place quand il y en a un : une seule ligne, donc pas de saut de hauteur. -->
-  <div class="composer-foot">
+  <div class="composer-foot" class:bare={!!toolbar && !status.text && speechState !== 'failed'}>
     {#if speechState === 'failed'}
       <span class="reply-status warn">speech recognition unavailable on this browser</span>
     {:else if status.text}
       <span class="reply-status {status.cls}">{status.text}</span>
-    {:else}
+    {:else if !toolbar}
       {#each hints as h, i (h[0] + i)}
         <span class="hint"><kbd>{h[0]}</kbd> {h[1]}</span>
       {/each}
