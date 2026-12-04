@@ -59,7 +59,8 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   over transcripts, 5H / 7D / Fable gauges, trash (restore deleted sessions), notifications,
   theme, settings (⌘,), `+ Session`, and a connection dot.
 - **Shortcuts**: ⌥1 Deck, ⌥2 Sessions, ⌥4–8 Stats / Digest / Memory / GitHub / Incidents, ⌘J terminal,
-  ⌘⇧J new terminal, ⌘⇧D context panel, ⌘⇧F focus mode, ⌘⇧T theme, ⌘⇧S split, ⌘B sidebar.
+  ⌘⇧J new terminal, ⌘⇧D context panel, ⌘⇧F focus mode, ⌘⇧T theme, ⌘⇧S split, ⌘B sidebar. On
+  New session, ⌘O opens the project picker and ⌘1–⌘9 pick the n-th project (pinned first).
 - **Sidebar**: sessions by status (Waiting, Working, Idle; Snoozed and Archived at the bottom,
   opening upward), by project (collapsible sections with a `+` each) or flat; last-24h filter, a
   repo and tag filter, cache countdown or age per row (wake time when snoozed), hover actions
