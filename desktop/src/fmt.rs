@@ -1,4 +1,12 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(target_arch = "wasm32")]
+pub use crate::web::{Tm, local_tm, mktime, now_ms};
+
+/// A broken-down local time.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Tm = libc::tm;
 
 /// The commit this binary was built from (`build.rs`); a `+` says there were uncommitted edits.
 pub const BUILD_COMMIT: &str = env!("HOOKED_BUILD_COMMIT");
@@ -20,6 +28,7 @@ pub fn stamp(ms: i64) -> String {
     )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -71,7 +80,8 @@ pub fn shift_date(date: &str, delta: i64) -> Option<String> {
     Some(format!("{year:04}-{month:02}-{day:02}"))
 }
 
-pub fn local_tm(secs: i64) -> libc::tm {
+#[cfg(not(target_arch = "wasm32"))]
+pub fn local_tm(secs: i64) -> Tm {
     let t = secs as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     #[cfg(unix)]
@@ -85,7 +95,8 @@ pub fn local_tm(secs: i64) -> libc::tm {
     tm
 }
 
-pub fn mktime(tm: &mut libc::tm) -> i64 {
+#[cfg(not(target_arch = "wasm32"))]
+pub fn mktime(tm: &mut Tm) -> i64 {
     #[cfg(unix)]
     let t = unsafe { libc::mktime(tm) as i64 };
     // The CRT's `mktime` is an inline wrapper in <time.h>, so only `_mktime64` is exported.

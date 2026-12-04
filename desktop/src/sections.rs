@@ -107,7 +107,7 @@ pub fn session_after(order: &[String], current: &str, leaving: &[&str]) -> Optio
         .cloned()
 }
 
-fn local(ms: i64) -> libc::tm {
+fn local(ms: i64) -> fmt::Tm {
     fmt::local_tm(ms / 1000)
 }
 

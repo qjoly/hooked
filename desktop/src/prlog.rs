@@ -54,17 +54,8 @@ fn write(msg: &str) {
 
 /// Local time with milliseconds: `2026-12-02 10:57:05.123`.
 fn stamp() -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let secs = now.as_secs() as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    #[cfg(unix)]
-    unsafe {
-        libc::localtime_r(&secs, &mut tm);
-    }
-    #[cfg(windows)]
-    unsafe {
-        libc::localtime_s(&mut tm, &secs);
-    }
+    let ms = crate::fmt::now_ms();
+    let tm = crate::fmt::local_tm(ms.div_euclid(1000));
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
         tm.tm_year + 1900,
@@ -73,6 +64,6 @@ fn stamp() -> String {
         tm.tm_hour,
         tm.tm_min,
         tm.tm_sec,
-        now.subsec_millis()
+        ms.rem_euclid(1000)
     )
 }

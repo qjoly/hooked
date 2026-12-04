@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[cfg(not(target_arch = "wasm32"))]
+use rune::time::Instant;
 
 use rune::prefs::Prefs;
 use rune::{AppHandle, TextEdit, Tx};
@@ -28,7 +31,12 @@ impl Hooked {
 }
 
 pub fn spawn_named(name: &str, work: impl FnOnce() + Send + 'static) {
+    #[cfg(not(target_arch = "wasm32"))]
     let _ = std::thread::Builder::new().name(name.into()).spawn(work);
+    // The page has no threads: task work, which can wait on a request without holding the page
+    // (`crate::web`). Never a loop: it would hold one of Rune's few task fibers for good.
+    #[cfg(target_arch = "wasm32")]
+    let _ = rune::task::spawn(name, work);
 }
 
 pub fn spawn_on<T: Send + 'static>(
@@ -1090,6 +1098,7 @@ impl Hooked {
                 ..Default::default()
             });
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(dir) = args
             .iter()
             .position(|a| a == "--panel")
@@ -1262,7 +1271,7 @@ impl Hooked {
             {
                 let q = q.clone();
                 move || {
-                    std::thread::sleep(Duration::from_millis(250));
+                    rune::task::sleep(Duration::from_millis(250));
                     api::get(&format!("/api/search?q={}&limit=50", api::enc(&q)))
                 }
             },
@@ -1436,36 +1445,42 @@ pub fn composer_changed(&mut self) {
         };
         self.job_log = Some((task.clone(), String::new()));
         let gen_ref = self.job_gen.clone();
-        crate::app::spawn_named("hooked-job-log", move || {
+        let path = format!(
+            "/api/background/stream?id={}&taskId={}",
+            api::enc(&id),
+            api::enc(&task)
+        );
+        let on_chunk = move |d: &str| {
             use base64::Engine;
-            let path = format!(
-                "/api/background/stream?id={}&taskId={}",
-                api::enc(&id),
-                api::enc(&task)
-            );
-            let _ = api::follow(&path, |d| {
-                if gen_ref.load(Ordering::SeqCst) != generation {
-                    return false;
+            if gen_ref.load(Ordering::SeqCst) != generation {
+                return false;
+            }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(d)
+                .unwrap_or_default();
+            if bytes.is_empty() {
+                return true;
+            }
+            let chunk = fmt::strip_ansi(&String::from_utf8_lossy(&bytes));
+            let task = task.clone();
+            h.update(move |s, _| {
+                if let Some((t, text)) = s.job_log.as_mut()
+                    && *t == task
+                {
+                    text.push_str(&chunk);
+                    fmt::keep_tail(text, 65_536);
                 }
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(d)
-                    .unwrap_or_default();
-                if bytes.is_empty() {
-                    return true;
-                }
-                let chunk = fmt::strip_ansi(&String::from_utf8_lossy(&bytes));
-                let task = task.clone();
-                h.update(move |s, _| {
-                    if let Some((t, text)) = s.job_log.as_mut()
-                        && *t == task
-                    {
-                        text.push_str(&chunk);
-                        fmt::keep_tail(text, 65_536);
-                    }
-                });
-                true
             });
+            true
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::app::spawn_named("hooked-job-log", move || {
+            let _ = api::follow(&path, on_chunk);
         });
+        #[cfg(target_arch = "wasm32")]
+        if let Ok(url) = api::stream_url(&path) {
+            crate::web::follow(url, on_chunk, |_| {});
+        }
     }
 
     /// Runs a shell block Claude proposed, its output streaming under the block. The agent gets
@@ -1892,7 +1907,7 @@ pub fn composer_changed(&mut self) {
                             return r;
                         }
                         tries += 1;
-                        std::thread::sleep(Duration::from_millis(400));
+                        rune::task::sleep(Duration::from_millis(400));
                     }
                 }
             },
@@ -2052,42 +2067,20 @@ pub fn composer_changed(&mut self) {
             return;
         };
         let gen_ref = self.detail_gen.clone();
+        #[cfg(not(target_arch = "wasm32"))]
         crate::app::spawn_named("hooked-session-stream", move || {
             let alive = || gen_ref.load(Ordering::SeqCst) == generation;
             while alive() {
                 let path = api::session_stream_path(&id);
-                let _ = api::follow(&path, |payload| {
-                    if !alive() {
-                        return false;
-                    }
-                    let snap: LiveSnapshot = serde_json::from_str(payload).unwrap_or_default();
-                    let ended = snap.ended || snap.live == Some(false);
-                    let gen_ref = gen_ref.clone();
-                    h.update(move |s, _| {
-                        if gen_ref.load(Ordering::SeqCst) != generation {
-                            return;
-                        }
-                        let prev = s.live.take();
-                        let finished = prev.as_ref().is_some_and(|p| p.busy) && !snap.busy;
-                        let needs = snap.state.as_deref() == Some("requires_action")
-                            && prev.as_ref().and_then(|p| p.state.as_deref())
-                                != Some("requires_action");
-                        if snap.busy {
-                            s.working_since.get_or_insert(fmt::now_ms());
-                        }
-                        s.live = if ended { None } else { Some(snap) };
-                        if finished || needs || ended {
-                            s.refresh_detail();
-                        }
-                    });
-                    !ended
-                });
+                let _ = api::follow(&path, |payload| on_session_event(&h, &gen_ref, generation, payload));
                 if !alive() {
                     return;
                 }
-                std::thread::sleep(Duration::from_secs(2));
+                rune::task::sleep(Duration::from_secs(2));
             }
         });
+        #[cfg(target_arch = "wasm32")]
+        follow_session_web(id, h, gen_ref, generation);
     }
 
     /// The Deck shows a plan in place; the list only says there is one, so fetch it once per change.
@@ -3417,32 +3410,104 @@ impl Hooked {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const LIST_DEBOUNCE: Duration = Duration::from_millis(250);
 const LIST_MIN_GAP: Duration = Duration::from_secs(1);
 
+/// What one event of a session's stream does; false once the stream should close (another
+/// session was opened, or this one ended).
+fn on_session_event(h: &AppHandle<Hooked>, gen_ref: &Arc<AtomicU64>, generation: u64, payload: &str) -> bool {
+    if gen_ref.load(Ordering::SeqCst) != generation {
+        return false;
+    }
+    let snap: LiveSnapshot = serde_json::from_str(payload).unwrap_or_default();
+    let ended = snap.ended || snap.live == Some(false);
+    let gen_ref = gen_ref.clone();
+    h.update(move |s, _| {
+        if gen_ref.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let prev = s.live.take();
+        let finished = prev.as_ref().is_some_and(|p| p.busy) && !snap.busy;
+        let needs = snap.state.as_deref() == Some("requires_action")
+            && prev.as_ref().and_then(|p| p.state.as_deref()) != Some("requires_action");
+        if snap.busy {
+            s.working_since.get_or_insert(fmt::now_ms());
+        }
+        s.live = if ended { None } else { Some(snap) };
+        if finished || needs || ended {
+            s.refresh_detail();
+        }
+    });
+    !ended
+}
+
+/// One round of the native `hooked-session-stream` loop: once the stream ends, another two
+/// seconds later, for as long as the session stays open.
+#[cfg(target_arch = "wasm32")]
+fn follow_session_web(id: String, h: AppHandle<Hooked>, gen_ref: Arc<AtomicU64>, generation: u64) {
+    if gen_ref.load(Ordering::SeqCst) != generation {
+        return;
+    }
+    let Ok(url) = api::stream_url(&api::session_stream_path(&id)) else {
+        return;
+    };
+    let (h2, gen2) = (h.clone(), gen_ref.clone());
+    crate::web::follow(
+        url,
+        move |payload| on_session_event(&h2, &gen2, generation, payload),
+        move |_| {
+            let _ = rune::task::spawn_after("hooked-session-stream", Duration::from_secs(2), move || {
+                follow_session_web(id, h, gen_ref, generation)
+            });
+        },
+    );
+}
+
 /// Rereads the session list after `/api/stream` ticks, like the web's `scheduleRefresh`: a burst
 /// becomes one fetch, at most one a second, and a tick that lands mid-fetch still gets one after.
+#[cfg(not(target_arch = "wasm32"))]
 fn refresh_on_ticks(h: AppHandle<Hooked>, ticks: std::sync::mpsc::Receiver<()>) {
     let mut last: Option<Instant> = None;
     while ticks.recv().is_ok() {
         let gap = last.map_or(Duration::ZERO, |t| LIST_MIN_GAP.saturating_sub(t.elapsed()));
-        std::thread::sleep(LIST_DEBOUNCE.max(gap));
+        rune::task::sleep(LIST_DEBOUNCE.max(gap));
         while ticks.try_recv().is_ok() {}
         last = Some(Instant::now());
-        if let (Ok(list), meta, tags) =
-            (api::sessions(), api::session_meta().ok(), api::tags().ok())
-        {
-            h.update(move |s, _| {
-                if let Some(t) = tags {
-                    s.tags = t;
-                }
-                s.apply_sessions(list, meta)
+        reload_list(&h);
+    }
+}
+
+/// The page can't wait on `ticks`: Rune drains it after each batch of events, and the first
+/// tick of a burst schedules the one fetch the burst gets.
+#[cfg(target_arch = "wasm32")]
+fn refresh_on_ticks(h: AppHandle<Hooked>, ticks: std::sync::mpsc::Receiver<()>) {
+    let due = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = rune::task::serve("hooked-list-refresh", ticks, move |()| {
+        if !due.swap(true, Ordering::SeqCst) {
+            let (h, due) = (h.clone(), due.clone());
+            let _ = rune::task::spawn_after("hooked-list-refresh", LIST_MIN_GAP, move || {
+                due.store(false, Ordering::SeqCst);
+                reload_list(&h);
             });
         }
+        std::ops::ControlFlow::Continue(())
+    });
+}
+
+fn reload_list(h: &AppHandle<Hooked>) {
+    if let (Ok(list), meta, tags) = (api::sessions(), api::session_meta().ok(), api::tags().ok()) {
+        h.update(move |s, _| {
+            if let Some(t) = tags {
+                s.tags = t;
+            }
+            s.apply_sessions(list, meta)
+        });
     }
 }
 
 /// Follows `/api/stream` (a tick per hook event and transcript write, plus a heartbeat).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn start_workers(h: Option<AppHandle<Hooked>>) {
     let Some(h) = h else {
         return;
@@ -3466,51 +3531,14 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
             // extensions may have changed.
             h.update(|s, _| s.load_extensions());
             crate::prwin::sync();
-            let r = api::follow("/api/stream", |payload| {
-                if api::server_epoch() != epoch {
-                    return false;
-                }
-                if payload.contains("\"extensionsChanged\"") {
-                    h.update(|s, _| s.load_extensions());
-                    return true;
-                }
-                if payload.starts_with("{\"prApproval\"")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
-                {
-                    crate::prwin::on_event(&v);
-                    let _ = tick.send(());
-                    return true;
-                }
-                if payload.starts_with("{\"panel\"")
-                    && let Ok(mut v) = serde_json::from_str::<serde_json::Value>(payload)
-                    && v["panel"]["id"].is_string()
-                {
-                    let panel = v["panel"].take();
-                    if panel["closed"] == true {
-                        h.update(move |s, _| s.closed_panel(&panel));
-                    } else {
-                        h.update(move |s, _| s.show_panel(panel));
-                    }
-                    return true;
-                }
-                if payload.contains("\"spec\"")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
-                    && v["spec"]["query"].is_string()
-                {
-                    let spec = v["spec"].clone();
-                    h.update(move |s, _| s.open_query_spec(spec));
-                    return true;
-                }
-                let _ = tick.send(());
-                true
-            });
+            let r = api::follow("/api/stream", |payload| on_stream_event(&h, &tick, epoch, payload));
             if r.is_err() {
                 h.update(|s, _| {
                     s.connected = false;
                     s.tray_dirty = true;
                 });
             }
-            std::thread::sleep(Duration::from_secs(3));
+            rune::task::sleep(Duration::from_secs(3));
         }
     });
     crate::app::spawn_named("hooked-usage", move || {
@@ -3519,10 +3547,101 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
             h.update(move |s, _| s.caps = caps);
         }
         loop {
-            std::thread::sleep(Duration::from_secs(60));
+            rune::task::sleep(Duration::from_secs(60));
             h.update(|s, _| s.refresh_usage());
         }
     });
+}
+
+/// The web build's workers are callbacks and timers, not threads. Remote instances are left
+/// out: the page could only reach them across origins.
+#[cfg(target_arch = "wasm32")]
+pub fn start_workers(h: Option<AppHandle<Hooked>>) {
+    let Some(h) = h else {
+        return;
+    };
+    let (tick, ticks) = std::sync::mpsc::channel();
+    refresh_on_ticks(h.clone(), ticks);
+    follow_events(h.clone(), tick);
+    let caps = h.clone();
+    crate::app::spawn_named("hooked-usage", move || {
+        if let Ok(c) = api::capabilities() {
+            caps.update(move |s, _| s.caps = c);
+        }
+    });
+    crate::web::every("hooked-usage", Duration::from_secs(60), move || {
+        h.update(|s, _| s.refresh_usage());
+        true
+    });
+}
+
+/// One round of the native `hooked-events` loop: open the stream, and once it ends open another
+/// three seconds later.
+#[cfg(target_arch = "wasm32")]
+fn follow_events(h: AppHandle<Hooked>, tick: std::sync::mpsc::Sender<()>) {
+    let epoch = api::server_epoch();
+    h.update(|s, _| s.load_extensions());
+    let Ok(url) = api::stream_url("/api/stream") else {
+        return;
+    };
+    let (h2, tick2) = (h.clone(), tick.clone());
+    crate::web::follow(
+        url,
+        move |payload| on_stream_event(&h2, &tick2, epoch, payload),
+        move |r| {
+            if r.is_err() {
+                h.update(|s, _| s.connected = false);
+            }
+            let _ = rune::task::spawn_after("hooked-events", Duration::from_secs(3), move || {
+                follow_events(h, tick)
+            });
+        },
+    );
+}
+
+/// What one `/api/stream` event does; false once the address changed under the stream.
+fn on_stream_event(
+    h: &AppHandle<Hooked>,
+    tick: &std::sync::mpsc::Sender<()>,
+    epoch: u64,
+    payload: &str,
+) -> bool {
+    if api::server_epoch() != epoch {
+        return false;
+    }
+    if payload.contains("\"extensionsChanged\"") {
+        h.update(|s, _| s.load_extensions());
+        return true;
+    }
+    if payload.starts_with("{\"prApproval\"")
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
+    {
+        crate::prwin::on_event(&v);
+        let _ = tick.send(());
+        return true;
+    }
+    if payload.starts_with("{\"panel\"")
+        && let Ok(mut v) = serde_json::from_str::<serde_json::Value>(payload)
+        && v["panel"]["id"].is_string()
+    {
+        let panel = v["panel"].take();
+        if panel["closed"] == true {
+            h.update(move |s, _| s.closed_panel(&panel));
+        } else {
+            h.update(move |s, _| s.show_panel(panel));
+        }
+        return true;
+    }
+    if payload.contains("\"spec\"")
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
+        && v["spec"]["query"].is_string()
+    {
+        let spec = v["spec"].clone();
+        h.update(move |s, _| s.open_query_spec(spec));
+        return true;
+    }
+    let _ = tick.send(());
+    true
 }
 
 /// The follow-up message that carries the notes, in the web dashboard's format: one line per

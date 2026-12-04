@@ -28,6 +28,7 @@ mod mddiff;
 mod media;
 mod organize;
 mod pages;
+#[cfg_attr(target_arch = "wasm32", path = "panel_web.rs")]
 mod panel;
 mod perf;
 mod profiles;
@@ -45,6 +46,8 @@ mod terminal;
 mod update;
 mod tray;
 mod view;
+#[cfg(target_arch = "wasm32")]
+mod web;
 mod webview;
 
 use std::time::Duration;
@@ -272,16 +275,7 @@ fn on_ime(s: &mut Hooked, ime: &rune::Ime, tx: &mut Tx) -> bool {
     s.focused_ime(ime)
 }
 
-fn main() {
-    // A second launch brings the first one up and leaves.
-    if !single::acquire() {
-        return;
-    }
-    update::cleanup();
-    let _ = rune_notify::register(&rune_notify::Identity::new(
-        "dev.qjoly.hooked-rune",
-        "hooked",
-    ));
+fn main_app() -> rune::App<Hooked> {
     let spec = AppSpec {
         on_key: Some(on_key),
         poll: Some(poll),
@@ -292,11 +286,44 @@ fn main() {
     };
     let app = rune::App::new(spec)
         .chrome(hooked_ui::widgets::chrome())
-        .keep_running()
-        .on_close(on_close)
         .on_ime(on_ime)
         .on_frame_encoded(perf::frame_hook(perf::MAIN));
     let _ = HANDLE.set(app.handle());
+    app
+}
+
+/// The web build starts from the page (`start` or `start_jspi`), not from `main`.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+/// The page's entry where the browser has no JS Promise Integration: each request holds the
+/// page while it runs (`crate::web`).
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn start() {
+    main_app().run();
+}
+
+/// The page's entry where it has (Chromium): requests wait on Rune's task fibers.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(jspi)]
+pub fn start_jspi() {
+    rune::task::start_runners();
+    main_app().run();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    // A second launch brings the first one up and leaves.
+    if !single::acquire() {
+        return;
+    }
+    update::cleanup();
+    let _ = rune_notify::register(&rune_notify::Identity::new(
+        "dev.qjoly.hooked-rune",
+        "hooked",
+    ));
+    let app = main_app().keep_running().on_close(on_close);
     single::serve();
     tray::init_notifications();
     let quick = quick::app();

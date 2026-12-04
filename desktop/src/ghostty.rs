@@ -1,31 +1,50 @@
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::color::{Palette, Rgb};
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::effect::{self, ClipboardWrite};
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::key::{self, Key as GKey, Mods};
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::kitty::graphics::ImageFormat;
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::mode::Mode;
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::point::{Coordinate, Point};
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::render::{
     CellIterator, Dirty, ImageIterator, ImageLayer, ImageProtocol, RowIterator,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::screen::CellWide;
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::search::Search;
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::style::{StyleColor, Underline};
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::terminal::{CursorStyle, ScrollViewport};
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::{RenderState, Terminal, mouse, paste, sys};
-use rune::{Color, Key, KeyEvent, PhysicalKeyCode, Span};
+use rune::{Color, Span};
+#[cfg(not(target_arch = "wasm32"))]
+use rune::{Key, KeyEvent, PhysicalKeyCode};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub const FG: Rgb = Rgb {
     r: 0xe9,
     g: 0xe9,
     b: 0xf0,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub const BG: Rgb = Rgb {
     r: 0x0d,
     g: 0x0d,
     b: 0x13,
 };
+#[cfg(not(target_arch = "wasm32"))]
 const SCROLLBACK: usize = 10_000;
+#[cfg(not(target_arch = "wasm32"))]
 const IMAGE_STORAGE: u64 = 64 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
 const CELL_PX: (u32, u32) = (7, 18);
 
 pub type ImageKey = (u32, u64, [u32; 4]);
@@ -46,6 +65,7 @@ pub struct Placement {
     pub rgba: std::sync::Arc<[u8]>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn to_rgba(format: ImageFormat, w: u32, h: u32, data: &[u8]) -> Option<Vec<u8>> {
     let n = (w as usize) * (h as usize);
     let px: Vec<u8> = match format {
@@ -70,6 +90,7 @@ fn to_rgba(format: ImageFormat, w: u32, h: u32, data: &[u8]) -> Option<Vec<u8>> 
     Some(px)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn crop(rgba: &[u8], w: u32, [x, y, cw, ch]: [u32; 4]) -> Vec<u8> {
     let (w, x, cw) = (w as usize, x as usize, cw as usize);
     (y as usize..(y + ch) as usize)
@@ -81,6 +102,7 @@ fn crop(rgba: &[u8], w: u32, [x, y, cw, ch]: [u32; 4]) -> Vec<u8> {
         .collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const fn rgb(v: u32) -> Rgb {
     Rgb {
         r: (v >> 16) as u8,
@@ -89,8 +111,11 @@ const fn rgb(v: u32) -> Rgb {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub const FG_LIGHT: Rgb = rgb(0x1f2328);
+#[cfg(not(target_arch = "wasm32"))]
 pub const BG_LIGHT: Rgb = rgb(0xffffff);
+#[cfg(not(target_arch = "wasm32"))]
 const LIGHT_ANSI: [u32; 16] = [
     0x24292f, 0xcf222e, 0x116329, 0x4d2d00, 0x0969da, 0x8250df, 0x1b7c83, 0x6e7781, 0x57606a,
     0xa40e26, 0x1a7f37, 0x633c01, 0x218bff, 0xa475f9, 0x3192aa, 0x8c959f,
@@ -247,6 +272,7 @@ pub struct CursorAt {
 }
 
 /// What the terminal hands over while it parses output, kept until the owner takes it.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Effects {
     /// Answers to the program's queries, which belong on the shell's input.
@@ -256,18 +282,21 @@ struct Effects {
     clips: Vec<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl effect::OnPtyWrite for Effects {
     fn on_pty_write(&mut self, _: &Terminal<'_>, data: &[u8]) {
         self.replies.extend_from_slice(data);
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl effect::OnBell for Effects {
     fn on_bell(&mut self, _: &Terminal<'_>) {
         self.bells += 1;
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl effect::OnClipboardWrite for Effects {
     fn on_clipboard_write<'t>(
         &mut self,
@@ -282,6 +311,7 @@ impl effect::OnClipboardWrite for Effects {
 }
 
 /// One shell's screen, parsed by Ghostty's VT core and kept as styled lines for Rune.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Vt {
     search: Option<Search<'static>>,
     terminal: Terminal<'static>,
@@ -304,10 +334,12 @@ pub struct Vt {
     dark_palette: Option<Palette>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn color(c: Rgb) -> Color {
     rune::color::hex(&format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)).unwrap_or(Color::WHITE)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Vt {
     pub fn new(cols: u16, rows: u16) -> Option<Vt> {
         // Process-wide: the first terminal installs the decoder, the next ones find it there.
@@ -999,6 +1031,7 @@ impl Vt {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn clipboard_text(w: &ClipboardWrite<'_>) -> Option<String> {
     w.contents()
         .find(|c| c.mime.starts_with(b"text/plain"))
@@ -1006,14 +1039,17 @@ fn clipboard_text(w: &ClipboardWrite<'_>) -> Option<String> {
         .map(|c| String::from_utf8_lossy(c.data).into_owned())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn same_look(a: &Span, b: &Span) -> bool {
     a.underline == b.underline && same_ink(a, b)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn same_ink(a: &Span, b: &Span) -> bool {
     a.color == b.color && a.bg == b.bg && a.weight == b.weight && a.italic == b.italic
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn unshifted(k: GKey) -> Option<char> {
     Some(match k {
         GKey::Space => ' ',
@@ -1024,6 +1060,7 @@ fn unshifted(k: GKey) -> Option<char> {
 }
 
 /// The key of an ASCII letter typed on the active layout, whatever its physical position.
+#[cfg(not(target_arch = "wasm32"))]
 fn ascii_letter_key(c: char) -> Option<GKey> {
     let c = c.to_ascii_lowercase();
     Some(match c {
@@ -1057,6 +1094,7 @@ fn ascii_letter_key(c: char) -> Option<GKey> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn logical_to_ghostty(k: &Key) -> GKey {
     match k {
         Key::Enter => GKey::Enter,
@@ -1077,6 +1115,7 @@ fn logical_to_ghostty(k: &Key) -> GKey {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn physical_to_ghostty(code: PhysicalKeyCode) -> GKey {
     use PhysicalKeyCode as P;
     match code {
@@ -1480,3 +1519,136 @@ pub fn matches(line: &Line, needle: &str) -> Vec<(u16, u16)> {
         .map(|(i, m)| (col_of(line, i), col_of(line, i + m.len())))
         .collect()
 }
+
+/// The web build has no Ghostty, a native library: [`Vt::new`] opens no terminal there, so
+/// nothing else on it is ever called.
+#[cfg(target_arch = "wasm32")]
+mod no_vt {
+    use super::{CursorAt, Line, Placement};
+    use rune::{Color, KeyEvent, PhysicalKeyCode};
+
+    /// Stands in for `libghostty_vt::key`.
+    pub mod key {
+        pub enum Action {
+            Press,
+            Repeat,
+            Release,
+        }
+    }
+
+    /// Stands in for `libghostty_vt::mouse`.
+    pub mod mouse {
+        pub enum Action {
+            Press,
+            Release,
+            Motion,
+        }
+        pub enum Button {
+            Left,
+            Right,
+            Middle,
+        }
+    }
+
+    pub struct Vt {
+        never: std::convert::Infallible,
+        pub lines: Vec<Line>,
+        pub images: Vec<Placement>,
+        pub cursor: Option<CursorAt>,
+        pub background: Color,
+        pub foreground: Color,
+        pub title: String,
+        pub cell: (f32, f32),
+    }
+
+    impl Vt {
+        pub fn new(_cols: u16, _rows: u16) -> Option<Vt> {
+            None
+        }
+        pub fn write(&mut self, _bytes: &[u8]) -> Vec<u8> {
+            match self.never {}
+        }
+        pub fn search(&mut self, _needle: &str) -> (usize, Option<usize>) {
+            match self.never {}
+        }
+        pub fn search_step(&mut self, _older: bool) -> (usize, Option<usize>) {
+            match self.never {}
+        }
+        pub fn end_search(&mut self) {
+            match self.never {}
+        }
+        pub fn take_clipboard(&mut self) -> Option<String> {
+            match self.never {}
+        }
+        pub fn image_generation(&self) -> u64 {
+            match self.never {}
+        }
+        pub fn viewport_top(&self) -> u64 {
+            match self.never {}
+        }
+        pub fn text_between(&self, _a: (u16, u64), _b: (u16, u64)) -> Option<String> {
+            match self.never {}
+        }
+        pub fn hyperlink_at(&self, _x: u16, _y: u16) -> Option<String> {
+            match self.never {}
+        }
+        pub fn focus_report(&self, _gained: bool) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+        pub fn set_dark(&mut self, _dark: bool) {
+            match self.never {}
+        }
+        pub fn take_bells(&mut self) -> u32 {
+            match self.never {}
+        }
+        pub fn scroll_position(&self) -> Option<(u64, u64, u64)> {
+            match self.never {}
+        }
+        pub fn size(&self) -> (u16, u16) {
+            match self.never {}
+        }
+        pub fn resize(&mut self, _cols: u16, _rows: u16, _cell: (f32, f32)) {
+            match self.never {}
+        }
+        pub fn scroll(&mut self, _rows: isize) {
+            match self.never {}
+        }
+        pub fn scroll_to_bottom(&mut self) {
+            match self.never {}
+        }
+        pub fn mouse_tracking(&self) -> bool {
+            match self.never {}
+        }
+        pub fn encode_key(&mut self, _ev: &KeyEvent, _physical: Option<PhysicalKeyCode>) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+        pub fn encode_key_action(
+            &mut self,
+            _ev: &KeyEvent,
+            _physical: Option<PhysicalKeyCode>,
+            _action: key::Action,
+        ) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+        pub fn encode_paste(&self, _text: &str) -> Vec<u8> {
+            match self.never {}
+        }
+        pub fn encode_mouse(
+            &self,
+            _action: mouse::Action,
+            _button: Option<mouse::Button>,
+            _x: f32,
+            _y: f32,
+            _shift: bool,
+        ) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+        pub fn encode_wheel(&self, _up: bool, _x: f32, _y: f32) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use no_vt::{Vt, key, mouse};
+
