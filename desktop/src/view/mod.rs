@@ -1119,7 +1119,7 @@ fn drag_ghost(s: &Hooked, k: &Kit, d: &crate::dnd::Dnd) -> El {
                 .unwrap_or_default();
             format!("Group with {name}")
         }
-        Some(crate::dnd::Drop::Detach) => "Take out of its group".to_string(),
+        Some(crate::dnd::Drop::Detach(_)) => "Take out of its group".to_string(),
         None => "Drop on a session to group them".to_string(),
     };
     col()
@@ -1642,6 +1642,9 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("ssb-older"),
         );
     }
+    if let Some(zone) = detach_zone(s, k) {
+        sb = sb.footer(zone);
+    }
     let menu_anchor = row_menu(s, k, layer);
     let handle = el()
         .key("ssb-resize")
@@ -1674,6 +1677,28 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(menu_anchor),
         )
         .child(handle)
+}
+
+/// Where to drop a grouped session to take it out of its group, as in the web sidebar. Shown only
+/// during that drag: no other spot in the sidebar takes the drop, unlike the fleet's repo headers.
+fn detach_zone(s: &Hooked, k: &Kit) -> Option<El> {
+    s.group_of(&s.dnd.as_ref()?.id)?;
+    let zone = row()
+        .key("ssb-detach")
+        .w_full()
+        .h(40.0)
+        .gap(6.0)
+        .center()
+        .radius(k.radius.md)
+        .border(1.0, k.c.border_strong)
+        .border_dash(4.0, 3.0)
+        .child(glyph(&icons::UNARCHIVE, 14.0, k.c.icon_muted))
+        .child(
+            text("Drop here to detach from its group")
+                .font(k.ty.text_small_medium)
+                .color(k.c.text_muted),
+        );
+    Some(s.drop_target(k, crate::dnd::DETACH_ZONE.to_string(), zone))
 }
 
 /// The right-click menu of a sidebar row, at the click.
