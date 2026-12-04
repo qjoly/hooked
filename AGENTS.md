@@ -244,8 +244,8 @@ Every optional feature is an extension: one folder each (`extensions/<id>/` with
 `extension.json`), switched as a whole in Settings → Extensions (`settings.extensions`). Pages:
 Stats, Digest, Memory, Skills, Prompts, Cron, GitHub, incident.io, Flows, Learning (off by default: a
 `featureFlags.learning` left on carries over to its switch, `learningFromFlag` in
-`server/settings.js`). Session lens: Trace, and Artifacts (desktop app only).
-Window: Grafana views. Agent tools only: Show your work, Panels, Side quests (off by default). Tool and instructions: PR approval gate (its wait, `/api/pr-approval`, stays in the core and answers `extension_off` while it is off).
+`server/settings.js`). Session lens: Trace, and Artifacts (desktop app only). Review filter: Hide
+tests. Window: Grafana views. Agent tools only: Show your work, Panels, Side quests (off by default). Tool and instructions: PR approval gate (its wait, `/api/pr-approval`, stays in the core and answers `extension_off` while it is off).
 Settings and background work: the 5-hour window (`warmup`), Remote control, Auto-pull, Worktree
 cleanup, Auto-tags. The full list, the contract and what stays in the core and why are in
 `docs/extensions.md`. Each extension's README holds its own rules and traps; read it before
