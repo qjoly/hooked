@@ -59,13 +59,21 @@ export function normalizeManifest(raw, repo = updatesRepo()) {
   const commit = typeof raw.commit === 'string' ? raw.commit.trim() : '';
   const builtAt = int(raw.builtAt);
   if (!commit || builtAt === null) return null;
+  const assets = normalizeAssets(raw.assets, downloadBase(repo));
+  // `edge` is replaced in place on every merge, while this answer is cached for an hour: a link to
+  // it can serve a newer file than the checksum names. Point each download at the build's own
+  // immutable `build-<N>` release instead, when the manifest names it.
+  const tag = typeof raw.tag === 'string' && /^build-\d+$/.test(raw.tag) ? raw.tag : null;
+  if (tag) {
+    for (const a of Object.values(assets)) a.url = downloadBase(repo, tag) + a.url.slice(downloadBase(repo).length);
+  }
   return {
     commit,
     build: int(raw.build),
     builtAt,
     date: typeof raw.date === 'string' ? raw.date : '',
     releaseUrl: `https://github.com/${repo}/releases/tag/edge`,
-    assets: normalizeAssets(raw.assets, downloadBase(repo)),
+    assets,
   };
 }
 
