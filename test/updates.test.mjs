@@ -50,6 +50,11 @@ describe('normalizeManifest', () => {
     expect(latest).toMatchObject({ commit: '76aa759', build: 1234, builtAt: 1795000000, date: '2026-11-30', releaseUrl: `https://github.com/${REPO}/releases/tag/edge` });
     expect(latest.assets.android).toEqual({ name: 'hooked-android.apk', url: `${BASE}hooked-android.apk`, sha256: HEX, size: 42 });
   });
+  it('points the downloads at the build’s own release when the manifest names it', () => {
+    const latest = normalizeManifest(manifest({ tag: 'build-1234' }), REPO);
+    expect(latest.assets.android.url).toBe(`https://github.com/${REPO}/releases/download/build-1234/hooked-android.apk`);
+    expect(normalizeManifest(manifest({ tag: 'edge' }), REPO).assets.android.url).toBe(`${BASE}hooked-android.apk`);
+  });
   it('lowercases the checksum', () => {
     expect(normalizeManifest(manifest(), REPO).assets['windows-x64'].sha256).toBe(HEX);
   });
