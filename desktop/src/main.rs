@@ -93,6 +93,9 @@ fn on_key(s: &mut Hooked, ev: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return true;
     }
+    if s.page == Page::New && !s.palette_open && view::new_session::on_key(s, ev, tx) {
+        return true;
+    }
     if ev.is_command('k') {
         if s.palette_open {
             s.palette_open = false;
