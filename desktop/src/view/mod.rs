@@ -1286,27 +1286,16 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         .filter(|x| s.visible(x))
         .partition(|x| !s.is_archived(x));
     let by_status = s.by_status();
-    let recent = |x: &&Session| {
-        x.needs_you()
-            || x.state == "working"
-            || s.selected.as_deref() == Some(x.id.as_str())
-            || fmt::age_ms(x.last_activity.as_deref(), s.now).is_none_or(|a| a < 86_400_000)
-    };
-    let tagged = |x: &&Session| {
-        s.tag_filter
+    let live = s.sidebar_live();
+    let gone = s.sorted(
+        archived
             .iter()
-            .all(|t| s.session_tags(&x.id).contains(t))
-            && (s.repo_filter.is_empty() || s.repo_filter.contains(&x.project_label()))
-    };
-    let mut live = active.clone();
-    if s.hide_old {
-        live.retain(recent);
-    }
-    live.retain(tagged);
-    let mut gone = archived.clone();
-    gone.retain(tagged);
+            .copied()
+            .filter(|x| s.passes_filters(x))
+            .collect(),
+    );
     let sections = if by_status {
-        s.status_sections(&s.sorted(live.clone()), &s.sorted(gone.clone()))
+        s.status_sections(&live, &gone)
     } else {
         Vec::new()
     };
@@ -1315,7 +1304,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         .filter(|(x, _)| !x.docked())
         .map(|(_, u)| u.len())
         .sum();
-    let mut shown = s.sorted(if s.show_archived { gone } else { live });
+    let mut shown = if s.show_archived { gone } else { live };
     const WINDOW: usize = 40;
     let total = shown.len();
     if !s.older_open && total > WINDOW {
@@ -1566,20 +1555,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
             .key("ssb-empty"),
         );
     } else if s.layout == "project" {
-        let mut groups: BTreeMap<String, Vec<&Session>> = BTreeMap::new();
-        let mut order = Vec::new();
-        for x in &shown {
-            let g = x.project_label();
-            if !groups.contains_key(&g) {
-                order.push(g.clone());
-            }
-            groups.entry(g).or_default().push(x);
-        }
-        if s.sort_mode != "dynamic" {
-            order.sort_by_key(|g| g.to_lowercase());
-        }
-        for g in order {
-            let rows = &groups[&g];
+        for (g, rows) in s.project_groups(&shown) {
             let collapsed = s.collapsed.contains(&g);
             // A remote project's folder is on the other machine: its + opens an empty form.
             let project = rows[0].project.clone().filter(|_| rows[0].remote.is_none());
@@ -1605,7 +1581,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                     })
                     .rows({
                         let mut out = Vec::new();
-                        for u in s.units(rows) {
+                        for u in s.units(&rows) {
                             out.extend(unit_rows(s, &u, k, layer));
                         }
                         out

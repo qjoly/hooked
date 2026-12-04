@@ -5,7 +5,7 @@
   // and width all live in ui (localStorage). Toggle via the ◀/▶ buttons or ⌘/Ctrl+B.
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { ui, data, settings, sessionTitle, sessionTags, togglePin, openModal, isSessionArchived, isArchived, toggleArchive, isIncognito, toggleIncognito, addSplit, isInSplit, canSplit, groupUnits, isGroupArchived, groupName, isGrouped, dnd, snoozeUntil, snoozeSessionUntil, wakeSession } from '#lib/state.svelte.js';
+  import { ui, data, settings, sessionTitle, sessionTags, togglePin, openModal, isSessionArchived, isArchived, toggleArchive, isIncognito, toggleIncognito, addSplit, isInSplit, canSplit, groupUnits, isGroupArchived, groupName, isGrouped, dnd, snoozeUntil, snoozeSessionUntil, wakeSession, provideSessionOrder } from '#lib/state.svelte.js';
   import { SECTIONS, sectionOf, snoozePresets, wakeLabel, hm } from '#lib/sidebarSections.js';
   import { onMount } from 'svelte';
   import { ago, agoShort, fmtSpan, tagColor, lotColor, isActiveSession as isActive, needsDecision, sessionDot as dotClass } from '#lib/format.js';
@@ -240,17 +240,26 @@
     return () => { window.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', esc); };
   });
 
-  const groups = $derived.by(() => {
-    if (!groupByProject) return [{ key: '', label: null, items: windowed }];
+  function projectGroups(units) {
+    if (!groupByProject) return [{ key: '', label: null, items: units }];
     const g = new Map();
     // a group sits under its mother's project, even when its children work in other repos.
-    for (const u of windowed) { const k = projectKey(u.mother); if (!g.has(k)) g.set(k, []); g.get(k).push(u); }
+    for (const u of units) { const k = projectKey(u.mother); if (!g.has(k)) g.set(k, []); g.get(k).push(u); }
     const lastOf = (arr) => arr.reduce((m, u) => Math.max(m, ...u.all.map((s) => Date.parse(s.lastActivity || 0) || 0)), 0);
     // en-têtes : A→Z dans les deux modes alphabétiques, sinon projet le plus récemment actif d'abord.
     const byGroup = sortMode === 'dynamic' ? (a, b) => lastOf(g.get(b)) - lastOf(g.get(a)) : byName;
     return [...g.keys()].sort(byGroup)
       .map((proj) => ({ key: proj, label: proj, items: g.get(proj) }));
-  });
+  }
+  const groups = $derived(projectGroups(windowed));
+
+  // Every live row in list order, folded sections and the window included: archiving the open
+  // session opens the one listed below it (toggleArchive). Snoozed and archived rows are left out.
+  const listOrder = $derived(
+    (byStatus ? listed.flatMap((x) => x.units) : projectGroups(activeUnits).flatMap((g) => g.items))
+      .flatMap((u) => u.all.map((s) => s.id)),
+  );
+  onMount(() => provideSessionOrder(() => listOrder));
 
 
   // Menu de tri : popover ancré sous son icône. Le `capture` sur pointerdown ferme AVANT que le
