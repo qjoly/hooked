@@ -338,6 +338,78 @@ Linux)
 esac
 '''
 
+# Multi-machine enrollment (node side): modules/node/lib/enroll.js, documented in
+# modules/node/README.md. They honour HOOKED_DATA_DIR, HOOKED_PORT and HOOKED_TOKEN.
+[tasks.hub-join]
+description = "Enroll this machine with a hooked hub (writes hub.json + hub-token, turns multiMachine on)"
+quiet = true
+usage = '''
+arg "<hub_url>" help="The hub's URL (https, or http on loopback)"
+flag "--code <code>" required=#true help="Enrollment code from the hub's Machines page (XXXX-XXXX)"
+flag "--name <name>" help="Node id announced to the hub (default: lowercase hostname)"
+flag "--label <label>" help="Display label on the hub (default: the label given when the code was created)"
+flag "--local-url <url>" help="This hooked's own URL (default http://localhost:$HOOKED_PORT)"
+flag "--direct <url>" help="Direct mode (optional): this node's URL as the hub sees it; the hub calls it instead of a tunnel"
+flag "--force" help="Replace an enrollment with another hub"
+'''
+run = '''
+set -e
+set -- "$usage_hub_url" --code "$usage_code"
+if [ -n "${usage_direct:-}" ]; then set -- "$@" --direct "$usage_direct"; fi
+if [ -n "${usage_name:-}" ]; then set -- "$@" --name "$usage_name"; fi
+if [ -n "${usage_label:-}" ]; then set -- "$@" --label "$usage_label"; fi
+if [ -n "${usage_local_url:-}" ]; then set -- "$@" --local-url "$usage_local_url"; fi
+if [ "${usage_force:-}" = "true" ]; then set -- "$@" --force; fi
+exec node scripts/hub-join.mjs "$@"
+'''
+
+[tasks.hub-status]
+description = "Show this machine's hub enrollment and tunnel state (exit 0 when connected)"
+quiet = true
+usage = '''
+flag "--local-url <url>" help="This hooked's own URL (default http://localhost:$HOOKED_PORT)"
+'''
+run = '''
+set -e
+if [ -n "${usage_local_url:-}" ]; then set -- --local-url "$usage_local_url"; fi
+exec node scripts/hub-status.mjs "$@"
+'''
+
+[tasks.hub-leave]
+description = "Leave the hub: revoke this node on the hub, delete hub.json + hub-token, drop the tunnel"
+quiet = true
+usage = '''
+flag "--local-url <url>" help="This hooked's own URL (default http://localhost:$HOOKED_PORT)"
+'''
+run = '''
+set -e
+if [ -n "${usage_local_url:-}" ]; then set -- --local-url "$usage_local_url"; fi
+exec node scripts/hub-leave.mjs "$@"
+'''
+
+# Simulated fleet (scripts/sim): a hub, a tunnel node, a direct node and a fake Kubernetes API for
+# Che workspaces, all on this machine with throwaway data ($HOOKED_SIM_DIR, default /tmp/hooked-sim).
+# Guide: docs/testing-multi-machine.md.
+[tasks.sim-up]
+description = "Start a simulated multi-machine fleet (hub, laptop, server, fake Che) on ports 4301-4310"
+run = "node scripts/sim/fleet.mjs up"
+
+[tasks.sim-status]
+description = "Show the simulated fleet: processes, machines, workspaces"
+run = "node scripts/sim/fleet.mjs status"
+
+[tasks.sim-check]
+description = "Run the automated V1/V2/V3 scenarios against the simulated fleet (pass v1, v2 or v3 to narrow)"
+run = "node scripts/sim/check.mjs"
+
+[tasks.sim-tour]
+description = "Capture the multi-machine screens of the simulated hub in Chrome (--show for a visible window)"
+run = "node scripts/sim/tour.mjs"
+
+[tasks.sim-down]
+description = "Stop the simulated fleet (--clean also deletes its data)"
+run = "node scripts/sim/fleet.mjs down"
+
 [tasks.screenshots]
 description = "Regenerate docs/screenshots from a throwaway instance fed with fictional data (needs Google Chrome)"
 run = "node scripts/screenshots.mjs"

@@ -1,5 +1,6 @@
 package dev.qjoly.hooked.data
 
+import dev.qjoly.hooked.Auth
 import dev.qjoly.hooked.ServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -12,13 +13,21 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
-class HookedException(message: String) : Exception(message)
+open class HookedException(message: String) : Exception(message)
 
-/** The hooked HTTP API, the same endpoints the web dashboard and the iOS app use. */
-class HookedClient(val config: ServerConfig) {
+/** The service refused the device token, or wants one: the message says where to enter it. */
+class AuthException(message: String) : HookedException(message)
+
+/**
+ * The hooked HTTP API, the same endpoints the web dashboard and the iOS app use. Every request
+ * carries `token` as `Authorization: Bearer …` when there is one ([Auth]).
+ */
+class HookedClient(val config: ServerConfig, val token: String? = Auth.token) {
+
+    /** A connection to this service, with the token: what the extensions of this client open. */
+    fun open(url: String): HttpURLConnection = Auth.open(url, token)
 
     fun url(path: String, query: Map<String, String> = emptyMap()): String {
         val q = query.entries.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
@@ -32,7 +41,7 @@ class HookedClient(val config: ServerConfig) {
         withContext(Dispatchers.IO) { send("POST", url(path), body.toString(), timeoutMs) }
 
     private fun send(method: String, url: String, payload: String?, timeoutMs: Int): JsonElement {
-        val c = URL(url).openConnection() as HttpURLConnection
+        val c = open(url)
         try {
             c.requestMethod = method
             c.connectTimeout = 10_000
@@ -47,6 +56,7 @@ class HookedClient(val config: ServerConfig) {
             val raw = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
             val j = runCatching { Json.parseToJsonElement(raw) }.getOrDefault(JsonNull)
             val msg = j["error"].str.orEmpty()
+            Auth.refusal(code, msg)?.let { throw AuthException(it) }
             when {
                 code == 409 -> throw HookedException(msg.ifEmpty { "This session is not driven by hooked." })
                 code !in 200..299 -> throw HookedException(msg.ifEmpty { "Server error ($code)" })
@@ -162,6 +172,9 @@ class HookedClient(val config: ServerConfig) {
         val mode = runCatching { get("api/settings")["defaultMode"].text }.getOrNull()
         post("api/launch", body("resumeId" to id, "prompt" to prompt, "effort" to effort, "permissionMode" to (mode ?: "default")), 60_000)
     }
+
+    /** The machines of a hub (`GET /api/hub/nodes`); empty when the service is no hub (404) or unreachable. */
+    suspend fun hubNodes(): List<HubNode> = runCatching { parseNodes(get("api/hub/nodes", timeoutMs = 8_000)) }.getOrDefault(emptyList())
 
     suspend fun uploadImage(jpegBase64: String): String {
         val r = post("api/upload-image", body("dataUrl" to "data:image/jpeg;base64,$jpegBase64"), 60_000)

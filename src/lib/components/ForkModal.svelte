@@ -4,11 +4,12 @@
   import Icon from '#lib/components/Icon.svelte';
   import ModelEffort from './ModelEffort.svelte';
   import LaunchResult from './LaunchResult.svelte';
+  import { DEFAULT_EFFORT } from '#lib/models.js';
 
   let { r } = $props();
   // pré-sélection : modèle/effort réels de la session d'origine (sinon valeurs par défaut).
   let model = $state(r.model || (r.profile ? '' : 'opus'));
-  let effort = $state(r.effort || 'high');
+  let effort = $state(r.effort || DEFAULT_EFFORT);
   let mode = $state('default'); // mode de permission au lancement (claude --permission-mode)
   let prompt = $state('');
   let status = $state({ text: '', cls: '' });

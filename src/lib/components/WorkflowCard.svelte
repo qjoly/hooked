@@ -159,7 +159,11 @@
   {#if a.resultPreview}
     <div class="wa-block"><div class="wa-lab"><Icon name="file-out" size={13} /> Result</div><div class="md"><Markdown text={a.resultPreview} /></div></div>
   {/if}
-  {#if a.agentId}<div class="wa-block"><AgentTrace {session} agentId={a.agentId} /></div>{/if}
+  {#if a.agentId}
+    <!-- A running agent's trace follows it: tool calls and duration move with each write to its file. -->
+    {@const live = w.status === 'running' && a.state === 'running'}
+    <div class="wa-block"><AgentTrace {session} agentId={a.agentId} {live} rev={live ? `${a.toolCalls}:${a.durationMs}` : null} /></div>
+  {/if}
 {/snippet}
 
 <style>

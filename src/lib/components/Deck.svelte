@@ -4,7 +4,7 @@
   // Replaces the old empty-cockpit Overview and the /board kanban.
   import { untrack } from 'svelte';
   import { goto } from '$app/navigation';
-  import { ui, data, sessionTitle, sessionTags, loadSessions, toggleArchive, isArchived, isSessionArchived, snoozeSession, snoozeUntil, groupUnits, isGroupArchived, isGrouped, groupName } from '#lib/state.svelte.js';
+  import { ui, data, settings, sessionTitle, sessionTags, loadSessions, toggleArchive, isArchived, isSessionArchived, snoozeSession, snoozeUntil, groupUnits, isGroupArchived, isGrouped, groupName } from '#lib/state.svelte.js';
   import { dragSession, dropSession, dropDetach } from '#lib/groupDnd.js';
   import { getSession, reply } from '#lib/api.js';
   import { ago, tagColor, lotColor, stateLabel, agentName, needsDecision, isActiveSession as isLive, sessionDot as dotClass } from '#lib/format.js';
@@ -14,6 +14,8 @@
   import PrApproval from './PrApproval.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import FleetWheel from '#lib/components/FleetWheel.svelte';
+  import MachineBadge from '#lib/components/MachineBadge.svelte';
+  import { canDrive, READ_ONLY_HINT } from '#lib/remote.js';
 
   const S = $derived(data.sessions);
 
@@ -327,13 +329,15 @@
         </button>
       {:else}
         {#if isGrouped(s.id)}<span class="tgroup" title="Session group"><Icon name="sessions" size={11} /> {groupName(s.id)}</span>{/if}
-        <span class="tmeta">{#if projectKey(s) !== '—'}<span class="lot" style="--lot:{lotColor(projectKey(s))}"></span>{/if}{s.repo || s.projectName || ''}{#if showProviders}<span class="tprov" class:pi={providerEngine(s.provider, data.providerList) !== 'claude'} class:colored={!!providerColor(s.provider, data.providerList)} style={providerBadgeStyle(s.provider, data.providerList)} title="{providerLabel(s.provider, data.providerList)} session">{providerShort(s.provider, data.providerList)}</span>{/if}{#if s.gitBranch} · <Icon name="git-branch" size={12} /> {s.gitBranch}{/if}</span>
+        <span class="tmeta">{#if projectKey(s) !== '—'}<span class="lot" style="--lot:{lotColor(projectKey(s))}"></span>{/if}{s.repo || s.projectName || ''}{#if showProviders}<span class="tprov" class:pi={providerEngine(s.provider, data.providerList) !== 'claude'} class:colored={!!providerColor(s.provider, data.providerList)} style={providerBadgeStyle(s.provider, data.providerList)} title="{providerLabel(s.provider, data.providerList)} session">{providerShort(s.provider, data.providerList)}</span>{/if}<MachineBadge session={s} />{#if s.gitBranch} · <Icon name="git-branch" size={12} /> {s.gitBranch}{/if}</span>
         <span class="tago">{ago(s.lastActivity)}</span>
       {/if}
     </header>
 
     {#if !folded}
-      <div class="tbody-wrap" class:is-clamped={clamped[s.id]}>
+      {@const drive = canDrive(s, settings)}
+      {#if !drive}<div class="tro" title={READ_ONLY_HINT}><Icon name="eye" size={12} /> Read-only (V1) — runs on another machine</div>{/if}
+      <div class="tbody-wrap" class:is-clamped={clamped[s.id]} inert={!drive}>
         <div class="tbody tbody-clamp" class:is-clamped={clamped[s.id]} use:measureClamp={s.id}>
           {#if kind === 'pr' && s.pr}
             <PrApproval pr={s.pr} provider={s.provider || 'claude'} />
@@ -384,12 +388,14 @@
       {/if}
 
       <footer class="tfoot">
-        {#if kind === 'waiting'}
+        {#if kind === 'waiting' && drive}
           <button class="tbtn primary" onclick={() => open(s)}><Icon name="send" size={14} /> Reply</button>
         {/if}
         <button class="tbtn" onclick={() => open(s)}>Open the session</button>
-        <button class="tbtn ghost" onclick={() => snoozeOne(s.id)}><Icon name="snooze" size={14} /> 1h</button>
-        <button class="tbtn ghost" onclick={() => archiveOne(s.id)} title="Archive this session: stops it and hides it from the Deck"><Icon name="archive" size={14} /> Archive</button>
+        {#if drive}
+          <button class="tbtn ghost" onclick={() => snoozeOne(s.id)}><Icon name="snooze" size={14} /> 1h</button>
+          <button class="tbtn ghost" onclick={() => archiveOne(s.id)} title="Archive this session: stops it and hides it from the Deck"><Icon name="archive" size={14} /> Archive</button>
+        {/if}
       </footer>
     {/if}
   </article>
@@ -445,6 +451,7 @@
     <span class="frow1">
       <span class="state-dot fdot d-{dotClass(s)}"></span>
       <span class="ft" title={u.children.length ? 'Group · mother session: ' + sessionTitle(s) : undefined}>{u.children.length ? groupName(s.id) : sessionTitle(s)}</span>
+      <MachineBadge session={s} />
       {#if u.children.length}<span class="fgn" title="{u.all.length} sessions in this group"><Icon name="sessions" size={11} /> {u.all.length}</span>{/if}
       <!-- Table cells for the datadog scheme. Markup cannot be conditioned on a palette, so they
            ship for every scheme and are hidden by default (see .fbranch/.fstate in <style>);
@@ -465,7 +472,9 @@
       </span>
     {/if}
     <!-- ↩ unarchive (explicit archive) · 📥 archive (live session) · nothing for finished ones -->
-    {#if isArchived(s.id)}
+    {#if !canDrive(s, settings)}
+      <!-- another machine's session: read-only in V1 -->
+    {:else if isArchived(s.id)}
       <button class="fcard-act" title="Unarchive" onclick={(e) => { e.stopPropagation(); toggleArchive(s.id); }}><Icon name="unarchive" size={14} /></button>
     {:else if !ended}
       <button class="fcard-act" title="Archive" onclick={(e) => { e.stopPropagation(); toggleArchive(s.id); }}><Icon name="archive" size={14} /></button>
@@ -562,6 +571,7 @@
   .tprov { font-family: var(--mono); font-size: 9px; line-height: 1; color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-4); padding: var(--space-2) var(--space-3); margin: 0 var(--space-4); text-transform: lowercase; }
   .tprov.pi { color: var(--accent, var(--muted)); border-color: var(--accent, var(--border)); }
   .tprov.colored { color: var(--prov); border-color: var(--prov); }
+  .tro { display: flex; align-items: center; gap: var(--space-5); margin: var(--space-4) var(--space-16) 0; font-size: var(--t-meta); color: var(--muted); }
   .tago { font-size: var(--t-meta); color: var(--muted); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
   .tbody { padding: var(--space-6) var(--space-16); }
   /* Project lot: one square per repo, identical wherever the repo shows up. */

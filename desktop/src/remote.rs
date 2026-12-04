@@ -35,6 +35,13 @@ const KEEP: Duration = Duration::from_secs(30);
 pub struct Instance {
     pub name: String,
     pub url: String,
+    /// The device token this instance wants when its access control is on (`hkd_…`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// Set on the badge identity of a machine of the configured hub (`crate::hub`), never on a
+    /// remote instance: its sessions are routed by the hub, not by this module.
+    #[serde(skip)]
+    pub node: Option<String>,
 }
 
 #[derive(Default)]
@@ -61,6 +68,9 @@ struct State {
     /// instance is unreachable, so a request for one of its sessions fails as "unreachable"
     /// instead of being answered by the local service with a misleading "session not found".
     owner: HashMap<String, String>,
+    /// URLs of the instances the configured hub already lists as one of its machines: their
+    /// sessions come from the hub, which also routes them, so they are skipped here.
+    via_hub: HashSet<String>,
 }
 
 static STATE: LazyLock<RwLock<State>> = LazyLock::new(Default::default);
@@ -86,6 +96,7 @@ pub fn configure(enabled: bool, list: &[Instance]) {
     let keep: HashSet<String> = st.instances.iter().map(|i| i.url.clone()).collect();
     st.caches.retain(|url, _| keep.contains(url));
     st.owner.retain(|_, url| keep.contains(url));
+    st.via_hub.retain(|url| keep.contains(url));
     drop(st);
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
@@ -159,7 +170,12 @@ pub fn route(path: &str, body: Option<&Value>) -> Route {
     if st.owner.is_empty() {
         return Route::Local;
     }
-    let owner = |id: &str| st.owner.get(id).map(String::as_str);
+    let owner = |id: &str| {
+        st.owner
+            .get(id)
+            .map(String::as_str)
+            .filter(|url| !st.via_hub.contains(*url))
+    };
     let in_body = |key: &str| body.and_then(|b| b.get(key)).and_then(Value::as_str);
     // A group is stored by the instance that owns its sessions: both ends must be on one.
     if let (Some(id), Some(target)) = (in_body("id"), in_body("target"))
@@ -195,19 +211,66 @@ pub fn route(path: &str, body: Option<&Value>) -> Route {
 /// The instance a session runs on, `None` for a local one.
 pub fn instance_of(id: &str) -> Option<Instance> {
     let st = read();
-    let url = st.owner.get(id)?;
+    let url = st.owner.get(id).filter(|url| !st.via_hub.contains(*url))?;
     st.instances.iter().find(|i| &i.url == url).cloned()
+}
+
+/// The token of the instance at `base`, for the requests sent to it.
+pub fn token_for(base: &str) -> Option<String> {
+    read().instances.iter().find(|i| i.url == base).and_then(|i| i.token.clone())
+}
+
+/// The name of the instance at `base`, for its messages.
+pub fn name_of(base: &str) -> Option<String> {
+    read().instances.iter().find(|i| i.url == base).map(|i| i.name.clone())
+}
+
+/// Whether the configured hub already lists this instance's sessions (Settings says so).
+pub fn via_hub(url: &str) -> bool {
+    read().via_hub.contains(url)
+}
+
+/// The instances whose sessions the hub already lists: one of their ids among `hub_ids` (the
+/// sessions the hub stamped with a machine) means the same machine is reached both ways.
+fn duplicates<'a>(
+    hub_ids: &HashSet<&str>,
+    lists: impl Iterator<Item = (&'a str, &'a [Session])>,
+) -> HashSet<String> {
+    if hub_ids.is_empty() {
+        return HashSet::new();
+    }
+    lists
+        .filter(|(_, list)| list.iter().any(|s| hub_ids.contains(s.id.as_str())))
+        .map(|(url, _)| url.to_string())
+        .collect()
 }
 
 /// The local list followed by the cached remote sessions. A local session wins over a remote
 /// one with the same id.
+///
+/// When the configured service is a hub, an instance that is also one of its machines (a session
+/// of it is in the hub's list, stamped with its machine by `crate::hub::stamp`) is skipped
+/// whole, and its sessions are routed by the hub.
 pub fn merge_sessions(mut local: Vec<Session>) -> Vec<Session> {
-    let st = read();
+    let mut guard = write();
+    let st = &mut *guard;
     if st.instances.is_empty() {
         return local;
     }
+    let hub_ids: HashSet<&str> = local
+        .iter()
+        .filter(|s| s.remote.as_ref().is_some_and(|r| r.node.is_some()))
+        .map(|s| s.id.as_str())
+        .collect();
+    st.via_hub = duplicates(
+        &hub_ids,
+        st.caches.iter().map(|(url, c)| (url.as_str(), c.sessions.as_slice())),
+    );
     let known: HashSet<String> = local.iter().map(|s| s.id.clone()).collect();
     for inst in &st.instances {
+        if st.via_hub.contains(&inst.url) {
+            continue;
+        }
         if let Some(c) = st.caches.get(&inst.url).filter(|c| c.usable()) {
             local.extend(c.sessions.iter().filter(|s| !known.contains(&s.id)).cloned());
         }
@@ -215,9 +278,17 @@ pub fn merge_sessions(mut local: Vec<Session>) -> Vec<Session> {
     local
 }
 
+/// The caches whose sessions are listed: usable, and not reached through the hub.
+fn listed(st: &State) -> impl Iterator<Item = &Cache> {
+    st.caches
+        .iter()
+        .filter(move |(url, c)| c.usable() && !st.via_hub.contains(*url))
+        .map(|(_, c)| c)
+}
+
 pub fn merge_tags(mut local: HashMap<String, Vec<String>>) -> HashMap<String, Vec<String>> {
     let st = read();
-    for c in st.caches.values().filter(|c| c.usable()) {
+    for c in listed(&st) {
         for (id, t) in &c.tags {
             local.entry(id.clone()).or_insert_with(|| t.clone());
         }
@@ -227,7 +298,7 @@ pub fn merge_tags(mut local: HashMap<String, Vec<String>>) -> HashMap<String, Ve
 
 pub fn merge_meta(mut local: HashMap<String, Meta>) -> HashMap<String, Meta> {
     let st = read();
-    for c in st.caches.values().filter(|c| c.usable()) {
+    for c in listed(&st) {
         for (id, m) in &c.meta {
             local.entry(id.clone()).or_insert_with(|| m.clone());
         }
@@ -417,9 +488,11 @@ impl crate::app::Hooked {
         }
         let name: String = self.pages.remote_name.text.trim().chars().take(32).collect();
         let name = if name.is_empty() { default_name(&url) } else { name };
-        self.remotes.push(Instance { name, url });
+        let token = crate::server::clean_token(Some(&self.pages.remote_token.text));
+        self.remotes.push(Instance { name, url, token, node: None });
         self.pages.remote_name = rune::TextEdit::new("");
         self.pages.remote_url = rune::TextEdit::new("");
+        self.pages.remote_token = rune::TextEdit::new("").secure();
         let list = self.remotes.clone();
         self.save_pref("remotes", &list);
         self.apply_remotes();
@@ -445,7 +518,7 @@ mod tests {
         let mut st = write();
         *st = State::default();
         for (id, url) in sessions {
-            let inst = Instance { name: default_name(url), url: (*url).to_string() };
+            let inst = Instance { name: default_name(url), url: (*url).to_string(), ..Default::default() };
             if !st.instances.contains(&inst) {
                 st.instances.push(inst.clone());
             }
@@ -464,7 +537,7 @@ mod tests {
     fn off_routes_everything_locally_and_merges_nothing() {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         seed(&[("r-1", A)]);
-        configure(false, &[Instance { name: "mini".into(), url: A.into() }]);
+        configure(false, &[Instance { name: "mini".into(), url: A.into(), ..Default::default() }]);
         assert!(!enabled());
         assert_eq!(route("/api/session?id=r-1", None), Route::Local);
         assert_eq!(route("/api/reply", Some(&json!({ "id": "r-1", "text": "hi" }))), Route::Local);
@@ -536,6 +609,43 @@ mod tests {
         assert_eq!(merged[0].title.as_deref(), Some("local copy"));
         assert_eq!(merged[0].remote, None);
         assert_eq!(merged[1].remote.as_ref().map(|i| i.url.as_str()), Some(A));
+    }
+
+    #[test]
+    fn an_instance_the_hub_already_lists_is_skipped_and_left_to_the_hub() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        seed(&[("r-1", A), ("r-2", A), ("b-1", B)]);
+        // the hub lists r-1 as a session of its machine "mini"
+        let hub = Session {
+            id: "r-1".into(),
+            remote: Some(crate::hub::machine("http://hub:4123", "mini", "Mini")),
+            ..Default::default()
+        };
+        let merged = merge_sessions(vec![Session { id: "l-1".into(), ..Default::default() }, hub]);
+        let ids: Vec<&str> = merged.iter().map(|s| s.id.as_str()).collect();
+        // A is skipped whole (r-2 included); B is not on the hub
+        assert_eq!(ids, ["l-1", "r-1", "b-1"]);
+        assert_eq!(merged[1].remote.as_ref().and_then(|r| r.node.as_deref()), Some("mini"));
+        assert!(via_hub(A) && !via_hub(B));
+        // its sessions go to the hub, like any session it lists
+        assert_eq!(route("/api/session?id=r-1", None), Route::Local);
+        assert_eq!(route("/api/reply", Some(&json!({ "id": "r-2", "text": "x" }))), Route::Local);
+        assert_eq!(instance_of("r-2"), None);
+        assert_eq!(route("/api/session?id=b-1", None), Route::Remote(B.into()));
+        // without hub sessions nothing is skipped
+        let merged = merge_sessions(vec![]);
+        assert_eq!(merged.len(), 3);
+        assert!(!via_hub(A));
+    }
+
+    #[test]
+    fn duplicates_need_a_shared_session_id() {
+        let a = [Session { id: "x".into(), ..Default::default() }];
+        let b = [Session { id: "y".into(), ..Default::default() }];
+        let lists = || [(A, &a[..]), (B, &b[..])].into_iter();
+        assert!(duplicates(&HashSet::new(), lists()).is_empty());
+        assert_eq!(duplicates(&HashSet::from(["x"]), lists()), HashSet::from([A.to_string()]));
+        assert!(duplicates(&HashSet::from(["z"]), lists()).is_empty());
     }
 
     #[test]

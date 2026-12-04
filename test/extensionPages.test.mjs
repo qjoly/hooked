@@ -89,7 +89,12 @@ describe('facades (EXTENSION_API ' + 1 + ')', () => {
       'runPiHeadless', 'scanAllSessions', 'service', 'sessionIdForLaunchKey', 'sessionTranscriptPath',
       'setSessionMeta', 'setTags', 'settings', 'sideFork', 'sweepStaleTmpPacks', 'toPromise', 'worktreeOf',
       'writeHookedSettings',
-    ]);
+      // multiple machines (the hub and node extensions)
+      'DROP_REQUEST_HEADERS', 'DROP_RESPONSE_HEADERS', 'MACHINE_PRIVATE_PATH', 'authMode', 'createAttemptLimiter', 'createCodeStore', 'forwardRequestHeaders',
+      'hookedVersion', 'internalToken', 'isOwner', 'listSessionSources', 'notifySourceTick', 'port', 'principalOf',
+      'publicOrigin', 'registerSessionSource', 'registerTokenVerifier', 'relayResponse', 'requestAddress',
+      'requestRateKey', 'unregisterSessionSource', 'unregisterTokenVerifier',
+    ].sort());
   });
 
   it('@hooked/ext/ui exports what the compiler declares', () => {

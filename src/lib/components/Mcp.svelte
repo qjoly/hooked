@@ -12,7 +12,11 @@
   // keeps its MCP config to itself (ACP agents get hooked's own server injected at launch).
   // The same goes for the account: a session on a connection profile with an account of its own
   // sees that account's servers and connectors, not the default account's (Claude only).
-  let { project = '', provider = 'claude', profile = '', profileLabel = '' } = $props();
+  // `node`: the session runs on another machine (multi-machine hub). The lens then reads that
+  // machine's config through /n/<node>, read-only: a machine never lets its hub change its MCP
+  // servers or credentials (extensions/node/server/filter.js), so no action is offered.
+  let { project = '', provider = 'claude', profile = '', profileLabel = '', node = '', nodeLabel = '' } = $props();
+  const remote = $derived(!!node);
   const kind = $derived(providerInfo(provider, data.providerList).mcpKind ?? (provider === 'claude' ? 'claude' : null));
   const isPi = $derived(kind === 'pi');
   const agentLbl = $derived(providerInfo(provider, data.providerList).label);
@@ -54,17 +58,17 @@
   // Paints the last known list at once, then waits for the live health check, which can take
   // 30 s when a server is unreachable. Pi: no cache, first the config alone, then the
   // HTTP health check (`check=1`).
-  async function load(dir = project, prof = profile) {
-    const stale = () => dir !== project || prof !== profile;
+  async function load(dir = project, prof = profile, mach = node) {
+    const stale = () => dir !== project || prof !== profile || mach !== node;
     loading = true;
     open = null;
     details = {};
-    const hit = await getMcpServers(dir, !isPi, provider, false, prof).catch(() => null);
+    const hit = await getMcpServers(dir, !isPi, provider, false, prof, mach || null).catch(() => null);
     if (stale()) return;
     if (hit) res = hit;
     else if (res?.cwd !== dir) res = null;
     let fresh;
-    try { fresh = await getMcpServers(dir, false, provider, isPi, prof); } catch (_) { fresh = { servers: [], diagnostics: [], error: 'request failed' }; }
+    try { fresh = await getMcpServers(dir, false, provider, isPi, prof, mach || null); } catch (_) { fresh = { servers: [], diagnostics: [], error: 'request failed' }; }
     if (stale()) return;
     res = fresh;
     loading = false;
@@ -77,7 +81,7 @@
     // row already carries everything worth showing.
     if (details[name] || servers.find((s) => s.name === name)?.injected) return;
     busy = name;
-    const r = await mcpAction({ action: 'get', cwd: project, name, provider, profile });
+    const r = await mcpAction({ action: 'get', cwd: project, name, provider, profile }, node || null);
     if (r.ok) details = { ...details, [name]: isPi ? r.data : r.data.detail };
     busy = '';
   }
@@ -101,11 +105,11 @@
     let config;
     try { config = JSON.parse(editor.json); } catch (e) { editorError = `Invalid JSON: ${e.message}`; return; }
     busy = editor.originalName || editor.name;
-    const r = await mcpAction({ action: 'save', cwd: project, name: editor.name, scope: editor.scope, provider, config });
+    const r = await mcpAction({ action: 'save', cwd: project, name: editor.name, scope: editor.scope, provider, config }, node || null);
     busy = '';
     if (!r.ok) { editorError = r.data?.error || 'Save failed.'; return; }
     if (editor.originalName && editor.originalName !== editor.name) {
-      await mcpAction({ action: 'remove', cwd: project, name: editor.originalName, scope: editor.scope, provider });
+      await mcpAction({ action: 'remove', cwd: project, name: editor.originalName, scope: editor.scope, provider }, node || null);
     }
     editor = null;
     notice = `Saved ${r.data.name} in ${r.data.scope} scope (${r.data.file}).`;
@@ -115,7 +119,7 @@
   async function removeServer(s) {
     if (!confirm(`Remove MCP server “${s.name}” from ${s.scope} scope?`)) return;
     busy = s.name;
-    const r = await mcpAction({ action: 'remove', cwd: project, name: s.name, scope: s.scope, provider });
+    const r = await mcpAction({ action: 'remove', cwd: project, name: s.name, scope: s.scope, provider }, node || null);
     busy = '';
     notice = r.ok ? `Removed ${s.name} (${r.data.file}).` : (r.data?.error || `Remove failed for ${s.name}.`);
     await load();
@@ -127,7 +131,7 @@
     const raw = d?.raw || {};
     const config = { ...raw, enabled: s.state !== 'disabled' ? false : undefined };
     if (config.enabled === undefined) delete config.enabled;
-    const r = await mcpAction({ action: 'save', cwd: project, name: s.name, scope: s.scope, provider, config });
+    const r = await mcpAction({ action: 'save', cwd: project, name: s.name, scope: s.scope, provider, config }, node || null);
     busy = '';
     notice = r.ok ? `${s.name} ${s.state === 'disabled' ? 'enabled' : 'disabled'}.` : (r.data?.error || 'Toggle failed.');
     await load();
@@ -136,7 +140,7 @@
   // Migrates the [[mcp.servers]] of the old ~/.pi/config.toml to ~/.pi/agent/mcp.json.
   async function migrateLegacy() {
     busy = 'legacy';
-    const r = await mcpAction({ action: 'migrate-legacy', cwd: project, provider });
+    const r = await mcpAction({ action: 'migrate-legacy', cwd: project, provider }, node || null);
     busy = '';
     notice = r.ok && r.data.migrated?.length
       ? `Migrated ${r.data.migrated.length} server(s) to ${r.data.file}: ${r.data.migrated.join(', ')}.`
@@ -146,7 +150,7 @@
 
   async function logout(name) {
     busy = name;
-    const r = await mcpAction({ action: 'logout', cwd: project, name, profile, provider });
+    const r = await mcpAction({ action: 'logout', cwd: project, name, profile, provider }, node || null);
     busy = '';
     notice = r.ok ? `Cleared credentials for ${name}.` : `Logout failed for ${name}.`;
     await load();
@@ -158,7 +162,7 @@
     notice = '';
     redirect = '';
     login = { id: null, name, url: null, done: false, needsPaste: false, output: '', starting: true };
-    const r = await mcpAction({ action: 'login', cwd: project, name, profile, provider });
+    const r = await mcpAction({ action: 'login', cwd: project, name, profile, provider }, node || null);
     if (!r.ok) { login = null; notice = r.data?.error || `Could not start login for ${name}.`; return; }
     login = r.data.login;
     // The CLI holds the flow open until the OAuth callback lands (or the redirect URL is pasted),
@@ -166,7 +170,7 @@
     stopPoll();
     poll = setInterval(async () => {
       if (!login?.id) return;
-      const s = await mcpAction({ action: 'login-status', id: login.id });
+      const s = await mcpAction({ action: 'login-status', id: login.id }, node || null);
       if (!s.ok) { stopPoll(); return; }
       login = s.data.login;
       if (login.done) { stopPoll(); await load(); }
@@ -175,14 +179,14 @@
 
   async function sendRedirect() {
     if (!login?.id || !redirect.trim()) return;
-    const r = await mcpAction({ action: 'login-input', id: login.id, text: redirect });
+    const r = await mcpAction({ action: 'login-input', id: login.id, text: redirect }, node || null);
     redirect = '';
     if (r.ok) login = r.data.login;
   }
 
   async function cancelLogin() {
     stopPoll();
-    if (login?.id) await mcpAction({ action: 'login-cancel', id: login.id });
+    if (login?.id) await mcpAction({ action: 'login-cancel', id: login.id }, node || null);
     login = null;
     await load();
   }
@@ -194,7 +198,8 @@
   $effect(() => {
     const dir = project;  // tracked deps read BEFORE any guard (Svelte 5 trap)
     const account = profile;
-    untrack(() => { stopPoll(); login = null; load(dir, account); });
+    const mach = node;
+    untrack(() => { stopPoll(); login = null; load(dir, account, mach); });
   });
   onDestroy(stopPoll);
 </script>
@@ -215,6 +220,9 @@
           Servers Claude Code can reach from <code>{project || 'the user scope'}</code>{#if profileLabel}{' for the '}<b>{profileLabel}</b>{' profile'}{/if}, health-checked
           live. Re-authenticate one here instead of running <code>/mcp</code> in a terminal.
         {/if}
+        {#if remote && kind}
+          <br />Read only: these servers are on machine <b>{nodeLabel || node}</b>, which manages them itself.
+        {/if}
       </p>
     </div>
     <div class="count" class:bad={broken > 0}>{broken > 0 ? `${broken} to fix` : servers.length}</div>
@@ -224,14 +232,14 @@
     <button class="btn" onclick={() => load()} disabled={loading}>
       <Icon name={loading ? 'queued' : 'refresh'} size={14} /> {loading ? 'Checking…' : 'Refresh'}
     </button>
-    {#if isPi}
+    {#if isPi && !remote}
       <button class="btn" onclick={() => openEditor()} disabled={!!login}>
         <Icon name="plus" size={14} /> Add server
       </button>
     {/if}
   </div>
 
-  {#if isPi && editor}
+  {#if isPi && editor && !remote}
     <div class="editor">
       <div class="auth-head">
         <strong><Icon name="pencil" size={14} /> {editor.originalName ? `Edit “${editor.originalName}”` : 'Add an MCP server'}</strong>
@@ -267,7 +275,7 @@
     <p class="notice">{res.note}</p>
   {/if}
 
-  {#if isPi && legacy.length}
+  {#if isPi && legacy.length && !remote}
     <div class="legacy">
       <span>
         <Icon name="warning" size={14} color="var(--warn)" />
@@ -304,6 +312,7 @@
               <div class="target" title={s.target}>{s.target}</div>
             </div>
             <div class="acts">
+              {#if !remote}
               {#if s.authable}
                 <button class="btn" onclick={() => reauth(s.name)} disabled={!!login && !login.done}>
                   <Icon name="lock" size={14} /> {s.state === 'connected' ? 'Reauth' : 'Authenticate'}
@@ -328,6 +337,7 @@
               <button class="btn ghost" onclick={() => toggleDetails(s.name)} title="Details">
                 <Icon name={open === s.name ? 'chevron-down' : 'chevron-right'} size={14} />
               </button>
+              {/if}
             </div>
           </div>
           {#if login?.name === s.name}

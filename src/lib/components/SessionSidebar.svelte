@@ -13,6 +13,7 @@
   import { cacheCountdown } from '#lib/promptCache.js';
   import { dragSession, dropSession, dropDetach } from '#lib/groupDnd.js';
   import Icon from '#lib/components/Icon.svelte';
+  import MachineBadge from '#lib/components/MachineBadge.svelte';
   import { watchSchedules, tasksOf, scheduleStatus, scheduleIcon } from '#lib/sessionSchedules.svelte.js';
 
   // Local clock: the elapsed time and the cache countdown move between two data refreshes.
@@ -557,6 +558,7 @@
       {#if !groupByProject}<span class="ssb-lot" style="--lot:{lotColor(projectKey(s))}" title={projectKey(s)}></span>{/if}
       <span class="ssb-name" title={unit ? 'Group · mother session: ' + sessionTitle(s) : undefined}>{unit ? groupName(s.id) : sessionTitle(s)}</span>
       {#if showProviders}<span class="ssb-prov" class:pi={providerEngine(s.provider, data.providerList) !== 'claude'} class:colored={!!providerColor(s.provider, data.providerList)} style={providerBadgeStyle(s.provider, data.providerList)} title="{providerLabel(s.provider, data.providerList)} session">{providerShort(s.provider, data.providerList)}</span>{/if}
+      <MachineBadge session={s} />
       {#if unit}<span class="ssb-gcount" title="{unit.all.length} sessions in this group">{unit.all.length}</span>{/if}
       <!-- settings.sidebarCache: the countdown sits in a pill beside the elapsed time, or takes its
            place (the elapsed time then moves to the tooltip). -->

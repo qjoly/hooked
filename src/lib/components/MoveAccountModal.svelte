@@ -4,6 +4,7 @@
   import { getProfiles, moveSession } from '#lib/api.js';
   import Icon from '#lib/components/Icon.svelte';
   import ModelEffort from './ModelEffort.svelte';
+  import { DEFAULT_EFFORT } from '#lib/models.js';
 
   // r = { id, title, profile: id the session runs on ('default' = the main account), kind: its kind,
   //       busy: a turn is in progress }
@@ -13,7 +14,7 @@
   let loaded = $state(false);
   let target = $state('');
   let model = $state('');
-  let effort = $state('high');
+  let effort = $state(DEFAULT_EFFORT);
   let busy = $state(false);
   let error = $state('');
 

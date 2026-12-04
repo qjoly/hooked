@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import dev.qjoly.hooked.Auth
 import dev.qjoly.hooked.ServerConfig
 import dev.qjoly.hooked.data.COMPACT_SIZES
 import dev.qjoly.hooked.data.EDITORS
@@ -245,40 +246,72 @@ internal fun AppCard(app: AppModel, m: SettingsModel, requestNotifications: () -
     }
 }
 
-/** The tablet's own: which hooked it drives. */
+/** The tablet's own: which hooked it drives, with which device token; or a pairing link. */
 @Composable
 private fun ServerBlock(app: AppModel) {
     val saved = app.config
     var host by rememberSaveable { mutableStateOf(saved?.host.orEmpty()) }
     var port by rememberSaveable { mutableStateOf((saved?.port ?: ServerConfig.DEFAULT_PORT).toString()) }
     var https by rememberSaveable { mutableStateOf(saved?.https ?: false) }
+    var token by remember { mutableStateOf(Auth.token.orEmpty()) }
+    var link by rememberSaveable { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    fun attempt(done: String, block: suspend () -> String?) {
+        testing = true
+        error = null
+        scope.launch {
+            error = block()
+            testing = false
+            if (error == null) app.say(done)
+        }
+    }
     SetBlock(
         "Server",
-        "The hooked this tablet drives. It has to listen on the network (HOST=0.0.0.0), or be reachable through WireGuard or Tailscale. A pairing link hooked://connect?host=…&port=4123 fills this in.",
+        "The hooked this tablet drives. It has to listen on the network (HOST=0.0.0.0), or be reachable through WireGuard or Tailscale. " +
+            "With access control on, it also needs a device token (hkd_…, from its Settings → Access), kept encrypted on the tablet. " +
+            "A pairing link hooked://connect?host=…&port=4123&code=… (a one-time code) or &token=… fills this in.",
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             KTextInput(host, { host = it }, "192.168.1.20 or my-mac.tailnet.ts.net", Modifier.weight(1f))
             KTextInput(port, { v -> port = v.filter(Char::isDigit).take(5) }, "4123", Modifier.width(72.dp))
             PageSwitch(https, { https = !https }, label = "HTTPS")
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KTextInput(token, { token = it.trim() }, "Device token hkd_… (optional)", Modifier.weight(1f), secret = true)
             KButton(
                 if (testing) "Testing…" else "Test & save",
                 {
                     val cfg = ServerConfig(ServerConfig.cleanHost(host), port.toIntOrNull()?.takeIf { it in 1..65535 } ?: ServerConfig.DEFAULT_PORT, https)
-                    testing = true
-                    error = null
-                    scope.launch {
-                        error = app.pair(cfg)
-                        testing = false
-                        if (error == null) app.say("✓ Connected to ${cfg.base}")
-                    }
+                    attempt("✓ Connected to ${cfg.base}") { app.pair(cfg, token) }
                 },
                 variant = Variant.OUTLINE, size = Size.REGULAR, enabled = host.isNotBlank() && !testing,
             )
         }
-        error?.let { Text(it, style = k.ty.textSmall, color = k.c.danger.fg) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KTextInput(link, { link = it }, "hooked://connect?host=…&port=4123&code=…", Modifier.weight(1f))
+            KButton(
+                "Use link",
+                {
+                    val parsed = ServerConfig.parseLink(link)
+                    if (parsed == null) error = "Expected a link such as hooked://connect?host=…&port=4123&code=…"
+                    else attempt("✓ Connected to ${parsed.config.base}") {
+                        app.pairLink(parsed).also {
+                            if (it == null) {
+                                link = ""
+                                host = parsed.config.host
+                                port = parsed.config.port.toString()
+                                https = parsed.config.https
+                                token = Auth.token.orEmpty()
+                            }
+                        }
+                    }
+                },
+                variant = Variant.OUTLINE, size = Size.REGULAR, enabled = link.isNotBlank() && !testing,
+            )
+        }
+        (error ?: app.authError)?.let { Text(it, style = k.ty.textSmall, color = k.c.danger.fg) }
     }
 }
 

@@ -25,3 +25,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- .Values.serviceAccount.name | default "default" -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Non-empty when the config init container runs: settings to inject or a password to set. */}}
+{{- define "hooked.configured" -}}
+{{- if or .Values.settings .Values.auth.passwordSecret.name -}}true{{- end -}}
+{{- end -}}

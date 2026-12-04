@@ -12,6 +12,7 @@
   import { goto } from '$app/navigation';
   import { extensions, sessionMenuActions, runSessionAction } from '#lib/extensions.svelte.js';
   import ExtensionLens from './ExtensionLens.svelte';
+  import { DEFAULT_EFFORT } from '#lib/models.js';
   import { ui, data, settings, loadSessions, openModal, sessionTitle, sessionTags, renameSession, toggleFocus, splitWithMostRecent, canSplit, toggleArchive, isArchived, unarchive } from '#lib/state.svelte.js';
   import { getSessionDelta, setMode, setModelEffort, setAutoApprove, openInEditor, openInGhostty, fork, launch, deleteSession, removeWorktree, restartClaudeSession, connectSessionStream, listTerminals, openTerminal, killTerminal, getProviderOptions } from '#lib/api.js';
   import { promptCacheState } from '#lib/promptCache.js';
@@ -32,6 +33,9 @@
   import Terminal from './Terminal.svelte';
   import Mcp from './Mcp.svelte';
   import Icon from '#lib/components/Icon.svelte';
+  import MachineBadge from './MachineBadge.svelte';
+  import { canDrive, canOpenHere, READ_ONLY_HINT } from '#lib/remote.js';
+  import { provideMachine } from '#lib/machineContext.js';
   import { editorFor } from '#lib/editors.js';
   import { providerInfo, providerEngine, can } from '#lib/providers.js';
   import { conversationToMarkdown } from '#lib/exportConversation.js';
@@ -60,6 +64,16 @@
   let modeStatus = $state('');
   let modeOverride = $state(null);  // mode visé en optimiste, tant que les hooks ne le reflètent pas
 
+  // Another machine's session (multi-machine hub): the list entry carries `node` / `nodeLabel` (the
+  // detail comes from that machine as is). Read-only in V1: no composer, answers, mode or model
+  // switches, Resume or Archive here; the hub refuses those writes anyway (server/remoteRoute.js).
+  // With multiMachineDrive on it is driven like a local one: the writes naming the session are
+  // routed by the hub, and the calls that name none (its shells, image uploads, its machine's
+  // models) go to that machine's API through `driveNode` (also handed to the children).
+  const machine = $derived(data.sessions.find((x) => x.id === id && x.node) || null);
+  const drive = $derived(canDrive(machine, settings));
+  const driveNode = $derived(drive && machine ? machine.node : null);
+  provideMachine(() => driveNode);
   // mode affiché : choix optimiste sinon mode réel remonté par les hooks (défaut : Normal).
   const modeView = $derived(modeOverride || (s && s.permissionMode) || 'default');
   // The session's provider (cf. #lib/providers.js): its label names the agent in the view, and its
@@ -72,12 +86,13 @@
   let piOpts = $state(null);
   let piOptsFor = null;
   $effect(() => {
-    const p = s?.provider;
-    if (!isPi || !p || piOptsFor === p) return;
-    piOptsFor = p;
+    const p = s?.provider, n = driveNode;
+    const key = (n || '') + ' ' + p;
+    if (!isPi || !p || piOptsFor === key) return;
+    piOptsFor = key;
     piOpts = null;
     let alive = true;
-    getProviderOptions(p).then((o) => { if (alive) piOpts = o; }).catch(() => {});
+    getProviderOptions(p, false, n).then((o) => { if (alive) piOpts = o; }).catch(() => {});
     return () => { alive = false; };
   });
   const piModelOpts = $derived(piOpts
@@ -122,7 +137,9 @@
   ));
   // The Scheduled card only shows in a session that has a task (opt-in through /later or the agent).
   const hasSchedules = $derived(!!settings.sessionSchedules !== false && !!s && tasksOf(s.id).length > 0);
-  $effect(() => { if (settings.sessionSchedules !== false) return watchSchedules(); });
+  // The pane's session id (a primitive: the effect re-runs on a session switch, not on each refresh).
+  const scheduleSid = $derived(s?.id || null);
+  $effect(() => { const sid = scheduleSid; if (settings.sessionSchedules !== false) return watchSchedules(sid); });
   const showDock = $derived(!!s && (dockHasContent || !!settings.featureFlags?.dockActions || hasSchedules));
 
   // Lentilles du workspace : Converse, Ship, Branch et MCP. Le panneau Shell (mirroir xterm d'un
@@ -213,7 +230,7 @@
   async function refreshTerms() {
     // jget renvoie le corps BRUT (`{ok, terminals}`), pas la forme `{ok, data}` de jpost. Chercher
     // la liste sous `data` levait donc une TypeError à chaque appel, et `terms` restait vide.
-    const res = await listTerminals(id).catch(() => null);
+    const res = await listTerminals(id, driveNode).catch(() => null);
     if (!res || !res.ok) return;
     // Inline PTYs (a `!!command` rendered in the conversation) are tagged with the session so they
     // close with it, but they are not tabs here: two xterms on one PTY would fight over its size.
@@ -230,7 +247,7 @@
   async function newTerm() {
     if (termBusy || !s || !s.project) return;
     termBusy = true;
-    const res = await openTerminal(s.project, id).catch((e) => ({ ok: false, data: { error: e.message } }));
+    const res = await openTerminal(s.project, id, undefined, undefined, driveNode).catch((e) => ({ ok: false, data: { error: e.message } }));
     termBusy = false;
     if (res.ok) { termOpen = true; termId = res.data.id; await refreshTerms(); }
     else alert('✗ ' + (res.data.error || 'failed to open a terminal'));
@@ -238,7 +255,7 @@
   async function closeTerm(tid) {
     if (termBusy) return;
     termBusy = true;
-    await killTerminal(tid).catch(() => {});
+    await killTerminal(tid, driveNode).catch(() => {});
     termBusy = false;
     await refreshTerms();
   }
@@ -584,7 +601,7 @@
     if (!s || meBusy) return;
     // launchModel (persisté, reflète notre dernier /model) prioritaire ; sinon modèle du transcript.
     const m = sessionModelKey(s) || (s.profile ? '' : 'opus');
-    const e = s.effort || 'high';
+    const e = s.effort || DEFAULT_EFFORT;
     untrack(() => { editModel = m; editEffort = e; });
   });
   async function applyModelEffort(force = false) {
@@ -655,7 +672,7 @@
   }
   async function doRemoveWorktree(force) {
     wtRemoving = true;
-    const res = await removeWorktree(s.project, force).catch((e) => ({ ok: false, data: { error: e.message } }));
+    const res = await removeWorktree(s.project, force, driveNode).catch((e) => ({ ok: false, data: { error: e.message } }));
     wtRemoving = false;
     if (res.ok) {
       alert('✓ Worktree removed' + (res.data.keptBranch ? ` — branch ${res.data.branch} kept (it has commits the base does not)` : ''));
@@ -847,6 +864,7 @@
         <button class="sess-name" onclick={startRename} title="Rename this session (local)">{sessionTitle(s)}</button>
       {/if}
       <span class="head-meta" title={s.project || ''}>{#if s.repo || s.projectName}<span class="head-lot" style="--lot:{lotColor(s.repo || s.projectName)}"></span>{/if}{s.repo || s.projectName || '?'}{#if s.gitBranch} · <Icon name="git-branch" size={13} /> {s.gitBranch}{/if}</span>
+      <MachineBadge session={machine} />
       {#if s.profile}
         <span class="head-profile" class:missing={s.profile.missing} title={s.profile.missing ? 'This session ran on a connection profile that is no longer in profiles.json' : 'Connection profile of this session'}><Icon name="link" size={12} /> {s.profile.label}</span>
       {/if}
@@ -883,14 +901,14 @@
           <!-- modèle/effort + mode de permission vivent dans le menu ⋯ ; seul le retour
                éphémère d'un changement (✓ Auto, ✗ failed…) s'affiche ici. -->
           {#if modeStatus || meStatus}<span class="strip-status">{modeStatus || meStatus}</span>{/if}
-        {:else}
+        {:else if drive}
           {#if resumeStatus}<span class="strip-status err">{resumeStatus}</span>{/if}
           <button class="resume-btn" disabled={resuming} onclick={resume}
                   title="Resume this {agentLbl} session, driven by hooked">{#if resuming}<Icon name="queued" size={14} />{:else}<Icon name="in-progress" size={14} tint={false} />{/if} Resume</button>
         {/if}
         <!-- The one Archive control: stops the session when it runs, hides it, reversible. -->
-        <button class="archive-btn" disabled={archiving} onclick={archive}
-                title={archived ? 'Restore this session to the live fleet' : s.live ? 'Stop the running session and move it to Archived' : 'Move this session to Archived'}>{#if archiving}<Icon name="queued" size={14} tint={false} />{:else if archived}<Icon name="unarchive" size={14} tint={false} /> Unarchive{:else}<Icon name="archive" size={14} tint={false} /> <span class="ab-lbl">Archive</span>{/if}</button>
+        {#if drive}<button class="archive-btn" disabled={archiving} onclick={archive}
+                title={archived ? 'Restore this session to the live fleet' : s.live ? 'Stop the running session and move it to Archived' : 'Move this session to Archived'}>{#if archiving}<Icon name="queued" size={14} tint={false} />{:else if archived}<Icon name="unarchive" size={14} tint={false} /> Unarchive{:else}<Icon name="archive" size={14} tint={false} /> <span class="ab-lbl">Archive</span>{/if}</button>{/if}
         {#if !inSplit}
           <button class="hdr-icon-btn" title="Split with the most recent session (⌘/Ctrl+⇧+S)"
                   aria-label="Split view" disabled={!canSplit()} onclick={() => splitWithMostRecent(id)}><Icon name="pane" size={16} /></button>
@@ -900,11 +918,11 @@
           <div class="hdr-menu">
             <!-- Réglages fréquents (modèle/effort + mode de permission) : rangés ici en
                  permanence pour garder l'en-tête compact — le titre reste l'info principale. -->
-            {#if s.live}
+            {#if s.live && drive}
               {@const cur = modeMeta(modeView)}
               <div class="hdr-menu-cmds">
                 {#if sb.modelEffort !== false}
-                  <ModelEffort compact profile={s.profile?.id || ''} bind:model={editModel} bind:effort={editEffort} onchange={applyModelEffort} disabled={meBusy}
+                  <ModelEffort compact node={driveNode} profile={s.profile?.id || ''} bind:model={editModel} bind:effort={editEffort} onchange={applyModelEffort} disabled={meBusy}
                                modelOpts={isPi ? piModelOpts : null} effortList={isPi ? piEffortList : null}
                                modelOptsLabel={`${agentLbl} models`} hiddenExtra={pinfo.hiddenModels || null} />
                 {/if}
@@ -937,8 +955,10 @@
             <button class="vscode-btn" onclick={() => openModal('cost', { sessionId: id })} title="Estimated cost breakdown for this session"><Icon name="cost" size={14} /> Cost · {fmtCost(s.cost)}{#if s.subagentCost > 0} (+{fmtCost(s.subagentCost)} agents){/if}</button>
             <div class="hdr-div"></div>
             <button class="vscode-btn" title="Copy a shareable link that opens this session in hooked" onclick={copyLink}>{#if linkCopied}<Icon name="check" size={14} /> copied{:else}<Icon name="link" size={14} /> Copy link{/if}</button>
+            {#if canOpenHere(machine)}
             <button class="vscode-btn" disabled={editorBusy} onclick={openEditor} title="Open the entire project in {prefEditor.label} (change it in Settings → Editor)">{#if editorBusy}<Icon name="queued" size={14} />{:else}<Icon name={prefEditor.icon} size={14} />{/if} Open in {prefEditor.label}</button>
             <button class="vscode-btn" disabled={ghosttyBusy} onclick={openGhostty} title="Open the project folder in Ghostty">{#if ghosttyBusy}<Icon name="queued" size={14} />{:else}<Icon name="ghostty" size={14} />{/if} Open in Ghostty</button>
+            {/if}
             <button class="vscode-btn" onclick={copyResumeCmd}
                     title={s.live
                       ? `Copy the command that resumes this ${agentLbl} session — WARNING: hooked is driving it right now, running the command too would fight over the session lock`
@@ -946,7 +966,7 @@
             <button class="vscode-btn" onclick={copyExport} title="Copy the conversation as Markdown to the clipboard">{#if exportCopied}<Icon name="check" size={14} /> copied{:else}<Icon name="copy" size={14} /> Copy as Markdown{/if}</button>
             {#if s.worktreeOf}
               <div class="hdr-div"></div>
-              <button class="vscode-btn" onclick={() => goto('/new?project=' + encodeURIComponent(s.project))} title="Start another session in this git worktree ({s.gitBranch || s.project})"><Icon name="git-branch" size={14} /> New session in this worktree</button>
+              <button class="vscode-btn" onclick={() => goto('/new?project=' + encodeURIComponent(s.project) + (driveNode ? '&node=' + encodeURIComponent(driveNode) : ''))} title="Start another session in this git worktree ({s.gitBranch || s.project})"><Icon name="git-branch" size={14} /> New session in this worktree</button>
               <button class="vscode-btn del-btn" disabled={wtRemoving} onclick={removeSessionWorktree} title="Delete this git worktree from disk (refused while a session runs in it)">{#if wtRemoving}<Icon name="queued" size={14} tint={false} />{:else}<Icon name="trash" size={14} tint={false} />{/if} Remove worktree</button>
               <div class="hdr-div"></div>
             {/if}
@@ -1050,21 +1070,31 @@
           </div>
         {/if}
       </div>
-      {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
-      {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
-      {#if s.pendingPr}<PrApproval pr={s.pendingPr} provider={s.provider || 'claude'} />{/if}
+      {#if drive}
+        {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
+        {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
+        {#if s.pendingPr}<PrApproval pr={s.pendingPr} provider={s.provider || 'claude'} />{/if}
+      {:else if s.pendingQuestion || s.pendingPlan || s.pendingPr}
+        <div class="remote-ro" inert>
+          {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
+          {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
+          {#if s.pendingPr}<PrApproval pr={s.pendingPr} provider={s.provider || 'claude'} />{/if}
+        </div>
+      {/if}
       {#if s.stuck}
         <div class="stuck" role="status">
           <Icon name="warning" size={15} />
           <span><strong>Stopped: the agent was going in circles.</strong> <code>{s.stuck.tool}</code> failed {s.stuck.count} times in a row with the same input, so hooked interrupted the turn. Reply to steer it, or switch to a stronger model.</span>
         </div>
       {/if}
-      {#if s.live}
+      {#if s.live && !drive}
+        <div class="remote-ro-bar" title={READ_ONLY_HINT}><Icon name="eye" size={13} /> Read-only (V1) — this session runs on another machine.</div>
+      {:else if s.live}
         <!-- La carte de follow-up est rendue PAR le composer, dans son socle : elle ne défile plus
              avec le transcript. Elle n'existait de toute façon que pour une session pilotée
              (`followupSuggestion` vient du registre de l'Agent SDK), donc rien n'est perdu à la
              faire dépendre de ce `{#if}`. Seul le masquage remonte ici, car il est persisté. -->
-        <Composer bind:this={composer} {id} project={s.project} lastPrompt={s.lastPrompt || ''} {onSent}
+        <Composer bind:this={composer} {id} node={driveNode} project={s.project} lastPrompt={s.lastPrompt || ''} {onSent}
                   provider={s.provider || 'claude'}
                   followup={showFollowup ? followup : null} onFollowupDismiss={dismissFollowup}>
           {#snippet above()}
@@ -1086,7 +1116,7 @@
     <!-- Lentille MCP : santé des serveurs MCP du projet de la session + ré-authentification. -->
     <div class="pane" class:active={tab === 'mcp'}>
       {#if seen.mcp}
-        <Mcp project={s.project || ''} provider={s.provider || 'claude'} profile={s.profile?.id || ''} profileLabel={s.profile?.label || ''} />
+        <Mcp project={s.project || ''} provider={s.provider || 'claude'} profile={s.profile?.id || ''} profileLabel={s.profile?.label || ''} node={s.node || ''} nodeLabel={s.nodeLabel || ''} />
       {/if}
     </div>
 
@@ -1448,5 +1478,12 @@
   @keyframes wl-bounce {
     0%, 80%, 100% { transform: translateY(0); opacity: .45; }
     40% { transform: translateY(-3px); opacity: 1; }
+  }
+  /* another machine's session, read-only in V1: its pending question or plan shown, not answerable */
+  .remote-ro { display: contents; }
+  .remote-ro-bar {
+    display: flex; align-items: center; gap: var(--space-6); flex: 0 0 auto;
+    margin: var(--space-6) var(--space-12) var(--space-10); padding: var(--space-9) var(--space-12); border: 1px dashed var(--border); border-radius: var(--radius-10);
+    font-size: var(--t-ui); color: var(--muted); background: var(--bg2);
   }
 </style>

@@ -14,6 +14,20 @@ class ServerConfigTest {
         assertNull(ServerConfig.fromLink("hooked://other?host=h"))
     }
 
+    @Test fun `pairing link with a token or a code`() {
+        assertEquals(
+            PairingLink(ServerConfig("hub.lan", 4123, true), token = "hkd_a+b="),
+            ServerConfig.parseLink(" hooked://connect?host=hub.lan&port=4123&https=1&token=hkd_a%2Bb%3D "),
+        )
+        assertEquals(
+            PairingLink(ServerConfig("hub.lan"), code = "ABCD-EFGH"),
+            ServerConfig.parseLink("hooked://connect?host=hub.lan&code=ABCD-EFGH&x=1"),
+        )
+        // Blank values are no values; a link without either keeps the stored token.
+        assertEquals(PairingLink(ServerConfig("h")), ServerConfig.parseLink("hooked://connect?host=h&token=&code=%20"))
+        assertNull(ServerConfig.parseLink("hooked://connect?code=ABCD-EFGH"))
+    }
+
     @Test fun `base url`() {
         assertEquals("http://h:4123", ServerConfig("h").base)
         assertEquals("https://[fd00::1]:8443", ServerConfig("fd00::1", 8443, true).base)

@@ -311,6 +311,7 @@ fn projects(s: &Hooked, k: &Kit) -> El {
         .filter(|(p, _)| q.is_empty() || p.to_lowercase().contains(&q))
         .take(14)
         .collect();
+    let remote = s.new_machine.clone();
     let mut list = col().key("new-projects").w_full().gap(2.0);
     for (path, fav) in hits {
         let on = !s.new_custom && current == path;
@@ -360,7 +361,8 @@ fn projects(s: &Hooked, k: &Kit) -> El {
                                     .truncate(),
                             ),
                     )
-                    .child(
+                    // The favorites are the hub's own setting: not offered for another machine.
+                    .children(remote.is_none().then(|| {
                         IconButton::new(&icons::STAR)
                             .variant(if fav {
                                 IconButtonVariant::Neutral
@@ -381,8 +383,8 @@ fn projects(s: &Hooked, k: &Kit) -> El {
                             .on_press(move |s: &mut Hooked| {
                                 s.toggle_in_list("favoriteProjects", &star)
                             })
-                            .build(k),
-                    ),
+                            .build(k)
+                    })),
             )
             .on_press(move |s: &mut Hooked| {
                 s.new_custom = false;
@@ -453,13 +455,14 @@ fn projects(s: &Hooked, k: &Kit) -> El {
                         .grow(1.0)
                         .shrink(),
                 )
-                .child(
+                // The folder picker opens on the hub's own screen: not for another machine.
+                .children(remote.is_none().then(|| {
                     Button::new("Browse…")
                         .variant(ButtonVariant::Outline)
                         .on_press(|s: &mut Hooked| s.pick_folder())
                         .build(k)
-                        .key("new-browse"),
-                ),
+                        .key("new-browse")
+                })),
         );
     }
     list
@@ -571,9 +574,25 @@ pub fn view(s: &Hooked, k: &Kit, _layer: &mut Vec<El>) -> El {
         .on_edit(|s: &mut Hooked| &mut s.new_search)
         .build(k)
         .key("new-search");
-    let project_col = col()
-        .key("new-project-col")
-        .gap(8.0)
+    let mut project_col = col().key("new-project-col").gap(8.0);
+    // A hub with machines online: where the session runs. A machine's projects and the launch
+    // go through the hub's `/n/<node>/api/…`.
+    let machines = s.launch_machines();
+    if !machines.is_empty() {
+        project_col = project_col
+            .child(section_title(k, "MACHINE"))
+            .child(chips(
+                machines
+                    .into_iter()
+                    .map(|m| {
+                        let key = format!("nm-machine-{}", m.node.as_deref().unwrap_or(""));
+                        let on = s.new_machine == m.node;
+                        chip(k, key, m.label, on, move |s| s.pick_machine(m.node.clone()))
+                    })
+                    .collect(),
+            ));
+    }
+    let project_col = project_col
         .child(project_head)
         .child(search)
         .child(projects(s, k));

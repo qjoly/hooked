@@ -229,6 +229,7 @@ struct SessionView: View {
             HStack(spacing: 5) {
                 StateDot(style: style, size: 7)
                 Text(meta).font(.system(size: 11, weight: .semibold)).foregroundStyle(style.ink).lineLimit(1)
+                if let m = s?.machineLabel { MachineBadge(label: m) }
             }
         }
         .frame(maxWidth: 260)

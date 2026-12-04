@@ -2,7 +2,7 @@
   import { untrack, onMount, tick } from 'svelte';
   import { data, ui, settings, updateSettings, openModal, setTheme, setScheme, setCorners, setInterface, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
   import { tagColor } from '#lib/format.js';
-  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, getCapabilities, getPiOptions, listWorktrees, removeWorktree, getUserTheme } from '#lib/api.js';
+  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, getCapabilities, getPiOptions, listWorktrees, removeWorktree, getUserTheme, getAuthSession, setAuthPassword, getAuthTokens, createAuthToken, revokeAuthToken, getPairCodes, createPairCode, cancelPairCode, logout } from '#lib/api.js';
   import { pickFolder } from '#lib/folderPicker.js';
   import { COMPACT_LEAD_MS, CACHED_READ_SHARE } from '#lib/promptCache.js';
   import { isHideableModel, isHideablePiModel } from '#lib/models.js';
@@ -38,6 +38,7 @@
     { id: 'pset-worktrees', label: 'Worktrees' },
     { id: 'pset-tags', label: 'Tags' },
     { id: 'pset-shortcuts', label: 'Keyboard shortcuts' },
+    { id: 'pset-access', label: 'Access' },
     { id: 'pset-extensions', label: 'Extensions' },
     { id: 'pset-interface', label: 'Interface' },
     { id: 'pset-flags', label: 'Feature flags' },
@@ -71,7 +72,9 @@
     const at = NAV.findIndex((n) => n.id === 'pset-project') + 1;
     return [...NAV.slice(0, at), ...extSections.map((e) => ({ id: 'pset-' + e.id, label: e.settingsSection.title })), ...NAV.slice(at)];
   });
-  const navVisible = $derived(claudeAccount ? navAll : navAll.filter((n) => !CLAUDE_ONLY_SECS.has(n.id)));
+  // Settings → Access exists while the accessControl flag is on, or while auth is on whatever the flag.
+  const accessOn = $derived(settings.featureFlags?.accessControl === true || (settings.auth || 'off') !== 'off');
+  const navVisible = $derived((claudeAccount ? navAll : navAll.filter((n) => !CLAUDE_ONLY_SECS.has(n.id))).filter((n) => accessOn || n.id !== 'pset-access'));
 
   // Auto-compact (cf. server/agent.js → shouldAutoCompact); the figures come from the cache model.
   const ac = $derived(settings.autoCompact || {});
@@ -434,6 +437,76 @@
   }
   onMount(() => { loadGit(); loadClaude(); });
 
+  // ─── Access (server/auth.js) ─────────────────────────────────────────────────────────────
+  // Mode switch, password, device tokens. The server refuses a switch that would lock you out
+  // ('login' without a password, 'tokens' without a token); the controls mirror that rule.
+  let authInfo = $state(null);   // GET /api/auth/session
+  let authTokens = $state([]);
+  let authMsg = $state('');
+  let pwCurrent = $state('');
+  let pwNew = $state('');
+  let pwBusy = $state(false);
+  let tokName = $state('');
+  let tokDrive = $state(false);
+  let tokFresh = $state(null);   // { name, token } — the clear token, shown once
+  let pairCodes = $state([]);    // pending pairing codes (never the code itself)
+  let pairName = $state('');
+  let pairDrive = $state(true);
+  let pairFresh = $state(null);  // { name, code, link, expiresAt } — shown once
+  const authMode = $derived(settings.auth || 'off');
+  async function loadAuth() {
+    try { authInfo = await getAuthSession(); } catch (_) { authInfo = null; }
+    if (authInfo?.canManage) {
+      try { authTokens = (await getAuthTokens()).tokens || []; } catch (_) { authTokens = []; }
+      try { pairCodes = (await getPairCodes()).codes || []; } catch (_) { pairCodes = []; }
+    }
+  }
+  $effect(() => { if (accessOn) loadAuth(); });
+  async function setAuthMode(mode) {
+    if (mode === authMode) return;
+    if (mode === 'tokens' && !confirm('In tokens mode the API only accepts device tokens: this browser loses access to the dashboard. Switch back by editing auth in ~/.claude/hooked/settings.json, or through the API with a drive token. Continue?')) return;
+    const res = await updateSettings({ auth: mode });
+    authMsg = res.ok ? '' : '✗ ' + (res.data?.error || 'failed');
+    if (res.ok && mode === 'tokens') location.reload();
+  }
+  async function savePassword() {
+    pwBusy = true;
+    const res = await setAuthPassword(pwNew, pwCurrent || undefined);
+    pwBusy = false;
+    authMsg = res.ok ? '✓ password saved' + (authInfo?.hasPassword ? ' — other browsers are signed out' : '') : '✗ ' + (res.data?.error || 'failed');
+    if (res.ok) { pwNew = ''; pwCurrent = ''; loadAuth(); }
+  }
+  async function addToken() {
+    const res = await createAuthToken(tokName, tokDrive ? ['read', 'drive'] : ['read']);
+    if (!res.ok) { authMsg = '✗ ' + (res.data?.error || 'failed'); return; }
+    tokFresh = { name: res.data.name, token: res.data.token };
+    tokName = ''; tokDrive = false; authMsg = '';
+    loadAuth();
+  }
+  async function dropToken(t) {
+    if (!confirm(`Revoke the token “${t.name}”? Whatever uses it loses access at once.`)) return;
+    const res = await revokeAuthToken(t.id);
+    authMsg = res.ok ? '' : '✗ ' + (res.data?.error || 'failed');
+    loadAuth();
+  }
+  async function addPairCode() {
+    const res = await createPairCode(pairName, pairDrive ? ['read', 'drive'] : ['read']);
+    if (!res.ok) { authMsg = '✗ ' + (res.data?.error || 'failed'); return; }
+    pairFresh = { name: res.data.name, code: res.data.code, link: res.data.link, expiresAt: res.data.expiresAt };
+    pairName = ''; authMsg = '';
+    loadAuth();
+  }
+  async function dropPairCode(c) {
+    const res = await cancelPairCode(c.id);
+    authMsg = res.ok ? '' : '✗ ' + (res.data?.error || 'failed');
+    if (pairFresh && res.ok) pairFresh = null;
+    loadAuth();
+  }
+  async function signOut() {
+    await logout();
+    location.href = '/login';
+  }
+  const fmtDate = (ms) => (ms ? new Date(ms).toLocaleString() : 'never');
   let userTheme = $state(null);
   onMount(() => { getUserTheme().then((t) => (userTheme = t)).catch(() => {}); });
 
@@ -996,6 +1069,94 @@
       </div>
     </div>
 
+    {#if accessOn}
+    <div class="card" id="pset-access" data-sec>
+      <h2>Access</h2>
+      <p class="hint">Who may use this hooked. <strong>Off</strong>: anyone who can reach the port (fine on <code>127.0.0.1</code>, risky with <code>HOST=0.0.0.0</code>). <strong>Login</strong>: the browser asks for a password; apps and scripts use device tokens. <strong>Tokens</strong>: the API only takes device tokens, for headless use (no browser access). Shared with every client: the desktop and mobile apps need a token once auth is on.</p>
+      <div class="chips" role="radiogroup" aria-label="Authentication">
+        {#each [['off', 'Off'], ['login', 'Login'], ['tokens', 'Tokens']] as [m, label] (m)}
+          {@const blocked = (m === 'login' && !authInfo?.hasPassword) || (m === 'tokens' && !authTokens.length)}
+          <button class="chip" class:active={authMode === m} role="radio" aria-checked={authMode === m} disabled={authMode !== m && blocked}
+                  title={blocked && authMode !== m ? (m === 'login' ? 'Set a password first' : 'Create a device token first') : ''}
+                  onclick={() => setAuthMode(m)}>{label}</button>
+        {/each}
+      </div>
+      {#if authInfo?.principal?.kind === 'user'}
+        <div class="cmd-row" style="margin-top:var(--space-10)">
+          <span class="status">Signed in in this browser.</span>
+          <button class="chip" onclick={signOut}>Sign out</button>
+        </div>
+      {/if}
+
+      <h3 class="sc-section" style="margin-top:var(--space-16)">Password</h3>
+      <p class="hint">{authInfo?.hasPassword ? 'A password is set. Changing it signs every other browser out.' : 'No password yet: set one before switching to Login.'}</p>
+      <div class="cmd-row">
+        {#if authInfo?.hasPassword && authInfo?.principal?.kind !== 'user'}
+          <input class="cmd-input" type="password" autocomplete="current-password" placeholder="Current password" bind:value={pwCurrent} />
+        {/if}
+        <input class="cmd-input" type="password" autocomplete="new-password" placeholder="New password (8+ characters)" bind:value={pwNew} />
+        <button class="save" onclick={savePassword} disabled={pwBusy || pwNew.length < 8}>{authInfo?.hasPassword ? 'Change' : 'Set password'}</button>
+      </div>
+
+      <h3 class="sc-section" style="margin-top:var(--space-16)">Device tokens</h3>
+      {#if authInfo?.canManage}
+        <p class="hint">Bearer tokens for apps, scripts and other machines (<code>Authorization: Bearer …</code>). <strong>Read</strong> tokens only look; <strong>drive</strong> tokens can also launch and drive sessions. A token is shown once, when created.</p>
+        <div class="cmd-row">
+          <input class="cmd-input" placeholder="Name, e.g. phone" bind:value={tokName} maxlength="80" />
+          <label class="check" style="margin:0"><input type="checkbox" bind:checked={tokDrive} /> <span>Can drive sessions</span></label>
+          <button class="save" onclick={addToken}>Create token</button>
+        </div>
+        {#if tokFresh}
+          <div class="restart-notice" style="margin-top:var(--space-10)">
+            <span>Token “{tokFresh.name}”: <code class="tok">{tokFresh.token}</code> — copy it now, it will not be shown again.</span>
+            <button class="chip" onclick={() => { navigator.clipboard?.writeText(tokFresh.token); }}>Copy</button>
+            <button class="chip" onclick={() => (tokFresh = null)}>Done</button>
+          </div>
+        {/if}
+        {#if authTokens.length}
+          <ul class="rc-list">
+            {#each authTokens as t (t.id)}
+              <li class="rc-row">
+                <span class="rc-path"><strong>{t.name}</strong> · {t.scopes.join(', ')}</span>
+                <span class="rc-state">created {fmtDate(t.createdAt)} · last used {fmtDate(t.lastUsedAt)}</span>
+                <button class="rc-rm" onclick={() => dropToken(t)} title="Revoke" aria-label="Revoke token {t.name}"><Icon name="close" size={13} /></button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <h3 class="sc-section" style="margin-top:var(--space-16)">Pair a device</h3>
+        <p class="hint">A one-time code for the desktop, Android or iOS app: open the link on the device (or type the code in its connection screen) and it trades the code for its own device token. Valid 15 minutes, single use.</p>
+        <div class="cmd-row">
+          <input class="cmd-input" placeholder="Name, e.g. tablet (optional)" bind:value={pairName} maxlength="80" />
+          <label class="check" style="margin:0"><input type="checkbox" bind:checked={pairDrive} /> <span>Can drive sessions</span></label>
+          <button class="save" onclick={addPairCode}>Create code</button>
+        </div>
+        {#if pairFresh}
+          <div class="restart-notice" style="margin-top:var(--space-10)">
+            <span>Code <code class="tok">{pairFresh.code}</code>{#if pairFresh.link} · link <code class="tok">{pairFresh.link}</code>{/if} — until {fmtDate(pairFresh.expiresAt)}.</span>
+            {#if pairFresh.link}<button class="chip" onclick={() => { navigator.clipboard?.writeText(pairFresh.link); }}>Copy link</button>{/if}
+            <button class="chip" onclick={() => (pairFresh = null)}>Done</button>
+          </div>
+        {/if}
+        {#if pairCodes.length}
+          <ul class="rc-list">
+            {#each pairCodes as c (c.id)}
+              <li class="rc-row">
+                <span class="rc-path"><strong>{c.name || 'unnamed device'}</strong> · {c.scopes.join(', ')}</span>
+                <span class="rc-state">pending until {fmtDate(c.expiresAt)}</span>
+                <button class="rc-rm" onclick={() => dropPairCode(c)} title="Cancel" aria-label="Cancel pairing code {c.name}"><Icon name="close" size={13} /></button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {:else}
+        <p class="hint">Tokens are managed by the signed-in owner, or from this machine while auth is off.</p>
+      {/if}
+      {#if authMsg}<p class="status" style="margin-top:var(--space-8)">{authMsg}</p>{/if}
+    </div>
+    {/if}
+
+
     <div class="card" id="pset-extensions" data-sec>
       <h2>Extensions</h2>
       <p class="hint">Features that come as a whole: page, background work, settings and the tools sessions get. An extension switched off is gone from the navigation, stops its background work, and new sessions no longer get its tools (running ones keep them until they restart). Shared with the desktop and Android apps. Installs and updates go through the launcher.</p>
@@ -1031,6 +1192,21 @@
         <input type="checkbox" checked={settings.sessionSchedules !== false}
                onchange={(e) => updateSettings({ sessionSchedules: e.currentTarget.checked })} />
         <span>Scheduled tasks in a session: <code>/later in 30m …</code>, <code>at 15:00</code>, <code>every 10m</code> or <code>cron …</code> sends a prompt into the same session, with its context, and resumes it if needed. Agent tools from the next launch or resume.</span>
+      </label>
+      <label class="check">
+        <input type="checkbox" checked={!!settings.featureFlags?.multiMachineDrive}
+               onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, multiMachineDrive: e.currentTarget.checked } })} />
+        <span>Drive remote sessions: reply to, launch and control the sessions of another machine from the hub. Needs the Machines (hub) and Node extensions, on the hub and on each machine.</span>
+      </label>
+      <label class="check">
+        <input type="checkbox" checked={!!settings.featureFlags?.accessControl}
+               onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, accessControl: e.currentTarget.checked } })} />
+        <span>Access control: password login and device tokens for this hooked (Settings → Access). Stays on while authentication is on, even with this unchecked.</span>
+      </label>
+      <label class="check">
+        <input type="checkbox" checked={!!settings.featureFlags?.proxyAuth}
+               onchange={(e) => updateSettings({ featureFlags: { ...settings.featureFlags, proxyAuth: e.currentTarget.checked } })} />
+        <span>Sign in through the proxy: an authenticating proxy in front of hooked (oauth2-proxy…) signs the owner in, without the password. Needs <code>HOOKED_PROXY_AUTH_*</code> on the server (docs/kubernetes.md) and the login mode.</span>
       </label>
     </div>
     </div>
@@ -1069,6 +1245,7 @@
   .chip { background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius-20); padding: var(--space-6) var(--space-14); cursor: pointer; font-size: var(--t-ui); font-weight: 600; }
   .chip:hover { border-color: var(--border2); }
   .chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-d); }
+  .chips[role="radiogroup"] .chip:disabled { opacity: .5; cursor: default; }
   .reorder { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-6); }
   .reorder li { display: flex; align-items: center; gap: var(--space-12); background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-8); padding: var(--space-8) var(--space-12); }
   .ro-name { flex: 1; font-weight: 600; font-size: var(--t-body); }
@@ -1112,6 +1289,7 @@
   .mf-row .chips { flex: 1 1 0; min-width: 0; }
   .mf-row .chip { display: inline-flex; align-items: center; gap: var(--space-5); padding: var(--space-5) var(--space-12); }
   .mf-locked { cursor: default; color: var(--muted); opacity: .75; }
+  .tok { font-family: var(--mono); font-size: var(--t-meta); word-break: break-all; user-select: all; }
   .check { display: flex; align-items: flex-start; gap: var(--space-10); font-size: var(--t-ui); margin-bottom: var(--space-10); cursor: pointer; }
   .check:last-child { margin-bottom: 0; }
   .check input { margin-top: var(--space-2); }

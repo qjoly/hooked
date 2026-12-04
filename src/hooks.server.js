@@ -3,6 +3,12 @@ import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
 import { readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startAutoCompactScheduler, applyGitSyncSetting, loadExternalEngines, bootExtensions, extensionsAfterResume, setExtensionsNotifier, startSessionSchedules } from '#lib/server/core.js';
 import { broadcastEvent } from '#lib/server/live.js';
+import { authMode, authenticate, rememberRequest, guardPath, routedPath, guardDecision, exposureWarning, accessControlOn, isAccessControlPath } from '#server/auth.js';
+import { hasSessionSources, ownerOf, sourceRequest, listSessionSources, localIdsKnown, mergeRemoteSessions, onSourceTick } from '#server/sessionSources.js';
+import { buildSessionsWarm } from '#server/stats.js';
+import { routeRemoteRequest, mergedMapKey, withMergedMap, invalidateMachineMaps } from '#server/remoteRoute.js';
+import { flagOn } from '#lib/featureFlags.js';
+import { readTags, readSessionMeta } from '#lib/server/core.js';
 
 const gzip = promisify(gzipCb);
 
@@ -64,13 +70,106 @@ startAutoCompactScheduler();
 // Scheduled tasks inside sessions: their extension everywhere, the firing loop in the service only.
 startSessionSchedules({ service: !dev || !!process.env.HOOKED_MODE });
 
+// Exposed beyond loopback with no authentication: say so loudly, but keep starting (phones and
+// tablets pair over HOST=0.0.0.0). adapter-node listens on HOST, 0.0.0.0 when unset; a bare Vite
+// dev server stays on localhost unless told otherwise.
+{
+  const host = dev ? process.env.HOST : (process.env.HOST ?? '0.0.0.0');
+  const warning = accessControlOn() ? exposureWarning(host, authMode()) : null;
+  if (warning) console.warn(warning);
+}
+
+
+// Authentication (settings → auth, server/auth.js). With auth 'off' every request goes through as
+// before; `locals.principal` is still filled when the request carries credentials.
+async function guard(event, path) {
+  const mode = authMode();
+  let principal = null;
+  try {
+    principal = await authenticate(event, mode);
+  } catch (e) {
+    // Auth off must never break a request; auth on fails closed (principal stays null).
+    console.warn('[hooked] authentication error:', e?.message || e);
+  }
+  event.locals.principal = principal;
+  rememberRequest(event, principal);
+  const h = event.request.headers;
+  const d = guardDecision({
+    mode,
+    method: event.request.method,
+    pathname: guardPath(path),
+    search: event.url.search,
+    principal,
+    origin: h.get('origin'),
+    referer: h.get('referer'),
+    host: h.get('host'),
+    forwardedHost: h.get('x-forwarded-host'),
+  });
+  if (d.allow) return null;
+  if (d.redirect) return new Response(null, { status: 303, headers: { Location: d.redirect } });
+  // X-Hooked-Auth tells the dashboard to go to the login page (src/lib/api.js).
+  return new Response(JSON.stringify({ ok: false, error: d.error, auth: mode }), {
+    status: d.status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Hooked-Auth': mode },
+  });
+}
+
+// Multi-machine hub (server/remoteRoute.js): an /api request that names a session of another
+// machine is answered by that machine, streamed back as is. Only asked once a session source is
+// registered (the hub extension with a machine), so a hooked without machines never reads a body here.
+const driveOn = () => flagOn(readSettings(), 'multiMachineDrive');
+const routeRemote = (event, path) => routeRemoteRequest(event, {
+  path,
+  ownerOf,
+  sourceRequest,
+  labelOf: (id) => listSessionSources().find((s) => s.id === id)?.label,
+  drive: driveOn,
+});
+// With driving on, the per-session maps (tags, session meta) are answered merged across machines,
+// so a write to a remote session's tags or archive flag shows up in the hub's list.
+const mergeMaps = (event, response, path) => withMergedMap(path, response, event.locals?.remoteNode ?? null, {
+  ownerOf,
+  sourceRequest,
+  nodes: () => listSessionSources().filter((s) => s.status === 'online').map((s) => s.id),
+  localMap: (key) => (key === 'tags' ? readTags() : readSessionMeta()),
+  ifNoneMatch: event.request.headers.get('if-none-match'),
+});
+// A machine's tick means its maps may have changed (server/remoteRoute.js caches them). Subscribed
+// once per process (pinned: a Vite re-execution must not stack listeners).
+globalThis[Symbol.for('hooked.remoteRoute.tickSub')] ??= onSourceTick((node) => invalidateMachineMaps(node));
+const routed = async (event, resolve, path) => {
+  if (!hasSessionSources()) return resolve(event);
+  const response = (await routeRemote(event, path)) || await resolve(event);
+  if (!mergedMapKey(path) || event.locals?.principal?.kind === 'node' || !driveOn()) return response;
+  return mergeMaps(event, response, path);
+};
+
 // adapter-node does not compress responses, and the dashboard polls JSON that is mostly repetitive
 // text (transcripts, file changes): gzip turns several MB per refresh into a few hundred KB, which
 // matters as soon as hooked is viewed over Wi-Fi. SSE streams are left alone (they must flush).
 const MIN_COMPRESS = 1024;
 export async function handle({ event, resolve }) {
-  const response = await resolve(event);
-  if (!event.url.pathname.startsWith('/api/')) return response;
+  // Every decision below is made on the path the router will use (server/auth.js routedPath):
+  // a percent-encoded `/%61pi/…` must be guarded as the /api/… it reaches.
+  const path = routedPath(event.url.pathname);
+  if (path === null) return new Response('Bad Request', { status: 400 });
+  // Access control off (feature flag, server/auth.js): its page and API do not exist. Settings are
+  // only read for those paths, so other requests pay nothing.
+  if (isAccessControlPath(path) && !accessControlOn()) {
+    if (!path.startsWith('/api/')) return new Response(null, { status: 303, headers: { Location: '/' } });
+    return new Response(JSON.stringify({ ok: false, error: 'access control is off (Settings → Feature flags)' }), {
+      status: 404, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    });
+  }
+  const denied = await guard(event, path);
+  if (denied) return denied;
+  // Before the first routing decision, learn this hooked's own session ids once: a local session must
+  // never be routed to a machine announcing the same id (server/sessionSources.js).
+  if (hasSessionSources() && !localIdsKnown()) {
+    try { mergeRemoteSessions(await buildSessionsWarm()); } catch (_) { /* routing stays conservative */ }
+  }
+  const response = await routed(event, resolve, path);
+  if (!path.startsWith('/api/')) return response;
   if (response.status === 304 || !response.body || response.headers.has('content-encoding')) return response;
   if (!/\bgzip\b/.test(event.request.headers.get('accept-encoding') || '')) return response;
   if (!/^application\/json/.test(response.headers.get('content-type') || '')) return response;

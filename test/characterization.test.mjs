@@ -225,8 +225,9 @@ describe('buildFileChanges', () => {
 });
 
 describe('buildSubagents', () => {
+  // Same cards as the legacy server; the live-tracking fields (state, background) are additive.
   it('identique (alpha)', () => {
-    expect(lib.buildSubagents(FILES.alpha)).toEqual(legacy.buildSubagents(FILES.alpha));
+    expect(lib.buildSubagents(FILES.alpha)).toMatchObject(legacy.buildSubagents(FILES.alpha));
   });
   it('apparie consigne + résultat + métadonnées', () => {
     const sa = lib.buildSubagents(FILES.alpha);

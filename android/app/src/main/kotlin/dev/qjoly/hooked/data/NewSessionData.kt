@@ -11,6 +11,10 @@ import kotlin.math.roundToLong
 /** What the project picker needs of a session. */
 data class SeenProject(val project: String?, val worktreeOf: String?, val lastActivity: Long?)
 
+/** The projects a launch on `node` can pick: the sessions of that machine (of the service itself for null). */
+fun seenOn(sessions: List<Session>, node: String?): List<SeenProject> =
+    sessions.filter { it.node == node }.map { SeenProject(it.project, it.worktreeOf, it.lastActivity) }
+
 /** A worktree folds into its main checkout when asked to: hooked's own through `worktreeOf`, the CLI's by path. */
 fun pickerPath(project: String, worktreeOf: String?, collapse: Boolean): String {
     if (!collapse) return project
@@ -94,3 +98,23 @@ data class LaunchRequest(
         "ephemeral" to ephemeral,
     )
 }
+
+/** One machine of a multi-machine hub (`GET /api/hub/nodes`). */
+data class HubNode(val id: String, val label: String, val status: String)
+
+fun parseNodes(j: JsonElement?): List<HubNode> =
+    j["nodes"].arr.mapNotNull { n -> n["id"].text?.let { HubNode(it, n["label"].text ?: it, n["status"].str.orEmpty()) } }
+
+/** A choice of the New session machine picker; `node` null is the service itself. */
+data class LaunchMachine(val node: String?, val label: String)
+
+/** Local, then each online machine; empty (no picker) when no machine is online. As the web's `launchMachines`. */
+fun launchMachines(nodes: List<HubNode>): List<LaunchMachine> {
+    val online = nodes.filter { it.status == "online" && it.id.isNotEmpty() }
+    if (online.isEmpty()) return emptyList()
+    return listOf(LaunchMachine(null, "Local")) + online.map { LaunchMachine(it.id, it.label.ifBlank { it.id }) }
+}
+
+/** `path` (`api/launch`) on a hub machine: the hub's `n/<node>/api/launch`; unchanged for the service itself. */
+fun onMachine(node: String?, path: String): String =
+    if (node.isNullOrEmpty()) path else "n/${java.net.URLEncoder.encode(node, "UTF-8").replace("+", "%20")}/$path"
