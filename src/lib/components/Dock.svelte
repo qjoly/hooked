@@ -12,6 +12,7 @@
   import { tasksOf } from '#lib/sessionSchedules.svelte.js';
   import Icon from '#lib/components/Icon.svelte';
   import { fmtCost, prLabel, issueLabel } from '#lib/format.js';
+  import { AGENT_STATUS, agentActivity, sortAgents } from '#lib/subagentStatus.js';
   import { prState, prStateIcon } from '#lib/prState.svelte.js';
   import { ui, settings, openModal, togglePin, toggleArchive, isArchived, isIncognito, toggleIncognito, snoozeUntil, snoozeSessionUntil, wakeSession } from '#lib/state.svelte.js';
   import { snoozePresets, wakeLabel, hm } from '#lib/sidebarSections.js';
@@ -37,7 +38,8 @@
   const todosDone = $derived(todos.filter((t) => t.status === 'completed').length);
   const todoCurrent = $derived(todos.find((t) => t.status === 'in_progress'));
   const changes = $derived(s?.changes || []);
-  const subagents = $derived(s?.subagents || []);
+  const subagents = $derived(sortAgents(s?.subagents || []));
+  const agentsRunning = $derived(subagents.filter((a) => a.status === 'running').length);
   const workflows = $derived(s?.workflows || []);
   const wfRunning = $derived(workflows.filter((w) => w.status === 'running'));
   const agentCost = $derived(subagents.reduce((a, x) => a + (x.cost || 0), 0));
@@ -196,7 +198,7 @@
     <div class="dcard">
       <button class="dh" onclick={() => toggle('agents')}>
         <span class="dh-ico"><Icon name="bot" size={13} /></span> Agents
-        <span class="dh-n">{subagents.length}{#if agentCost > 0} · {fmtCost(agentCost)}{/if}</span>
+        <span class="dh-n">{agentsRunning ? `${agentsRunning} running` : subagents.length}{#if agentCost > 0} · {fmtCost(agentCost)}{/if}</span>
         <span class="dh-chev" class:open={expanded.agents}>▾</span>
       </button>
       {#if expanded.agents}
@@ -204,7 +206,12 @@
       {:else}
         <div class="db">
           {#each subagents.slice(0, 3) as a}
-            <div class="ditem"><span class="dst">·</span><span class="dtxt">{a.type || 'agent'}{#if a.description} · {a.description}{/if}</span></div>
+            {@const st = AGENT_STATUS[a.status]}
+            {@const now = a.status === 'running' ? agentActivity(a) : ''}
+            <div class="ditem" class:cur={a.status === 'running'} title={now || a.description}>
+              <span class="dst">{#if st}<Icon name={st.icon} size={13} color="var(--{st.tint})" title={st.label} />{:else}·{/if}</span>
+              <span class="dtxt">{a.type || 'agent'}{#if a.description} · {a.description}{/if}{#if now}<span class="dnow"> — {now}</span>{/if}</span>
+            </div>
           {/each}
         </div>
       {/if}
@@ -346,6 +353,7 @@
   .db { padding: var(--space-2) var(--space-14) var(--space-11); font-size: var(--t-meta); }
   .ditem { display: flex; gap: var(--space-7); padding: var(--space-2) 0; color: var(--muted); min-width: 0; }
   .ditem.cur { color: var(--text); }
+  .dnow { color: var(--muted); font-family: var(--mono); font-size: var(--t-micro); }
   .ditem.cur .dst { color: var(--working); }
   .ditem.done .dtxt { text-decoration: line-through; }
   .ditem.done .dst { color: var(--success); }
