@@ -17,7 +17,7 @@
   // Seul le masquage remonte (`onFollowupDismiss`), parce qu'il est persisté par session.
   let { id, project = null, lastPrompt = '',
         onSent = null, newSession = false, model = '', effort = '', mode = 'default', profile = '', provider = 'claude', worktree = false, ephemeral = false, onLaunched = null, groupWith = null,
-        followup = null, onFollowupDismiss = null } = $props();
+        followup = null, onFollowupDismiss = null, above = null } = $props();
 
   // Reprendre la suggestion pour la retoucher : on la pose dans la saisie sans envoyer, et la carte
   // s'efface — le texte est désormais dans la zone de saisie, l'y laisser en double n'apporte rien.
@@ -384,6 +384,7 @@
      (::before) et le fond plein — la conversation se dissout donc AU-DESSUS de la zone de saisie
      au lieu de glisser derrière elle. Le cadre `.composer` n'est plus sticky lui-même. -->
 <div class="composer-dock">
+{@render above?.()}
 {#if followup}
   <div class="followup">
     <div class="fu-head">

@@ -9,10 +9,14 @@ use crate::app::Hooked;
 
 pub const THRESHOLD: f32 = 4.0;
 
+/// Rect key of the sidebar's detach zone, the sidebar's stand-in for the fleet's repo headers.
+pub const DETACH_ZONE: &str = "detach";
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Drop {
     Session(String),
-    Detach,
+    /// Out of its group, through the target under this rect key: only that one lights up.
+    Detach(String),
 }
 
 pub struct Dnd {
@@ -23,15 +27,15 @@ pub struct Dnd {
 }
 
 /// Rect keys: `sb:<id>` / `fl:<id>` for a session row or card, `repo:<name>` for a fleet repo
-/// header. The innermost (smallest) rect under the point wins.
+/// header and [`DETACH_ZONE`]. The innermost (smallest) rect under the point wins.
 pub fn hit(rects: &HashMap<String, [f32; 4]>, x: f32, y: f32, from: &str) -> Option<Drop> {
     rects
         .iter()
         .filter(|(_, r)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
         .min_by(|a, b| (a.1[2] * a.1[3]).total_cmp(&(b.1[2] * b.1[3])))
         .and_then(|(k, _)| {
-            if k.starts_with("repo:") {
-                return Some(Drop::Detach);
+            if k.starts_with("repo:") || k == DETACH_ZONE {
+                return Some(Drop::Detach(k.clone()));
             }
             let id = k.strip_prefix("sb:").or_else(|| k.strip_prefix("fl:"))?;
             (id != from).then(|| Drop::Session(id.to_string()))
@@ -51,7 +55,7 @@ impl Hooked {
     pub fn drop_allowed(&self, id: &str, drop: &Drop) -> bool {
         match drop {
             Drop::Session(t) => self.lead_of(t) != self.lead_of(id),
-            Drop::Detach => self.group_of(id).is_some(),
+            Drop::Detach(_) => self.group_of(id).is_some(),
         }
     }
 
@@ -97,7 +101,7 @@ impl Hooked {
                         let target = self.lead_of(&t);
                         self.group_op("join", dnd.id, json!({ "target": target }));
                     }
-                    Some(Drop::Detach) => self.group_op("leave", dnd.id, json!({})),
+                    Some(Drop::Detach(_)) => self.group_op("leave", dnd.id, json!({})),
                     None => {}
                 }
             }
@@ -128,7 +132,7 @@ impl Hooked {
             Drop::Session(id) => {
                 key.strip_prefix("sb:").or_else(|| key.strip_prefix("fl:")) == Some(id)
             }
-            Drop::Detach => key.starts_with("repo:"),
+            Drop::Detach(target) => key == target,
         }
     }
 }
@@ -145,7 +149,21 @@ mod tests {
         r.insert("repo:hooked".to_string(), [400.0, 0.0, 600.0, 30.0]);
         assert_eq!(hit(&r, 10.0, 50.0, "a"), Some(Drop::Session("b".into())));
         assert_eq!(hit(&r, 10.0, 10.0, "a"), None);
-        assert_eq!(hit(&r, 500.0, 10.0, "a"), Some(Drop::Detach));
+        assert_eq!(
+            hit(&r, 500.0, 10.0, "a"),
+            Some(Drop::Detach("repo:hooked".into()))
+        );
         assert_eq!(hit(&r, 350.0, 10.0, "a"), None);
+    }
+
+    #[test]
+    fn the_sidebar_detach_zone_takes_a_session_out_of_its_group() {
+        let mut r = HashMap::new();
+        r.insert("sb:a".to_string(), [0.0, 0.0, 300.0, 40.0]);
+        r.insert(DETACH_ZONE.to_string(), [0.0, 600.0, 300.0, 40.0]);
+        assert_eq!(
+            hit(&r, 10.0, 610.0, "a"),
+            Some(Drop::Detach(DETACH_ZONE.into()))
+        );
     }
 }

@@ -234,9 +234,11 @@ impl Hooked {
             let (n, seen) = new_prs(self.ghw.seen.get(&repo), &prs, &viewer);
             news.extend(n);
             self.ghw.seen.insert(repo.clone(), seen);
-            if self.pages.gh_repo.as_deref() == Some(repo.as_str()) {
-                self.pages.gh_repo_prs =
-                    Some(json!({ "repo": repo, "total": v["total"], "prs": prs }));
+            if self.pages.gh_repos.contains(&repo) {
+                self.pages.gh_repo_prs.insert(
+                    repo.clone(),
+                    json!({ "repo": repo, "total": v["total"], "prs": prs }),
+                );
             }
         }
         if !self.notify {

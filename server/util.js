@@ -163,4 +163,20 @@ function toolShowWork(toolName, input, cwd) {
   };
 }
 
-export { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, chatText, toolDetail, toolResultText, toolInputText, toolDiffOps, toolSendFiles, toolShowWork, SHOW_TOOLS, toolTodos };
+// The Side quests extension's suggest_session: something the session noticed off its task, offered
+// to the user as a session to start. Claude sees it as mcp__hooked__…, pi as hooked_….
+const SIDE_QUEST_TOOL = /^(?:mcp__hooked__|hooked_)?suggest_session$/;
+function toolSideQuest(toolName, input, cwd) {
+  if (!SIDE_QUEST_TOOL.test(toolName || '') || !input || typeof input !== 'object') return null;
+  const prompt = str(input.prompt, 8000).trim();
+  if (!prompt) return null;
+  const qcwd = str(input.cwd, 1000).trim();
+  return {
+    title: str(input.title, 120).trim() || truncTitle(prompt.split('\n')[0], 80),
+    prompt,
+    why: str(input.why, 1000).trim(),
+    cwd: qcwd && path.isAbsolute(qcwd) ? qcwd : (cwd || ''),
+  };
+}
+
+export { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, chatText, toolDetail, toolResultText, toolInputText, toolDiffOps, toolSendFiles, toolShowWork, SHOW_TOOLS, toolTodos, toolSideQuest };

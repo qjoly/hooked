@@ -5,6 +5,7 @@ use serde_json::json;
 
 use crate::api::{self, Session};
 use crate::app::Hooked;
+use crate::fmt;
 
 pub enum Picker {
     Tags {
@@ -143,6 +144,75 @@ impl Hooked {
             }
         }
         out
+    }
+
+    /// Whether the sidebar's tag and repo filters keep `x`.
+    pub fn passes_filters(&self, x: &Session) -> bool {
+        self.tag_filter
+            .iter()
+            .all(|t| self.session_tags(&x.id).contains(t))
+            && (self.repo_filter.is_empty() || self.repo_filter.contains(&x.project_label()))
+    }
+
+    /// The live sessions the sidebar lists, sorted and before its window.
+    pub fn sidebar_live(&self) -> Vec<&Session> {
+        // "Hide old" never hides what you would look for anyway.
+        let recent = |x: &Session| {
+            x.needs_you()
+                || x.state == "working"
+                || self.selected.as_deref() == Some(x.id.as_str())
+                || fmt::age_ms(x.last_activity.as_deref(), self.now).is_none_or(|a| a < 86_400_000)
+        };
+        self.sorted(
+            self.sessions
+                .iter()
+                .filter(|x| self.visible(x) && !self.is_archived(x))
+                .filter(|x| !self.hide_old || recent(x))
+                .filter(|x| self.passes_filters(x))
+                .collect(),
+        )
+    }
+
+    /// The project folders of the "By project" layout, in order: as first met in `list` (dynamic
+    /// sort), else A→Z.
+    pub fn project_groups<'a>(&self, list: &[&'a Session]) -> Vec<(String, Vec<&'a Session>)> {
+        let mut groups: Vec<(String, Vec<&Session>)> = Vec::new();
+        for x in list {
+            let g = x.project_label();
+            match groups.iter_mut().find(|(k, _)| *k == g) {
+                Some((_, rows)) => rows.push(x),
+                None => groups.push((g, vec![x])),
+            }
+        }
+        if self.sort_mode != "dynamic" {
+            groups.sort_by_key(|(g, _)| g.to_lowercase());
+        }
+        groups
+    }
+
+    /// Every live row of the sidebar in its order, folds and the window included: archiving the
+    /// open session opens the one listed below it. Snoozed rows are left out.
+    pub fn sidebar_order(&self) -> Vec<String> {
+        let live = self.sidebar_live();
+        let units: Vec<Unit> = if self.by_status() {
+            self.status_sections(&live, &[])
+                .into_iter()
+                .filter(|(x, _)| !x.docked())
+                .flat_map(|(_, units)| units)
+                .collect()
+        } else if self.layout == "project" {
+            self.project_groups(&live)
+                .iter()
+                .flat_map(|(_, rows)| self.units(rows))
+                .collect()
+        } else {
+            self.units(&live)
+        };
+        units
+            .iter()
+            .flat_map(|u| std::iter::once(u.mother).chain(u.children.iter().copied()))
+            .map(|x| x.id.clone())
+            .collect()
     }
 
     pub fn toggle_incognito_mode(&mut self) {

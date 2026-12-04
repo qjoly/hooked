@@ -11,7 +11,7 @@ use crate::lenses::ReviewSource;
 use crate::mddiff::is_markdown;
 use crate::{fmt, icons};
 
-fn bar(k: &Kit, key: &str) -> El {
+pub(super) fn bar(k: &Kit, key: &str) -> El {
     row()
         .key(key.to_string())
         .w_full()
@@ -22,7 +22,7 @@ fn bar(k: &Kit, key: &str) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
 }
 
-fn empty(k: &Kit, key: &str, msg: &str) -> El {
+pub(super) fn empty(k: &Kit, key: &str, msg: &str) -> El {
     col()
         .key(key.to_string())
         .w_full()

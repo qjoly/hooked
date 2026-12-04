@@ -1,0 +1,9 @@
+{
+  "id": "side-quests",
+  "label": "Side quests",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "suggest_session: a session that spots something odd off its task offers it as a new session, started in one click.",
+  "icon": "zap",
+  "default": false
+}

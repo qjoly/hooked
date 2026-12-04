@@ -55,6 +55,8 @@ pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         // Until `ensure_lens` falls back, an extension switched off shows Converse.
         Lens::Trace if !s.lens_on(Lens::Trace) => converse(s, d, k, layer),
         Lens::Trace => super::lenses::trace(s, k),
+        Lens::Artifacts if !s.lens_on(Lens::Artifacts) => converse(s, d, k, layer),
+        Lens::Artifacts => super::artifacts::view(s, k, layer),
     };
     // No shell for a session of a remote hooked instance: it would open on this machine.
     let shell = d.session.remote.is_none();
@@ -818,6 +820,12 @@ fn lenses(s: &Hooked, d: &Detail, k: &Kit) -> El {
             s.lens_on(Lens::Trace)
                 .then(|| tab("lens-trace", &icons::ACTIVITY, "Trace", "5", 0, Lens::Trace)),
         )
+        // Only once the session has produced one: most never do.
+        .children({
+            let n = s.session_artifacts().len();
+            (s.lens_on(Lens::Artifacts) && n > 0)
+                .then(|| tab("lens-artifacts", &icons::IMAGE, "Artifacts", "6", n, Lens::Artifacts))
+        })
 }
 
 pub(super) fn hash_of(v: impl Hash) -> u64 {
@@ -2959,6 +2967,58 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) ->
         .pb(14.0)
         .pt(6.0)
         .gap(8.0);
+    for (key, q) in s.side_quests() {
+        let (start_key, start_q, dismiss_key) = (key.clone(), q.clone(), key.clone());
+        let mut info = col()
+            .gap(2.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .child(
+                text(format!("Side quest: {}", q.title))
+                    .font(k.ty.ui)
+                    .color(k.c.text_base)
+                    .truncate(),
+            );
+        if !q.why.is_empty() {
+            info = info.child(
+                text(fmt::first_line(&q.why, 200))
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_faint)
+                    .truncate(),
+            );
+        }
+        c = c.child(
+            row()
+                .key(format!("quest-{key}"))
+                .w_full()
+                .px(10.0)
+                .py(6.0)
+                .gap(8.0)
+                .center_y()
+                .radius(k.radius.md)
+                .border(1.0, k.c.border_weak)
+                .child(glyph(&icons::ZAP, 12.0, k.c.icon_muted))
+                .child(info)
+                .child(
+                    Button::new("Start session")
+                        .icon(&icons::PLUS)
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .disabled(s.sending)
+                        .help(fmt::first_line(&q.prompt, 400))
+                        .on_press(move |s: &mut Hooked| s.start_side_quest(start_key.clone(), start_q.clone()))
+                        .build(k),
+                )
+                .child(
+                    IconButton::new(&icons::CLOSE)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .label("Dismiss")
+                        .on_press(move |s: &mut Hooked| s.dismiss_side_quest(dismiss_key.clone()))
+                        .build(k),
+                ),
+        );
+    }
     if let Some(f) = s.followup() {
         let use_it = f.clone();
         c = c.child(

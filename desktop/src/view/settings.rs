@@ -772,6 +772,19 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
                 s.save_pref("perfDiagnostics", &on);
             }),
         ))
+        .child(line(
+            k,
+            "PR window log",
+            &format!(
+                "Records what the pull request approval window does (requests, open, close, clicks, answers) to {}. For a window that stops answering.",
+                crate::prlog::path().display()
+            ),
+            toggle(k, "set-prlog", crate::prlog::enabled(), |s| {
+                let on = !crate::prlog::enabled();
+                crate::prlog::set_enabled(on);
+                s.save_pref("prWindowLog", &on);
+            }),
+        ))
         .child(block(
             k,
             "Navigation",

@@ -1,3 +1,4 @@
+mod artifacts;
 mod deck;
 mod dock;
 mod fleet;
@@ -1120,7 +1121,7 @@ fn drag_ghost(s: &Hooked, k: &Kit, d: &crate::dnd::Dnd) -> El {
                 .unwrap_or_default();
             format!("Group with {name}")
         }
-        Some(crate::dnd::Drop::Detach) => "Take out of its group".to_string(),
+        Some(crate::dnd::Drop::Detach(_)) => "Take out of its group".to_string(),
         None => "Drop on a session to group them".to_string(),
     };
     col()
@@ -1287,27 +1288,16 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         .filter(|x| s.visible(x))
         .partition(|x| !s.is_archived(x));
     let by_status = s.by_status();
-    let recent = |x: &&Session| {
-        x.needs_you()
-            || x.state == "working"
-            || s.selected.as_deref() == Some(x.id.as_str())
-            || fmt::age_ms(x.last_activity.as_deref(), s.now).is_none_or(|a| a < 86_400_000)
-    };
-    let tagged = |x: &&Session| {
-        s.tag_filter
+    let live = s.sidebar_live();
+    let gone = s.sorted(
+        archived
             .iter()
-            .all(|t| s.session_tags(&x.id).contains(t))
-            && (s.repo_filter.is_empty() || s.repo_filter.contains(&x.project_label()))
-    };
-    let mut live = active.clone();
-    if s.hide_old {
-        live.retain(recent);
-    }
-    live.retain(tagged);
-    let mut gone = archived.clone();
-    gone.retain(tagged);
+            .copied()
+            .filter(|x| s.passes_filters(x))
+            .collect(),
+    );
     let sections = if by_status {
-        s.status_sections(&s.sorted(live.clone()), &s.sorted(gone.clone()))
+        s.status_sections(&live, &gone)
     } else {
         Vec::new()
     };
@@ -1316,7 +1306,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         .filter(|(x, _)| !x.docked())
         .map(|(_, u)| u.len())
         .sum();
-    let mut shown = s.sorted(if s.show_archived { gone } else { live });
+    let mut shown = if s.show_archived { gone } else { live };
     const WINDOW: usize = 40;
     let total = shown.len();
     if !s.older_open && total > WINDOW {
@@ -1567,20 +1557,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
             .key("ssb-empty"),
         );
     } else if s.layout == "project" {
-        let mut groups: BTreeMap<String, Vec<&Session>> = BTreeMap::new();
-        let mut order = Vec::new();
-        for x in &shown {
-            let g = x.project_label();
-            if !groups.contains_key(&g) {
-                order.push(g.clone());
-            }
-            groups.entry(g).or_default().push(x);
-        }
-        if s.sort_mode != "dynamic" {
-            order.sort_by_key(|g| g.to_lowercase());
-        }
-        for g in order {
-            let rows = &groups[&g];
+        for (g, rows) in s.project_groups(&shown) {
             let collapsed = s.collapsed.contains(&g);
             // A remote project's folder is on the other machine: its + opens an empty form.
             let project = rows[0].project.clone().filter(|_| rows[0].remote.is_none());
@@ -1606,7 +1583,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                     })
                     .rows({
                         let mut out = Vec::new();
-                        for u in s.units(rows) {
+                        for u in s.units(&rows) {
                             out.extend(unit_rows(s, &u, k, layer));
                         }
                         out
@@ -1643,6 +1620,9 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("ssb-older"),
         );
     }
+    if let Some(zone) = detach_zone(s, k) {
+        sb = sb.footer(zone);
+    }
     let menu_anchor = row_menu(s, k, layer);
     let handle = el()
         .key("ssb-resize")
@@ -1675,6 +1655,28 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(menu_anchor),
         )
         .child(handle)
+}
+
+/// Where to drop a grouped session to take it out of its group, as in the web sidebar. Shown only
+/// during that drag: no other spot in the sidebar takes the drop, unlike the fleet's repo headers.
+fn detach_zone(s: &Hooked, k: &Kit) -> Option<El> {
+    s.group_of(&s.dnd.as_ref()?.id)?;
+    let zone = row()
+        .key("ssb-detach")
+        .w_full()
+        .h(40.0)
+        .gap(6.0)
+        .center()
+        .radius(k.radius.md)
+        .border(1.0, k.c.border_strong)
+        .border_dash(4.0, 3.0)
+        .child(glyph(&icons::UNARCHIVE, 14.0, k.c.icon_muted))
+        .child(
+            text("Drop here to detach from its group")
+                .font(k.ty.text_small_medium)
+                .color(k.c.text_muted),
+        );
+    Some(s.drop_target(k, crate::dnd::DETACH_ZONE.to_string(), zone))
 }
 
 /// The right-click menu of a sidebar row, at the click.

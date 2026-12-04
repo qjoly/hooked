@@ -22,6 +22,15 @@ export function sectionOf(members, { archived, snoozed }) {
   return 'idle';
 }
 
+// The session to open once `current` leaves the list (`order`: ids as the sidebar lists them): the
+// first one below it that stays, else the nearest one above.
+export function sessionAfter(order, current, leaving) {
+  const i = order.indexOf(current);
+  if (i < 0) return null;
+  const stays = (id) => !leaving.includes(id);
+  return order.slice(i + 1).find(stays) ?? order.slice(0, i).findLast(stays) ?? null;
+}
+
 const at = (base, days, hour) => {
   const d = new Date(base);
   d.setDate(d.getDate() + days);

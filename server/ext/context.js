@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOOKED_DIR, HOME, PROJECTS_DIR, PI_AGENT_DIR, LAUNCH_PERMISSION_MODES, DIGEST_PROMPT_PREFIX, isValidModelArg } from '../config.js';
 import { readSettings, ownSettings, writeOwnSettings } from '../settings.js';
-import { launchSession, killSession, deliverReply, interruptSession, agentAlive, agentBusy, agentPendingAsk, agentLastProse, liveSessionCwds, liveSessionIds, agentSession, sideFork, loginEnv, sessionIdForLaunchKey, err400 } from '../agent.js';
+import { launchSession, killSession, deliverReply, interruptSession, agentAlive, agentBusy, agentPendingAsk, agentLastProse, liveSessionCwds, liveSessionIds, agentSession, sideFork, canSideFork, loginEnv, sessionIdForLaunchKey, err400 } from '../agent.js';
 import { readTags, setTags } from '../tags.js';
 import { scanAllSessions, findSessionAny } from '../sessions.js';
 import { readSessionMeta, setSessionMeta, renameGroup } from '../sessionMeta.js';
@@ -64,9 +64,10 @@ function buildContext({ id, service, reservedTags = () => ['incognito'], extensi
     // Sessions.
     launchSession, killSession, deliverReply, interruptSession, agentAlive, agentBusy, agentPendingAsk, agentLastProse,
     liveSessionCwds, liveSessionIds, renameGroup,
-    // A live driven session as { engine, cwd }, or null; never the live entry itself.
-    agentSession: (sid) => { const st = agentSession(sid); return st ? { engine: st.engine, cwd: st.cwd || null } : null; },
-    // One turn on a fork of a live Claude session, with its context (cf. sideFork in agent.js).
+    // A live driven session as { engine, cwd, sideFork }, or null; never the live entry itself.
+    // `sideFork`: its engine can run ctx.sideFork on it (Claude, pi).
+    agentSession: (sid) => { const st = agentSession(sid); return st ? { engine: st.engine, cwd: st.cwd || null, sideFork: canSideFork(st) } : null; },
+    // One turn on a fork of a live session, with its context (cf. sideFork in agent.js).
     sideFork,
     // The session a hooked MCP server speaks for (its HOOKED_LAUNCH_KEY), null when not driven.
     sessionIdForLaunchKey,

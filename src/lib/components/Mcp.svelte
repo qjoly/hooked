@@ -7,8 +7,8 @@
   import Icon from './Icon.svelte';
 
   // MCP scopes are per-directory, so the lens is pinned to the session's own project — there is
-  // no picker to get wrong. The provider's engine picks the flavour: 'pi' = pi's mcp.json (HTTP
-  // health check only, no OAuth / logout actions, which are Claude CLI ones), none = the agent
+  // no picker to get wrong. The provider's engine picks the flavour: 'pi' = pi's mcp.json, signed in
+  // through `pi mcp login` (which opens the browser itself), none = the agent
   // keeps its MCP config to itself (ACP agents get hooked's own server injected at launch).
   // The same goes for the account: a session on a connection profile with an account of its own
   // sees that account's servers and connectors, not the default account's (Claude only).
@@ -146,7 +146,7 @@
 
   async function logout(name) {
     busy = name;
-    const r = await mcpAction({ action: 'logout', cwd: project, name, profile });
+    const r = await mcpAction({ action: 'logout', cwd: project, name, profile, provider });
     busy = '';
     notice = r.ok ? `Cleared credentials for ${name}.` : `Logout failed for ${name}.`;
     await load();
@@ -158,7 +158,7 @@
     notice = '';
     redirect = '';
     login = { id: null, name, url: null, done: false, needsPaste: false, output: '', starting: true };
-    const r = await mcpAction({ action: 'login', cwd: project, name, profile });
+    const r = await mcpAction({ action: 'login', cwd: project, name, profile, provider });
     if (!r.ok) { login = null; notice = r.data?.error || `Could not start login for ${name}.`; return; }
     login = r.data.login;
     // The CLI holds the flow open until the OAuth callback lands (or the redirect URL is pasted),
@@ -304,7 +304,7 @@
               <div class="target" title={s.target}>{s.target}</div>
             </div>
             <div class="acts">
-              {#if !isPi && s.authable}
+              {#if s.authable}
                 <button class="btn" onclick={() => reauth(s.name)} disabled={!!login && !login.done}>
                   <Icon name="lock" size={14} /> {s.state === 'connected' ? 'Reauth' : 'Authenticate'}
                 </button>
@@ -352,7 +352,7 @@
                   {login.exitCode === 0 ? 'Login flow finished. The list has been refreshed.' : 'Login flow ended before completing.'}
                 </p>
               {:else if login.url}
-                <p class="sub">Open this URL in your browser and approve the connection:</p>
+                <p class="sub">{isPi ? 'pi opened this URL in your browser. Approve the connection there, or open it here:' : 'Open this URL in your browser and approve the connection:'}</p>
                 <div class="urlrow">
                   <a class="url" href={login.url} target="_blank" rel="noreferrer noopener">{login.url}</a>
                   <button class="btn" onclick={() => copyText(login.url)}>
@@ -360,7 +360,7 @@
                   </button>
                 </div>
                 {#if login.needsPaste}
-                  <p class="sub">This server finishes the flow locally. Paste the URL you were redirected to:</p>
+                  <p class="sub">{isPi ? 'If the browser cannot reach the hooked machine, paste the URL it was redirected to:' : 'This server finishes the flow locally. Paste the URL you were redirected to:'}</p>
                   <div class="urlrow">
                     <input class="pick" bind:value={redirect} placeholder="http://localhost:…/callback?code=…"
                            onkeydown={(e) => e.key === 'Enter' && sendRedirect()} />

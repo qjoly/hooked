@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOOKED_DIR } from '../config.js';
 import { blankSummary } from '../transcript.js';
-import { readdirSafe, statSafe, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps } from '../util.js';
+import { readdirSafe, statSafe, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolSideQuest } from '../util.js';
 import { costForUsage } from '../pricing.js';
 
 const ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
@@ -269,7 +269,7 @@ function journalConversation(file) {
       };
       const a = assistant(r.ts);
       a.tools.push(tool);
-      a.parts.push({ type: 'tool', tool, diff: tool.diff, result: tool.result });
+      a.parts.push({ type: 'tool', tool, diff: tool.diff, result: tool.result, quest: toolSideQuest(tool.name, input, null) });
     } else if (r.t === 'error') {
       const a = assistant(r.ts);
       a.parts.push({ type: 'text', text: '⚠ ' + r.message });

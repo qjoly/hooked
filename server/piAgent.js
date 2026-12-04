@@ -28,6 +28,7 @@ import { sessionToolFiles } from './extensions.js';
 import { readSettings } from './settings.js';
 import { toolSignature } from '../src/lib/loopGuard.js';
 import { suggestFollowup } from './piFollowup.js';
+import { extensionPlugins } from './agentExtensions.js';
 
 // Follow-up suggestions at the end of a turn (server/piFollowup.js); HOOKED_PI_FOLLOWUPS=0 turns them off.
 const followupsOn = () => process.env.HOOKED_PI_FOLLOWUPS !== '0';
@@ -236,6 +237,9 @@ function handleEvent(st, rec) {
       if (m && m.role === 'assistant') {
         const text = Array.isArray(m.content) ? m.content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
         if (text) { st.lastProse = text.slice(-4000); st._followupReply = st.lastProse; }
+        // What turn:end reports (cf. st.onTurnEnd in agent.js): tool-calling steps, a failed turn.
+        if (Array.isArray(m.content) && m.content.some((b) => b?.type === 'toolCall')) st.turnToolIters = (st.turnToolIters || 0) + 1;
+        if (m.stopReason === 'error') st.turnError = true;
         if (m.usage && (m.usage.totalTokens || m.usage.input)) {
           st.lastUsage = {
             ts: new Date().toISOString(),
@@ -270,6 +274,8 @@ function handleEvent(st, rec) {
       st.activity = null;
       if (!st.pendingAsk) st.sdkState = 'idle';
       dirty = true;
+      // An extension command settles too, with no model turn: not a turn of the conversation.
+      if (!st._turnRan) st.turnNoop = true;
       if (typeof st.onTurnEnd === 'function') { try { st.onTurnEnd(); } catch (_) {} }
       // A real turn ran (not an extension command or a compaction): suggest what comes next, as
       // Claude Code's prompt_suggestion does on the Claude path.
@@ -371,6 +377,18 @@ function splitModelRef(ref, fallbackProvider = null) {
 
 const HOOKED_MCP_TOOLS = 'mcp__hooked__*';
 
+// The skills of the extensions' SDK plugins (`plugins(ctx)`, cf. server/agentExtensions.js): a
+// Claude Code plugin keeps them in skills/, which pi loads with --skill. Decided at launch, so the
+// system prompt stays the same for the whole session.
+function extensionSkillArgs(cwd) {
+  const out = [];
+  for (const p of extensionPlugins({ cwd })) {
+    const dir = p && p.type === 'local' && p.path ? path.join(p.path, 'skills') : null;
+    try { if (dir && fs.statSync(dir).isDirectory()) out.push('--skill', dir); } catch (_) {}
+  }
+  return out;
+}
+
 function piArgsFor(st, { resumeId, model, effort, name }, provider) {
   const args = ['--mode', 'rpc'];
   if (resumeId) {
@@ -392,9 +410,13 @@ function piArgsFor(st, { resumeId, model, effort, name }, provider) {
   const eff = effort || (!resumeId && provider && provider.defaultEffort) || null;
   if (eff) args.push('--thinking', eff);
   if (name) args.push('--name', name);
+  // From here on, what shapes the prompt and the tools: kept for piSideFork, which must send the
+  // same prefix to reuse the cache.
+  const shared = args.length;
   // Settings → System prompt, after pi's own (same text on every launch, so a resume keeps it).
   const append = readSettings().systemPromptAppend;
   if (append) args.push('--append-system-prompt', append);
+  args.push(...extensionSkillArgs(st.cwd));
   const extra = provider && Array.isArray(provider.args) ? [...provider.args] : [];
   // hooked's own package: tools, permission / question / plan cards, quotas (cf. pi-package/).
   if (hookedPackageEnabled(provider)) {
@@ -406,6 +428,7 @@ function piArgsFor(st, { resumeId, model, effort, name }, provider) {
     else extra.push('--exclude-tools', HOOKED_MCP_TOOLS);
   }
   args.push(...extra);
+  st.piSharedArgs = args.slice(shared);
   return args;
 }
 
@@ -429,6 +452,8 @@ async function piStart(st, opts, ctx) {
   const args = piArgsFor(st, opts, provider);
   const client = new PiRpcClient(args, { cwd: st.cwd, env, bin: piBin(provider) });
   st.pi = client;
+  // What piSideFork spawns its fork with (as sdkLaunch on the Claude path).
+  st.piLaunch = { env, bin: piBin(provider), args: st.piSharedArgs || [] };
   st.provider = st.provider || 'pi';
   st._emit = (now) => ctx.emit && ctx.emit(st, now);
   client.onEvent = (rec) => handleEvent(st, rec);
@@ -628,6 +653,72 @@ async function piFork(id, opts, ctx = {}) {
   }
 }
 
+// A throwaway fork of a live pi session for one prompt that must not touch its conversation (cf.
+// sideFork in agent.js, extensions/learning). `pi --fork` copies the session under a new id into a
+// temporary --session-dir, out of hooked's scans, removed afterwards. The fork gets the parent's
+// command line and environment, so its prompt and tool list are the same bytes (the provider's
+// cache can serve the prefix). Tools stay declared but every call is refused by a small extension,
+// and the hooked package runs as undriven, so it never opens a card. Answers like the Claude one.
+const DIALOGS = new Set(['select', 'confirm', 'input', 'editor']);
+
+function sideForkArgs(st, file, dir) {
+  const args = ['--mode', 'rpc', '--fork', file, '--session-dir', dir];
+  const model = st.model ? (String(st.model).includes('/') || !st.modelProvider ? String(st.model) : `${st.modelProvider}/${st.model}`) : null;
+  const ref = qualifyModel(model, st.providerConfig || null);
+  if (ref) args.push('--model', ref);
+  if (st.effort) args.push('--thinking', st.effort);
+  return [...args, ...((st.piLaunch && st.piLaunch.args) || []), '-e', path.join(hookedPiPackage(), 'side-fork.js')];
+}
+
+async function piSideFork(st, { prompt, maxTurns = 8, timeoutMs = 5 * 60_000 } = {}) {
+  if (!st || !st.piLaunch) throw err400('this pi session was started without a recorded command line');
+  const file = (st.piFile && fs.existsSync(st.piFile) ? st.piFile : null)
+    || scanPiSessions(piSessionsDirFor(st.providerConfig || null)).find((s) => s.id === st.id)?.file;
+  if (!file) throw err400('pi session file not found for ' + st.id);
+  if (!hookedPiPackage()) throw err400("hooked's pi package not found: a side fork needs its tool guard");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-side-fork-'));
+  const env = { ...st.piLaunch.env, HOOKED_DRIVEN: '0', HOOKED_SIDE_FORK: '1' };
+  const client = new PiRpcClient(sideForkArgs(st, file, dir), { cwd: st.cwd || process.cwd(), env, bin: st.piLaunch.bin });
+  let text = '';
+  let costUsd = 0;
+  let turns = 0;
+  let isError = false;
+  let timedOut = false;
+  try {
+    await new Promise((resolve, reject) => {
+      let prompted = false;
+      const timer = setTimeout(() => { timedOut = true; reject(new Error('side fork timed out')); }, timeoutMs);
+      timer.unref?.();
+      const finish = (fn, v) => { clearTimeout(timer); fn(v); };
+      client.onExit = (code) => finish(reject, new Error(`pi exited (${code}) before answering`));
+      client.onEvent = (rec) => {
+        if (rec.type === 'turn_start' && ++turns > maxTurns) client.call('abort', {}, 5_000).catch(() => {});
+        else if (rec.type === 'message_end' && rec.message?.role === 'assistant') {
+          const m = rec.message;
+          const t = Array.isArray(m.content) ? m.content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n').trim() : '';
+          if (t) text = t;
+          if (typeof m.usage?.cost?.total === 'number') costUsd += m.usage.cost.total;
+          if (m.stopReason === 'error') isError = true;
+        } else if (rec.type === 'extension_ui_request' && DIALOGS.has(rec.method)) {
+          client.send({ type: 'extension_ui_response', id: rec.id, cancelled: true });
+        } else if (rec.type === 'agent_settled' && (turns > 0 || prompted)) finish(resolve);
+      };
+      client.call('get_state', {}, 30_000)
+        .then(() => client.call('prompt', { message: prompt }, 60_000))
+        .then(() => { prompted = true; })
+        .catch((e) => finish(reject, e));
+    });
+  } finally {
+    client.onExit = null;
+    client.close();
+    // pi may still flush the fork's file while it exits: remove the folder once it is gone.
+    const rm = () => fs.rm(dir, { recursive: true, force: true }, () => {});
+    if (client.proc.exitCode != null) rm(); else { client.proc.once('exit', rm); setTimeout(rm, 10_000).unref?.(); }
+  }
+  if (timedOut) throw new Error('review timed out');
+  return { text, costUsd, turns, isError };
+}
+
 // ---------------------------------------------------------------------------
 // Launch options for the UI: the provider's models (pi catalog, filtered by its `models`
 // patterns) and thinking levels.
@@ -675,6 +766,6 @@ function questionsFromSchema(schema) { return Array.isArray(schema?.questions) ?
 // (`export *`) ferait disparaître les doublons en silence.
 export {
   resolvePiBin, piBinaryAvailable, piSessionsDirFor, piCatalogFor, piEnvFor, qualifyModel, splitModelRef,
-  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piModeFor, piOptions,
+  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piSideFork, piModeFor, piOptions,
   elicitationContent, questionsFromSchema, PiRpcClient,
 };

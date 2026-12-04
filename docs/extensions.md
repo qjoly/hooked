@@ -17,6 +17,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | Prompts | `extensions/prompts` | full contract | The Prompts page (the library the New session page offers) |
 | Cron | `extensions/cron` | full contract | Scheduled sessions: a prompt launched on a five-field cron schedule |
 | Trace | `extensions/trace` | full contract | The Trace lens of a session (tool calls as a timed waterfall) |
+| Artifacts | `extensions/artifacts` | full contract | `/api/artifacts`: the claude.ai artifacts a session produced, for the desktop app's Artifacts lens |
 | Grafana views | `extensions/grafana` | full contract | `show_query`, and View on a Grafana tool call or a promql/logql block: a live chart window |
 | Show your work | `extensions/show-work` | full contract | `show_image`, `show_video`, `show_audio` (while `showWork` is on) |
 | Panels | `extensions/panels` | full contract | `show_panel`: Luau panels in the desktop app (while the `showPanels` flag is on) |
@@ -29,6 +30,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | GitHub | `extensions/github` | full contract | The GitHub page (notifications, your PRs, reviews), PR watches that wake a session, PR review tags |
 | incident.io | `extensions/incidents` | full contract | Incidents from the incident.io desktop app: lists, detail, "Investigate in a session" |
 | Flows | `extensions/flows` | full contract | Pipelines of driven sessions, walked like a CI pipeline |
+| Side quests | `extensions/side-quests` | full contract | `suggest_session`: an off-task finding offered as a session to start, above the composer (off by default) |
 | Learning | `extensions/learning` | full contract | Driven sessions review themselves into a skill library of hooked's own (off by default) |
 
 Everything else is the core: see "What stays in the core" below. Each extension's README holds its
@@ -94,7 +96,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 - **Core events** (`on`): `session:start`, `turn:end`, `session:end`, `session:archived`,
   `settings:changed`. Called later, never awaited, with ids only; a listener that throws only logs.
   `turn:end` carries `{ sessionId, project, usage, engine, toolIters, waiting, isError, ephemeral,
-  closing, compact }` (`compact`: hooked's own `/compact`, not a turn of the user's).
+  closing, compact, noop }` (`compact`: hooked's own `/compact`, not a turn of the user's; `noop`:
+  a pi session settled after an extension command, with no model turn).
   Session events cover sessions driven by hooked. On a non-Claude engine, `session:end` comes from a
   kill or restart by hooked, not from the agent exiting on its own.
 - **`claudeAccount: true`**: the extension is about the Claude account (Memory, the 5-hour window,
@@ -142,7 +145,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   `npm run live`, once the extensions loaded), and at the start of an extension switched on later:
   where work that needs the sessions back is adopted (Flows' runs).
 - **`plugins(ctx)`** (lifecycle → `[{ type: 'local', path }]`): Claude Code plugins every driven
-  Claude session loads, decided at its launch like the tools (Learning's library).
+  Claude session loads, decided at its launch like the tools (Learning's library). A pi session
+  loads the plugin's `skills/` folder through `--skill`, also decided at launch.
 - **Tags** (`contributes.tags`): status tags the extension owns (GitHub's `pr-approved`…); tag
   suggestions leave them out (`ctx.reservedTags()`, with the core's `incognito`).
 - **`suggestTags(sessionId)`** (lifecycle): the core's Suggest (`POST /api/tags { suggest }`) asks
@@ -230,7 +234,7 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   (`settings` (its own keys), `hookedSettings`, `writeHookedSettings` (its own keys only), `LAUNCH_PERMISSION_MODES`,
   `isValidModelArg`); sessions (`launchSession`, `killSession`, `deliverReply`,
   `interruptSession`, `agentAlive`, `agentBusy`, `agentPendingAsk`, `agentLastProse`,
-  `liveSessionCwds`, `liveSessionIds`, `agentSession` (`{ engine, cwd }` or null), `sideFork`,
+  `liveSessionCwds`, `liveSessionIds`, `agentSession` (`{ engine, cwd, sideFork }` or null; `sideFork`: the engine can fork it), `sideFork` (Claude and pi),
   `extensionActive`, `sessionIdForLaunchKey`, `findSessionAny`, `scanAllSessions`,
   `sessionTranscriptPath`, `agentTranscriptPath`, `buildConversation`, `engineOf`,
   `engineForSession`); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,

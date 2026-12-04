@@ -782,6 +782,16 @@ impl Tool {
     }
 }
 
+/// A `suggest_session` call of the Side quests extension: an off-task finding offered as a session.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SideQuest {
+    pub title: String,
+    pub prompt: String,
+    pub why: String,
+    pub cwd: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Part {
     Text(String),
@@ -802,6 +812,7 @@ struct RawPart {
     diff: Option<Value>,
     todos: Option<Vec<Todo>>,
     ask: Option<Vec<Question>>,
+    quest: Option<SideQuest>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -819,6 +830,14 @@ pub struct Message {
 }
 
 impl Message {
+    /// The side quests suggested in this message, keyed by tool call id.
+    pub fn side_quests(&self) -> impl Iterator<Item = (String, SideQuest)> + '_ {
+        self.parts.iter().filter_map(|p| {
+            let id = p.tool.as_ref()?.id.clone()?;
+            Some((id, p.quest.clone()?))
+        })
+    }
+
     pub fn render_parts(&self) -> Vec<Part> {
         let parts: Vec<Part> = self
             .parts
@@ -1061,6 +1080,8 @@ pub struct Detail {
     pub permission_mode: Option<String>,
     pub auto_approve: bool,
     pub followup_suggestion: Option<String>,
+    /// Side quests already handled: tool call id → `dismissed` | `started[:<session id>]`.
+    pub side_quests: std::collections::HashMap<String, String>,
     pub todos: Vec<Todo>,
     pub changes: Vec<Change>,
     pub change_turns: Vec<ChangeTurn>,
@@ -1451,6 +1472,17 @@ pub struct Launch {
     /// The connection profile to run on; none is the main account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Joins the group of this session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_with: Option<String>,
+}
+
+pub fn set_side_quest(id: &str, key: &str, state: &str) -> Result<(), String> {
+    post(
+        "/api/session-meta",
+        json!({ "id": id, "sideQuest": { "key": key, "state": state } }),
+    )
+    .map(|_| ())
 }
 
 pub fn launch(req: &Launch) -> Result<String, String> {
@@ -1705,6 +1737,20 @@ pub fn trace(id: &str) -> Result<Vec<TraceTurn>, String> {
     decode(v.get("turns").cloned().unwrap_or(Value::Array(Vec::new())))
 }
 
+/// A claude.ai artifact a session handed to the user (the `artifacts` extension).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ArtifactLink {
+    pub url: String,
+    pub title: Option<String>,
+}
+
+/// Oldest first.
+pub fn artifacts(id: &str) -> Result<Vec<ArtifactLink>, String> {
+    let v = get(&format!("/api/artifacts?id={}", enc(id)))?;
+    decode(v.get("artifacts").cloned().unwrap_or(Value::Array(Vec::new())))
+}
+
 pub fn trace_tool(id: &str, tool: &str) -> Result<(String, String), String> {
     let v = get(&format!(
         "/api/session/trace?id={}&tool={}",
@@ -1799,6 +1845,27 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert!(matches!(&parts[0], Part::Thinking(t) if t == "I should list the files"));
         assert!(matches!(&parts[1], Part::Tool(t) if t.name == "bash"));
+    }
+
+    #[test]
+    fn side_quests_are_read_from_their_tool_parts() {
+        let d: Detail = decode(json!({
+            "id": "a",
+            "sideQuests": { "t1": "dismissed" },
+            "messages": [{ "role": "assistant", "text": "", "parts": [
+                { "type": "tool", "tool": { "id": "t1", "name": "mcp__hooked__suggest_session" },
+                  "quest": { "title": "Old", "prompt": "p1", "why": "", "cwd": "/r" } },
+                { "type": "tool", "tool": { "id": "t2", "name": "mcp__hooked__suggest_session" },
+                  "quest": { "title": "Flaky", "prompt": "p2", "why": "w", "cwd": "/r" } },
+                { "type": "tool", "tool": { "name": "bash" }, "quest": null }
+            ] }]
+        }))
+        .unwrap();
+        let quests: Vec<_> = d.messages[0].side_quests().collect();
+        assert_eq!(quests.len(), 2);
+        assert_eq!(quests[1].0, "t2");
+        assert_eq!(quests[1].1.title, "Flaky");
+        assert_eq!(d.side_quests.get("t1").map(String::as_str), Some("dismissed"));
     }
 
     #[test]

@@ -9,6 +9,7 @@ import { getSessionsFull, connectSSE, getSettings, saveSettings as apiSaveSettin
 import { setProviderList } from './providers.js';
 import { NOTIFY_KINDS, notifyKeyFor, countsForBadge } from './notify.js';
 import { isFinishedAndCold } from './format.js';
+import { sessionAfter } from './sidebarSections.js';
 import { DEFAULT_HIDDEN_MODELS, DEFAULT_HIDDEN_PI_MODELS } from './models.js';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -97,16 +98,26 @@ function patchMeta(id, patch) {
 export function toggleArchive(id) {
   const willArchive = !isArchived(id);
   const ids = groupMotherOf(id) === id ? groupMemberIds(id) : [id];
+  const open = page.params?.id;
+  // The sidebar always keeps the open session listed, so archiving it changed nothing on screen.
+  const leaveOpen = willArchive && ids.includes(open);
+  const order = leaveOpen ? sidebarOrder() : []; // read before the archive moves the open row away
   for (const m of ids) {
     if (isArchived(m) === willArchive) continue;
     patchMeta(m, { archived: willArchive });
     if (willArchive) kill(m).catch(() => {});
   }
-  // The sidebar always keeps the open session listed, so archiving it changed nothing on screen.
-  if (willArchive && ids.includes(page.params?.id)) {
-    const next = pickCandidate();
+  if (leaveOpen) {
+    const onScreen = splitPanes().map((p) => p.id);
+    const next = sessionAfter(order, open, [...ids, ...onScreen]) ?? pickCandidate();
     goto(next ? '/session/' + encodeURIComponent(next) : '/', { replace: true });
   }
+}
+// The sidebar lends its row order (session ids), so archiving the open session opens the row below.
+let sidebarOrder = () => [];
+export function provideSessionOrder(fn) {
+  sidebarOrder = fn;
+  return () => { if (sidebarOrder === fn) sidebarOrder = () => []; };
 }
 export function isArchived(id) { return !!(ui.meta[id] && ui.meta[id].archived); }
 // remove the archived flag WITHOUT stopping anything — used when RELAUNCHING an archived session

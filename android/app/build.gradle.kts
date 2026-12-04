@@ -63,7 +63,7 @@ android {
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.activity:activity-compose:1.13.0")
@@ -74,8 +74,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.46.0")
     // The VT parser and screen model behind the terminal panel (Apache-2.0).
-    // Pinned at 0.118.1: 0.118.3 changed the TerminalEmulator constructor and resize() (cell size in
-    // pixels), which ui/terminal/Term.kt does not pass yet. Move both together.
-    implementation("com.github.termux.termux-app:terminal-emulator:v0.118.1")
+    implementation("com.github.termux.termux-app:terminal-emulator:0.118.3")
     testImplementation("junit:junit:4.13.2")
 }

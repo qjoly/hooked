@@ -13,6 +13,7 @@ use crate::api::{self, Capabilities, Detail, Gauge, LiveSnapshot, Meta, Session}
 use crate::coderun::CodeRun;
 use crate::fmt;
 use crate::lenses::ReviewSource;
+use crate::sections::session_after;
 
 pub static HANDLE: OnceLock<AppHandle<Hooked>> = OnceLock::new();
 
@@ -78,11 +79,13 @@ pub enum Lens {
     Review,
     Mcp,
     Trace,
+    Artifacts,
 }
 
 pub fn lens_extension(lens: Lens) -> Option<&'static str> {
     match lens {
         Lens::Trace => Some("trace"),
+        Lens::Artifacts => Some("artifacts"),
         _ => None,
     }
 }
@@ -102,6 +105,8 @@ pub enum Popup {
     HintMode,
     HintModel,
     HintEffort,
+    /// The Artifacts lens's pick among the session's artifacts.
+    Artifacts,
 }
 
 pub struct Attachment {
@@ -268,6 +273,7 @@ pub struct Hooked {
     /// The passage selected in a reply of the agent, once the press making it has released:
     /// what the floating "Comment" button quotes (`quote.rs`).
     pub reply_quote: Option<String>,
+    pub artifacts: crate::artifacts::Artifacts,
     pub usage: Option<serde_json::Value>,
     pub logo: Option<([usize; 6], [rune::Image; 2])>,
     pub handle: Option<AppHandle<Hooked>>,
@@ -486,6 +492,7 @@ impl Hooked {
         crate::perf::set_enabled(
             crate::perf::env_override().unwrap_or(prefs.get("perfDiagnostics").unwrap_or(false)),
         );
+        crate::prlog::set_enabled(prefs.get("prWindowLog").unwrap_or(false));
         let incognito = prefs.get("incognito").unwrap_or(false);
         let usage_view = api::UsageView::from_key(prefs.get::<String>("usageView").as_deref());
         // The address of the service, before anything below talks to it.
@@ -603,6 +610,7 @@ impl Hooked {
             gh_dock_view: None,
             plan_quote: None,
             reply_quote: None,
+            artifacts: Default::default(),
             usage: None,
             logo: None,
             handle: None,
@@ -792,6 +800,7 @@ impl Hooked {
                 Some("review") => Lens::Review,
                 Some("mcp") => Lens::Mcp,
                 Some("trace") => Lens::Trace,
+                Some("artifacts") => Lens::Artifacts,
                 _ => Lens::Converse,
             };
         }
@@ -1689,21 +1698,24 @@ pub fn composer_changed(&mut self) {
         self.load_terms();
     }
 
-    /// Opens the most recently active session not already on screen beside the others.
-    pub fn split_with_recent(&mut self) {
+    /// The most recently active session neither archived nor already on screen.
+    fn most_recent_free(&self) -> Option<String> {
         let shown: Vec<&str> = self
             .selected
             .iter()
             .map(String::as_str)
             .chain(self.splits.iter().map(|p| p.id.as_str()))
             .collect();
-        let mut others: Vec<&Session> = self
-            .sessions
+        self.sessions
             .iter()
             .filter(|x| !shown.contains(&x.id.as_str()) && !self.is_archived(x))
-            .collect();
-        others.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
-        if let Some(id) = others.first().map(|x| x.id.clone()) {
+            .min_by(|a, b| b.last_activity.cmp(&a.last_activity))
+            .map(|x| x.id.clone())
+    }
+
+    /// Opens the most recently active session not already on screen beside the others.
+    pub fn split_with_recent(&mut self) {
+        if let Some(id) = self.most_recent_free() {
             self.open_split(id);
         }
     }
@@ -2352,6 +2364,90 @@ pub fn composer_changed(&mut self) {
         })
     }
 
+    /// The open side quests of the session shown, newest last, at most 3.
+    pub fn side_quests(&self) -> Vec<(String, api::SideQuest)> {
+        let Some(d) = self.detail.as_ref().filter(|_| self.extension_on("side-quests")) else {
+            return Vec::new();
+        };
+        let open: Vec<_> = d
+            .messages
+            .iter()
+            .flat_map(|m| m.side_quests())
+            .filter(|(k, _)| !d.side_quests.contains_key(k))
+            .collect();
+        open[open.len().saturating_sub(3)..].to_vec()
+    }
+
+    fn mark_side_quest(&mut self, id: String, key: String, state: String) {
+        if let Some(d) = self.detail.as_mut().filter(|d| d.session.id == id) {
+            d.side_quests.insert(key.clone(), state.clone());
+        }
+        self.spawn(
+            move || api::set_side_quest(&id, &key, &state),
+            |s, r, _| {
+                if let Err(e) = r {
+                    s.flash(format!("✗ Side quest: {e}"), true);
+                }
+            },
+        );
+    }
+
+    pub fn dismiss_side_quest(&mut self, key: String) {
+        let Some(id) = self.detail.as_ref().map(|d| d.session.id.clone()) else { return };
+        self.mark_side_quest(id, key, "dismissed".into());
+    }
+
+    pub fn start_side_quest(&mut self, key: String, q: api::SideQuest) {
+        let Some(d) = self.detail.as_ref() else { return };
+        if self.sending {
+            return;
+        }
+        let parent = d.session.id.clone();
+        let parent_for_mark = parent.clone();
+        let cwd = Some(q.cwd.clone())
+            .filter(|c| !c.is_empty())
+            .or_else(|| d.session.project.clone())
+            .unwrap_or_default();
+        let provider = d.session.provider.clone();
+        let mode = self
+            .setting("defaultMode")
+            .as_str()
+            .filter(|m| !m.is_empty())
+            .unwrap_or("default")
+            .to_string();
+        let incognito = self.incognito;
+        self.sending = true;
+        self.spawn(
+            move || {
+                api::launch(&api::Launch {
+                    cwd,
+                    prompt: q.prompt,
+                    model: None,
+                    effort: None,
+                    permission_mode: mode,
+                    incognito,
+                    worktree: false,
+                    ephemeral: false,
+                    provider,
+                    profile: None,
+                    group_with: Some(parent),
+                })
+            },
+            move |s, r, _| {
+                s.sending = false;
+                match r {
+                    Ok(id) => {
+                        s.mark_side_quest(parent_for_mark, key, format!("started:{id}"));
+                        s.flash("✓ Side quest started", false);
+                        s.refresh_sessions();
+                        s.open_session(&id);
+                    }
+                    Err(e) => s.flash(format!("✗ Side quest: {e}"), true),
+                }
+            },
+        );
+    }
+
     pub fn use_followup(&mut self, text: String) {
         self.composer = TextEdit::new(text);
         self.composer.focused = true;
@@ -2389,18 +2485,42 @@ pub fn composer_changed(&mut self) {
     }
 
     pub fn toggle_archive(&mut self, id: &str) {
-        if self.group_of(id).is_none() {
-            let members = self.group_members(id);
-            if members.len() > 1 {
-                for m in members.iter().filter(|m| *m != id) {
-                    let archived = self.meta.get(id).is_some_and(|x| x.archived);
-                    if self.meta.get(m.as_str()).is_some_and(|x| x.archived) == archived {
-                        self.archive_one(m);
-                    }
-                }
+        let archived = self.meta.get(id).is_some_and(|x| x.archived);
+        let ids = if self.group_of(id).is_none() {
+            self.group_members(id)
+        } else {
+            vec![id.to_string()]
+        };
+        // The sidebar keeps the open session listed, so archiving it changed nothing on screen.
+        let leave_open = !archived
+            && self.page == Page::Session
+            && self.selected.as_ref().is_some_and(|x| ids.contains(x));
+        // Read before archiving: the archive moves the open row out of the list.
+        let order = leave_open.then(|| self.sidebar_order());
+        for m in ids.iter().filter(|m| *m != id) {
+            if self.meta.get(m.as_str()).is_some_and(|x| x.archived) == archived {
+                self.archive_one(m);
             }
         }
         self.archive_one(id);
+        if let Some(order) = order {
+            match self.next_after(&order, &ids) {
+                Some(next) => self.open_session(&next),
+                None => self.go_deck(),
+            }
+        }
+    }
+
+    /// Where the open session's archive leads: the row below it, else the one above, else the
+    /// most recently active session.
+    fn next_after(&self, order: &[String], archived: &[String]) -> Option<String> {
+        let open = self.selected.as_deref()?;
+        let leaving: Vec<&str> = archived
+            .iter()
+            .chain(self.splits.iter().map(|p| &p.id))
+            .map(String::as_str)
+            .collect();
+        session_after(order, open, &leaving).or_else(|| self.most_recent_free())
     }
 
     fn archive_one(&mut self, id: &str) {
@@ -2828,6 +2948,7 @@ pub fn composer_changed(&mut self) {
                     ephemeral,
                     provider,
                     profile,
+                    group_with: None,
                 })
             },
             |s, r, _| {
@@ -2922,7 +3043,7 @@ pub fn composer_changed(&mut self) {
         }
     }
 
-    /// Whether a session lens can be shown: Trace belongs to the `trace` extension.
+    /// Whether a session lens can be shown: Trace and Artifacts belong to their extensions.
     pub fn lens_on(&self, lens: Lens) -> bool {
         lens_extension(lens).is_none_or(|id| self.extension_on(id))
     }

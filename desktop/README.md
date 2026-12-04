@@ -84,6 +84,9 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
     gone. Each session comes back to the scope, prompts, branch pair and commits it was left on.
   - **MCP (4)**: the project's servers with their health, details, re-authenticate, log out.
   - **Trace (5)**: each turn's tool calls as a timed waterfall, input and output on click.
+  - **Artifacts (6)**, once the session has produced one: the claude.ai artifact, slides or design
+    in a native web view, a pick among them, and "Comment a zone" to send Claude a screenshot of
+    a dragged zone with a comment (macOS; elsewhere the page opens in the browser).
   - **Terminal (2)**: the session's shells over hooked's PTYs, one tab each, sized to the panel,
     emulated by Ghostty's VT core: its colours and styles, cursor shapes, window title, query
     replies, key encoding (application cursor keys, the kitty keyboard protocol with repeats and releases), bracketed paste,
@@ -123,8 +126,8 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   merge to review; merged incidents can be unmerged, one or several at a time. Each action
   needs its tool on the server and a connection that may write, else it is not shown.
 - **Organizing**: drag a session (sidebar row or fleet card) onto another to group them, or onto
-  a fleet repo header to take it out of its group; tags on rows and in the header, groups under their
-  lead session (move, leave and rename from the session menu),
+  a fleet repo header or the sidebar's detach zone to take it out of its group; tags on rows and
+  in the header, groups under their lead session (move, leave and rename from the session menu),
   incognito mode for screen sharing, Fork from any message with model, effort, mode and a first
   message, cost breakdown, copy as Markdown, focus mode, and up to four split panes.
 - **Review**: selecting text in the diff paints its other occurrences in the accent; go to

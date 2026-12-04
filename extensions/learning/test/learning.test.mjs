@@ -88,3 +88,29 @@ describe('learned library', () => {
     expect(() => lib.deleteArchived('git-commits')).toThrow('only an archived skill');
   });
 });
+
+describe('review trigger', async () => {
+  const review = await import('../server/review.js');
+  const sessions = {
+    claude: { engine: 'claude', cwd: '/p', sideFork: true },
+    pi: { engine: 'pi', cwd: '/p', sideFork: true },
+    acp: { engine: 'acp', cwd: '/p', sideFork: false },
+  };
+  review.useReviewContext({ agentSession: (id) => sessions[id] || null, liveSessionIds: () => Object.keys(sessions) });
+  const turns = (id) => review.liveCounters().find((c) => c.id === id)?.turns;
+
+  it('counts the turns of every engine with a side fork, pi included', () => {
+    review.onTurnEnd({ sessionId: 'claude', engine: 'claude', toolIters: 1 });
+    review.onTurnEnd({ sessionId: 'pi', engine: 'pi', toolIters: 2 });
+    review.onTurnEnd({ sessionId: 'acp', engine: 'acp', toolIters: 2 });
+    expect(turns('claude')).toBe(1);
+    expect(turns('pi')).toBe(1);
+    expect(review.liveCounters().map((c) => c.id)).not.toContain('acp');
+  });
+
+  it('skips what is not a turn of the conversation', () => {
+    const before = turns('pi');
+    for (const skip of ['noop', 'compact', 'isError', 'ephemeral', 'closing']) review.onTurnEnd({ sessionId: 'pi', engine: 'pi', [skip]: true });
+    expect(turns('pi')).toBe(before);
+  });
+});

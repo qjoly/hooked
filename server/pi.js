@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PI_SESSIONS_DIR } from './config.js';
 import { blankSummary } from './transcript.js';
-import { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolResultText, toolTodos } from './util.js';
+import { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolResultText, toolTodos, toolSideQuest } from './util.js';
 import { costForUsage } from './pricing.js';
 import { anyCachedModel } from './piCatalog.js';
 import { formatLocalCommand } from './localCommand.js';
@@ -353,6 +353,7 @@ function buildPiConversation(file) {
             type: 'tool', tool, diff: tool.diff,
             ask: b.name === 'AskUserQuestion' && Array.isArray(b.arguments?.questions) ? b.arguments.questions : null,
             todos: toolTodos(b.name, b.arguments),
+            quest: toolSideQuest(b.name, b.arguments, null),
           };
           parts.push(part);
           if (b.id) { toolByCallId.set(b.id, tool); partByCallId.set(b.id, part); }
