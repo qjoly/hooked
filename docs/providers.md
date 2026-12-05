@@ -149,7 +149,7 @@ only:
 | Codex | `npx` / `["-y", "@zed-industries/codex-acp"]` |
 | OpenCode | `opencode` / `["acp"]` |
 | Goose | `goose` / `["acp"]` |
-| Mistral Vibe | `vibe-acp` |
+| Mistral Vibe | `vibe-acp` (in the container image; sign in with `node /app/scripts/vibe-login.mjs`) |
 
 What hooked uses from the protocol:
 
