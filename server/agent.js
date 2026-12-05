@@ -1145,7 +1145,7 @@ function launchSession(opts, cb) {
     answered = true;
     clearTimeout(timer);
     st.onId = null;
-    if (finalSt.error) return cb(new Error('agent sdk session failed: ' + finalSt.error));
+    if (finalSt.error) return cb(Object.assign(new Error('agent sdk session failed: ' + finalSt.error), finalSt.authRequired ? { authRequired: true } : {}));
     if (!finalSt.id) return cb(new Error('agent sdk session ended before reporting its id'));
     persistLaunch(finalSt.id, model, effort, profile.id);
     // Launched from another driven session (MCP start_session), or from a group's « + » (groupWith):

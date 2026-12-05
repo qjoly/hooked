@@ -20,6 +20,7 @@ import { buildWorkflows } from '../workflows.js';
 import { buildTrace, readToolDetail } from '../trace.js';
 import { memoByFile } from '../transcriptCache.js';
 import { withoutBridgeShadows } from '../bridgeShadows.js';
+import { cancelAllAccountLogins } from '../account.js';
 
 const conversationOf = memoByFile(buildConversation);
 const subSessionsOf = memoByFile(buildSubSessions);
@@ -39,6 +40,7 @@ const claudeEngine = {
     todos: true, subagents: true, backgroundJobs: true, workflows: true, screenshots: true, subSessions: true,
     trace: true, search: true, trash: true, rateLimits: true, promptCache: true, commands: true, skills: true,
     mcp: true, mcpLogin: true, memory: true, plugins: true, remoteControl: true, account: true,
+    accounts: false, // Claude's sign-in is the account section itself (profiles, OAuth)
   },
   // Which flavour of the shared lenses this engine uses (MCP config, skills folders).
   mcpKind: 'claude',
@@ -64,6 +66,8 @@ const claudeEngine = {
   workflows(s) { return buildWorkflows(s.file); },
   context() { return null; }, // the statusline / agent-status snapshot carries it
   resumeCommand(s) { return `claude --resume=${s.id}`; },
+  // Sign-in stays the account section (account.js); only its shutdown goes through the hook.
+  accounts: { shutdown: () => cancelAllAccountLogins() },
 
   driver: null,
 };

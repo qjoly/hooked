@@ -74,6 +74,7 @@ const CAPABILITY_KEYS = [
   'mcp',            // MCP lens
   'mcpLogin',       // OAuth login from the MCP lens
   'memory', 'plugins', 'remoteControl', 'account',
+  'accounts',       // sign-in panel in Accounts (the engine's `accounts` hook)
 ];
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);

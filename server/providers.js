@@ -176,10 +176,26 @@ function capabilitiesOf(providerId) {
   return mergeCapabilities(engineCaps(engine, p), p && p.capabilities);
 }
 
+// The sign-in hook of a provider ({ provider, accounts }), or null when it has none or it is off.
+function accountsFor(providerId) {
+  const p = getProvider(providerId);
+  const engine = p ? getEngine(p.engine) : null;
+  if (!engine || !engine.accounts || typeof engine.accounts.list !== 'function') return null;
+  return mergeCapabilities(engineCaps(engine, p), p.capabilities).accounts ? { provider: p, accounts: engine.accounts } : null;
+}
+
+// Providers with the same scope share their logins: the Accounts panel shows them once.
+function accountsScope(engine, p, caps) {
+  if (!caps.accounts || !engine || !engine.accounts || typeof engine.accounts.list !== 'function') return null;
+  const scope = typeof engine.accounts.scope === 'function' ? engine.accounts.scope(p) : null;
+  return engine.id + ':' + (scope || p.id);
+}
+
 // Provider list for the UI (GET /api/providers, /api/sessions → providerList).
 function providerList() {
   return providerConfigs().map((p) => {
     const engine = getEngine(p.engine);
+    const capabilities = mergeCapabilities(engineCaps(engine, p), p.capabilities);
     return {
       id: p.id,
       engine: p.engine,
@@ -199,7 +215,8 @@ function providerList() {
       defaultEffort: p.defaultEffort || null,
       models: p.models || null,
       hiddenModels: p.hiddenModels || null,
-      capabilities: mergeCapabilities(engineCaps(engine, p), p.capabilities),
+      capabilities,
+      accountsScope: accountsScope(engine, p, capabilities),
     };
   });
 }
@@ -315,6 +332,6 @@ function externalEngineStatus() {
 export {
   applyProviderOverride, configuredProviders, BUILTIN_PROVIDERS,
   registerEngine, getEngine, listEngines, providerConfigs, getProvider, engineOf, engineForSession, driverFor,
-  isProviderEnabled, providerLaunchError, defaultProviderId, capabilitiesOf, providerList, providerOptions,
+  isProviderEnabled, providerLaunchError, defaultProviderId, capabilitiesOf, accountsFor, providerList, providerOptions,
   scanProviderSessions, loadExternalEngines, externalEngineStatus, externalDir,
 };

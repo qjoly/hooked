@@ -12,12 +12,45 @@
  * Vibe's MCP name), "/compact" (Vibe's compaction turn).
  * Usage is reported as ACP defines it: running session totals (PromptResponse.usage, usage_update).
  * Every message received is logged (one JSON line each) to $FAKE_ACP_LOG.
+ * With $FAKE_ACP_AUTH (a JSON state file), it signs in like Mistral Vibe: `browser-auth` plus
+ * `browser-auth-delegated` when the client asks for it (not with $FAKE_ACP_NO_DELEGATED), a first `complete` failing with Vibe's
+ * POLL_FAILED text, `_auth/status`, `_auth/signOut`, `logout` (advertised with $FAKE_ACP_LOGOUT),
+ * and session/new refused with -32000 while signed out.
  */
 const fs = require('fs');
 const LOG = process.env.FAKE_ACP_LOG || null;
 const log = (o) => { if (LOG) fs.appendFileSync(LOG, JSON.stringify(o) + '\n'); };
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+log({ note: 'pid', pid: process.pid });
 const update = (sessionId, u) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: u } });
+
+const AUTH = process.env.FAKE_ACP_AUTH || null;
+const signedIn = () => { try { return JSON.parse(fs.readFileSync(AUTH, 'utf8')).signedIn === true; } catch (_) { return false; } };
+const setSignedIn = (v) => fs.writeFileSync(AUTH, JSON.stringify({ signedIn: v }));
+const DELEGATED = 'browser-auth-delegated';
+const attempts = new Map(); // attemptId -> complete calls so far
+
+function authenticate(m, reply, fail) {
+  const p = m.params || {};
+  const meta = p._meta || {};
+  if (p.methodId === 'browser-auth') { setSignedIn(true); return reply({}); }
+  if (p.methodId !== DELEGATED) return fail(-32602, 'Unsupported auth method: ' + p.methodId);
+  if ((meta.action || 'start') === 'start') {
+    const attemptId = 'att-' + (attempts.size + 1);
+    attempts.set(attemptId, 0);
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    return reply({ _meta: { [DELEGATED]: { attemptId, signInUrl: 'https://auth.example.test/sign-in?complete_token=secret-' + attemptId, expiresAt } } });
+  }
+  if (!attempts.has(meta.attemptId)) return fail(-32602, 'Unknown browser sign-in attempt: ' + meta.attemptId);
+  const n = attempts.get(meta.attemptId) + 1;
+  attempts.set(meta.attemptId, n);
+  if (n === 1) return fail(-32602, 'Browser sign-in status could not be retrieved.');
+  setTimeout(() => {
+    attempts.delete(meta.attemptId);
+    setSignedIn(true);
+    reply({ _meta: { [DELEGATED]: { attemptId: meta.attemptId, persistResult: 'env_file', status: 'completed' } } });
+  }, Number(process.env.FAKE_ACP_SIGNIN_MS || 50));
+}
 
 let nextSession = 1;
 let nextReq = 900;
@@ -114,10 +147,26 @@ function handle(m) {
     return;
   }
   const reply = (result) => send({ jsonrpc: '2.0', id: m.id, result });
+  const fail = (code, message) => send({ jsonrpc: '2.0', id: m.id, error: { code, message } });
   switch (m.method) {
-    case 'initialize':
-      return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'fake-agent', version: '0.1' }, authMethods: [] });
+    case 'initialize': {
+      const delegated = !!(m.params && m.params.clientCapabilities && m.params.clientCapabilities._meta && m.params.clientCapabilities._meta[DELEGATED]);
+      const authMethods = AUTH ? [{ id: 'browser-auth', name: 'Sign in with Mistral' }, ...(delegated && !process.env.FAKE_ACP_NO_DELEGATED ? [{ id: DELEGATED, name: 'Sign in with Mistral (delegated)' }] : [])] : [];
+      const agentCapabilities = { loadSession: true, ...(process.env.FAKE_ACP_LOGOUT ? { auth: { logout: {} } } : {}) };
+      return reply({ protocolVersion: 1, agentCapabilities, agentInfo: { name: 'fake-agent', title: 'Fake Agent', version: '0.1' }, authMethods });
+    }
+    case 'authenticate':
+      return authenticate(m, reply, fail);
+    case '_auth/status':
+      if (!AUTH) return fail(-32601, 'Method not found: _auth/status');
+      return reply({ authenticated: signedIn(), authState: signedIn() ? 'signed_in' : 'missing_api_key', signOutAvailable: signedIn() });
+    case '_auth/signOut':
+    case 'logout':
+      if (!AUTH) return fail(-32601, 'Method not found: ' + m.method);
+      setSignedIn(false);
+      return reply({});
     case 'session/new':
+      if (AUTH && !signedIn()) return fail(-32000, 'Missing API key for mistral provider.');
       return reply({ sessionId: 'acp-sess-' + nextSession++, modes: MODES, configOptions: CONFIG });
     case 'session/load':
       update(m.params.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'replayed prompt' } });

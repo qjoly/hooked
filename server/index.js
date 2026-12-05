@@ -72,4 +72,5 @@ export * as searchIndex from './searchIndex.js';
 // erreur — le barrel deviendrait faux en silence.
 export * as symbols from './symbols.js';
 export * from './sessionSchedules.js';
+// /api/pi-accounts (the apps' alias) still reads pi's logins directly.
 export * from './piAccounts.js';

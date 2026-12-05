@@ -14,16 +14,16 @@ const ALL_CAPS = [
   'permissions', 'questions', 'plan', 'modes', 'autoApprove', 'models', 'effort', 'resume', 'fork',
   'forkAtMessage', 'worktree', 'ephemeral', 'images', 'todos', 'subagents', 'backgroundJobs', 'workflows',
   'screenshots', 'subSessions', 'trace', 'search', 'trash', 'rateLimits', 'promptCache', 'commands',
-  'skills', 'mcp', 'mcpLogin', 'memory', 'plugins', 'remoteControl', 'account',
+  'skills', 'mcp', 'mcpLogin', 'memory', 'plugins', 'remoteControl', 'account', 'accounts',
 ];
 const caps = (on) => Object.fromEntries(ALL_CAPS.map((k) => [k, on.includes(k)]));
 
 // Defaults mirroring the server's built-in engines (used before the list arrives).
 const FALLBACK = {
-  claude: { id: 'claude', engine: 'claude', label: 'Claude', short: 'cc', color: null, mcpKind: 'claude', skillsKind: 'claude', capabilities: caps(ALL_CAPS) },
+  claude: { id: 'claude', engine: 'claude', label: 'Claude', short: 'cc', color: null, mcpKind: 'claude', skillsKind: 'claude', capabilities: caps(ALL_CAPS.filter((k) => k !== 'accounts')) },
   pi: {
     id: 'pi', engine: 'pi', label: 'Pi', short: 'pi', color: null, mcpKind: 'pi', skillsKind: 'pi',
-    capabilities: caps(['models', 'effort', 'resume', 'fork', 'forkAtMessage', 'worktree', 'trace', 'search', 'trash', 'promptCache', 'commands', 'skills', 'mcp']),
+    capabilities: caps(['models', 'effort', 'resume', 'fork', 'forkAtMessage', 'worktree', 'trace', 'search', 'trash', 'promptCache', 'commands', 'skills', 'mcp', 'accounts']),
   },
 };
 

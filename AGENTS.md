@@ -208,6 +208,11 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   enabled plugins' skills (pi's `skills` setting), Claude's user-scope MCP servers and the
   claude.ai connectors pi can reach (`~/.pi/agent/mcp.json`; a connector qualifies by its OAuth
   metadata, not by its tool list) to pi; `~/.pi/agent/pi-migrate.json` records what it added.
+- **Sign-in is an engine hook** (`accounts`, capability `accounts`): Accounts shows one section per
+  enabled provider that has it (`ProviderAccounts.svelte`, `/api/provider-accounts`), and shutdown
+  calls each engine's `accounts.shutdown()`. pi's is `server/piAccounts.js`, ACP's
+  `server/acpAccounts.js`. Claude keeps its own account section (profiles); only its shutdown goes
+  through the hook.
 - **External engines load at boot, before resume** (`hooks.server.js`), and can be reloaded from
   Settings. A module cannot take a built-in engine id. `test/fixtures/providers/echo-engine.mjs` is
   a complete minimal engine, driven end to end through `agent.js` in `test/providerRegistry.test.mjs`.

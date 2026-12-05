@@ -12,6 +12,7 @@
  *                    session_info_update, usage_update) and requests: session/request_permission
  *                    (→ the dashboard's permission card), elicitation/create (→ a question).
  * The client advertises no fs / terminal capability: agents use their own tools.
+ * Sign-in (authenticate, logout, Vibe's _auth/* extensions) lives in server/acpAccounts.js.
  *
  * ACP agents keep their history in their own format, so hooked journals what it sees on the wire
  * (server/engines/journal.js) and serves the session list, conversation, Trace lens, todos (ACP
@@ -21,9 +22,8 @@
  *
  * Derived from the former vibe-acp driver (git history, server/vibeAgent.js).
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { providerEnv, modelMatches } from '../providerConfig.js';
 import { toolSignature } from '../../src/lib/loopGuard.js';
@@ -32,16 +32,10 @@ import {
   openJournal, journalFile, journalRoot, scanJournal, journalConversation, journalTrace, journalToolDetail,
   journalMessageText, journalTodos, journalContext, journalToolPaths, journalSetArchived,
 } from './journal.js';
+import { AcpClient, ACP_DEFER, commandOf } from './acpClient.js';
+import { acpAccounts } from '../acpAccounts.js';
 
 const err400 = (msg) => Object.assign(new Error(msg), { code: 400 });
-const ACP_DEFER = Symbol('acp-defer');
-const RPC_TIMEOUT = 120_000;
-
-const expandHome = (p) => (typeof p === 'string' && (p === '~' || p.startsWith('~/')) ? path.join(os.homedir(), p.slice(1)) : p);
-
-function commandOf(provider) {
-  return provider && provider.command ? expandHome(provider.command) : null;
-}
 
 function commandAvailable(cmd) {
   if (!cmd) return false;
@@ -49,97 +43,6 @@ function commandAvailable(cmd) {
     if (cmd.includes('/')) { fs.accessSync(cmd, fs.constants.X_OK); return true; }
     return spawnSync('which', [cmd], { stdio: 'ignore' }).status === 0;
   } catch (_) { return false; }
-}
-
-// ── Minimal ACP client (stdio, newline-delimited JSON-RPC 2.0) ─────────────────────────────────
-class AcpClient {
-  constructor(cmd, args, { cwd, env }) {
-    this.nextId = 1;
-    this.pending = new Map();
-    this.onNotification = null; // (method, params)
-    this.onRequest = null;      // (id, method, params) -> result | { __error } | ACP_DEFER
-    this.onExit = null;
-    this.stderr = '';
-    this.proc = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
-    this.exited = new Promise((resolve) => { this.proc.once('exit', resolve); this.proc.once('error', resolve); });
-    let buf = '';
-    this.proc.stdout.setEncoding('utf8');
-    this.proc.stdout.on('data', (d) => {
-      buf += d;
-      let nl;
-      while ((nl = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, nl).replace(/\r$/, '');
-        buf = buf.slice(nl + 1);
-        if (line.trim()) this._handleLine(line);
-      }
-    });
-    this.proc.stderr.setEncoding('utf8');
-    this.proc.stderr.on('data', (d) => { this.stderr = (this.stderr + d).slice(-4096); });
-    this.proc.stdin.on('error', () => {}); // EPIPE after the agent died: reported through 'exit'
-    const fail = (why) => {
-      for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error(why)); }
-      this.pending.clear();
-      if (this.onExit) { const f = this.onExit; this.onExit = null; f(why); }
-    };
-    this.proc.on('error', (e) => fail(`agent failed to start: ${(e && e.message) || e}`));
-    this.proc.on('exit', (code, signal) => fail(`agent exited (${code ?? signal})`));
-  }
-
-  _handleLine(line) {
-    let msg;
-    try { msg = JSON.parse(line); } catch (_) { return; }
-    if (msg.id !== undefined && msg.method === undefined) {
-      const p = this.pending.get(msg.id);
-      if (p) {
-        this.pending.delete(msg.id);
-        clearTimeout(p.timer);
-        if (msg.error) p.reject(Object.assign(new Error(msg.error.message || 'ACP error'), { acpCode: msg.error.code, data: msg.error.data }));
-        else p.resolve(msg.result);
-      }
-      return;
-    }
-    if (msg.id !== undefined && msg.method) {
-      let result;
-      try { result = this.onRequest ? this.onRequest(msg.id, msg.method, msg.params || {}) : { __error: { code: -32601, message: 'method not found' } }; }
-      catch (e) { result = { __error: { code: -32603, message: String((e && e.message) || e) } }; }
-      if (result === ACP_DEFER) return;
-      if (result && result.__error) this.send({ jsonrpc: '2.0', id: msg.id, error: result.__error });
-      else this.send({ jsonrpc: '2.0', id: msg.id, result: result === undefined ? null : result });
-      return;
-    }
-    if (msg.method && this.onNotification) {
-      try { this.onNotification(msg.method, msg.params || {}); } catch (_) { /* a bad update must not kill the session */ }
-    }
-  }
-
-  send(obj) {
-    try { this.proc.stdin.write(JSON.stringify(obj) + '\n'); } catch (_) { /* agent gone */ }
-  }
-
-  notify(method, params) { this.send({ jsonrpc: '2.0', method, params }); }
-
-  call(method, params, timeoutMs = RPC_TIMEOUT) {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      const timer = timeoutMs > 0 ? setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`ACP ${method} timed out after ${Math.round(timeoutMs / 1000)}s`));
-      }, timeoutMs) : null;
-      this.pending.set(id, { resolve, reject, timer });
-      this.send({ jsonrpc: '2.0', id, method, params });
-    });
-  }
-
-  // Resolves once the process is gone.
-  close() {
-    try { this.proc.stdin.end(); } catch (_) {}
-    if (this.proc.exitCode == null && this.proc.signalCode == null) {
-      const t = setTimeout(() => { try { this.proc.kill('SIGTERM'); } catch (_) {} }, 2000);
-      t.unref?.();
-      this.exited.then(() => clearTimeout(t));
-    }
-    return this.exited;
-  }
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────────────────────────
@@ -637,8 +540,11 @@ async function start(st, opts, ctx) {
     ctx.done(st);
   } catch (e) {
     const tail = client.stderr ? ` — ${client.stderr.trim().split('\n').slice(-2).join(' ')}` : '';
-    const auth = e && e.acpCode === -32000 ? ' (the agent needs to be signed in: run it once in a terminal)' : '';
-    st.error = `${st.provider} start failed: ${(e && e.message) || e}${auth}${tail}`;
+    // -32000 is ACP's "authentication required" (Vibe: UnauthenticatedError).
+    st.authRequired = !!(e && e.acpCode === -32000);
+    st.error = st.authRequired
+      ? `${provider.label || st.provider} is not signed in: sign in from Accounts (top right), then launch again (${(e && e.message) || e})`
+      : `${st.provider} start failed: ${(e && e.message) || e}${tail}`;
     if (st.acpJournal) st.acpJournal.paused = false;
     client.close();
     ctx.failStartup(st);
@@ -748,7 +654,7 @@ const acpEngine = {
     worktree: true, ephemeral: true, images: false,
     todos: true, subagents: false, backgroundJobs: false, workflows: false, screenshots: false, subSessions: false,
     trace: true, search: true, trash: true, rateLimits: false, promptCache: false, commands: true, skills: false,
-    mcp: false, mcpLogin: false, memory: false, plugins: false, remoteControl: false, account: false,
+    mcp: false, mcpLogin: false, memory: false, plugins: false, remoteControl: false, account: false, accounts: true,
   },
   mcpKind: null,
   skillsKind: null,
@@ -788,6 +694,7 @@ const acpEngine = {
   },
   options,
   slashCommands: (provider) => lastCommands.get(provider.id) || [],
+  accounts: acpAccounts,
 };
 
 export { acpEngine, AcpClient, agentModeFor, questionsFromSchema, elicitationContent };

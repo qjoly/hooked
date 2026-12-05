@@ -144,7 +144,7 @@ only:
 ```
 
 hooked journals the sessions, hands its MCP server to the agent, and turns its permission requests
-into cards. The model and mode pickers fill in after the first live session. See
+into cards. An agent that advertises `authMethods` signs in from Accounts. The model and mode pickers fill in after the first live session. See
 [providers.md → ACP agents](providers.md#acp-agents) for the commands of known agents and the parts
 of the protocol hooked uses.
 

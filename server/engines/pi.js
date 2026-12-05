@@ -20,6 +20,7 @@ import {
 } from '../piAgent.js';
 import { hookedPackageEnabled } from '../piHooked.js';
 import { piSlashCommands } from '../piCommands.js';
+import { piAccountsHook } from '../piAccounts.js';
 
 const MODEL_RE = /^[A-Za-z0-9._:/@+-]{1,160}$/;
 const EFFORT_RE = /^(off|minimal|low|medium|high|xhigh|max)$/;
@@ -34,7 +35,7 @@ const piEngine = {
     worktree: true, ephemeral: false, images: false,
     todos: false, subagents: false, backgroundJobs: false, workflows: false, screenshots: true, subSessions: false,
     trace: true, search: true, trash: true, rateLimits: false, promptCache: true, commands: true, skills: true,
-    mcp: true, mcpLogin: false, memory: false, plugins: false, remoteControl: false, account: false,
+    mcp: true, mcpLogin: false, memory: false, plugins: false, remoteControl: false, account: false, accounts: true,
   },
   mcpKind: 'pi',
   skillsKind: 'pi',
@@ -106,6 +107,17 @@ const piEngine = {
   },
   options: (provider) => piOptions(provider),
   slashCommands: (provider, cwd) => piSlashCommands(cwd),
+  // pi's model-provider logins (`pi auth`); wrapped because piAccounts.js sits in an import cycle.
+  accounts: {
+    scope: (p) => piAccountsHook.scope(p),
+    list: (p, o) => piAccountsHook.list(p, o),
+    login: (p, o) => piAccountsHook.login(p, o),
+    loginState: (id) => piAccountsHook.loginState(id),
+    answer: (id, text) => piAccountsHook.answer(id, text),
+    cancel: (id) => piAccountsHook.cancel(id),
+    logout: (p, account) => piAccountsHook.logout(p, account),
+    shutdown: () => piAccountsHook.shutdown(),
+  },
 };
 
 export { piEngine };

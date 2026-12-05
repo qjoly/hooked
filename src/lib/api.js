@@ -162,8 +162,9 @@ export const mcpAction = (body) => jpost('/api/mcp', body);
 // `profile`: the account of a connection profile that has one of its own (default: the main one).
 export const getAccount = (profile) => jget('/api/account' + (profile ? '?profile=' + encodeURIComponent(profile) : ''));
 export const accountAction = (body) => jpost('/api/account', body);
-export const getPiAccounts = (fresh = false) => jget('/api/pi-accounts' + (fresh ? '?fresh=1' : ''));
-export const piAccountAction = (body) => jpost('/api/pi-accounts', body);
+// Sign-in of any provider whose engine has an `accounts` hook (pi's model providers, ACP agents).
+export const getProviderAccounts = (provider, fresh = false) => jget('/api/provider-accounts?provider=' + encodeURIComponent(provider) + (fresh ? '&fresh=1' : ''));
+export const providerAccountAction = (provider, body) => jpost('/api/provider-accounts', { provider, ...body });
 
 
 // GitHub page: marks notification threads as done. → { ok, data: { done: [threadId…], error } }.

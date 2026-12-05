@@ -136,6 +136,7 @@ control only when the capability is on.
 | `rateLimits`, `promptCache` | account gauges, the prompt-cache clock |
 | `commands`, `skills`, `mcp`, `mcpLogin` | « / » palette, Skills page, MCP lens, OAuth login from it |
 | `memory`, `plugins`, `remoteControl`, `account` | Claude-only spaces |
+| `accounts` | a sign-in section in Accounts, through the engine's `accounts` hook (pi, ACP) |
 
 ## ACP agents
 
@@ -149,7 +150,7 @@ only:
 | Codex | `npx` / `["-y", "@zed-industries/codex-acp"]` |
 | OpenCode | `opencode` / `["acp"]` |
 | Goose | `goose` / `["acp"]` |
-| Mistral Vibe | `vibe-acp` (in the container image; sign in with `node /app/scripts/vibe-login.mjs`) |
+| Mistral Vibe | `vibe-acp` (in the container image; sign in from Accounts) |
 
 What hooked uses from the protocol:
 
@@ -165,7 +166,13 @@ What hooked uses from the protocol:
 - `session/request_permission`, which becomes the same 3-option card as Claude's
   (Allow once / Allow always / Deny map to `allow_once` / `allow_always` / `reject_once`);
 - `elicitation/create`, which becomes a question card (every field gets an answer: agents reject
-  an empty one).
+  an empty one);
+- sign-in, from Accounts (`server/acpAccounts.js`), each action on its own agent process:
+  `authenticate` with the agent's `authMethods` (Vibe's `browser-auth-delegated`, offered when
+  `initialize` sets it in `clientCapabilities._meta`, hands back a link; its `complete` is retried
+  while Mistral rate-limits Vibe's polling), `logout` when advertised, and Vibe's `_auth/status` /
+  `_auth/signOut` extensions. A `session/new` refused with -32000 (authentication required) asks
+  the user to sign in from Accounts.
 
 Tool calls are journaled under the agent's own tool name (`_meta.tool_name`), else their ACP kind.
 Auto-compact sends `/compact` only to an agent that advertised that command. Without a `modes`
@@ -253,6 +260,7 @@ feature (an empty list, a hidden control).
 | `resumeCommand(s)` | shell command to resume by hand, or null |
 | `options(provider)` | `{ models, activeModel, thinkingLevels, modes }` for the pickers |
 | `slashCommands(provider, cwd)` | « / » commands when no live session declared any |
+| `accounts` | sign-in hook for Accounts and `/api/provider-accounts`, below |
 | `driver` | the live driver, below. Without one, the provider cannot launch |
 
 `driver` requires `start`, `prompt`, `cancel` and `kill`. It can add `setMode(st, mode)`,
@@ -266,6 +274,18 @@ The composer's bash mode needs two more methods. Without them, a `!cmd` goes to 
   use it: hooked runs that command itself and sends the output through `prompt`.
 - `recordCommand(st, text)` keeps the `pty` fence of a `!!cmd` terminal that hooked opened. Without
   it, hooked refuses `!!cmd`.
+
+`accounts` (with the `accounts` capability) gives the provider a section in Accounts. Every member is
+optional except `list`:
+
+| Member | Purpose |
+|---|---|
+| `scope(provider)` | providers with the same scope share their logins and show once (pi: its agent dir) |
+| `list(provider, { fresh })` | `{ available, note?, accounts: [{ id, label, status, detail?, login, apiKey, logout }], addable?, hint? }`, `status` = `ready` / `not_ready` / `invalid` / `unknown` |
+| `login(provider, { account, apiKey })` | starts a sign-in, resolves to a snapshot `{ id, account, url?, expiresAt?, needsKey, needsPaste, done, ok, output }` |
+| `loginState(id)`, `answer(id, text)`, `cancel(id)` | the snapshot (null for an unknown id), after a typed code or key, after cancelling |
+| `logout(provider, account)` | `{ ok, message }` |
+| `shutdown()` | cancels pending sign-ins when hooked stops, returns how many |
 
 `st` is hooked's registry entry for the session. It is shared with the Claude path, so the dashboard
 reads the same fields whatever the engine:
@@ -294,8 +314,10 @@ reads the same fields whatever the engine:
 | `GET /api/providers` | providers (descriptors, capabilities), engines, external module status |
 | `POST /api/providers` `{ action: 'reload' }` | reload external engine modules |
 | `GET /api/provider-options?provider=<id>` | launch options of one provider |
+| `GET` / `POST /api/provider-accounts?provider=<id>` | sign-in through the engine's `accounts` hook (`login`, `login-status`, `login-input`, `login-cancel`, `logout`); `scripts/provider-login.mjs <provider>` drives it from a shell |
 | `GET /api/sessions` | adds `providerList`, and `providers` (`{ id: enabled }`) |
 | `POST /api/launch` | `provider` is any provider id (default: `defaultProvider`) |
 | MCP `list_providers`, `start_session { provider }` | the same from an agent |
 
-`/api/pi-options` stays as an alias of `/api/provider-options?provider=pi` for older clients.
+`/api/pi-options` stays as an alias of `/api/provider-options?provider=pi` for older clients, and
+`/api/pi-accounts` keeps pi's profile-shaped sign-in API for the apps.

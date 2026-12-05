@@ -4,7 +4,7 @@ import { json } from '@sveltejs/kit';
 import { createHash } from 'node:crypto';
 
 export const ok = (extra = {}) => json({ ok: true, ...extra });
-export const fail = (status, message) => json({ ok: false, error: message }, { status });
+export const fail = (status, message, extra = {}) => json({ ok: false, ...extra, error: message }, { status });
 
 // Adapte une fonction métier à callback (cb(err, info)) en promesse { err, info }.
 export const toPromise = (fn) => new Promise((resolve) => fn((err, info) => resolve({ err, info })));

@@ -2,7 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import Icon from '#lib/components/Icon.svelte';
   import { reply, interrupt, launch, getFiles, getCommands, uploadImage } from '#lib/api.js';
-  import { loadSessions, ui, settings, wakeSession, data } from '#lib/state.svelte.js';
+  import { loadSessions, ui, settings, wakeSession, data, openModal } from '#lib/state.svelte.js';
   import { agentName } from '#lib/format.js';
   import { refreshSchedules } from '#lib/sessionSchedules.svelte.js';
   import { createSpeechToText } from '#lib/speech.svelte.js';
@@ -378,6 +378,7 @@
       setTimeout(() => { loadSessions(); ui.tick++; }, 600);
     } else {
       status = { text: '✗ ' + (res.data.error || 'failed'), cls: 'err' };
+      if (res.data.authRequired) openModal('account');
     }
     busy = false;
     queueMicrotask(() => ta && ta.focus());
