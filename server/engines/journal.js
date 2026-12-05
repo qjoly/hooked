@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOOKED_DIR } from '../config.js';
 import { blankSummary } from '../transcript.js';
-import { readdirSafe, statSafe, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolSideQuest } from '../util.js';
+import { readdirSafe, statSafe, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolSideQuest, toolShowWork, showToolPaths } from '../util.js';
 import { costForUsage } from '../pricing.js';
 
 const ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
@@ -269,7 +269,9 @@ function journalConversation(file) {
       };
       const a = assistant(r.ts);
       a.tools.push(tool);
-      a.parts.push({ type: 'tool', tool, diff: tool.diff, result: tool.result, quest: toolSideQuest(tool.name, input, null) });
+      // An ACP tool's `name` is its kind (`other`, `execute`…): the agent's title carries the real name.
+      const show = toolShowWork(m.title, input, read.header.cwd || null) || toolShowWork(tool.name, input, read.header.cwd || null);
+      a.parts.push({ type: 'tool', tool, diff: tool.diff, result: tool.result, show, quest: toolSideQuest(tool.name, input, null) });
     } else if (r.t === 'error') {
       const a = assistant(r.ts);
       a.parts.push({ type: 'text', text: '⚠ ' + r.message });
@@ -354,6 +356,7 @@ function journalToolPaths(file) {
     const p = m.input && (m.input.path || m.input.file_path);
     if (typeof p === 'string' && p) out.add(path.isAbsolute(p) ? p : path.resolve(cwd, p));
     for (const d of Array.isArray(m.diffs) ? m.diffs : []) if (d && typeof d.path === 'string') out.add(path.isAbsolute(d.path) ? d.path : path.resolve(cwd, d.path));
+    for (const p of [...showToolPaths(m.title, m.input, cwd), ...showToolPaths(m.name, m.input, cwd)]) out.add(p);
   }
   return [...out];
 }

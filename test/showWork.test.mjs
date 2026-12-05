@@ -26,6 +26,13 @@ describe('toolShowWork', () => {
     expect(r.checks).toEqual([{ name: 'billing', ok: true, at: null }]);
     expect(r.summary).toHaveLength(3);
   });
+  it('knows the tool under the pi and ACP names', () => {
+    expect(lib.toolShowWork('hooked_show_image', { path: '/a.png' }, '/w')).toMatchObject({ kind: 'image', path: '/a.png' });
+    expect(lib.toolShowWork('mcp_hooked.show_image', { path: 'a.png' }, '/w')).toMatchObject({ kind: 'image', path: '/w/a.png' });
+    expect(lib.toolShowWork('other', { path: '/a.png' }, '/w')).toBeNull();
+    expect(lib.toolShowWork('show_image', { path: '/a.png' }, '/w')).toBeNull(); // another server's tool
+    expect(lib.showToolPaths('hooked_show_video', { path: 'a.mp4', compare: '/b.mp4' }, '/w')).toEqual(['/w/a.mp4', '/b.mp4']);
+  });
   it('maps show_audio to the audio kind', () => {
     expect(lib.toolShowWork('mcp__hooked__show_audio', { path: 'take2.mp3' }, '/work'))
       .toMatchObject({ kind: 'audio', path: '/work/take2.mp3', name: 'take2.mp3' });
