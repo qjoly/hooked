@@ -575,6 +575,27 @@ function piBash(st, command) {
   });
 }
 
+// The tools the session sends to the model, as reported by the hooked package (`/hooked-tools`,
+// answered by a `hooked-tools` status line, cf. piHooked.js). Null without the package or on timeout.
+// A session started on an older package has no such command, and pi would send the line to the
+// model as a prompt: the command is looked up first.
+async function piToolReport(st, timeoutMs = 5000) {
+  if (!st.pi || !st.hookedPackage) return null;
+  const res = await st.pi.call('get_commands', {}, timeoutMs).catch(() => null);
+  const cmds = (res && res.data && res.data.commands) || [];
+  if (!cmds.some((c) => c && c.name === 'hooked-tools')) return null;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (report) => { if (!done) { done = true; clearTimeout(timer); resolve(report || null); } };
+    const timer = setTimeout(() => {
+      st.piToolWaiters = (st.piToolWaiters || []).filter((w) => w !== finish);
+      finish(null);
+    }, timeoutMs);
+    (st.piToolWaiters ||= []).push(finish);
+    packageCommand(st, '/hooked-tools').catch(() => finish(null));
+  });
+}
+
 // The fence of a `!!cmd` terminal: kept in the session by the hooked package as a custom message
 // (context for the model, a terminal block in the conversation). Without the package there is no
 // way to append it, so the interactive form is refused rather than lost.
@@ -766,6 +787,6 @@ function questionsFromSchema(schema) { return Array.isArray(schema?.questions) ?
 // (`export *`) ferait disparaître les doublons en silence.
 export {
   resolvePiBin, piBinaryAvailable, piSessionsDirFor, piCatalogFor, piEnvFor, qualifyModel, splitModelRef,
-  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piSideFork, piModeFor, piOptions,
+  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piToolReport, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piSideFork, piModeFor, piOptions,
   elicitationContent, questionsFromSchema, PiRpcClient,
 };

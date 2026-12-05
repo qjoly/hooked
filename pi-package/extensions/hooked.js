@@ -71,6 +71,28 @@ export function formatAnswers(questions, answers) {
 
 // Account quotas from the unified rate-limit headers (pi-claude-bridge rebuilds them from Claude
 // Code's rate_limit_event) → the statusline shape hooked stores ({ used_percentage, resets_at }).
+// pi.getAllTools() + pi.getActiveTools() → what the dashboard needs, with the size of each
+// declaration (name, description, JSON schema, prompt guidelines) in characters.
+export function toolReport(all, active) {
+  const on = new Set(Array.isArray(active) ? active : []);
+  const tools = (Array.isArray(all) ? all : []).filter((t) => t && t.name).map((t) => {
+    let schema = '';
+    try { schema = JSON.stringify(t.parameters || {}); } catch (_) { /* unserializable: size unknown */ }
+    const guidelines = Array.isArray(t.promptGuidelines) ? t.promptGuidelines.join('\n') : '';
+    const description = String(t.description || '');
+    return {
+      name: t.name,
+      description,
+      exposure: t.exposure || 'direct',
+      active: on.has(t.name),
+      source: (t.sourceInfo && t.sourceInfo.source) || null,
+      annotations: t.annotations || null,
+      chars: t.name.length + description.length + schema.length + guidelines.length,
+    };
+  });
+  return { tools };
+}
+
 export function quotasFromHeaders(headers) {
   const h = headers || {};
   const win = (k) => {
@@ -307,6 +329,17 @@ export default function hooked(pi) {
       let text = '';
       try { text = String(JSON.parse(String(args || '')).text || ''); } catch (_) { return; }
       if (text) pi.sendMessage({ customType: 'hooked-command', content: text, display: true }, { triggerTurn: false });
+    },
+  });
+  // The tool catalog for the dashboard's "Tools sent to the model" viewer: pi's RPC has no command
+  // for it, so the package reads it from the extension API and relays it as a status line.
+  pi.registerCommand('hooked-tools', {
+    description: 'hooked: report the tools this session sends to the model',
+    handler: async (_args, ctx) => {
+      if (!ctx || !ctx.ui || typeof ctx.ui.setStatus !== 'function') return;
+      const all = typeof pi.getAllTools === 'function' ? pi.getAllTools() : [];
+      const active = typeof pi.getActiveTools === 'function' ? pi.getActiveTools() : [];
+      ctx.ui.setStatus('hooked-tools', JSON.stringify(toolReport(all, active)));
     },
   });
   pi.registerCommand('hooked-auto-approve', {

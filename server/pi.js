@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PI_SESSIONS_DIR } from './config.js';
 import { blankSummary } from './transcript.js';
-import { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolResultText, toolTodos, toolSideQuest } from './util.js';
+import { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolResultText, toolTodos, toolSideQuest, toolShowWork, showToolPaths } from './util.js';
 import { costForUsage } from './pricing.js';
 import { anyCachedModel } from './piCatalog.js';
 import { formatLocalCommand } from './localCommand.js';
@@ -353,6 +353,7 @@ function buildPiConversation(file) {
             type: 'tool', tool, diff: tool.diff,
             ask: b.name === 'AskUserQuestion' && Array.isArray(b.arguments?.questions) ? b.arguments.questions : null,
             todos: toolTodos(b.name, b.arguments),
+            show: toolShowWork(b.name, b.arguments, read.header.cwd || null),
             quest: toolSideQuest(b.name, b.arguments, null),
           };
           parts.push(part);
@@ -554,6 +555,7 @@ function piToolPaths(file) {
       if (b && b.type === 'toolCall' && ['read', 'edit', 'write'].includes(b.name) && b.arguments?.path) {
         out.add(path.isAbsolute(b.arguments.path) ? b.arguments.path : path.resolve(read.header.cwd || '', b.arguments.path));
       }
+      if (b && b.type === 'toolCall') for (const p of showToolPaths(b.name, b.arguments, read.header.cwd || '')) out.add(p);
     }
   }
   return [...out];

@@ -21,6 +21,7 @@ and controls in the dashboard as a Claude session.
 | Modes, auto-approve | SDK `setPermissionMode` | `/hooked-mode`, `/hooked-auto-approve` commands |
 | `!!cmd` terminal in the conversation | `pty` fence in the transcript | `/hooked-command` stores it as a custom message |
 | 5h / 7d quotas | statusline / `usage_…()` | `after_provider_response` headers (pi-claude-bridge) |
+| Tools sent to the model (Settings) | `getContextUsage()` + `mcpServerStatus()` | `/hooked-tools` reads `pi.getAllTools()` / `getActiveTools()` and answers with a `hooked-tools` status line; token counts are estimated from the size of each declaration |
 
 ## How it is loaded
 

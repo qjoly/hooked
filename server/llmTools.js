@@ -115,4 +115,60 @@ function buildToolCatalog({ ctx, servers, initTools } = {}) {
   return { builtin, mcp, totals };
 }
 
-export { buildToolCatalog, mcpWireName };
+// About 4 characters per token for JSON schemas and English descriptions.
+const CHARS_PER_TOKEN = 4;
+
+/**
+ * The same catalog for a pi session, from the hooked package's report (`toolReport` in
+ * pi-package/extensions/hooked.js). pi has no token count per tool, so `tokens` is an estimate
+ * from the size of each declaration (`totals.estimated`).
+ *
+ * A tool is in the prompt when it is active and declared directly. MCP tools with `codemode` or
+ * `deferred` exposure are reached through codemode or tool_search: listed as deferred. `hidden`
+ * tools and inactive direct tools never reach the model, so they are left out.
+ *
+ * @param {{ tools?: object[] }} [report]
+ * @returns {{ builtin: object[], mcp: object[], totals: object }}
+ */
+function buildPiToolCatalog(report) {
+  const builtin = [];
+  const servers = new Map();
+  for (const t of (report && report.tools) || []) {
+    if (!t || !t.name || t.exposure === 'hidden') continue;
+    const indirect = t.exposure === 'codemode' || t.exposure === 'codemode-deferred' || t.exposure === 'deferred';
+    const inPrompt = !!t.active && !indirect;
+    if (!inPrompt && !indirect) continue;
+    const tokens = Number.isFinite(t.chars) ? Math.ceil(t.chars / CHARS_PER_TOKEN) : null;
+    const m = /^mcp__(.+?)__(.+)$/.exec(t.name);
+    if (!m) {
+      builtin.push({ name: t.name, tokens, deferred: !inPrompt, source: t.source || null, description: t.description || '' });
+      continue;
+    }
+    if (!servers.has(m[1])) servers.set(m[1], { name: m[1], status: null, scope: null, tools: [] });
+    const a = t.annotations || {};
+    servers.get(m[1]).tools.push({
+      name: m[2], wireName: t.name, description: t.description || '',
+      annotations: t.annotations ? { readOnly: !!a.readOnlyHint, destructive: !!a.destructiveHint } : null,
+      tokens, deferred: !inPrompt, exposure: t.exposure || null,
+    });
+  }
+  builtin.sort((a, b) => a.name.localeCompare(b.name));
+  const mcp = [...servers.values()].sort((a, b) => a.name.localeCompare(b.name));
+  for (const s of mcp) s.tools.sort((a, b) => a.name.localeCompare(b.name));
+  const all = [...builtin, ...mcp.flatMap((s) => s.tools)];
+  const sum = (deferred) => all.reduce((n, t) => n + (t.deferred === deferred ? num(t.tokens) : 0), 0);
+  return {
+    builtin,
+    mcp,
+    totals: {
+      count: all.length,
+      inPrompt: all.filter((t) => !t.deferred).length,
+      deferred: all.filter((t) => t.deferred).length,
+      tokens: sum(false),
+      deferredTokens: sum(true),
+      estimated: true,
+    },
+  };
+}
+
+export { buildToolCatalog, buildPiToolCatalog, mcpWireName };

@@ -1,5 +1,31 @@
 import { describe, it, expect } from 'vitest';
-import { buildToolCatalog, mcpWireName } from '../server/llmTools.js';
+import { buildToolCatalog, buildPiToolCatalog, mcpWireName } from '../server/llmTools.js';
+
+describe('buildPiToolCatalog', () => {
+  it('splits built-in and MCP tools and estimates tokens', () => {
+    const c = buildPiToolCatalog({ tools: [
+      { name: 'read', description: 'Read', exposure: 'direct', active: true, source: 'builtin', chars: 400 },
+      { name: 'hooked_list_sessions', exposure: 'direct', active: true, source: 'local', chars: 81 },
+      { name: 'grep', exposure: 'direct', active: false, chars: 100 },
+      { name: 'mcp__srv__ping', description: 'Ping', exposure: 'codemode', active: false, chars: 40, annotations: { readOnlyHint: true } },
+      { name: 'mcp__srv__pong', exposure: 'direct', active: true, chars: 8 },
+      { name: 'mcp__srv__secret', exposure: 'hidden', active: true, chars: 8 },
+    ] });
+    expect(c.builtin.map((t) => [t.name, t.tokens, t.deferred, t.source])).toEqual([
+      ['hooked_list_sessions', 21, false, 'local'], ['read', 100, false, 'builtin'],
+    ]);
+    expect(c.mcp).toHaveLength(1);
+    expect(c.mcp[0].tools.map((t) => [t.name, t.wireName, t.deferred])).toEqual([
+      ['ping', 'mcp__srv__ping', true], ['pong', 'mcp__srv__pong', false],
+    ]);
+    expect(c.mcp[0].tools[0].annotations).toEqual({ readOnly: true, destructive: false });
+    expect(c.totals).toEqual({ count: 4, inPrompt: 3, deferred: 1, tokens: 123, deferredTokens: 10, estimated: true });
+  });
+
+  it('survives an empty report', () => {
+    expect(buildPiToolCatalog(null).totals).toMatchObject({ count: 0, tokens: 0 });
+  });
+});
 
 describe('buildToolCatalog', () => {
   it('merges context usage and MCP status', () => {

@@ -15,7 +15,7 @@ import {
   piSubagents, piBackgroundJobs, piSubSessions, piScreenshots, piContext, piToolPaths, piSetArchived,
 } from '../pi.js';
 import {
-  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piSideFork, piOptions,
+  piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piToolReport, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piSideFork, piOptions,
   piBinaryAvailable, piSessionsDirFor,
 } from '../piAgent.js';
 import { hookedPackageEnabled } from '../piHooked.js';
@@ -101,6 +101,8 @@ const piEngine = {
     answerQuestion: (st, ask, { answers }) => ask.resolve({ behavior: 'allow', answers }),
     setAutoApprove: piSetAutoApprove,
     liveCommands: () => null,
+    // "Tools sent to the model" (Settings): the hooked package's report, cf. buildPiToolCatalog.
+    toolReport: (st) => piToolReport(st),
   },
   options: (provider) => piOptions(provider),
   slashCommands: (provider, cwd) => piSlashCommands(cwd),
