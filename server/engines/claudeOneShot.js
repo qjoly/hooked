@@ -22,6 +22,17 @@ export function claudeOneShotArgs(model) {
   return ['-p', '--output-format', 'json', ...(m && isValidModelArg(m) ? ['--model', m] : []), ...TRACELESS];
 }
 
+// A signed-out CLI ran no model, so the next provider may take the call.
+const SIGNED_OUT = /not logged in|please run \/login|invalid api key/i;
+
+export function claudeOneShotResult(code, out, err) {
+  const envl = resultEnvelope(out);
+  if (envl && !envl.is_error && typeof envl.result === 'string') return { ok: true, text: envl.result, error: '' };
+  const why = envl && envl.is_error ? String(envl.result || 'error') : (err || out).trim().slice(0, 300);
+  if (SIGNED_OUT.test(why)) return { unavailable: 'claude is not signed in' };
+  return { ok: false, text: '', error: `claude -p failed (exit ${code})${why ? ': ' + why : ''}` };
+}
+
 export async function claudeOneShot(provider, prompt, { model = null, timeout = 120_000 } = {}) {
   const bin = resolveClaudeBin();
   if (!bin) return { unavailable: 'claude binary not found' };
@@ -39,13 +50,7 @@ export async function claudeOneShot(provider, prompt, { model = null, timeout = 
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { if (err.length < 4000) err += d; });
     child.on('error', (e) => { clearTimeout(timer); finish({ ok: false, text: '', error: 'claude -p failed to start: ' + ((e && e.message) || e) }); });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      const envl = resultEnvelope(out);
-      if (envl && !envl.is_error && typeof envl.result === 'string') return finish({ ok: true, text: envl.result, error: '' });
-      const why = envl && envl.is_error ? String(envl.result || 'error') : (err || out).trim().slice(0, 300);
-      finish({ ok: false, text: '', error: `claude -p failed (exit ${code})${why ? ': ' + why : ''}` });
-    });
+    child.on('close', (code) => { clearTimeout(timer); finish(claudeOneShotResult(code, out, err)); });
     child.stdin.on('error', () => {});
     try { child.stdin.write(String(prompt || '')); child.stdin.end(); } catch (_) {}
   });

@@ -104,4 +104,12 @@ describe('the Claude backend', () => {
     expect(claudeOneShotArgs('bad model;')).toEqual(['-p', '--output-format', 'json', ...tail]);
     expect(claudeOneShotArgs(null)).toEqual(['-p', '--output-format', 'json', ...tail]);
   });
+
+  it('hands a signed-out CLI over to the next provider', async () => {
+    const { claudeOneShotResult } = await import('../server/engines/claudeOneShot.js');
+    expect(claudeOneShotResult(0, '{"type":"result","is_error":false,"result":"hi"}', '')).toEqual({ ok: true, text: 'hi', error: '' });
+    expect(claudeOneShotResult(1, '{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}', '')).toEqual({ unavailable: 'claude is not signed in' });
+    expect(claudeOneShotResult(1, '', 'Invalid API key · Please run /login')).toEqual({ unavailable: 'claude is not signed in' });
+    expect(claudeOneShotResult(1, '{"type":"result","is_error":true,"result":"Overloaded"}', '').error).toBe('claude -p failed (exit 1): Overloaded');
+  });
 });
