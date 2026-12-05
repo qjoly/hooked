@@ -107,7 +107,7 @@
       <div class="state err">Generation failed: {digest.error || 'unknown error'}. <button class="link" onclick={() => generate(true)}>Retry</button></div>
     {:else if ready}
       {#if digest.status === 'partial'}
-        <div class="notice">The AI summary couldn't be produced ({digest.aiError || 'claude -p error'}), but the day's data is shown below.</div>
+        <div class="notice">The AI summary couldn't be produced ({digest.aiError || 'model error'}), but the day's data is shown below.</div>
       {/if}
 
       {#if totals}

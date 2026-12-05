@@ -179,6 +179,8 @@ const piEngine = {
     },
   },
   options: (provider) => piOptions(provider),
+  // Utility calls (server/oneShot.js); piCli.js imports this engine's modules back, hence lazy.
+  oneShot: (provider, prompt, opts) => import('../piCli.js').then((m) => m.piOneShot(provider, prompt, opts)),
   slashCommands: (provider, cwd, live) => (live ? live.commands : piSlashCommands(cwd)),
   // pi's model-provider logins (`pi auth`); wrapped because piAccounts.js sits in an import cycle.
   accounts: {

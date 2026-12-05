@@ -100,6 +100,16 @@
   <span class="pv-hint">Used by launches that name no provider (macOS shortcut, PR review, MCP <code>start_session</code>).</span>
 </div>
 
+<div class="pv-default">
+  <label class="pv-lbl" for="pv-utility">Utility model</label>
+  <select id="pv-utility" class="lf-input" value={settings.utilityProvider || ''}
+          onchange={(e) => updateSettings({ utilityProvider: e.currentTarget.value })}>
+    <option value="">Automatic</option>
+    {#each list.filter((p) => p.oneShot) as p (p.id)}<option value={p.id}>{p.label}{p.enabled ? '' : p.mode === 'off' ? ' (hidden)' : ' (unavailable)'}</option>{/each}
+  </select>
+  <span class="pv-hint">Runs the small background calls: digest, auto-tags, follow-up suggestions, branch names. Automatic: Claude Code when installed, else pi.</span>
+</div>
+
 <div class="pv-list">
   {#each list as p (p.id)}
     <div class="pv-row" class:off={!p.enabled}>

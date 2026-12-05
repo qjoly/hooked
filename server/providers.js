@@ -274,6 +274,8 @@ function providerList() {
       defaultEffort: p.defaultEffort || null,
       // Its launches take hooked's Settings → New session defaults (defaultModel / Effort / Mode).
       settingsDefaults: !!(engine && engine.settingsDefaults),
+      // It can run hooked's utility calls (server/oneShot.js).
+      oneShot: !!(engine && typeof engine.oneShot === 'function'),
       isDefault: p.id === def,
       // The provider of records that name none.
       legacy: p.id === LEGACY_PROVIDER,

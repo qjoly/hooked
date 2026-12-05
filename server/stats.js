@@ -142,8 +142,7 @@ function buildSessions() {
   const hiddenRc = rcSessionIdsFromEvents();
   const visible = sessions.filter((s) => {
     if (hiddenRc.has(s.id)) return false;
-    // Nos propres runs `claude -p` de génération de digest sont enregistrés comme des sessions ;
-    // on les masque de la liste (infra, pas des sessions qu'on pilote) — cf. extensions/digest/server/digests.js.
+    // Digest runs from before utility calls were traceless were recorded as sessions: hidden.
     if (typeof s.firstPrompt === 'string' && s.firstPrompt.startsWith(DIGEST_PROMPT_PREFIX)) return false;
     return true;
   });

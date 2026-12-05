@@ -230,7 +230,7 @@ the core's settings code names an extension.
 `ctx` (`server/ext/context.js`) and `@hooked/ext/ui` (`src/lib/ext/ui.js`) grow with the features
 that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs` pins both lists.
 
-- `ctx`: places (`hookedDir`, `home`, `projectsDir`, `piAgentDir`, `dataDir`); settings
+- `ctx`: places (`hookedDir`, `home`, `projectsDir`, `dataDir`); settings
   (`settings` (its own keys), `hookedSettings`, `writeHookedSettings` (its own keys only), `LAUNCH_PERMISSION_MODES`,
   `isValidModelArg`); sessions (`launchSession`, `killSession`, `deliverReply`,
   `interruptSession`, `agentAlive`, `agentBusy`, `agentPendingAsk`, `agentLastProse`,
@@ -241,8 +241,11 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   `setSessionMeta`, `renameGroup`); worktrees and git (`createWorktree`, `attachWorktreeSession`,
   `autoNameBranch`, `readWorktreeRegistry`, `removeWorktree`, `isInsidePath`, `findGitConfig`,
   `worktreeOf`, `sweepStaleTmpPacks`); GitHub through the core's request policy (`ghRest`,
-  `ghGraphql`, `parseItemUrl`, `ghViewMany`, `headChecks`); headless runs (`resolveClaudeBin`,
-  `loginEnv`, `runClaude`, `runPiHeadless`, `resultEnvelope`, `modelJson`, `objFromBraces`); usage
+  `ghGraphql`, `parseItemUrl`, `ghViewMany`, `headChecks`); utility calls (`oneShot(prompt, { purpose,
+  json, model, timeout })` → `{ ok, text, error, provider, json? }`, on whichever provider can run it,
+  leaving no session; `model: 'small'` for a cheap one) and the parsers of a model's JSON
+  (`resultEnvelope`, `modelJson`, `objFromBraces`); kept for api 1 extensions, not for new code:
+  `resolveClaudeBin`, `loginEnv`, `runClaude`, `runPiHeadless`, `piAgentDir`; usage
   (`currentUtilization`, `accountLimit`, `buildStats`, `DIGEST_PROMPT_PREFIX`); HTTP and events
   (`json`, `ok`, `fail`, `err400`, `readJson`, `toPromise`, `broadcast`, `openWindow`); `log`.
 - `@hooked/ext/ui`: `jget`, `jpost`, `pickFolder`, `goto`, `page`; `data` (filtered), `sessionTitle`, `settings`,

@@ -109,6 +109,15 @@ setting hides it from the launch pickers, not from the history.
 
 The server sanitises every field. A custom entry without a valid engine is dropped.
 
+### Utility calls
+
+The digest, auto-tags, follow-up suggestions and worktree branch names each send one prompt and
+read one answer, leaving no session behind (`server/oneShot.js`, `ctx.oneShot` for extensions). They
+run on `utilityProvider` (Settings → Providers → Utility model) when set, else on the first provider
+not switched off whose engine has a `oneShot` hook, in settings order: Claude Code (a traceless
+`claude -p`, Haiku for `'small'`) when installed, else pi (`pi -p --no-session`, the provider's
+`titleModel` for `'small'`). ACP agents have none: a call would open and bill a whole agent session.
+
 ### Several providers on one engine
 
 pi is multi-provider by nature, so several hooked providers can share the `pi` engine, each
@@ -299,6 +308,7 @@ feature (an empty list, a hidden control).
 | `options(provider)` | `{ models, activeModel, defaultEffort?, defaultMode?, thinkingLevels, modes, modelGroups? }` for every picker (a model: `{ name, alias, label, thinking, hideable? }`) |
 | `slashCommands(provider, cwd, live)` | « / » commands; `live` is what a driven session declared (`{ commands, cwd }`) or null |
 | `accounts` | sign-in hook for Accounts and `/api/provider-accounts`, below |
+| `oneShot(provider, prompt, { model, timeout, json, purpose })` | one traceless prompt for hooked's utility calls (below): `{ ok, text, error }`, or `{ unavailable }` to hand over to the next provider. `model`: `'small'`, an id it may take, or none |
 | `driver` | the live driver, below. Without one, the provider cannot launch |
 
 `driver` requires `start`, `prompt`, `cancel` and `kill`. It can add:

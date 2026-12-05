@@ -215,7 +215,7 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   `BashBackground` / `BashOutput` / `KillShell` (the end wakes the agent; jobs die with the pi
   process and the dock reads them back, `piBackgroundJobs`), a permission gate
   following the mode and auto-approve. The follow-up suggestion (`st.followup`) of a pi (or ACP) session comes
-  from a traceless `claude -p` on Haiku after each turn (`server/followup.js`), since neither pi nor
+  from a utility call on a small model after each turn (`server/followup.js`), since neither pi nor
   pi-claude-bridge has Claude Code's `prompt_suggestion`. Its dialogs reach hooked as
   RPC `extension_ui_request` records titled `[hooked:<kind>] <json>` and become the same
   `pendingAsk` cards as the Claude path. It never changes the system prompt between turns (a cache
@@ -229,6 +229,10 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   enabled plugins' skills (pi's `skills` setting), Claude's user-scope MCP servers and the
   claude.ai connectors pi can reach (`~/.pi/agent/mcp.json`; a connector qualifies by its OAuth
   metadata, not by its tool list) to pi; `~/.pi/agent/pi-migrate.json` records what it added.
+- **Utility calls go through `oneShot`** (`server/oneShot.js`, `ctx.oneShot`): digest, auto-tags,
+  follow-ups and branch names send one traceless prompt to `utilityProvider`, else the first provider
+  whose engine has the `oneShot` hook (Claude Code, then pi). Never spawn `claude -p` / `pi -p` for
+  that in a feature. WebSearch in the pi package stays a `claude -p`: it needs Claude's search tool.
 - **Sign-in is an engine hook** (`accounts`, capability `accounts`): Accounts shows one section per
   enabled provider that has it (`ProviderAccounts.svelte`, `/api/provider-accounts`), and shutdown
   calls each engine's `accounts.shutdown()`. pi's is `server/piAccounts.js`, ACP's
@@ -401,7 +405,7 @@ list or clean up the worktree.
 - **`--no-track` is deliberate.** A branch started from `origin/main` would otherwise track `main`,
   and with `push.default=upstream` a bare `git push` would land on `main`.
 - **Branch naming happens after the launch.** The session starts at once on a temporary
-  `hooked/<8 hex>` branch, in a folder named after the hex. A Haiku call (same headless, traceless `claude -p` as
+  `hooked/<8 hex>` branch, in a folder named after the hex. A utility call on a small model (`server/oneShot.js`, as
   the Auto-tags extension) then suggests `<type>/<slug>`, and `git branch -m` renames the branch under the
   running agent. The directory keeps its first name, since the session's cwd (and transcript
   folder) is bound to it.

@@ -83,7 +83,7 @@ describe('facades (EXTENSION_API ' + 1 + ')', () => {
       'err400', 'extensionActive', 'fail', 'findGitConfig', 'findSessionAny', 'ghGraphql', 'ghRest',
       'ghViewMany', 'headChecks', 'home', 'hookedDir', 'hookedSettings', 'id', 'interruptSession',
       'isInsidePath', 'isValidModelArg', 'json', 'killSession', 'launchSession', 'liveSessionCwds',
-      'liveSessionIds', 'log', 'loginEnv', 'modelJson', 'objFromBraces', 'ok', 'openWindow', 'parseItemUrl',
+      'liveSessionIds', 'log', 'loginEnv', 'modelJson', 'objFromBraces', 'ok', 'oneShot', 'openWindow', 'parseItemUrl',
       'piAgentDir', 'projectsDir', 'readJson', 'readSessionMeta', 'readTags', 'readWorktreeRegistry',
       'removeWorktree', 'renameGroup', 'reservedTags', 'resolveClaudeBin', 'resultEnvelope', 'runClaude',
       'runPiHeadless', 'scanAllSessions', 'service', 'sessionIdForLaunchKey', 'sessionTranscriptPath',

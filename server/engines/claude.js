@@ -22,6 +22,7 @@ import {
   claudeBash, claudeRecordCommand, claudeLiveCommands, claudeToolCatalog, claudeCanSideFork, claudeSideFork,
 } from '../agent.js';
 import { forkClaudeSession } from './claudeFork.js';
+import { claudeOneShot } from './claudeOneShot.js';
 import { buildSubSessions } from '../subSessions.js';
 import { buildSubagents } from '../subagents.js';
 import { buildScreenshots } from '../screenshots.js';
@@ -132,6 +133,8 @@ const claudeEngine = {
   restore(provider, id) { return restoreTranscript(id); },
   context() { return null; }, // the statusline / agent-status snapshot carries it
   resumeCommand(s) { return s.id ? `claude --resume=${s.id}` : null; },
+  // Utility calls (server/oneShot.js): a traceless `claude -p`.
+  oneShot: (provider, prompt, opts) => claudeOneShot(provider, prompt, opts),
   // Sign-in stays the account section (account.js); only its shutdown goes through the hook.
   accounts: { shutdown: () => cancelAllAccountLogins() },
 
