@@ -20,8 +20,6 @@
  * `plan`), search and trash from that journal. hooked's own MCP server is injected into every
  * session (`injectHookedMcp: false` to opt out), so `start_session`, `show_panel`… work from these
  * agents too.
- *
- * Derived from the former vibe-acp driver (git history, server/vibeAgent.js).
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

@@ -4,8 +4,8 @@
  * {"mcpServers":{"name":{"command","args","env"} | {"url","headers","type":"http"}}}, cf. docs/port-pi.md.
  * Même shape que server/mcp.js ({ servers: [{ name, target, transport, state, status, scope }], diagnostics }).
  *
- * Health check : les transports http passent par un POST `initialize` streamable-HTTP (timeout 4 s),
- * comme pour vibe ; stdio reste « configured ».
+ * Health check: HTTP transports get a streamable-HTTP `initialize` POST (4 s timeout); stdio ones
+ * stay "configured".
  *
  * Gestion (CRUD) : pi n'a pas de sous-commande `pi mcp add/remove`, les serveurs se gèrent en
  * éditant les mcp.json — c'est ce que font saveMcpPi/removeMcpPi, en écrivant le scope demandé
@@ -107,7 +107,7 @@ export async function logoutMcpPi(cwd, name) {
   });
 }
 
-// Health check streamable-HTTP : vrai handshake MCP (initialize), comme côté vibe.
+// Streamable-HTTP health check: a real MCP handshake (initialize).
 // pi's own view of its servers: `pi mcp list --json`, run in the session directory so the servers
 // of a trusted project count. It connects with pi's OAuth tokens (~/.pi/agent/mcp-auth.json), which
 // the bare HTTP probe below does not have: an OAuth server pi is signed in to would look failed
