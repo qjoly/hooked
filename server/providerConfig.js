@@ -76,6 +76,7 @@ const CAPABILITY_KEYS = [
   'memory', 'plugins', 'remoteControl', 'account',
   'accounts',       // sign-in panel in Accounts (the engine's `accounts` hook)
   'profiles',       // connection profiles (server/profiles.js): launch on, and move to, another account
+  'artifacts',      // the transcript records claude.ai artifacts as Claude Code does (Artifacts extension)
 ];
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);

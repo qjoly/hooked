@@ -86,7 +86,7 @@ describe('facades (EXTENSION_API ' + 1 + ')', () => {
       'liveSessionIds', 'log', 'loginEnv', 'modelJson', 'objFromBraces', 'ok', 'oneShot', 'openWindow', 'parseItemUrl',
       'piAgentDir', 'projectsDir', 'readJson', 'readSessionMeta', 'readTags', 'readWorktreeRegistry',
       'removeWorktree', 'renameGroup', 'reservedTags', 'resolveClaudeBin', 'resultEnvelope', 'runClaude',
-      'runPiHeadless', 'scanAllSessions', 'service', 'sessionIdForLaunchKey', 'sessionTranscriptPath',
+      'runPiHeadless', 'scanAllSessions', 'service', 'sessionCapabilities', 'sessionIdForLaunchKey', 'sessionTranscriptPath',
       'setSessionMeta', 'setTags', 'settings', 'sideFork', 'skillRoots', 'sweepStaleTmpPacks', 'toPromise', 'worktreeOf',
       'writeHookedSettings',
     ]);

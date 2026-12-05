@@ -234,6 +234,12 @@ function providerCapabilities(p) {
   return mergeCapabilities(engineCaps(engine, p), p && p.capabilities);
 }
 
+// A scanned session's: its provider's, else its engine's (a provider no longer configured).
+function sessionCapabilities(s) {
+  const p = s && getProvider(s.provider);
+  return p ? providerCapabilities(p) : mergeCapabilities(engineCaps(engineForSession(s), null), null);
+}
+
 // The sign-in hook of a provider ({ provider, accounts }), or null when it has none or it is off.
 function accountsFor(providerId) {
   const p = getProvider(providerId);
@@ -410,6 +416,6 @@ function externalEngineStatus() {
 export {
   applyProviderOverride, configuredProviders, BUILTIN_PROVIDERS,
   registerEngine, getEngine, listEngines, providerConfigs, getProvider, engineOf, engineForSession, driverFor,
-  isProviderEnabled, providerLaunchError, defaultProviderId, mcpFor, skillRootsFor, sessionResumeCommand, capabilitiesOf, providerCapabilities, accountsFor, providerList, providerOptions,
+  isProviderEnabled, providerLaunchError, defaultProviderId, mcpFor, skillRootsFor, sessionResumeCommand, capabilitiesOf, providerCapabilities, sessionCapabilities, accountsFor, providerList, providerOptions,
   providerStores, attributeIn, scanProviderSessions, loadExternalEngines, externalEngineStatus, externalDir,
 };

@@ -1018,6 +1018,7 @@ const acpEngine = {
     todos: true, subagents: true, backgroundJobs: true, workflows: false, screenshots: true, subSessions: false,
     trace: true, search: true, trash: true, rateLimits: false, promptCache: false, commands: true, skills: false,
     mcp: false, mcpLogin: false, memory: false, plugins: false, remoteControl: false, account: false, accounts: true,
+    artifacts: false,
   },
   mcpKind: null,
   skillsKind: null,

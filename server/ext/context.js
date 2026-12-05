@@ -20,7 +20,7 @@ import { findGitConfig, worktreeOf, sweepStaleTmpPacks } from '../git.js';
 import { resolveClaudeBin } from '../commands.js';
 import { runPiHeadless } from '../piCli.js';
 import { resultEnvelope, modelJson, objFromBraces } from '../claudeJson.js';
-import { engineOf, engineForSession, skillRootsFor } from '../providers.js';
+import { engineOf, engineForSession, sessionCapabilities, skillRootsFor } from '../providers.js';
 import { oneShot } from '../oneShot.js';
 import { buildConversation } from '../conversation.js';
 import { currentUtilization, accountLimit } from '../utilization.js';
@@ -77,6 +77,8 @@ function buildContext({ id, service, reservedTags = () => ['incognito'], extensi
     readTags, setTags, reservedTags, scanAllSessions, findSessionAny, readSessionMeta, setSessionMeta, buildConversation,
     sessionTranscriptPath, agentTranscriptPath,
     engineOf, engineForSession,
+    // What a scanned session's provider supports (docs/providers.md, Capabilities).
+    sessionCapabilities,
     // Skill folders the providers' engines read: (provider id | 'all' | none = Claude Code, cwds).
     skillRoots: skillRootsFor,
     // Worktrees and git.

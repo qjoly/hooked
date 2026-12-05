@@ -53,6 +53,19 @@ describe('default provider', () => {
   });
 });
 
+describe('sessionCapabilities', () => {
+  it('reads the session\'s provider, else its engine (Artifacts asks it for `artifacts`)', () => {
+    expect(reg.sessionCapabilities({ provider: 'claude' }).artifacts).toBe(true);
+    expect(reg.sessionCapabilities({}).artifacts).toBe(true); // records from before providers: Claude Code
+    expect(reg.sessionCapabilities({ provider: 'mistral' }).artifacts).toBe(false);
+    expect(reg.sessionCapabilities({ provider: 'vibe' }).artifacts).toBe(false);
+    expect(reg.sessionCapabilities({ provider: 'gone', engine: 'pi' }).artifacts).toBe(false);
+    write({ ...PROVIDERS, claude: { enabled: 'on', capabilities: { artifacts: false } } });
+    expect(reg.sessionCapabilities({ provider: 'claude' }).artifacts).toBe(false);
+    write(PROVIDERS);
+  });
+});
+
 describe('provider list', () => {
   it('flags the default, the legacy provider and the hide list of each engine', () => {
     write(PROVIDERS, { defaultProvider: 'mistral' });

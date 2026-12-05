@@ -149,6 +149,7 @@ control only when the capability is on.
 | `memory`, `plugins`, `remoteControl`, `account` | Claude-only spaces |
 | `accounts` | a sign-in section in Accounts, through the engine's `accounts` hook (pi, ACP) |
 | `profiles` | connection profiles: launch on, and move to, another account or server (Claude) |
+| `artifacts` | the transcript records claude.ai artifacts as Claude Code does (the Artifacts extension reads it) |
 
 ## ACP agents
 
@@ -286,7 +287,6 @@ feature (an empty list, a hidden control).
 | `mcpKind`, `skillsKind` | historical flavour names (`'claude'`, `'pi'`, or none), kept for the desktop app |
 | `settingsDefaults` | its launches take hooked's Settings → New session defaults |
 | `hiddenModelsSetting` | settings key of the hide list its providers share (Settings → Visible models) |
-| `transcriptKind` | the format of `s.file` when a reader may parse it as is (`'claude'`: the Artifacts extension) |
 | `detect(provider)` | is the agent installed (for `enabled: "auto"`), memoised 30 s |
 | `available(provider)` | `null`, or the reason a launch is refused |
 | `validateModel(m, { profile })`, `validateEffort(e, { profile })` | `null`, or an error message (`profile`: the session's connection profile) |

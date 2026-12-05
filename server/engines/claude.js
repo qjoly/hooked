@@ -67,6 +67,7 @@ const claudeEngine = {
     trace: true, search: true, trash: true, rateLimits: true, promptCache: true, commands: true, skills: true,
     mcp: true, mcpLogin: true, memory: true, plugins: true, remoteControl: true, account: true,
     profiles: true, // connection profiles (server/profiles.js): which account or server a session talks to
+    artifacts: true, // the Artifact tool's results, read by the Artifacts extension
     accounts: false, // Claude's sign-in is the account section itself (profiles, OAuth)
   },
   // Historical flavour names of the MCP lens and Skills page (desktop app).
@@ -76,8 +77,6 @@ const claudeEngine = {
   settingsDefaults: true,
   // Settings key of the versions hidden from the pickers (src/lib/models.js).
   hiddenModelsSetting: 'hiddenModels',
-  // `s.file` is a Claude Code transcript: readers of that format (extensions) may parse it as is.
-  transcriptKind: 'claude',
 
   detect(provider) {
     return which((provider && provider.command) || process.env.HOOKED_CLAUDE_BIN || 'claude');

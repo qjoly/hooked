@@ -47,6 +47,7 @@ const piEngine = {
     todos: false, subagents: false, backgroundJobs: false, workflows: false, screenshots: true, subSessions: false,
     trace: true, search: true, trash: true, rateLimits: false, promptCache: true, commands: true, skills: true,
     mcp: true, mcpLogin: false, memory: false, plugins: false, remoteControl: false, account: false, accounts: true,
+    artifacts: false,
   },
   // Historical flavour names of the MCP lens and Skills page (desktop app).
   mcpKind: 'pi',

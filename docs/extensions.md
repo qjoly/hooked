@@ -239,7 +239,7 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   `liveSessionCwds`, `liveSessionIds`, `agentSession` (`{ engine, cwd, sideFork }` or null; `sideFork`: the engine can fork it), `sideFork` (Claude and pi),
   `extensionActive`, `sessionIdForLaunchKey`, `findSessionAny`, `scanAllSessions`,
   `sessionTranscriptPath`, `agentTranscriptPath`, `buildConversation`, `engineOf`,
-  `engineForSession`, `skillRoots(provider, cwds)` (the skill folders each engine reads)); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,
+  `engineForSession`, `sessionCapabilities(s)` (its provider's capabilities), `skillRoots(provider, cwds)` (the skill folders each engine reads)); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,
   `setSessionMeta`, `renameGroup`); worktrees and git (`createWorktree`, `attachWorktreeSession`,
   `autoNameBranch`, `readWorktreeRegistry`, `removeWorktree`, `isInsidePath`, `findGitConfig`,
   `worktreeOf`, `sweepStaleTmpPacks`); GitHub through the core's request policy (`ghRest`,
