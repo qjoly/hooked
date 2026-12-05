@@ -96,6 +96,32 @@ export function splitMessageImages(text) {
   return { images, text: stripped };
 }
 
+// Composer attachments other than images: one "Attached file: <path>" line each, before the text,
+// so every engine reads a plain, unambiguous path (images keep their bare path prefix for Claude).
+export const ATTACHED_FILE = 'Attached file: ';
+export function formatAttachments(text, imagePaths = [], filePaths = []) {
+  const t = String(text == null ? '' : text).trim();
+  const imgs = imagePaths.join(' ');
+  const body = imgs ? (t ? imgs + ' ' + t : imgs) : t;
+  const lines = filePaths.map((p) => ATTACHED_FILE + p).join('\n');
+  return lines ? (body ? lines + '\n\n' + body : lines) : body;
+}
+// Inverse for display: only paths under an uploads/<id>/ dir (the upload route's layout) match.
+const MSG_FILE_RE = /^Attached file: (\/.*\/uploads\/[A-Za-z0-9-]+\/[^/\n]+?)[ \t]*$/gm;
+export function splitMessageFiles(text) {
+  const s = String(text == null ? '' : text);
+  const files = [];
+  const stripped = s.replace(MSG_FILE_RE, (_, p) => { files.push(p); return ''; }).trim();
+  return { files, text: files.length ? stripped : s };
+}
+// Short human size: « 812 B », « 14 KB », « 3.2 MB ».
+export function fmtBytes(n) {
+  n = Math.max(0, Number(n) || 0);
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return Math.round(n / 1024) + ' KB';
+  return (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+}
+
 export const STATE_LABEL = {
   working: 'Claude is working', waiting: 'Waiting for you', attention: 'Action required',
   background: 'Running in background', idle: 'Paused', ended: 'Ended', past: 'Past',

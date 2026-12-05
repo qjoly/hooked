@@ -45,6 +45,7 @@ export * from './profilesFile.js';
 export * from './profileRemoval.js';
 export * from './mcpServers.js';
 export * from './images.js';
+export * from './uploads.js';
 export * from './userFiles.js';
 export * from './userTheme.js';
 export * from './screenshots.js';

@@ -229,6 +229,29 @@ export const answerPrApproval = (id, decision, title, body, note = '') =>
 // The branch's changes against its base, for the approval card.
 export const getPrApprovalChanges = (id) => jget('/api/pr-approval/changes?id=' + encodeURIComponent(id));
 export const uploadImage = (dataUrl) => jpost('/api/upload-image', { dataUrl });
+// Any other attachment, as the raw body (XHR for upload progress). Resolves { ok, status, data }
+// like jpost; `data.aborted` when `signal` fired.
+export function uploadFile(file, { onProgress, signal } = {}) {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload-file');
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name || ''));
+    if (onProgress) xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let d = {};
+      try { d = JSON.parse(xhr.responseText); } catch (_) {}
+      resolve({ ok: xhr.status < 300 && !!d.ok, status: xhr.status, data: d });
+    };
+    // A body over the server limit can get the connection cut before any answer.
+    xhr.onerror = () => resolve({ ok: false, status: 0, data: { error: 'upload failed (network error, or file over the server limit)' } });
+    xhr.onabort = () => resolve({ ok: false, status: 0, data: { aborted: true, error: 'cancelled' } });
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}
+// URL to open/download a file attached from the composer, by its absolute path on the server.
+export const uploadUrl = (p) => '/api/upload?path=' + encodeURIComponent(p);
 // URL to display an attached image (served from hooked's images dir) by its absolute path.
 export const imageUrl = (p) => '/api/image?path=' + encodeURIComponent(p);
 // URL to display/download a file delivered by SendUserFile. Served only if it appears in the
