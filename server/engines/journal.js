@@ -10,10 +10,11 @@
  *   {t:'user', ts, id, text}
  *   {t:'text', ts, text}                    assistant prose (one record per flushed segment)
  *   {t:'thinking', ts, text}
- *   {t:'tool', ts, id, name, title?, kind?, input?, status}
- *   {t:'tool_update', ts, id, status?, output?, error?, input?, title?, diffs?}
+ *   {t:'tool', ts, id, name, title?, kind?, input?, status, meta?}
+ *   {t:'tool_update', ts, id, status?, output?, error?, input?, title?, name?, meta?, diffs?}
  *   {t:'todos', ts, todos:[{content, status, priority?}]}
- *   {t:'usage', ts, input?, output?, cacheRead?, cacheWrite?, cost?, contextTokens?, contextWindow?}
+ *   {t:'usage', ts, input?, output?, cacheRead?, cacheWrite?, cost?, contextTokens?, contextWindow?}   one request
+ *   {t:'usage_total', ts, (same fields)}    the session's running totals so far (ACP): latest wins
  *   {t:'meta', ts, title?, model?, mode?, effort?}
  *   {t:'turn_end', ts, stopReason?}
  *   {t:'error', ts, message}
@@ -79,6 +80,7 @@ class JournalWriter {
   toolUpdate(rec) { this._append({ t: 'tool_update', ts: new Date().toISOString(), ...rec }); }
   todos(list) { this._append({ t: 'todos', ts: new Date().toISOString(), todos: list }); }
   usage(u) { this._append({ t: 'usage', ts: new Date().toISOString(), ...u }); }
+  usageTotal(u) { this._append({ t: 'usage_total', ts: new Date().toISOString(), ...u }); }
   meta(m) { this._append({ t: 'meta', ts: new Date().toISOString(), ...m }); }
   turnEnd(stopReason = null) { this.flush(); this._append({ t: 'turn_end', ts: new Date().toISOString(), stopReason }); }
   error(message) { this.flush(); this._append({ t: 'error', ts: new Date().toISOString(), message: String(message || '') }); }
@@ -124,7 +126,7 @@ function mergedTools(records) {
     if (r.t === 'tool' && r.id) byId.set(r.id, { ...r });
     else if (r.t === 'tool_update' && r.id) {
       const cur = byId.get(r.id) || { t: 'tool', id: r.id, name: r.title || 'tool', ts: r.ts };
-      for (const k of ['status', 'output', 'error', 'input', 'title', 'diffs', 'name']) if (r[k] !== undefined) cur[k] = r[k];
+      for (const k of ['status', 'output', 'error', 'input', 'title', 'diffs', 'name', 'meta']) if (r[k] !== undefined) cur[k] = r[k];
       cur.endTs = r.ts;
       byId.set(r.id, cur);
     }
@@ -147,6 +149,18 @@ function toolDiff(tool) {
   return null;
 }
 
+const TOTAL_KEYS = ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'];
+
+// Adds one usage amount (tokens, cost) to the summary and its day.
+function addUsage(s, ts, k, cost, turn) {
+  s.usage.input += k.inp; s.usage.output += k.out; s.usage.cacheCreate += k.cc; s.usage.cacheRead += k.cr;
+  s.cost += cost;
+  const day = String(ts || '').slice(0, 10) || 'unknown';
+  const d = (s.byDay[day] = s.byDay[day] || { input: 0, output: 0, cacheCreate: 0, cacheRead: 0, cost: 0, turns: 0 });
+  d.input += k.inp; d.output += k.out; d.cacheCreate += k.cc; d.cacheRead += k.cr; d.cost += cost;
+  if (turn) d.turns++;
+}
+
 const statusOf = (s) => (s === 'completed' || s === 'done' ? 'done' : (s === 'failed' || s === 'error' ? 'error' : 'running'));
 
 // Summary in the scan shape (blankSummary), `provider` from the header (or the folder name).
@@ -163,6 +177,11 @@ function summarize(read, fallbackProvider = null) {
   let model = header.model || null;
   const prRaw = [];
   const issueRaw = [];
+  // Running totals: each record adds its delta from the previous one; a counter that went down
+  // restarted (a new agent process), so it counts in full.
+  const prevTotal = {};
+  const agentCost = records.some((r) => r.t === 'usage_total' && typeof r.cost === 'number');
+  let ctxWindow = null;
   for (const r of records) {
     if (r.ts && (!lastTs || r.ts > lastTs)) lastTs = r.ts;
     if (r.t === 'user') {
@@ -189,14 +208,27 @@ function summarize(read, fallbackProvider = null) {
         cache_creation_input_tokens: r.cacheWrite || 0, cache_read_input_tokens: r.cacheRead || 0,
       };
       const k = costForUsage(ua, model || '');
-      const total = typeof r.cost === 'number' ? r.cost : (r.input || r.output ? k.total : 0);
-      s.usage.input += k.inp; s.usage.output += k.out; s.usage.cacheCreate += k.cc; s.usage.cacheRead += k.cr;
-      s.cost += total;
-      const day = String(r.ts || '').slice(0, 10) || 'unknown';
-      const d = (s.byDay[day] = s.byDay[day] || { input: 0, output: 0, cacheCreate: 0, cacheRead: 0, cost: 0, turns: 0 });
-      d.input += k.inp; d.output += k.out; d.cacheCreate += k.cc; d.cacheRead += k.cr; d.cost += total; d.turns++;
+      addUsage(s, r.ts, k, typeof r.cost === 'number' ? r.cost : (r.input || r.output ? k.total : 0), true);
+      if (r.contextWindow) ctxWindow = r.contextWindow;
       const ctx = r.contextTokens || (r.input || 0) + (r.cacheRead || 0) + (r.cacheWrite || 0);
-      if (ctx) s.lastUsage = { ts: r.ts || null, contextTokens: ctx, ttl: null, contextWindow: r.contextWindow || null };
+      if (ctx) s.lastUsage = { ts: r.ts || null, contextTokens: ctx, ttl: null, contextWindow: r.contextWindow || ctxWindow };
+    } else if (r.t === 'usage_total') {
+      const d = {};
+      for (const key of TOTAL_KEYS) {
+        const v = r[key];
+        if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+        const prev = prevTotal[key] || 0;
+        d[key] = v >= prev ? v - prev : v;
+        prevTotal[key] = v;
+      }
+      const tokens = ['input', 'output', 'cacheRead', 'cacheWrite'].some((key) => key in d);
+      const k = costForUsage({
+        input_tokens: d.input || 0, output_tokens: d.output || 0,
+        cache_creation_input_tokens: d.cacheWrite || 0, cache_read_input_tokens: d.cacheRead || 0,
+      }, model || '');
+      addUsage(s, r.ts, k, agentCost ? (d.cost || 0) : (tokens ? k.total : 0), tokens);
+      if (r.contextWindow) ctxWindow = r.contextWindow;
+      if (r.contextTokens) s.lastUsage = { ts: r.ts || null, contextTokens: r.contextTokens, ttl: null, contextWindow: r.contextWindow || ctxWindow };
     }
   }
   s.lastTs = lastTs || s.startTs;

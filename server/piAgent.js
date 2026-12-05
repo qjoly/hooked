@@ -27,11 +27,9 @@ import { hookedPiPackage, hookedPackageEnabled, hookedPackageEnv, handleUiReques
 import { sessionToolFiles } from './extensions.js';
 import { readSettings } from './settings.js';
 import { toolSignature } from '../src/lib/loopGuard.js';
-import { suggestFollowup } from './piFollowup.js';
+import { suggestFollowup, followupsOn } from './followup.js';
 import { extensionPlugins } from './agentExtensions.js';
 
-// Follow-up suggestions at the end of a turn (server/piFollowup.js); HOOKED_PI_FOLLOWUPS=0 turns them off.
-const followupsOn = () => process.env.HOOKED_PI_FOLLOWUPS !== '0';
 
 const err400 = (msg) => Object.assign(new Error(msg), { code: 400 });
 
@@ -98,6 +96,7 @@ class PiRpcClient {
     this.onEvent = null;      // (record) — événements de session (pas les réponses)
     this.stderr = '';         // last 4 KB, surfaced when the start fails
     this.proc = spawn(bin || piBin(), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.exited = new Promise((resolve) => { this.proc.once('exit', resolve); this.proc.once('error', resolve); });
     let buf = '';
     this.proc.stdout.setEncoding('utf8');
     this.proc.stdout.on('data', (d) => {
@@ -162,9 +161,15 @@ class PiRpcClient {
     try { this.proc.stdin.write(JSON.stringify(obj) + '\n'); } catch (_) { /* pi gone */ }
   }
 
+  // Resolves once the process is gone.
   close() {
     try { this.proc.stdin.end(); } catch (_) {}
-    setTimeout(() => { try { this.proc.kill('SIGTERM'); } catch (_) {} }, 3000).unref?.();
+    if (this.proc.exitCode == null && this.proc.signalCode == null) {
+      const t = setTimeout(() => { try { this.proc.kill('SIGTERM'); } catch (_) {} }, 3000);
+      t.unref?.();
+      this.exited.then(() => clearTimeout(t));
+    }
+    return this.exited;
   }
 }
 
@@ -268,8 +273,8 @@ function handleEvent(st, rec) {
     }
     case 'agent_settled': {
       // fin de tout le travail automatique : on vide le tampon de preview (le .jsonl porte le tour)
+      // lastProse stays: turn:end reports it (LOOP_COMPLETE, notifications); the next prompt clears it.
       st.stream = null;
-      st.lastProse = null;
       st.busy = false;
       st.activity = null;
       if (!st.pendingAsk) st.sdkState = 'idle';
@@ -519,6 +524,7 @@ function piPrompt(st, text) {
   st._followupSeq = (st._followupSeq || 0) + 1;
   st.followup = null;
   st._followupUser = String(text || '').slice(-4000);
+  if (!st.stream) st.lastProse = null;
   // A turn is running when the preview buffer exists (turn_start → agent_settled).
   const running = !!st.stream;
   st.busy = true;
@@ -638,12 +644,15 @@ async function piSetConfig(st, { model, thinking }) {
   if (thinking) { st.effort = thinking; st.launchEffort = thinking; }
 }
 
+// Resolves once the pi process is gone.
 function piKill(st) {
+  let gone = Promise.resolve();
   if (st.pi) {
     try { st.pi.call('abort', {}, 3_000).catch(() => {}); } catch (_) {}
-    st.pi.close();
+    gone = st.pi.close();
   }
   st.ended = true;
+  return gone;
 }
 
 // Fork d'une session pi dans un process jetable : --session <src> → fork(entryId) ou clone() →
@@ -788,5 +797,5 @@ function questionsFromSchema(schema) { return Array.isArray(schema?.questions) ?
 export {
   resolvePiBin, piBinaryAvailable, piSessionsDirFor, piCatalogFor, piEnvFor, qualifyModel, splitModelRef,
   piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piToolReport, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piSideFork, piModeFor, piOptions,
-  elicitationContent, questionsFromSchema, PiRpcClient,
+  elicitationContent, questionsFromSchema, PiRpcClient, handleEvent as piHandleEvent,
 };

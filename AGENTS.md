@@ -121,7 +121,7 @@ Claude Code sessions run inside the hooked process, through the Agent SDK's `que
 - **Loop guard** (`src/lib/loopGuard.js`): 4 failing tool calls in a row with the same tool and input
   interrupt the turn and set `st.stuck` (shown as a banner) until the user replies. Claude is
   tracked in `readLoop` (`trackClaudeTools`), pi through `st.onToolResult` from its
-  `tool_execution_*` events. Seen live: codestral resent one broken `codemode` script 20 times.
+  `tool_execution_*` events, ACP from `tool_call(_update)`. Seen live: codestral resent one broken `codemode` script 20 times.
 
 - **The prompt cache lives on the server, not in the process.** It is keyed on the exact bytes of
   the prefix (tools, then system, then messages) and lives for 1 h after the start of the last
@@ -193,8 +193,8 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   (a traceless `claude -p` on Haiku whose only tool is WebSearch),
   `BashBackground` / `BashOutput` / `KillShell` (the end wakes the agent; jobs die with the pi
   process and the dock reads them back, `piBackgroundJobs`), a permission gate
-  following the mode and auto-approve. The follow-up suggestion (`st.followup`) of a pi session comes
-  from a traceless `claude -p` on Haiku after each turn (`server/piFollowup.js`), since neither pi nor
+  following the mode and auto-approve. The follow-up suggestion (`st.followup`) of a pi (or ACP) session comes
+  from a traceless `claude -p` on Haiku after each turn (`server/followup.js`), since neither pi nor
   pi-claude-bridge has Claude Code's `prompt_suggestion`. Its dialogs reach hooked as
   RPC `extension_ui_request` records titled `[hooked:<kind>] <json>` and become the same
   `pendingAsk` cards as the Claude path. It never changes the system prompt between turns (a cache

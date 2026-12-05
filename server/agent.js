@@ -1072,7 +1072,7 @@ function launchSession(opts, cb) {
       });
       emitTurnEnd({
         id: st.id, cwd: st.cwd, engine: st.engine, toolIters, waiting: !!st.pendingAsk,
-        text: st.lastProse, isError, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,
+        text: st.turnNoop ? null : st.lastProse, isError, ephemeral: st.ephemeral, closing: !!st.closeAfterTurn,
       });
     }
     st.turnToolIters = 0;
@@ -1958,14 +1958,24 @@ function restartSession(id, { model, effort, profile, noEffort } = {}, cb) {
   // unless one is asked for — the CLI restores it, forcing one would empty the prompt cache.
   const relaunch = () => launchSession({ resumeId: id, model: model || undefined, effort: noEffort ? undefined : (effort || (st && st.effort) || undefined), profile: profile || (st && st.profileId) || undefined }, cb);
   if (!st) return relaunch();
+  // A driver's kill resolves once its process is gone (agents such as Vibe lock their sessions).
+  const drv = driverFor(st);
+  let gone = null;
+  if (drv) { try { gone = Promise.resolve(drv.kill(st)).catch(() => {}); } catch (_) { gone = Promise.resolve(); } }
   st.input.close();
   st.abort.abort();
   st.ended = true;
   live.delete(id);
   // Let the old CLI give the session back before the next one resumes it: a fixed delay was shorter
   // than the time a CLI mid-turn needs to exit, so the two overlapped.
-  waitForExit(st).then(relaunch);
+  (gone ? capped(gone, 5000) : waitForExit(st)).then(relaunch);
 }
+
+const capped = (p, ms) => new Promise((resolve) => {
+  const t = setTimeout(resolve, ms);
+  t.unref?.();
+  p.then(() => { clearTimeout(t); resolve(); });
+});
 
 // Moves a Claude session to another connection profile: stopped if it is running, then resumed on the
 // target from its transcript, same id, same group and tags. A turn in progress is lost, like for a
@@ -2148,7 +2158,18 @@ function shouldAutoCompact(st, { enabled = false, minContextK = 0 } = {}, now = 
   return compactDue(cache, now);
 }
 
+// Another engine compacts through its driver (`compact(st)`, null when it cannot); the driver
+// reports the work itself, so busy is left to it.
 function startAutoCompact(st) {
+  const drv = driverFor(st);
+  if (drv) {
+    let run = null;
+    try { run = typeof drv.compact === 'function' ? drv.compact(st) : null; } catch (_) { run = null; }
+    if (!run) return false;
+    st.autoCompacting = true;
+    Promise.resolve(run).catch(() => {}).finally(() => { st.autoCompacting = false; });
+    return true;
+  }
   if (!st.input.push(userMessage('/compact'))) return false;
   st.autoCompacting = true;
   st.busy = true;
@@ -2289,7 +2310,7 @@ export {
   interruptSession, setMode, setModelEffort, setAutoApprove, alwaysAllowRules, clearAgentState,
   closeAfterTurn, resumeDrivenSessions, startDrivenSnapshot, pickResumable, saveDriven, failStartup, resumeLaunchArgs,
   withTerminalTools,
-  isRequestStart, shouldAutoCompact, autoCompactTick, startAutoCompactScheduler, agentCacheInfo, decideModelSwitch,
+  isRequestStart, shouldAutoCompact, startAutoCompact, autoCompactTick, startAutoCompactScheduler, agentCacheInfo, decideModelSwitch,
   runInteractiveCommand, formatInteractiveCommand, whenReady, settleReady,
   parseBangCommand, formatLocalCommand, stripAnsi, runLocalCommand,
   PLAN_ACTIONS, err400, sideFork, canSideFork, trackClaudeTools,

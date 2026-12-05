@@ -86,7 +86,7 @@
     { id: 'codex', name: 'Codex (ACP adapter)', entry: { engine: 'acp', label: 'Codex', short: 'cx', command: 'npx', args: ['-y', '@zed-industries/codex-acp'] } },
     { id: 'opencode', name: 'OpenCode (ACP)', entry: { engine: 'acp', label: 'OpenCode', short: 'oc', command: 'opencode', args: ['acp'] } },
     { id: 'goose', name: 'Goose (ACP)', entry: { engine: 'acp', label: 'Goose', short: 'gs', command: 'goose', args: ['acp'] } },
-    { id: 'vibe', name: 'Mistral Vibe (ACP)', entry: { engine: 'acp', label: 'Mistral Vibe', short: 'vb', color: '#fa520f', command: 'vibe-acp' } },
+    { id: 'vibe', name: 'Mistral Vibe (ACP)', entry: { engine: 'acp', label: 'Mistral Vibe', short: 'vb', color: '#fa520f', command: 'vibe-acp', modes: { default: 'ask', acceptEdits: 'accept-edits', auto: 'smart-approve', bypassPermissions: 'auto-approve' } } },
   ];
   let tplPick = $state('');
 </script>

@@ -153,16 +153,23 @@ only:
 
 What hooked uses from the protocol:
 
-- `initialize` (the client advertises no `fs` / `terminal` capability: agents use their own tools);
+- `initialize` (the client advertises no `fs` / `terminal` capability: agents use their own tools;
+  it does advertise form `elicitation`, without which Vibe disables its ask-the-user tool);
 - `session/new` and `session/load` (resume, when the agent advertises `loadSession`);
 - `session/prompt` and the `session/cancel` notification;
 - `session/set_mode`, `session/set_model` and `session/set_config_option` (model, thought level, mode);
 - `session/update` notifications: message and thought chunks, tool calls and their updates (diffs
   become inline diffs), `plan` (becomes the Tasks card), available commands (the « / » palette),
-  session title, usage;
+  session title, usage (`usage_update` and the prompt result's `usage` are session totals: the
+  journal keeps them as `usage_total` snapshots, never adds them up);
 - `session/request_permission`, which becomes the same 3-option card as Claude's
   (Allow once / Allow always / Deny map to `allow_once` / `allow_always` / `reject_once`);
-- `elicitation/create`, which becomes a question card.
+- `elicitation/create`, which becomes a question card (every field gets an answer: agents reject
+  an empty one).
+
+Tool calls are journaled under the agent's own tool name (`_meta.tool_name`), else their ACP kind.
+Auto-compact sends `/compact` only to an agent that advertised that command. Without a `modes`
+mapping, hooked's `auto` prefers a "smart" mode over plain auto-approval.
 
 ACP agents keep their history in their own format, so hooked **journals** what it sees on the wire
 (`server/engines/journal.js`). That journal gives the provider its session list, conversation view,

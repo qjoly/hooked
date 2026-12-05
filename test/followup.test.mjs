@@ -1,9 +1,9 @@
 /*
- * Follow-up suggestions of pi sessions (server/piFollowup.js): the next prompt predicted after a
+ * Follow-up suggestions of pi and ACP sessions (server/followup.js): the next prompt predicted after a
  * turn, as Claude Code's prompt_suggestion is on the Claude path.
  */
 import { describe, it, expect } from 'vitest';
-import { followupPrompt, cleanSuggestion, suggestFollowup } from '../server/piFollowup.js';
+import { followupPrompt, cleanSuggestion, suggestFollowup } from '../server/followup.js';
 
 const entry = (over = {}) => {
   const st = { _followupUser: 'Add a test for the parser', _followupReply: 'Added test/parser.test.mjs; it passes.', _followupSeq: 3, busy: false, pendingAsk: null, followup: null, emits: 0, ...over };

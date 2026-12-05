@@ -5,7 +5,8 @@
  * without launching a session — the scheduler tick and the SDK hook are plumbing around them.
  */
 import { describe, it, expect } from 'vitest';
-import { shouldAutoCompact, decideModelSwitch } from '../server/agent.js';
+import { shouldAutoCompact, startAutoCompact, decideModelSwitch } from '../server/agent.js';
+import { registerEngine } from '../server/providers.js';
 
 const NOW = Date.parse('2026-09-23T10:00:00Z');
 const min = (n) => n * 60_000;
@@ -54,6 +55,38 @@ describe('shouldAutoCompact', () => {
     const fiveMin = { contextTokens: 300_000, ttl: '5m' };
     expect(shouldAutoCompact(waiting({ lastRequestAt: NOW - min(4), lastUsage: fiveMin }), ON, NOW)).toBe(true);
     expect(shouldAutoCompact(waiting({ lastRequestAt: NOW - min(6), lastUsage: fiveMin }), ON, NOW)).toBe(false);
+  });
+});
+
+describe('startAutoCompact on another engine', () => {
+  const noop = () => Promise.resolve();
+  const engine = (id, extra) => registerEngine({ id, driver: { start() {}, prompt: noop, cancel: noop, kill() {}, ...extra } });
+  const entry = (engineId) => ({ ...waiting(), engine: engineId, provider: 'not-configured', input: { pushed: [], push(m) { this.pushed.push(m); return true; } } });
+
+  it('goes through the driver\'s compact, never the Claude input queue', async () => {
+    let release;
+    const calls = [];
+    engine('compactable', { compact: (st) => { calls.push(st); return new Promise((r) => { release = r; }); } });
+    const st = entry('compactable');
+    expect(startAutoCompact(st)).toBe(true);
+    expect(calls).toEqual([st]);
+    expect(st.input.pushed).toEqual([]);
+    expect(st.busy).toBe(false);
+    expect(st.autoCompacting).toBe(true);
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.autoCompacting).toBe(false);
+  });
+
+  it('skips a driver that cannot compact, leaving the session idle', () => {
+    engine('nocompact', {});
+    engine('declines', { compact: () => null });
+    for (const id of ['nocompact', 'declines']) {
+      const st = entry(id);
+      expect(startAutoCompact(st)).toBe(false);
+      expect(st).toMatchObject({ busy: false, autoCompacting: false });
+      expect(st.input.pushed).toEqual([]);
+    }
   });
 });
 

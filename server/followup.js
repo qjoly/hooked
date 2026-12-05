@@ -1,10 +1,11 @@
 /*
- * Follow-up suggestions for pi sessions (Claude through pi, Mistral…).
+ * Follow-up suggestions for sessions of engines other than Claude (pi, ACP agents).
  *
  * After each turn, Claude Code works out the message the user is likely to send next (the SDK's
  * `prompt_suggestion`), and the dashboard offers it as `st.followup`: ghost text in the composer,
- * a Send button on the Deck card. pi has no such thing, and pi-claude-bridge does not pass Claude
- * Code's on. So when a pi turn ends, one small headless call predicts it from the last exchange:
+ * a Send button on the Deck card. pi and ACP agents have no such thing, and pi-claude-bridge does
+ * not pass Claude Code's on. So when such a turn ends, one small headless call predicts it from
+ * the last exchange:
  * `claude -p` on Haiku, with no trace (no session file, no hooks, no tools, no MCP), as hooked's
  * other headless calls do (extensions/auto-tags). Without a claude binary, pi's headless mode with
  * the provider's small model does it.
@@ -15,6 +16,9 @@
 import os from 'node:os';
 
 const MAX_PART = 3000;
+
+// HOOKED_FOLLOWUPS=0 (or the older HOOKED_PI_FOLLOWUPS=0) turns them off.
+export const followupsOn = () => process.env.HOOKED_FOLLOWUPS !== '0' && process.env.HOOKED_PI_FOLLOWUPS !== '0';
 const MAX_SUGGESTION = 200;
 const TIMEOUT_MS = 60_000;
 
@@ -69,14 +73,15 @@ async function defaultRun(prompt, provider) {
   return r.ok ? r.text : '';
 }
 
-// Called at the end of a pi turn. `st` is the registry entry; `run` is injected for the tests.
-export async function suggestFollowup(st, { run = defaultRun } = {}) {
+// Called at the end of a turn. `st` is the registry entry; `provider` is the pi provider config the
+// fallback runs on (defaults to the session's); `run` is injected for the tests.
+export async function suggestFollowup(st, { run = defaultRun, provider = st.providerConfig || null } = {}) {
   const user = st._followupUser;
   const reply = st._followupReply;
   if (!user || !reply) return null;
   const seq = st._followupSeq || 0;
   let suggestion = null;
-  try { suggestion = cleanSuggestion(await run(followupPrompt(user, reply), st.providerConfig || null)); } catch (_) { suggestion = null; }
+  try { suggestion = cleanSuggestion(await run(followupPrompt(user, reply), provider)); } catch (_) { suggestion = null; }
   // Stale: a new prompt went out, the session works again, or a card waits for the user.
   if ((st._followupSeq || 0) !== seq || st.busy || st.pendingAsk || st.ended) return null;
   st.followup = suggestion;

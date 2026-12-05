@@ -21,6 +21,7 @@ export function createEngine(api) {
         st.id = id;
         st.echoJournal = journal.openJournal(st.provider, id, { engine: 'echo', cwd: st.cwd });
         st.sawMsg = true;
+        st.startedAt = Date.now();
         ctx.setLive(id, st);
         ctx.done(st);
         if (opts.prompt) this.prompt(st, opts.prompt);
@@ -41,7 +42,11 @@ export function createEngine(api) {
         return Promise.resolve({ code: 0, output: 'ran ' + command, truncated: false });
       },
       cancel: () => Promise.resolve(),
-      kill(st) { st.ended = true; },
+      // Resolves once the (pretend) process is gone, as a real driver's does.
+      kill(st) {
+        st.ended = true;
+        return new Promise((r) => setTimeout(() => { st.goneAt = Date.now(); r(); }, 50));
+      },
     },
   };
 }

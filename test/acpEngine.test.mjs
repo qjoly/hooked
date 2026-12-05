@@ -2,9 +2,11 @@
  * `acp` engine (server/engines/acp.js) end to end against a fake ACP agent
  * (test/fixtures/acp/fake-agent.cjs): launch with model / effort / mode, the permission card,
  * the journal hooked keeps (conversation, todos, trace, title), cancel, kill and resume through
- * session/load (whose replay must not be journaled twice). No network, no real agent.
+ * session/load (whose replay must not be journaled twice), questions as form elicitations, usage as
+ * running totals, the turn-end text, the loop guard, follow-ups and compaction. No network, no real
+ * agent.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,12 +15,17 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-acp-'));
 process.env.HOOKED_AGENT_SESSIONS_DIR = path.join(TMP, 'journals');
 const AGENT = path.join(import.meta.dirname, 'fixtures', 'acp', 'fake-agent.cjs');
 const LOG = path.join(TMP, 'agent.log');
+const followups = vi.hoisted(() => []);
+vi.mock('../server/followup.js', () => ({
+  followupsOn: () => true,
+  suggestFollowup: async (st, opts) => { followups.push({ user: st._followupUser, reply: st._followupReply, opts }); return null; },
+}));
 const CWD = path.join(TMP, 'project');
 fs.mkdirSync(CWD, { recursive: true });
 
-let acpEngine, journal;
+let acpEngine, elicitationContent, journal;
 beforeAll(async () => {
-  ({ acpEngine } = await import('../server/engines/acp.js'));
+  ({ acpEngine, elicitationContent } = await import('../server/engines/acp.js'));
   journal = await import('../server/engines/journal.js');
 });
 afterAll(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
@@ -68,7 +75,7 @@ describe('acp engine', () => {
     expect(sessionId).toMatch(/^acp-sess-/);
     const msgs = received();
     const init = msgs.find((m) => m.method === 'initialize');
-    expect(init.params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false });
+    expect(init.params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } });
     const neu = msgs.find((m) => m.method === 'session/new');
     expect(neu.params.cwd).toBe(CWD);
     expect(neu.params.mcpServers).toEqual([{
@@ -91,7 +98,7 @@ describe('acp engine', () => {
     await until(() => !st.acpTurn && !st.busy);
     const answered = fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((m) => m.note === 'permission');
     expect(answered.answer).toEqual({ outcome: { outcome: 'selected', optionId: 'ok-always' } });
-    expect(st.liveCommands).toEqual([{ name: 'review', description: 'Review the changes', argumentHint: '' }]);
+    expect(st.liveCommands.map((c) => c.name)).toEqual(['review', 'compact']);
   });
 
   it('journals the turn: conversation, todos, trace and the agent\'s title', () => {
@@ -111,7 +118,9 @@ describe('acp engine', () => {
     expect(a.parts.filter((x) => x.type === 'text').map((x) => x.text)).toEqual(['Hello ', 'world']);
     expect(a.thinking).toBe('Let me think.');
     expect(a.tools).toHaveLength(1);
-    expect(a.tools[0]).toMatchObject({ id: 't1', name: 'edit', detail: 'Write foo.txt', status: 'done' });
+    // The agent's own tool name (_meta.tool_name), not the ACP kind.
+    expect(a.tools[0]).toMatchObject({ id: 't1', name: 'write_file', detail: 'Write foo.txt', status: 'done' });
+    expect(s.tools).toEqual({ write_file: 1 });
     expect(a.tools[0].diff).toBeTruthy();
     expect(journal.journalTodos(s.file).todos.map((t) => [t.content, t.status])).toEqual([['Write the file', 'in_progress'], ['Report', 'pending']]);
     const trace = journal.journalTrace(s.file);
@@ -128,7 +137,82 @@ describe('acp engine', () => {
     expect(modes.default).toBe('default (ask)');
     expect(modes.plan).toBe('plan (plan)');
     expect(modes.bypassPermissions).toBe('bypassPermissions (yolo)');
+    expect(modes.auto).toBe('auto (smart-approve)');
     expect(modes.acceptEdits).toBeUndefined();
+  });
+
+  it('counts usage and cost as the running totals ACP reports, not as per-turn amounts', async () => {
+    const turnEnds = [];
+    st.onTurnEnd = () => turnEnds.push(st.lastProse);
+    await acpEngine.driver.prompt(st, 'we are done');
+    // The text of the turn reaches turn:end (session schedules look for LOOP_COMPLETE there).
+    expect(turnEnds).toEqual(['All finished.\nLOOP_COMPLETE']);
+    const [s] = journal.scanJournal(['fake']);
+    // Two turns: totals 2000 / 200 tokens and $0.02, the last snapshot, not 1000+2000 / 0.01+0.02.
+    expect(s.usage.input).toBe(2000);
+    expect(s.usage.output).toBe(200);
+    expect(s.usage.cacheRead).toBe(1000);
+    expect(s.cost).toBeCloseTo(0.02, 10);
+    const days = Object.values(s.byDay);
+    expect(days.reduce((n, d) => n + d.cost, 0)).toBeCloseTo(0.02, 10);
+    expect(days.reduce((n, d) => n + d.turns, 0)).toBe(2);
+    // The gauge is the context in use (usage_update.used), not the session's token total.
+    expect(s.lastUsage).toMatchObject({ contextTokens: 2002, contextWindow: 128000 });
+    expect(acpEngine.context(s).size).toBe(2002);
+    expect(st.lastUsage).toMatchObject({ contextTokens: 2002, contextWindow: 128000 });
+    // A finished turn asks for a follow-up suggestion from the last exchange.
+    expect(followups.at(-1)).toMatchObject({ user: 'we are done', reply: 'All finished.\nLOOP_COMPLETE', opts: { provider: null } });
+  });
+
+  it('feeds the loop guard with the outcome of each tool call', async () => {
+    const seen = [];
+    st.onToolResult = (r) => seen.push(r);
+    await acpEngine.driver.prompt(st, 'this will fail');
+    expect(seen).toEqual([{ name: 'bash', sig: expect.any(String), isError: true }]);
+    st.onToolResult = null;
+  });
+
+  it('renders hooked\'s show_image under the agent\'s MCP tool name', async () => {
+    await acpEngine.driver.prompt(st, 'show me');
+    const [s] = journal.scanJournal(['fake']);
+    const part = journal.journalConversation(s.file).at(-1).parts.find((x) => x.type === 'tool');
+    expect(part.tool.name).toBe('mcp_hooked.show_image');
+    expect(part.show).toMatchObject({ kind: 'image', path: path.join(CWD, 'shot.png'), compare: path.join(CWD, 'before.png') });
+    expect(journal.journalToolPaths(s.file)).toEqual(expect.arrayContaining([path.join(CWD, 'shot.png'), path.join(CWD, 'before.png')]));
+  });
+
+  it('asks a form elicitation as a question card and answers every field', async () => {
+    const p = acpEngine.driver.prompt(st, 'a question please');
+    await until(() => st.pendingAsk && st.pendingAsk.kind === 'question');
+    expect(st.pendingAsk.questions).toEqual([
+      { key: 'q0', question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] },
+      { key: 'q1', question: 'Which sizes?', header: 'Sizes', multiSelect: true, options: [{ label: 'S' }, { label: 'L' }] },
+    ]);
+    acpEngine.driver.answerQuestion(st, st.pendingAsk, { selections: [{ indices: [1] }, { indices: [] }] });
+    await p;
+    const answered = fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.note === 'elicitation');
+    // Agents reject an empty field: a question left blank says so.
+    expect(answered.at(-1).answer).toEqual({ action: 'accept', content: { q0: 'Blue', q1: ['(no answer)'] } });
+  });
+
+  it('fills every field of a form with a free-text answer', () => {
+    const qs = [{ key: 'q0', multiSelect: false, options: [] }, { key: 'q1', multiSelect: true, options: [] }];
+    expect(elicitationContent(qs, { freeTextAnswer: ' Green ' })).toEqual({ q0: 'Green', q1: ['Green'] });
+    expect(elicitationContent(qs, { behavior: 'deny' })).toBe(null);
+  });
+
+  it('compacts through the agent\'s /compact command, as a turn that reports no text', async () => {
+    const ends = [];
+    st.onTurnEnd = () => ends.push({ noop: !!st.turnNoop });
+    const before = followups.length;
+    await acpEngine.driver.compact(st);
+    expect(received().some((m) => m.method === 'session/prompt' && m.params.prompt[0].text === '/compact')).toBe(true);
+    expect(ends).toEqual([{ noop: true }]);
+    expect(followups.length).toBe(before);
+    expect(st.busy).toBe(false);
+    st.onTurnEnd = null;
+    // No compact command advertised: nothing to do.
+    expect(acpEngine.driver.compact({ ...st, liveCommands: [{ name: 'review' }] })).toBe(null);
   });
 
   it('cancels a running turn through the session/cancel notification', async () => {
@@ -142,8 +226,10 @@ describe('acp engine', () => {
   });
 
   it('resumes through session/load without journaling the replay twice', async () => {
-    acpEngine.driver.kill(st);
+    // kill resolves once the agent process has exited.
+    await acpEngine.driver.kill(st);
     expect(st.ended).toBe(true);
+    expect(st.acp.proc.exitCode !== null || st.acp.proc.signalCode !== null).toBe(true);
     const before = journal.journalConversation(journal.scanJournal(['fake'])[0].file).length;
     const st2 = newSt();
     await start(st2, { resumeId: sessionId });
@@ -151,7 +237,10 @@ describe('acp engine', () => {
     expect(received().some((m) => m.method === 'session/load' && m.params.sessionId === sessionId)).toBe(true);
     const after = journal.journalConversation(journal.scanJournal(['fake'])[0].file).length;
     expect(after).toBe(before);
-    acpEngine.driver.kill(st2);
+    // The mode comes from the agent's current one, and the replay leaves the session idle.
+    expect(st2.permissionMode).toBe('bypassPermissions');
+    expect(st2.busy).toBe(false);
+    await acpEngine.driver.kill(st2);
   });
 
   it('archives and restores a journal through the trash rename', () => {

@@ -155,6 +155,9 @@ function showToolPaths(toolName, input, cwd) {
   return [input.path, input.compare].filter((f) => typeof f === 'string' && f)
     .map((f) => (path.isAbsolute(f) ? f : path.resolve(cwd || '', f)));
 }
+// One of hooked's own tools under Claude's name, whatever the engine calls it: hooked_<tool> (pi),
+// mcp_hooked.<tool> (Vibe).
+const hookedToolName = (name) => String(name || '').replace(/^(?:hooked_|mcp_hooked\.)/, 'mcp__hooked__');
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').slice(0, 30) : []);
@@ -178,7 +181,7 @@ function toolShowWork(toolName, input, cwd) {
 
 // The Side quests extension's suggest_session: something the session noticed off its task, offered
 // to the user as a session to start. Claude sees it as mcp__hooked__…, pi as hooked_….
-const SIDE_QUEST_TOOL = /^(?:mcp__hooked__|hooked_)?suggest_session$/;
+const SIDE_QUEST_TOOL = /^(?:mcp__hooked__|mcp_hooked\.|hooked_)?suggest_session$/;
 function toolSideQuest(toolName, input, cwd) {
   if (!SIDE_QUEST_TOOL.test(toolName || '') || !input || typeof input !== 'object') return null;
   const prompt = str(input.prompt, 8000).trim();
@@ -192,4 +195,4 @@ function toolSideQuest(toolName, input, cwd) {
   };
 }
 
-export { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, chatText, toolDetail, toolResultText, toolInputText, toolDiffOps, toolSendFiles, toolShowWork, SHOW_TOOLS, showToolKind, showToolPaths, toolTodos, toolSideQuest };
+export { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, chatText, toolDetail, toolResultText, toolInputText, toolDiffOps, toolSendFiles, toolShowWork, SHOW_TOOLS, showToolKind, showToolPaths, hookedToolName, toolTodos, toolSideQuest };

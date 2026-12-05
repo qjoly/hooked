@@ -26,6 +26,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { providerEnv, modelMatches } from '../providerConfig.js';
+import { toolSignature } from '../../src/lib/loopGuard.js';
+import { suggestFollowup, followupsOn } from '../followup.js';
 import {
   openJournal, journalFile, journalRoot, scanJournal, journalConversation, journalTrace, journalToolDetail,
   journalMessageText, journalTodos, journalContext, journalToolPaths, journalSetArchived,
@@ -59,6 +61,7 @@ class AcpClient {
     this.onExit = null;
     this.stderr = '';
     this.proc = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.exited = new Promise((resolve) => { this.proc.once('exit', resolve); this.proc.once('error', resolve); });
     let buf = '';
     this.proc.stdout.setEncoding('utf8');
     this.proc.stdout.on('data', (d) => {
@@ -127,10 +130,15 @@ class AcpClient {
     });
   }
 
+  // Resolves once the process is gone.
   close() {
     try { this.proc.stdin.end(); } catch (_) {}
-    const t = setTimeout(() => { try { this.proc.kill('SIGTERM'); } catch (_) {} }, 2000);
-    t.unref?.();
+    if (this.proc.exitCode == null && this.proc.signalCode == null) {
+      const t = setTimeout(() => { try { this.proc.kill('SIGTERM'); } catch (_) {} }, 2000);
+      t.unref?.();
+      this.exited.then(() => clearTimeout(t));
+    }
+    return this.exited;
   }
 }
 
@@ -156,22 +164,32 @@ function rawOutputText(raw) {
 }
 
 // hooked permission mode → the agent's mode id. Explicit `modes` mapping first, then a guess by
-// id/name among the modes the agent advertised.
+// id/name among the modes the agent advertised, patterns tried in order of preference: `auto`
+// (a classifier decides) prefers a "smart" mode over plain auto-approval.
+const YOLO = /bypass|yolo|full.?access/i;
 const MODE_GUESS = {
-  default: /^(default|ask|normal|manual|read[-_ ]?only)$/i,
-  acceptEdits: /accept.?edits|auto.?edit/i,
-  plan: /plan/i,
-  auto: /^(auto|bypass|yolo|full.?access|agent)/i,
-  bypassPermissions: /bypass|yolo|full.?access|auto/i,
-  dontAsk: /bypass|yolo|full.?access|auto/i,
+  default: [/^(default|ask|normal|manual|read[-_ ]?only)$/i],
+  acceptEdits: [/accept.?edits|auto.?edit/i],
+  plan: [/plan/i],
+  auto: [/smart/i, /^(auto|bypass|yolo|full.?access|agent)/i],
+  bypassPermissions: [YOLO, /auto/i],
+  dontAsk: [YOLO, /auto/i],
 };
+const HOOKED_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 function agentModeFor(target, provider, available) {
   if (provider && provider.modes && provider.modes[target]) return provider.modes[target];
   const list = Array.isArray(available) ? available : [];
-  const re = MODE_GUESS[target];
-  if (!re) return null;
-  const hit = list.find((m) => re.test(m.id || '') || re.test(m.name || ''));
-  return hit ? hit.id : null;
+  for (const re of MODE_GUESS[target] || []) {
+    const hit = list.find((m) => re.test(m.id || '') || re.test(m.name || ''));
+    if (hit) return hit.id;
+  }
+  return null;
+}
+
+// The agent's current mode → hooked's permission mode, or null when none maps to it.
+function hookedModeOf(st) {
+  if (!st.acpModeId) return null;
+  return HOOKED_MODES.find((m) => agentModeFor(m, st.providerConfig, st.acpModes) === st.acpModeId) || null;
 }
 
 // Session config options (newer ACP): the one of a category ('model', 'mode', 'thought_level').
@@ -257,6 +275,29 @@ function questionsFromSchema(schema) {
   });
 }
 
+// A question card's answer → the form content, or null (declined). Agents reject an empty field,
+// so a free-text answer fills every question and a question left blank says so.
+const NO_ANSWER = '(no answer)';
+function elicitationContent(questions, resp) {
+  if (!resp || !questions.length) return null;
+  const free = typeof resp.freeTextAnswer === 'string' ? resp.freeTextAnswer.trim() : '';
+  if (!free && !Array.isArray(resp.selections)) return null;
+  const content = {};
+  questions.forEach((q, i) => {
+    let values;
+    if (free) values = [free];
+    else {
+      const sel = resp.selections[i] || {};
+      const labels = (Array.isArray(sel.indices) ? sel.indices : []).map((n) => q.options[n] && q.options[n].label).filter(Boolean);
+      const other = typeof sel.other === 'string' ? sel.other.trim() : '';
+      values = q.multiSelect ? [...labels, ...(other ? [other] : [])] : [other || labels[0]].filter(Boolean);
+    }
+    if (!values.length) values = [NO_ANSWER];
+    content[q.key] = q.multiSelect ? values : values[0];
+  });
+  return content;
+}
+
 function handleAgentRequest(st, client, reqId, method, params) {
   if (method === 'session/request_permission') {
     const tc = params.toolCall || {};
@@ -287,26 +328,14 @@ function handleAgentRequest(st, client, reqId, method, params) {
     return ACP_DEFER;
   }
   if (method === 'elicitation/create' || method === 'session/elicitation') {
-    const schema = (params.mode && (params.mode.requestedSchema || params.mode.requested_schema)) || params.requestedSchema || {};
+    // Flat form params (`mode: "form"`, `requestedSchema`), or the older nested mode object.
+    const nested = params.mode && typeof params.mode === 'object' ? params.mode : {};
+    const schema = params.requestedSchema || params.requested_schema || nested.requestedSchema || nested.requested_schema || {};
     const questions = questionsFromSchema(schema);
     const ask = { kind: 'question', id: 'acp:' + reqId, questions, resolve: null };
     const answer = (resp) => {
-      let result = { action: 'decline' };
-      if (resp && Array.isArray(resp.selections)) {
-        const content = {};
-        questions.forEach((q, i) => {
-          const sel = resp.selections[i] || {};
-          const labels = (Array.isArray(sel.indices) ? sel.indices : []).map((n) => q.options[n] && q.options[n].label).filter(Boolean);
-          const other = typeof sel.other === 'string' ? sel.other.trim() : '';
-          content[q.key] = q.multiSelect ? [...labels, ...(other ? [other] : [])] : (other || labels[0] || '');
-        });
-        result = { action: 'accept', content };
-      } else if (resp && resp.freeTextAnswer) {
-        const content = {};
-        questions.forEach((q, i) => { content[q.key] = i === 0 ? resp.freeTextAnswer : ''; });
-        result = { action: 'accept', content };
-      }
-      client.send({ jsonrpc: '2.0', id: reqId, result });
+      const content = elicitationContent(questions, resp);
+      client.send({ jsonrpc: '2.0', id: reqId, result: content ? { action: 'accept', content } : { action: 'decline' } });
     };
     ask.resolve = (resp) => {
       if (st.pendingAsk === ask) { st.pendingAsk = null; st.sdkState = 'running'; st.busy = true; }
@@ -361,12 +390,16 @@ function handleUpdate(st, method, params) {
       const id = u.toolCallId;
       const raw = u.rawInput && typeof u.rawInput === 'object' ? u.rawInput : {};
       const title = u.title || raw.command || raw.path || raw.file_path || u.kind || 'tool';
+      const name = acpToolName(u) || 'tool';
+      const meta = u._meta && typeof u._meta === 'object' ? u._meta : null;
       st.activity = String(title).slice(0, 120);
       if (id) { st._toolNames = st._toolNames || {}; st._toolNames[id] = title; }
+      if (id && !st.acpReplaying) (st._toolSigs ??= new Map()).set(id, { name, sig: toolSignature(name, raw) });
       st.stream = st.stream || { text: '', thinking: '', tool: null };
       st.stream.tool = String(title).slice(0, 80);
       const { output, diffs } = toolContent(u.content);
-      if (j) j.tool({ id, name: u.kind || 'tool', title, kind: u.kind || null, input: raw, status: u.status || 'pending', ...(output ? { output } : {}), ...(diffs.length ? { diffs } : {}) });
+      if (j) j.tool({ id, name, title, kind: u.kind || null, input: raw, status: u.status || 'pending', ...(meta ? { meta } : {}), ...(output ? { output } : {}), ...(diffs.length ? { diffs } : {}) });
+      noteToolEnd(st, id, u.status);
       dirty = true;
       break;
     }
@@ -374,6 +407,7 @@ function handleUpdate(st, method, params) {
       const id = u.toolCallId;
       const { output, diffs } = toolContent(u.content);
       const out = output || rawOutputText(u.rawOutput);
+      const name = acpToolName(u);
       if (j) {
         j.toolUpdate({
           id,
@@ -382,9 +416,14 @@ function handleUpdate(st, method, params) {
           ...(u.status === 'failed' ? { error: true } : {}),
           ...(u.rawInput && typeof u.rawInput === 'object' ? { input: u.rawInput } : {}),
           ...(u.title ? { title: u.title } : {}),
+          ...(name ? { name } : {}),
+          ...(u._meta && typeof u._meta === 'object' ? { meta: u._meta } : {}),
           ...(diffs.length ? { diffs } : {}),
         });
       }
+      const t = id && st._toolSigs && st._toolSigs.get(id);
+      if (t && u.rawInput && typeof u.rawInput === 'object') t.sig = toolSignature(t.name, u.rawInput);
+      noteToolEnd(st, id, u.status);
       if (u.status === 'completed' || u.status === 'failed') { st.activity = null; if (st.stream) st.stream.tool = null; }
       dirty = true;
       break;
@@ -404,6 +443,8 @@ function handleUpdate(st, method, params) {
     }
     case 'current_mode_update':
       st.acpModeId = u.currentModeId || st.acpModeId;
+      // The agent switched on its own (or confirms ours): follow it unless ours already maps there.
+      if (agentModeFor(st.permissionMode, st.providerConfig, st.acpModes) !== st.acpModeId) st.permissionMode = hookedModeOf(st) || st.permissionMode;
       dirty = true;
       break;
     case 'config_option_update':
@@ -416,11 +457,11 @@ function handleUpdate(st, method, params) {
       dirty = true;
       break;
     case 'usage_update': {
-      // Unstable in ACP: context `used` / `size`, optional cost.
+      // Unstable in ACP: tokens in context now (`used`), window (`size`), cumulative session cost.
       const used = Number(u.used) || null;
       const size = Number(u.size) || null;
-      if (used) st.lastUsage = { ts: new Date().toISOString(), contextTokens: used, ttl: null };
-      if (j && (used || u.cost)) j.usage({ contextTokens: used, contextWindow: size, ...(u.cost && typeof u.cost.amount === 'number' ? { cost: u.cost.amount } : {}) });
+      if (used) st.lastUsage = { ts: new Date().toISOString(), contextTokens: used, ttl: null, contextWindow: size };
+      if (j && (used || u.cost)) j.usageTotal({ contextTokens: used, contextWindow: size, ...(u.cost && typeof u.cost.amount === 'number' ? { cost: u.cost.amount } : {}) });
       dirty = true;
       break;
     }
@@ -428,6 +469,24 @@ function handleUpdate(st, method, params) {
       break;
   }
   if (dirty && st._emit) st._emit();
+}
+
+// The tool's own name when the agent gives one (`_meta`), else its ACP kind, else its title.
+function acpToolName(u) {
+  const meta = u._meta && typeof u._meta === 'object' ? u._meta : {};
+  const own = meta.tool_name || meta.toolName || (meta.claudeCode && meta.claudeCode.toolName);
+  if (typeof own === 'string' && own) return own;
+  if (u.kind && u.kind !== 'other') return u.kind;
+  return u.title || u.kind || null;
+}
+
+// Loop guard (cf. noteToolResult in agent.js): a tool call reached its final status.
+function noteToolEnd(st, id, status) {
+  if (status !== 'completed' && status !== 'failed') return;
+  const t = id && st._toolSigs && st._toolSigs.get(id);
+  if (!t) return;
+  st._toolSigs.delete(id);
+  if (typeof st.onToolResult === 'function') { try { st.onToolResult({ ...t, isError: status === 'failed' }); } catch (_) {} }
 }
 
 // The last « / » list an agent declared, per provider (the New session composer has no session).
@@ -452,7 +511,12 @@ function prompt(st, text) {
   st.sdkState = 'running';
   st.activity = null;
   st.stream = { text: '', thinking: '', tool: null };
+  st.lastProse = null;
   st.lastRequestAt = Date.now();
+  // A new prompt: the suggestion on screen and any being computed are stale (cf. server/followup.js).
+  st._followupSeq = (st._followupSeq || 0) + 1;
+  st.followup = null;
+  st._followupUser = String(text || '').slice(-4000);
   if (st.acpJournal) st.acpJournal.user(text);
   if (st._emit) st._emit();
   return client.call('session/prompt', { sessionId: st.acpSessionId, prompt: promptBlocks(text) }, 0).then((res) => {
@@ -468,26 +532,33 @@ function prompt(st, text) {
 function endTurn(st, stopReason, usage = null) {
   st.acpTurn = false;
   if (st.acpJournal) {
+    // ACP Usage is the session's running total, not this turn's.
     if (usage && typeof usage === 'object') {
-      st.acpJournal.usage({
+      st.acpJournal.usageTotal({
         input: usage.inputTokens || usage.input_tokens || 0,
         output: usage.outputTokens || usage.output_tokens || 0,
         cacheRead: usage.cachedReadTokens || usage.cacheReadTokens || 0,
         cacheWrite: usage.cachedWriteTokens || usage.cacheWriteTokens || 0,
-        contextTokens: usage.totalTokens || null,
       });
     }
     st.acpJournal.turnEnd(stopReason || null);
   }
+  const compacting = !!st.acpCompacting;
+  if (compacting) st.turnNoop = true;
+  if (stopReason === 'error') st.turnError = true;
+  st._followupReply = st.lastProse;
   st.stream = null;
-  st.lastProse = null;
   st.activity = null;
   st.busy = false;
   if (!st.pendingAsk) st.sdkState = 'idle';
   if (st._emit) st._emit(true);
   if (typeof st.onTurnEnd === 'function') { try { st.onTurnEnd(); } catch (_) {} }
   const next = st.acpQueue && st.acpQueue.shift();
-  if (next && !st.ended) prompt(st, next).catch(() => {});
+  if (next && !st.ended) { prompt(st, next).catch(() => {}); return; }
+  if (!compacting && stopReason === 'end_turn' && !st.pendingAsk && !st.ended && followupsOn()) {
+    // The agent's provider config is not a pi one: the helper falls back to its own defaults.
+    suggestFollowup(st, { provider: null }).catch(() => {});
+  }
 }
 
 async function start(st, opts, ctx) {
@@ -513,7 +584,8 @@ async function start(st, opts, ctx) {
   try {
     const init = await client.call('initialize', {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      // Form elicitation: agents (Vibe) only offer their ask-the-user tool to a client that has it.
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
       clientInfo: { name: 'hooked', version: '1' },
     }, 30_000);
     st.acpAgent = (init && (init.agentInfo || init.agent_info)) || null;
@@ -531,8 +603,11 @@ async function start(st, opts, ctx) {
       // The agent replays the conversation as session/update notifications: already journaled.
       st.acpJournal = openJournal(st.provider, sessionId, { engine: 'acp', cwd: st.cwd });
       if (st.acpJournal) st.acpJournal.paused = true;
-      setup = await client.call('session/load', { sessionId, cwd: st.cwd, mcpServers }, 120_000);
+      st.acpReplaying = true;
+      try { setup = await client.call('session/load', { sessionId, cwd: st.cwd, mcpServers }, 120_000); } finally { st.acpReplaying = false; }
       if (st.acpJournal) st.acpJournal.paused = false;
+      // The replay drove the live state too: the session is idle once loaded.
+      Object.assign(st, { lastProse: null, stream: null, activity: null, busy: false, sdkState: 'idle' });
     } else {
       setup = await client.call('session/new', { cwd: st.cwd, mcpServers }, 60_000);
       sessionId = setup && setup.sessionId;
@@ -554,7 +629,7 @@ async function start(st, opts, ctx) {
     const effort = opts.effort || (!opts.resumeId && provider.defaultEffort) || null;
     if (model || effort) await setConfig(st, { model, effort }).catch(() => {});
     if (opts.permissionMode) await setMode(st, opts.permissionMode).catch(() => {});
-    else st.permissionMode = 'default';
+    else st.permissionMode = hookedModeOf(st) || 'default';
     if (st.acpJournal && st.model) st.acpJournal.meta({ model: st.model });
     rememberOptions(st);
     ctx.persistLaunch(sessionId, opts.model || null, opts.effort || null);
@@ -613,13 +688,23 @@ async function setConfig(st, { model, effort }) {
   }
 }
 
+// Resolves once the agent process is gone (agents such as Vibe lock their session files).
 function kill(st) {
+  let gone = Promise.resolve();
   if (st.acp) {
     cancel(st);
-    st.acp.close();
+    gone = st.acp.close();
   }
   if (st.acpJournal) st.acpJournal.flush();
   st.ended = true;
+  return gone;
+}
+
+// `/compact` as a turn, only for an agent that advertised the command; null when it cannot.
+function compact(st) {
+  if (!st.acp || !(st.liveCommands || []).some((c) => c && c.name === 'compact')) return null;
+  st.acpCompacting = true;
+  return prompt(st, '/compact').finally(() => { st.acpCompacting = false; });
 }
 
 // ── Options for the pickers ────────────────────────────────────────────────────────────────────
@@ -644,7 +729,7 @@ async function options(provider) {
     thinkingLevels: cached.efforts || [],
     // hooked's permission-mode vocabulary (what /api/launch validates), limited to the modes this
     // agent has an equivalent for — mapped by the `modes` setting or by name.
-    modes: ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']
+    modes: HOOKED_MODES
       .map((id) => ({ id, agentMode: agentModeFor(id, provider, cached.modes) }))
       .filter((m) => m.agentMode)
       .map((m) => ({ id: m.id, label: `${m.id} (${m.agentMode})` })),
@@ -697,6 +782,7 @@ const acpEngine = {
     setMode,
     setConfig,
     kill,
+    compact,
     answerQuestion: (st, ask, { selections }) => ask.resolve({ behavior: 'allow', selections }),
     liveCommands: (st) => st.liveCommands || null,
   },
@@ -704,4 +790,4 @@ const acpEngine = {
   slashCommands: (provider) => lastCommands.get(provider.id) || [],
 };
 
-export { acpEngine, AcpClient, agentModeFor, questionsFromSchema };
+export { acpEngine, AcpClient, agentModeFor, questionsFromSchema, elicitationContent };
