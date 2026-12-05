@@ -125,7 +125,7 @@ function collectSessionsForDay(date) {
     const ld = tsToLocalDay(s.lastTs);
     if (sd && ld && (date < sd || date > ld)) continue; // day outside the session's span
     const eng = ctx.engineForSession(s);
-    const msgs = eng && eng.id !== 'claude' ? (s.file && eng.conversation ? eng.conversation(s) : []) : ctx.buildConversation(s.file);
+    const msgs = s.file && eng && eng.conversation ? eng.conversation(s) : [];
     const prompts = [];
     const dayTools = {};
     let assistantTurns = 0;

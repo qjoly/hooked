@@ -20,6 +20,7 @@ import {
 } from '../piAgent.js';
 import { hookedPackageEnabled } from '../piHooked.js';
 import { piSlashCommands } from '../piCommands.js';
+import { buildPiToolCatalog } from '../llmTools.js';
 import { piAccountsHook } from '../piAccounts.js';
 
 const MODEL_RE = /^[A-Za-z0-9._:/@+-]{1,160}$/;
@@ -87,7 +88,7 @@ const piEngine = {
   driver: {
     start: piStart,
     prompt: (st, text) => piPrompt(st, text),
-    cancel: piCancel,
+    cancel: (st) => piCancel(st).then(() => null),
     compact: piCompact,
     // Bash mode of the composer (`!cmd`, `!!cmd`), cf. runDriverCommand in agent.js.
     bash: piBash,
@@ -103,10 +104,13 @@ const piEngine = {
     setAutoApprove: piSetAutoApprove,
     liveCommands: () => null,
     // "Tools sent to the model" (Settings): the hooked package's report, cf. buildPiToolCatalog.
-    toolReport: (st) => piToolReport(st),
+    toolCatalog: async (st) => {
+      const report = await piToolReport(st).catch(() => null);
+      return report ? { available: true, ...buildPiToolCatalog(report) } : null;
+    },
   },
   options: (provider) => piOptions(provider),
-  slashCommands: (provider, cwd) => piSlashCommands(cwd),
+  slashCommands: (provider, cwd, live) => (live ? live.commands : piSlashCommands(cwd)),
   // pi's model-provider logins (`pi auth`); wrapped because piAccounts.js sits in an import cycle.
   accounts: {
     scope: (p) => piAccountsHook.scope(p),

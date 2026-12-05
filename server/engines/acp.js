@@ -493,6 +493,8 @@ async function start(st, opts, ctx) {
     }, 30_000);
     st.acpAgent = (init && (init.agentInfo || init.agent_info)) || null;
     const caps = (init && init.agentCapabilities) || {};
+    // ACP has no field for extra system instructions or skills: the launch's `instructions` and
+    // `plugins` do not reach the agent (docs/providers.md).
     const mcpServers = [];
     if (provider.injectHookedMcp !== false && ctx.hookedMcp) {
       const m = acpMcpServer('hooked', ctx.hookedMcp());
@@ -693,7 +695,7 @@ const acpEngine = {
     liveCommands: (st) => st.liveCommands || null,
   },
   options,
-  slashCommands: (provider) => lastCommands.get(provider.id) || [],
+  slashCommands: (provider, cwd, live) => (live ? live.commands : lastCommands.get(provider.id) || []),
   accounts: acpAccounts,
 };
 

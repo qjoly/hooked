@@ -1,6 +1,6 @@
 /*
  * Run on a command Claude proposed: the output is shown while the command runs, not only once it
- * has exited. The server hands each chunk to `onOutput` (server/agent.js → runLocalCommand),
+ * has exited. The server hands each chunk to `onOutput` (server/agent.js → runDriverCommand),
  * /api/run-command streams it as NDJSON, and the code block renders the accumulated log as a
  * terminal would (src/lib/format.js → liveLogText).
  *
@@ -44,7 +44,7 @@ function run(command) {
   });
 }
 
-describe('runLocalCommand — live output', () => {
+describe('runDriverCommand — live output', () => {
   it('hands the output over while the command is still running', async () => {
     session();
     const { err, info, chunks } = await run('printf "a\\n"; sleep 0.4; printf "b\\n"');

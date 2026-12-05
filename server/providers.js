@@ -1,7 +1,7 @@
 /*
  * Provider registry: which agents hooked can drive, and which code drives them.
  *
- *   ENGINES   (code)   claude (Agent SDK, built-in driver in agent.js), pi (pi RPC), acp (any Agent
+ *   ENGINES   (code)   claude (Agent SDK, driver code in agent.js), pi (pi RPC), acp (any Agent
  *                      Client Protocol agent), plus external engine modules dropped in the
  *                      providers folder (HOOKED_PROVIDERS_DIR, default ~/.claude/hooked/providers).
  *   PROVIDERS (config) settings.json `providers` — built-ins `claude` and `pi`, plus any custom
@@ -90,17 +90,20 @@ function engineOf(providerId) {
   return p ? getEngine(p.engine) : null;
 }
 
-// Engine of a scanned session (or a registry entry): its provider's, else the engine it was read
-// by, else the historical rule (pi sessions are pi, everything else Claude).
+// Engine of whatever names none: records from before providers existed, which are all Claude Code's.
+const FALLBACK_ENGINE = BUILTIN_PROVIDERS.claude.engine;
+
+// Engine of a scanned session (or a registry entry): its provider's, else the engine it was read by.
 function engineForSession(s) {
-  if (!s) return getEngine('claude');
-  return engineOf(s.provider) || (s.engine && getEngine(s.engine)) || getEngine(s.provider === 'pi' ? 'pi' : 'claude');
+  if (!s) return getEngine(FALLBACK_ENGINE);
+  return engineOf(s.provider) || (s.engine && getEngine(s.engine)) || getEngine(FALLBACK_ENGINE);
 }
 
-// The live driver of a registry entry, or null for the built-in Claude path.
+// The live driver of a registry entry (null for an engine that cannot drive). The entry's own
+// engine first: it is fixed at launch, and resolving the provider reads the settings.
 function driverFor(st) {
   if (!st) return null;
-  const e = engineForSession(st);
+  const e = (st.engine && getEngine(st.engine)) || engineForSession(st);
   return e && e.driver ? e.driver : null;
 }
 
@@ -148,7 +151,7 @@ function providerLaunchError(id, { resume = false } = {}) {
       ? `provider ${id} uses engine "${p.engine}", which is not installed (no such module in ${externalDir()})`
       : `provider ${id} uses engine "${p.engine}", which is still loading`;
   }
-  if (p.engine !== 'claude' && !engine.driver) return `engine ${p.engine} cannot drive sessions`;
+  if (!engine.driver) return `engine ${p.engine} cannot drive sessions`;
   const why = typeof engine.available === 'function' ? engine.available(p) : null;
   return why || null;
 }
@@ -222,13 +225,11 @@ function providerList() {
 }
 
 // Launch options of a provider for the pickers ({ models, activeModel, thinkingLevels, modes }).
-// Claude's come from the capabilities of its binary (/api/defaults): `{ claude: true }` here.
 async function providerOptions(id) {
   const p = getProvider(id);
   if (!p) return { provider: id, error: 'unknown provider', models: [], thinkingLevels: [], modes: [] };
   const e = getEngine(p.engine);
   if (!e) return { provider: id, error: `engine ${p.engine} is not installed`, models: [], thinkingLevels: [], modes: [] };
-  if (e.id === 'claude') return { provider: id, claude: true };
   let opts = {};
   try { opts = typeof e.options === 'function' ? (await e.options(p)) || {} : {}; } catch (err) { opts = { error: (err && err.message) || String(err) }; }
   return { models: [], thinkingLevels: [], modes: [], ...opts, provider: id };

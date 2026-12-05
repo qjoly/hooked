@@ -168,9 +168,14 @@ A **provider** is configuration (`settings.json` → `providers`, Settings → P
 add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
 
 - **Never test a provider id.** Ask the registry: `engineForSession(s)` for the session store
-  (conversation, trace, todos…), `driverFor(st)` for the live driver (null = the built-in Claude
-  path), capabilities for what the UI may show (`can(id, cap)` in `src/lib/providers.js`). A custom
-  provider such as `mistral` runs on the `pi` engine: `s.provider === 'pi'` misses it.
+  (conversation, trace, todos…), `driverFor(st)` for the live driver, capabilities for what the UI
+  may show (`can(id, cap)` in `src/lib/providers.js`). A custom provider such as `mistral` runs on
+  the `pi` engine: `s.provider === 'pi'` misses it.
+- **Claude is a regular engine.** Its driver's code stays in `agent.js` (`claude*` functions, next
+  to readLoop's state) and `server/engines/claude.js` exposes it; its fork is
+  `server/engines/claudeFork.js`. Every control goes through `driverFor(st)`, and a Claude card's
+  answer is turned into the SDK's result in one place (`sdkPermissionResult`).
+  `test/claudeDriver.test.mjs` pins what reaches the SDK.
 - **Built-ins keep the historical settings shape.** `providers.claude` / `providers.pi` stay bare
   mode strings (`'auto' | 'on' | 'off'`) until customised, and `/api/sessions` still sends
   `providers: { id: enabled }` (the desktop app reads `.claude` / `.pi`). New fields are additive.

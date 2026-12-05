@@ -346,7 +346,7 @@
     if (res.ok) {
       if (!newSession) wakeSession(id);
       text = ''; images = []; autosize();
-      // Mode bash (`!commande`, cf. server/agent.js → runLocalCommand) : rien n'est parti au
+      // Mode bash (`!commande`, cf. server/agent.js → runDriverCommand) : rien n'est parti au
       // modèle, donc pas de bulle « en file d'attente » — le compte rendu de la commande arrive
       // directement dans le transcript au prochain refetch. On affiche juste le code de sortie.
       const lc = res.data.localCommand;

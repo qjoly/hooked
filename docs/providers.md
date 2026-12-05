@@ -17,7 +17,7 @@ flowchart LR
     X["my-agent (custom)"]
   end
   subgraph engines["engines (code)"]
-    EC["claude — Agent SDK<br/>built-in driver in agent.js"]
+    EC["claude — Agent SDK<br/>driver code in agent.js"]
     EP["pi — pi --mode rpc"]
     EA["acp — any Agent Client Protocol agent"]
     EX["external module<br/>~/.claude/hooked/providers/*.mjs"]
@@ -48,7 +48,7 @@ The rest of hooked never tests a provider id: it asks the registry for the sessi
 
 | Engine | Sessions are read from | Live driver |
 |---|---|---|
-| `claude` | `~/.claude/projects/**.jsonl` | `server/agent.js` (Agent SDK) |
+| `claude` | `~/.claude/projects/**.jsonl` | `server/agent.js` (Agent SDK, `claude*` functions exposed by `server/engines/claude.js`) |
 | `pi` | `~/.pi/agent/sessions/` (or `<agentDir>/sessions`) | `server/piAgent.js` (RPC over stdio) |
 | `acp` | a journal hooked keeps (`~/.claude/hooked/agent-sessions/<provider>/`) | `server/engines/acp.js` (JSON-RPC over stdio) |
 
@@ -137,6 +137,7 @@ control only when the capability is on.
 | `commands`, `skills`, `mcp`, `mcpLogin` | « / » palette, Skills page, MCP lens, OAuth login from it |
 | `memory`, `plugins`, `remoteControl`, `account` | Claude-only spaces |
 | `accounts` | a sign-in section in Accounts, through the engine's `accounts` hook (pi, ACP) |
+| `profiles` | connection profiles: launch on, and move to, another account or server (Claude) |
 
 ## ACP agents
 
@@ -247,25 +248,44 @@ feature (an empty list, a hidden control).
 | `mcpKind`, `skillsKind` | which flavour of the MCP lens / Skills page applies: `'claude'`, `'pi'`, or none |
 | `detect(provider)` | is the agent installed (for `enabled: "auto"`), memoised 30 s |
 | `available(provider)` | `null`, or the reason a launch is refused |
-| `validateModel(m)`, `validateEffort(e)` | `null`, or an error message |
+| `validateModel(m, { profile })`, `validateEffort(e, { profile })` | `null`, or an error message (`profile`: the session's connection profile) |
 | `storeKey(provider)` | providers sharing a key are scanned once and attributed by model |
 | `scan(provider)` | session summaries (shape of `blankSummary` in `server/transcript.js`) |
 | `modelRef(s)` | the `provider/id` a session is attributed by |
-| `conversation(s)`, `messageText(s, uuid)` | messages in the dashboard shape; the full text of one |
+| `conversation(s)`, `messageText(s, uuid, agentId)` | messages in the dashboard shape; the full text of one (of a sub-agent's when `agentId` is given) |
 | `trace(s)`, `toolDetail(s, id)` | Trace lens |
 | `todos(s)`, `subagents(s)`, `subSessions(s)`, `screenshots(s)`, `backgroundJobs(s)`, `workflows(s)` | dock cards |
+| `subagentDetail(s, agentId)` | a sub-agent's own run, `{ agent, messages, changes }` (with the `subagents` capability) |
 | `context(s)` | `{ pct, size, contextWindow }` for the CTX gauge |
 | `toolPaths(s)` | files the session's tools touched (allowlist of `/api/user-file` and screenshots) |
 | `setArchived(s, archived)` | trash / restore |
 | `resumeCommand(s)` | shell command to resume by hand, or null |
 | `options(provider)` | `{ models, activeModel, thinkingLevels, modes }` for the pickers |
-| `slashCommands(provider, cwd)` | « / » commands when no live session declared any |
+| `slashCommands(provider, cwd, live)` | « / » commands; `live` is what a driven session declared (`{ commands, cwd }`) or null |
 | `accounts` | sign-in hook for Accounts and `/api/provider-accounts`, below |
 | `driver` | the live driver, below. Without one, the provider cannot launch |
 
-`driver` requires `start`, `prompt`, `cancel` and `kill`. It can add `setMode(st, mode)`,
-`setConfig(st, { model, effort })`, `fork(id, opts, ctx)`, `compact(st)`,
-`answerQuestion(st, ask, { selections, answers })` and `liveCommands(st)`.
+`driver` requires `start`, `prompt`, `cancel` and `kill`. It can add:
+
+| Member | Purpose |
+|---|---|
+| `ready(st)` | whether the session takes controls yet (default: once `st.sawMsg`) |
+| `prompt(st, text, { parts })` | `parts`: the messages of a multi-part reply, for a driver that keeps them apart |
+| `cancel(st)` | may resolve to a receipt, returned by `/api/interrupt` |
+| `kill(st)` | resolves once the agent's process is gone (a restart waits for it, 5 s at most) |
+| `reportsEnd` | `true` when the driver emits `session:end` itself |
+| `setMode(st, mode)`, `setConfig(st, { model, effort, force })` | live switches; `setConfig` may resolve to `{ held }` to ask the user to confirm (`force`) |
+| `fork(id, opts, ctx)` | writes a branch, resolves to `{ sessionId, cwd, launch?, discard? }`: hooked resumes it with `launch`'s extra options and calls `discard()` if that fails |
+| `sideFork(st, opts)`, `canSideFork(st)` | one prompt on a throwaway fork (`{ text, costUsd, turns, isError }`) |
+| `compact(st)` | a promise for the end of the compaction, or null when it cannot |
+| `answerQuestion(st, ask, { selections, answers })` | a question card's answer |
+| `liveCommands(st)`, `toolCatalog(st)` | the « / » commands the session declared; the tools it sends (`{ available, builtin, mcp, totals }`) |
+| `setAutoApprove(st, on)` | the agent decides on its side too |
+
+`start(st, opts, ctx)` gets `opts` = `{ prompt, model, effort, permissionMode, resumeId, env, mcp,
+instructions, plugins }`: `mcp` the servers of `mcp-common.json` / the profile, `instructions`
+Settings → System prompt, `plugins` the extensions' Claude Code plugins (pi loads their `skills/`).
+ACP has no field for `instructions` or `plugins`: an ACP agent does not get them.
 
 The composer's bash mode needs two more methods. Without them, a `!cmd` goes to the model as text:
 
@@ -296,7 +316,7 @@ reads the same fields whatever the engine:
 | `id` | driver | session id (`ctx.setLive(id, st)` once known) |
 | `busy`, `sdkState` (`running` / `idle` / `requires_action`), `activity` | driver | live state |
 | `stream` (`{ text, thinking, tool }`), `lastProse` | driver | live preview (`ctx.emit(st)` pushes it) |
-| `pendingAsk` (`{ kind: 'permission' \| 'question', id, toolName, questions?, resolve }`) | driver | a card waiting for the user; `resolve({ behavior: 'allow' \| 'deny', allowAlways?, selections?, freeTextAnswer? })` |
+| `pendingAsk` (`{ kind: 'permission' \| 'question' \| 'plan', id, toolName, questions?, resolve }`) | driver | a card waiting for the user; `resolve({ behavior: 'allow' \| 'deny', allowAlways?, selections?, answers?, freeTextAnswer?, action?, feedback?, message? })` (Claude turns it into the SDK's result, `sdkPermissionResult`) |
 | `autoApprove`, `permissionMode`, `model`, `effort` | both | session controls |
 | `onTurnEnd` | hooked | call it when a turn ends (ephemeral sessions archive themselves then) |
 

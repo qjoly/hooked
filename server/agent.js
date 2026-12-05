@@ -25,10 +25,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { PORT, LAUNCHES_FILE, SESSION_LAUNCH_FILE, DRIVEN_FILE, PERMISSION_MODES, LAUNCH_PERMISSION_MODES } from './config.js';
-import { findProfile, isValidModelForProfile, sessionEnvFor, planProfileMove, DEFAULT_PROFILE_ID } from './profiles.js';
+import { findProfile, sessionEnvFor, planProfileMove, DEFAULT_PROFILE_ID } from './profiles.js';
 import { prepareAccountDir } from './accountDir.js';
 import { injectedMcpFor } from './mcpServers.js';
-import { isValidEffort } from './capabilities.js';
 import { emitExtensionEvent } from './extensionEvents.js';
 import { statSafe } from './util.js';
 import { stripAnsi, formatLocalCommand, formatInteractiveCommand } from './localCommand.js';
@@ -36,11 +35,11 @@ import { scanSessions } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
 import { readSettings, workspaceDir } from './settings.js';
 import { sessionToolFiles, sessionInstructions, extensionsBooting, extensionsReady } from './extensions.js';
-import { getProvider, getEngine, driverFor, providerLaunchError, defaultProviderId } from './providers.js';
+import { getProvider, getEngine, driverFor, engineForSession, providerLaunchError, defaultProviderId, capabilitiesOf } from './providers.js';
 import { refreshAgentStatus } from './agent-status.js';
 import { extensionPlugins, emitTurnEnd, emitInterrupt, extensionCommand } from './agentExtensions.js';
 import { toolSignature, trackToolResult } from '../src/lib/loopGuard.js';
-import { buildToolCatalog, buildPiToolCatalog } from './llmTools.js';
+import { buildToolCatalog } from './llmTools.js';
 import { contextFromUsage, compactDue } from '../src/lib/promptCache.js';
 import { joinGroup, setSessionMeta, isIncognitoSession } from './sessionMeta.js';
 import { createWorktree, removeWorktree, restoreWorktree, attachWorktreeSession, autoNameBranch } from './worktrees.js';
@@ -525,7 +524,7 @@ function withTerminalTools(env) {
 // hooks globaux de ~/.claude/settings.json — donc hook.cjs, donc events.jsonl — continuent de
 // s'exécuter pour les sessions lancées par hooked, exactement comme pour le CLI interactif. Sans ça
 // on perdrait d'un coup les questions/plans en attente, les todos, les jobs de fond, la statusline…
-function sdkOptions({ cwd, model, effort, permissionMode, resumeId, input, st, env, mcp }) {
+function sdkOptions({ cwd, model, effort, permissionMode, resumeId, st, env, mcp, instructions, plugins }) {
   const opts = {
     cwd,
     // `env` replaces the CLI's environment, so the bare process env stands in when none is given.
@@ -557,14 +556,18 @@ function sdkOptions({ cwd, model, effort, permissionMode, resumeId, input, st, e
   const hookedMcp = hookedMcpServer(st.launchKey);
   const servers = { ...(mcp || {}), ...(hookedMcp ? { hooked: hookedMcp } : {}) };
   if (Object.keys(servers).length) opts.mcpServers = servers;
-  const plugins = extensionPlugins({ cwd });
-  if (plugins.length) opts.plugins = plugins;
+  if (plugins && plugins.length) opts.plugins = plugins;
   // Settings → System prompt, after Claude Code's own. The CLI records the prompt at a session's
   // first request and reuses it on resume, so a change reaches new sessions and never breaks the
   // cache of a running one.
-  const append = readSettings().systemPromptAppend;
-  if (append) opts.systemPrompt = { type: 'preset', preset: 'claude_code', append };
+  if (instructions) opts.systemPrompt = { type: 'preset', preset: 'claude_code', append: instructions };
   return opts;
+}
+
+// What every engine gets at launch, whatever it can use of it: Settings → System prompt
+// (`instructions`) and the extensions' Claude Code plugins (`plugins`, [{ type: 'local', path }]).
+function launchInputs(cwd) {
+  return { instructions: readSettings().systemPromptAppend || null, plugins: extensionPlugins({ cwd }) };
 }
 
 // `canUseTool` : Claude est BLOQUÉ tant que la promesse n'est pas résolue. Trois cas.
@@ -582,46 +585,84 @@ function handleToolPermission(st, toolName, toolInput, ctx) {
   // The PR approval is itself the question to the user: asking first whether it may ask is noise.
   if (toolName === 'mcp__hooked__request_pr_approval') return Promise.resolve({ behavior: 'allow' });
   return new Promise((resolve) => {
-    const finish = (result) => { clearPendingAsk(st); resolve(result); };
+    let ask;
+    // The dashboard answers in the shape shared by every engine; the SDK gets its own.
+    const finish = (answer) => {
+      clearPendingAsk(st);
+      resolve(sdkPermissionResult(ask, answer));
+      const target = answer && answer.behavior === 'allow' ? planTarget(ask, answer) : null;
+      if (target && st.q) st.q.setPermissionMode(target).then(() => { st.permissionMode = target; }).catch(() => {});
+    };
     if (ctx && ctx.signal) ctx.signal.addEventListener('abort', () => finish(null), { once: true });
 
     if (toolName === 'AskUserQuestion') {
-      setPendingAsk(st, {
+      ask = {
         kind: 'question',
         id: 'ask:' + (ctx && ctx.toolUseID ? ctx.toolUseID : Date.now()),
         toolUseID: ctx && ctx.toolUseID,
         input: toolInput,
         questions: Array.isArray(toolInput && toolInput.questions) ? toolInput.questions : [],
         resolve: finish,
-      });
-      return;
-    }
-    if (toolName === 'ExitPlanMode') {
-      setPendingAsk(st, {
+      };
+    } else if (toolName === 'ExitPlanMode') {
+      ask = {
         kind: 'plan',
         id: 'plan:' + (ctx && ctx.toolUseID ? ctx.toolUseID : Date.now()),
         toolUseID: ctx && ctx.toolUseID,
         plan: typeof (toolInput && toolInput.plan) === 'string' ? toolInput.plan : '',
         resolve: finish,
-      });
-      return;
+      };
+    } else {
+      ask = {
+        kind: 'permission',
+        id: 'perm:' + (ctx && ctx.toolUseID ? ctx.toolUseID : Date.now()),
+        toolUseID: ctx && ctx.toolUseID,
+        toolName,
+        input: toolInput,
+        suggestions: (ctx && ctx.suggestions) || [],
+        // `decisionReason` dit POURQUOI le CLI a escaladé cet appel (règle `ask` de l'utilisateur vs
+        // jugement du classifieur du mode auto), `matchedAskRule` est posé quand c'est une règle
+        // explicite. On les remonte pour que la carte puisse l'afficher au lieu d'un « allow? » nu.
+        reason: (ctx && (ctx.decisionReason || ctx.description)) || null,
+        askRule: (ctx && ctx.matchedAskRule) || null,
+        questions: permissionQuestion(toolName, ctx),
+        resolve: finish,
+      };
     }
-    setPendingAsk(st, {
-      kind: 'permission',
-      id: 'perm:' + (ctx && ctx.toolUseID ? ctx.toolUseID : Date.now()),
-      toolUseID: ctx && ctx.toolUseID,
-      toolName,
-      input: toolInput,
-      suggestions: (ctx && ctx.suggestions) || [],
-      // `decisionReason` dit POURQUOI le CLI a escaladé cet appel (règle `ask` de l'utilisateur vs
-      // jugement du classifieur du mode auto), `matchedAskRule` est posé quand c'est une règle
-      // explicite. On les remonte pour que la carte puisse l'afficher au lieu d'un « allow? » nu.
-      reason: (ctx && (ctx.decisionReason || ctx.description)) || null,
-      askRule: (ctx && ctx.matchedAskRule) || null,
-      questions: permissionQuestion(toolName, ctx),
-      resolve: finish,
-    });
+    setPendingAsk(st, ask);
   });
+}
+
+const KEEP_PLANNING = 'Keep planning: the plan was not approved yet.';
+
+// Mode an approved plan switches to (`approve` → acceptEdits, `approve-auto` → auto), or null.
+function planTarget(ask, answer) {
+  if (!ask || ask.kind !== 'plan' || !answer) return null;
+  return answer.action === 'approve-auto' ? 'auto' : answer.action === 'approve' ? 'acceptEdits' : null;
+}
+
+// A dashboard answer (`{ behavior, allowAlways?, answers?, freeTextAnswer?, action?, feedback?,
+// message? }`, cf. docs/providers.md) → the SDK's PermissionResult for this ask. Pure, exported
+// for the tests.
+function sdkPermissionResult(ask, answer) {
+  if (!answer || typeof answer !== 'object' || !ask) return answer;
+  if (answer.behavior === 'deny') {
+    const message = answer.message || (ask.kind === 'plan' ? (answer.feedback || KEEP_PLANNING) : null);
+    return message ? { behavior: 'deny', message } : { behavior: 'deny' };
+  }
+  if (answer.behavior !== 'allow') return answer;
+  if (ask.kind === 'question') {
+    let answers = answer.answers || {};
+    if (typeof answer.freeTextAnswer === 'string') {
+      const first = (ask.questions || [])[0];
+      answers = first ? { [first.question]: answer.freeTextAnswer } : {};
+    }
+    return { behavior: 'allow', updatedInput: { ...(ask.input || {}), answers } };
+  }
+  if (ask.kind === 'permission' && answer.allowAlways) {
+    return { behavior: 'allow', updatedPermissions: alwaysAllowRules(ask.toolName, ask.suggestions) };
+  }
+  return { behavior: 'allow' };
 }
 
 // Boucle de lecture du flux : c'est elle qui tient l'état à jour. Ne rejette jamais — une erreur
@@ -742,6 +783,7 @@ async function readLoop(st) {
       if (msg.type === 'assistant' && (msg.message?.content || []).some((b) => b.type === 'tool_use')) st.turnToolIters++;
       trackClaudeTools(st, msg);
       const changed = applyMessage(st, msg);
+      if (ownCompact && !st.autoCompacting) settleCompact(st);
       st.lastMsgAt = Date.now();
       if (isRequestStart(msg)) st.lastRequestAt = Date.now();
       // On ne pousse aux abonnés que quand l'état visible a bougé. Les deltas de texte passent par
@@ -788,6 +830,7 @@ async function readLoop(st) {
     // Une attente non résolue (question/plan/permission) doit être libérée, sinon la promesse
     // `canUseTool` fuite et le sous-processus resterait bloqué à la sortie.
     if (st.pendingAsk) { const r = st.pendingAsk.resolve; st.pendingAsk = null; try { r(null); } catch (_) {} }
+    settleCompact(st);
     releaseLaunchWaiters(st);
     if (retireFromLive(st)) emitExtensionEvent('session:end', { sessionId: st.id, reason: st.error ? 'error' : 'ended' });
     pending.delete(st.launchKey);
@@ -885,7 +928,7 @@ function closeAfterTurn(launchKey, cb) {
   cb(null, { sessionId: id });
 }
 
-// Callbacks a non-Claude driver gets to report back into the registry (cf. docs/providers.md).
+// Callbacks a driver gets to report back into the registry (cf. docs/providers.md).
 function driverCtx(st, done) {
   return {
     setLive: (sid, s) => {
@@ -904,7 +947,147 @@ function driverCtx(st, done) {
   };
 }
 
-// Lance `claude` via l'Agent SDK. `resumeId` reprend une session existante. `worktree` (true or
+// Model / effort check at launch: the engine's validator (given the session's connection profile),
+// else a plain charset.
+function badLaunchArg(engine, kind, v, ctx) {
+  if (!v) return null;
+  const check = engine && (kind === 'model' ? engine.validateModel : engine.validateEffort);
+  if (typeof check === 'function') return check.call(engine, v, ctx);
+  return /^[A-Za-z0-9._:/@+-]{1,160}$/.test(v) ? null : `invalid ${kind}: ${v}`;
+}
+
+// ── Claude driver (engine `claude`, cf. server/engines/claude.js) ───────────────────────────────
+// The Agent SDK path: the CLI reads `st.input`, readLoop derives the live state from its stream.
+
+// The first prompt is already in `st.input` (launchSession queues it for every engine).
+function claudeStart(st, opts, ctx) {
+  try {
+    st.sdkLaunch = { env: opts.env, mcp: opts.mcp };
+    st.q = query({
+      prompt: st.input,
+      options: sdkOptions({
+        cwd: st.cwd, model: opts.model, effort: opts.effort, permissionMode: opts.permissionMode, resumeId: opts.resumeId,
+        st, env: opts.env, mcp: opts.mcp, instructions: opts.instructions, plugins: opts.plugins,
+      }),
+    });
+  } catch (e) {
+    st.error = 'agent sdk query failed: ' + ((e && e.message) || e);
+    ctx.failStartup(st);
+    return;
+  }
+  // Chien de garde de DÉMARRAGE : un CLI qui ne produit aucun message n'a pas démarré. Sans ça
+  // l'entrée reste dans `live` avec ended:false, readLoop attend un flux qui ne viendra jamais, et
+  // deliverReply pousse dans une file que personne ne vide — l'envoi répond OK et le message est
+  // perdu en silence. Cas réel : reprise au boot alors qu'un CLI orphelin d'un hooked précédent
+  // tenait encore le verrou de la session. Ne surveille QUE le premier message : une session
+  // saine, elle, peut rester silencieuse aussi longtemps qu'elle veut.
+  st.watchdog = setTimeout(() => {
+    if (st.sawMsg || st.ended) return;
+    st.error = `session produced no output within ${INIT_TIMEOUT / 1000}s`;
+    ctx.failStartup(st);
+  }, INIT_TIMEOUT);
+  st.watchdog.unref?.();
+  readLoop(st);
+}
+
+// Drivable once the SDK Query exists (between the launch and the login env, it does not yet).
+function claudeReady(st) { return !!st.q; }
+
+// Each part is its own user message: the SDK queues them and Claude takes them in order.
+function claudePrompt(st, text, { parts } = {}) {
+  for (const p of parts || [text]) {
+    if (!st.input.push(userMessage(p))) return Promise.reject(new Error('session input closed'));
+  }
+  return Promise.resolve();
+}
+
+function claudeCancel(st) { return st.q.interrupt(); }
+
+// The core closes the input and aborts; this resolves once the CLI has let go of the session.
+function claudeKill(st) { return waitForExit(st); }
+
+function claudeSetMode(st, target) {
+  return st.q.setPermissionMode(target).then(() => { st.permissionMode = target; });
+}
+
+// Two control requests. The confirm dialog the TUI shows for a model switch while the prompt cache
+// is warm comes back as a HOLD: the PreModelSwitch hook (cf. decideModelSwitch) denies the switch
+// and keeps the CLI's own figures. Resolves to { held } then, else null.
+function claudeSetConfig(st, { model, effort, force = false }) {
+  st.modelSwitch = { force: !!force, held: null };
+  const held = () => (st.modelSwitch && st.modelSwitch.held) || null;
+  const finish = () => { const h = held(); st.modelSwitch = null; return h ? { held: h } : null; };
+  const switchModel = model
+    ? st.q.setModel(model).then(() => { if (!held()) { st.model = model; st.launchModel = model; } })
+    : Promise.resolve();
+  return switchModel.then(() => {
+    if (held()) return finish();
+    const applyEffort = effort
+      ? st.q.applyFlagSettings({ effortLevel: effort }).then(() => { st.effort = effort; st.launchEffort = effort; })
+      : Promise.resolve();
+    return applyEffort.then(finish);
+  }).catch((e) => {
+    // A denied switch may surface as a rejected control request: still a hold, not a failure.
+    if (held()) return finish();
+    st.modelSwitch = null;
+    throw e;
+  });
+}
+
+// `/compact` pushed into the input is a turn of its own; resolves once readLoop sees it end.
+function claudeCompact(st) {
+  if (!st.input.push(userMessage('/compact'))) return null;
+  st.busy = true;
+  return new Promise((resolve) => { st.compactDone = resolve; });
+}
+function settleCompact(st) {
+  if (!st.compactDone) return;
+  const f = st.compactDone;
+  st.compactDone = null;
+  f();
+}
+
+// Bash mode: hooked runs `!cmd` itself, and the output joins the context without a model turn
+// (`shouldQuery: false`), as in the TUI. Streams the output through `onOutput`.
+function claudeBash(st, command, { onOutput = null } = {}) {
+  return captureCommand(st, command, onOutput).then((r) => {
+    st.input.push({ ...userMessage(formatLocalCommand(command, r.code, r.output, r.truncated, st.cwd)), shouldQuery: false });
+    return r;
+  });
+}
+
+// The `pty` fence of a `!!cmd` terminal, kept in the context without a model turn.
+function claudeRecordCommand(st, text) {
+  st.input.push({ ...userMessage(text), shouldQuery: false });
+  return Promise.resolve();
+}
+
+// The « / » commands as the CLI sees them — the only exhaustive source. The skills BUNDLED in the
+// binary (/code-review, /simplify, /loop…) are neither on disk nor declared in a greppable form, so
+// without this control request hooked's palette never offers them (see server/commands.js). The
+// promise is cached: the palette asks on every keystroke, the control channel must not.
+const SUPPORTED_COMMANDS_TTL = 30_000;
+function claudeLiveCommands(st) {
+  if (!st.q || typeof st.q.supportedCommands !== 'function') return null;
+  const cached = st.commands;
+  if (!cached || Date.now() - cached.at >= SUPPORTED_COMMANDS_TTL) {
+    const p = st.q.supportedCommands().catch(() => { st.commands = null; return null; });
+    st.commands = { at: Date.now(), p };
+  }
+  return st.commands.p;
+}
+
+// The tools the session sends to the model (built-in + MCP), with their token cost.
+async function claudeToolCatalog(st) {
+  const call = (fn) => (typeof fn === 'function' ? fn.call(st.q).catch(() => null) : Promise.resolve(null));
+  const [ctx, servers] = await Promise.all([
+    typeof st.q.getContextUsage === 'function' ? st.q.getContextUsage({ detail: 'summary' }).catch(() => null) : null,
+    call(st.q.mcpServerStatus),
+  ]);
+  return { available: !!ctx, ...buildToolCatalog({ ctx, servers, initTools: st.initTools }) };
+}
+
+// Lance une session sur le driver de son engine. `resumeId` reprend une session existante. `worktree` (true or
 // { base, branch }) only applies to a new session: hooked creates the git worktree first, then
 // launches in it.
 function launchSession(opts, cb) {
@@ -943,10 +1126,9 @@ function launchSession(opts, cb) {
     : ((id && scanAllSessions().find((s) => s.id === id)?.provider) || defaultProviderId());
   const pconf = getProvider(provider);
   const engine = pconf ? getEngine(pconf.engine) : null;
-  // The connection profile (cf. server/profiles.js): which account or server a CLAUDE session talks
-  // to. Resolved here, before a worktree is created for it, so a bad profile or model costs nothing.
-  // Another engine has no such notion: asking for one there is a mistake, not something to ignore.
-  const claudePath = !engine || engine.id === 'claude';
+  // The connection profile (cf. server/profiles.js): which account or server the session talks to.
+  // Resolved here, before a worktree is created for it, so a bad profile or model costs nothing. An
+  // engine without the `profiles` capability has no such notion: asking for one there is a mistake.
   if (profileArg != null && typeof profileArg !== 'string') return cb(err400('invalid profile'));
   // A resumed session goes back to the profile it ran on unless the caller names another. Falling
   // back to the default one instead would send the transcript to a different account or server.
@@ -958,21 +1140,12 @@ function launchSession(opts, cb) {
       ? `profile "${inherited}", the one this session ran on, is no longer configured`
       : 'unknown profile: ' + profileArg));
   }
-  if (!claudePath && profile.id !== DEFAULT_PROFILE_ID) return cb(err400('connection profiles only apply to Claude sessions'));
-  // Model / effort: Claude's own grammar on the built-in path (a model of the profile's server on a
-  // compatible one), the engine's elsewhere (pi takes `provider/id` refs and thinking levels; an ACP
-  // agent, whatever it advertised).
-  const badArg = (kind, v) => {
-    if (!v) return null;
-    if (claudePath) {
-      if (kind === 'model') return isValidModelForProfile(profile, v) ? null : `unknown model: ${v}`;
-      return isValidEffort(v) ? null : `unknown effort: ${v}`;
-    }
-    const check = kind === 'model' ? engine.validateModel : engine.validateEffort;
-    if (typeof check === 'function') return check(v);
-    return /^[A-Za-z0-9._:/@+-]{1,160}$/.test(v) ? null : `invalid ${kind}: ${v}`;
-  };
-  const argErr = badArg('model', model) || badArg('effort', effort);
+  if (profile.id !== DEFAULT_PROFILE_ID && !capabilitiesOf(provider).profiles) {
+    return cb(err400(`connection profiles do not apply to ${(pconf && pconf.label) || provider} sessions`));
+  }
+  // Model / effort: the engine's grammar (Claude: a model of the profile's server; pi: `provider/id`
+  // refs and thinking levels; an ACP agent: whatever it advertised).
+  const argErr = badLaunchArg(engine, 'model', model, { profile }) || badLaunchArg(engine, 'effort', effort, { profile });
   if (argErr) return cb(err400(argErr));
   if (permissionMode && !LAUNCH_PERMISSION_MODES.includes(permissionMode)) return cb(err400('unknown permission mode: ' + permissionMode));
   // Unknown provider, switched off in the settings, engine missing, or agent not installed: a
@@ -987,8 +1160,8 @@ function launchSession(opts, cb) {
   const st = {
     id: id || null,
     provider,                     // provider id (cf. server/providers.js)
-    engine: engine ? engine.id : 'claude',
-    providerConfig: pconf,        // its resolved config: what non-Claude drivers read
+    engine: engine.id,
+    providerConfig: pconf,        // its resolved config: what drivers read
     launchKey: 'launch:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     cwd: dir,
     input,
@@ -1057,8 +1230,8 @@ function launchSession(opts, cb) {
     input.push(userMessage(fullSeed));
     st.busy = true;
   }
-  // End of a turn on a non-Claude driver (readLoop handles the Claude one): an ephemeral session
-  // that called archive_this_session closes now.
+  // End of a turn on a driver without its own loop (Claude's readLoop reports its turns itself): an
+  // ephemeral session that called archive_this_session closes now.
   // A driver that knows more sets st.turnToolIters, st.turnError and st.turnNoop (no model turn
   // ran: an extension command settled), cleared here once reported.
   st.onTurnEnd = () => {
@@ -1107,34 +1280,11 @@ function launchSession(opts, cb) {
       const prep = prepareAccountDir(profile);
       if (prep.error) { st.error = `profile "${profile.id}": ${prep.error}`; failStartup(st); return; }
     }
-    // Non-Claude engine: its driver spawns and talks to the agent, on the SAME registry entry —
-    // the rest of the dashboard (live state, questions, interrupts) does not change.
-    const drv = driverFor(st);
-    if (drv) {
-      drv.start(st, { prompt: fullSeed, model, effort, permissionMode, resumeId: id, env }, driverCtx(st, done));
-      return;
-    }
-    try {
-      st.sdkLaunch = { env, mcp: injected.servers };
-      st.q = query({ prompt: input, options: sdkOptions({ cwd: dir, model, effort, permissionMode, resumeId: id, input, st, env, mcp: injected.servers }) });
-    } catch (e) {
-      st.error = 'agent sdk query failed: ' + ((e && e.message) || e);
-      failStartup(st);
-      return;
-    }
-    // Chien de garde de DÉMARRAGE : un CLI qui ne produit aucun message n'a pas démarré. Sans ça
-    // l'entrée reste dans `live` avec ended:false, readLoop attend un flux qui ne viendra jamais, et
-    // deliverReply pousse dans une file que personne ne vide — l'envoi répond OK et le message est
-    // perdu en silence. Cas réel : reprise au boot alors qu'un CLI orphelin d'un hooked précédent
-    // tenait encore le verrou de la session. Ne surveille QUE le premier message : une session
-    // saine, elle, peut rester silencieuse aussi longtemps qu'elle veut.
-    st.watchdog = setTimeout(() => {
-      if (st.sawMsg || st.ended) return;
-      st.error = `session produced no output within ${INIT_TIMEOUT / 1000}s`;
-      failStartup(st);
-    }, INIT_TIMEOUT);
-    st.watchdog.unref?.();
-    readLoop(st);
+    // The engine's driver spawns and talks to the agent, on the SAME registry entry: the rest of
+    // the dashboard (live state, questions, interrupts) does not depend on the engine.
+    driverFor(st).start(st, {
+      prompt: fullSeed, model, effort, permissionMode, resumeId: id, env, mcp: injected.servers, ...launchInputs(dir),
+    }, driverCtx(st, done));
   });
 
   // Called once: a driver reports `done` itself, and a resumed session is also answered right away
@@ -1229,15 +1379,16 @@ function agentAlive(id) {
   return !!(st && !st.ended);
 }
 
-// Session pilotable : vivante ET dont le sous-processus est réellement démarré (`st.q` existe).
-// Entre le POST /api/launch et la résolution de l'env du shell de login, une session est déjà dans le
-// registre mais n'a pas encore de canal de contrôle — un interrupt/setMode à cet instant planterait
-// sur `st.q` undefined. Les LECTURES d'état (agentBusy…) n'ont pas ce besoin et passent par
-// agentSession.
+// Session pilotable : vivante ET dont le canal de contrôle existe. Entre le POST /api/launch et la
+// résolution de l'env du shell de login, une session est déjà dans le registre sans canal — un
+// interrupt/setMode à cet instant planterait. Le driver le dit (`ready(st)`), sinon le premier
+// message (`st.sawMsg`). Les LECTURES d'état (agentBusy…) passent par agentSession.
 function drivableSession(id) {
   const st = agentSession(id);
-  // control channel: the SDK Query (claude), or a driver that finished starting (st.sawMsg)
-  return st && (st.q || (st.engine && st.engine !== 'claude' && st.sawMsg)) ? st : null;
+  if (!st) return null;
+  const drv = driverFor(st);
+  if (!drv) return null;
+  return (typeof drv.ready === 'function' ? drv.ready(st) : st.sawMsg) ? st : null;
 }
 
 function agentSession(id) {
@@ -1258,16 +1409,12 @@ function liveSessionCwds() {
   return out;
 }
 
-// The « / » commands as the CLI sees them — the only exhaustive source. The skills BUNDLED in the
-// binary (/code-review, /simplify, /loop…) are neither on disk nor declared in a greppable form, so
-// without this control request hooked's palette never offers them (see server/commands.js).
-// Any driven session answers when `id` names none: the composer of a session opened outside hooked,
-// and above all the « New session » screen, have no session of their own to ask, and the bundled
+// The « / » commands a driven session declared live (its driver's `liveCommands(st)`: Claude asks
+// the CLI, an ACP agent sends available_commands_update). Any driven session answers when `id`
+// names none: the « New session » screen has no session of its own to ask, and Claude's bundled
 // skills come from the binary — the same for every session. `cwd` is returned with the list so the
-// caller can tell those bundled commands apart from what that particular directory contributes.
-// Null when nothing is driven or the request fails — the palette then falls back to the disk scan.
-// The promise is cached: the palette asks on every keystroke, the control channel must not.
-const SUPPORTED_COMMANDS_TTL = 30_000;
+// caller can tell those apart from what that particular directory contributes. Null when nothing is
+// driven or the request fails — the palette then falls back to the engine's static list.
 function commandsSource(id, provider) {
   // `provider` restreint la recherche aux sessions pilotées de ce provider : sans filtre, une
   // session Claude pilotée répondrait à la place d'une session Pi et polluerait la liste « / ».
@@ -1283,55 +1430,29 @@ function commandsSource(id, provider) {
 function agentSupportedCommands(id, provider) {
   const st = commandsSource(id, provider);
   if (!st) return Promise.resolve(null);
-  // Non-Claude driver: the commands its agent declared live (ACP available_commands_update), if any.
   const drv = driverFor(st);
-  if (drv) {
-    const cmds = typeof drv.liveCommands === 'function' ? drv.liveCommands(st) : null;
-    return Promise.resolve(cmds ? { commands: cmds, cwd: st.cwd || null } : null);
-  }
-  if (typeof st.q.supportedCommands !== 'function') return Promise.resolve(null);
   const cwd = st.cwd || null;
-  const cached = st.commands;
-  if (!cached || Date.now() - cached.at >= SUPPORTED_COMMANDS_TTL) {
-    const p = st.q.supportedCommands().catch(() => { st.commands = null; return null; });
-    st.commands = { at: Date.now(), p };
-  }
-  return st.commands.p.then((commands) => (commands ? { commands, cwd } : null));
+  const cmds = typeof drv.liveCommands === 'function' ? drv.liveCommands(st) : null;
+  return Promise.resolve(cmds).then((commands) => (commands ? { commands, cwd } : null));
 }
 
-// The tools a driven session sends to the model (built-in + MCP), for the Settings viewer.
-// `id` picks the session; without one (or for a session that is not driven), any driven session
-// answers, as for the « / » commands. `sessions` lists every drivable session so the UI can switch.
-// Null when nothing is driven.
+// The tools a driven session sends to the model (built-in + MCP), for the Settings viewer: its
+// driver's `toolCatalog(st)`, else an empty one. `id` picks the session; without one (or for a
+// session that is not driven), any driven session answers, as for the « / » commands. `sessions`
+// lists every drivable session so the UI can switch. Null when nothing is driven.
 async function agentToolCatalog(id) {
   const st = commandsSource(id);
   const sessions = liveSessionIds().filter((sid) => drivableSession(sid))
-    .map((sid) => ({ id: sid, cwd: live.get(sid).cwd || null, model: live.get(sid).model || null, provider: live.get(sid).provider || 'claude' }));
+    .map((sid) => ({ id: sid, cwd: live.get(sid).cwd || null, model: live.get(sid).model || null, provider: live.get(sid).provider || defaultProviderId() }));
   if (!st) return { session: null, sessions, builtin: [], mcp: [], totals: null };
-  // Non-Claude engine: no SDK Query, so no getContextUsage / mcpServerStatus to ask. The driver
-  // reports its tools if it can (pi, through hooked's package), with estimated token counts.
   const drv = driverFor(st);
-  if (drv) {
-    const sessionId = [...live].find(([, v]) => v === st)?.[0] || null;
-    const report = typeof drv.toolReport === 'function' ? await drv.toolReport(st).catch(() => null) : null;
-    return {
-      session: { id: sessionId, cwd: st.cwd || null, model: st.model || null, provider: st.provider },
-      sessions,
-      available: !!report,
-      ...(report ? buildPiToolCatalog(report) : { builtin: [], mcp: [], totals: null }),
-    };
-  }
-  const call = (fn) => (typeof fn === 'function' ? fn.call(st.q).catch(() => null) : Promise.resolve(null));
-  const [ctx, servers] = await Promise.all([
-    typeof st.q.getContextUsage === 'function' ? st.q.getContextUsage({ detail: 'summary' }).catch(() => null) : null,
-    call(st.q.mcpServerStatus),
-  ]);
+  const catalog = (typeof drv.toolCatalog === 'function' ? await drv.toolCatalog(st) : null)
+    || { available: false, builtin: [], mcp: [], totals: null };
   const sessionId = [...live].find(([, v]) => v === st)?.[0] || null;
   return {
-    session: { id: sessionId, cwd: st.cwd || null, model: st.model || null },
+    session: { id: sessionId, cwd: st.cwd || null, model: st.model || null, provider: st.provider || null },
     sessions,
-    available: !!ctx,
-    ...buildToolCatalog({ ctx, servers, initTools: st.initTools }),
+    ...catalog,
   };
 }
 
@@ -1411,16 +1532,6 @@ function openInlineCommand(st, id, command) {
   }), (e) => { throw new Error('failed to open an interactive terminal: ' + ((e && e.message) || e)); });
 }
 
-function runInteractiveCommand(id, command, cb) {
-  const st = agentSession(id);
-  if (!st) return cb(err400('no live agent session for this id'));
-  if (!command) return cb(err400('command required'));
-  openInlineCommand(st, id, command).then((info) => {
-    st.input.push({ ...userMessage(formatInteractiveCommand(command, info.id, st.cwd)), shouldQuery: false });
-    cb(null, { sessionId: id, interactiveCommand: { command, terminalId: info.id, cwd: st.cwd } });
-  }, cb);
-}
-
 // Exécute la commande dans le dossier de la session, avec l'environnement du shell de login (le même
 // que la session elle-même, cf. loginEnv) — sinon `mise`, `kubectl` ou `gh` seraient introuvables.
 // `sh -c` est volontaire : l'utilisateur A ÉCRIT une ligne de shell, on veut ses pipes et ses
@@ -1462,37 +1573,14 @@ function captureCommand(st, command, onOutput = null) {
   }));
 }
 
-// `onOutput` receives the output as it is produced (ANSI stripped), for the Run button's live log;
-// the callback still only fires once the command has exited.
-function runLocalCommand(id, command, cb, { respond = false, onOutput = null } = {}) {
-  const st = agentSession(id);
-  if (!st) return cb(err400('no live agent session for this id'));
-  if (!command) return cb(err400('command required'));
-  const startedAt = Date.now();
-  captureCommand(st, command, onOutput).then(({ code, output, truncated }) => {
-    // `shouldQuery: false` : la sortie rejoint le contexte SANS déclencher de tour modèle —
-    // exactement le comportement du mode bash du TUI. Sans ça, chaque `!ls` ferait répondre Claude.
-    // `respond` (Run on a command Claude proposed) is the exception: Claude asked for that output.
-    const msg = userMessage(formatLocalCommand(command, code, output, truncated, st.cwd));
-    if (respond) {
-      if (!st.input.push(msg)) return cb(new Error('session input closed'));
-      markReplied(st);
-    } else {
-      st.input.push({ ...msg, shouldQuery: false });
-    }
-    cb(null, {
-      sessionId: id,
-      localCommand: { command, code, output, truncated, durationMs: Date.now() - startedAt, cwd: st.cwd },
-    });
-  }, cb);
-}
-
-// Bash mode on a session of another engine (pi, an external engine). The command never goes to the
-// model as text. Three cases, through optional driver methods:
-//   `!cmd`            → drv.bash(st, command): the engine runs it and keeps the output in context
-//                        without starting a turn (pi: its own `bash` RPC command);
+// Bash mode of the composer, on every engine. The command never goes to the model as text. Three
+// cases, through optional driver methods:
+//   `!cmd`            → drv.bash(st, command, { onOutput }): the output joins the context without
+//                        starting a turn (Claude: hooked runs it; pi: its own `bash` RPC command);
 //   `!cmd` + respond  → the Run button: hooked runs it (live log), and the output is the prompt;
-//   `!!cmd`           → a PTY like the Claude path, its fence kept by drv.recordCommand(st, text).
+//   `!!cmd`           → a PTY in the session's folder, its fence kept by drv.recordCommand(st, text).
+// `onOutput` receives the output as it is produced (ANSI stripped) when the driver streams it, else
+// in one piece at the end; the callback only fires once the command has exited.
 function runDriverCommand(st, id, drv, bang, cb, { respond = false, onOutput = null } = {}) {
   const { command, interactive } = bang;
   if (interactive) {
@@ -1507,6 +1595,7 @@ function runDriverCommand(st, id, drv, bang, cb, { respond = false, onOutput = n
     localCommand: { command, code, output, truncated, durationMs: Date.now() - startedAt, cwd: st.cwd },
   });
   if (respond) {
+    // Claude asked for that output: it goes as the prompt.
     return captureCommand(st, command, onOutput).then((r) => {
       markReplied(st);
       drv.prompt(st, formatLocalCommand(command, r.code, r.output, r.truncated, st.cwd))
@@ -1514,8 +1603,10 @@ function runDriverCommand(st, id, drv, bang, cb, { respond = false, onOutput = n
       report(r);
     }, cb);
   }
-  drv.bash(st, command).then((r) => {
-    if (onOutput && r.output) onOutput(stripAnsi(r.output));
+  let streamed = false;
+  const live = onOutput ? (t) => { streamed = true; onOutput(t); } : null;
+  drv.bash(st, command, { onOutput: live }).then((r) => {
+    if (onOutput && r.output && !streamed) onOutput(stripAnsi(r.output));
     report(r);
   }, cb);
 }
@@ -1556,8 +1647,6 @@ function pushReply(st, id, text, cb, { respond = false, onOutput = null } = {}) 
     .map((s) => (typeof s === 'string' ? s.trim() : ''))
     .filter(Boolean);
   if (!parts.length) return cb(err400('text required'));
-  // Non-Claude driver: sent through it, fire and forget — the live state arrives through its
-  // events. A `!cmd` goes through runDriverCommand when the engine can keep its output.
   // A line an extension handles itself (`/later …`, cf. server/sessionSchedules.js).
   if (parts.length === 1 && parts[0].startsWith('/')) {
     let handled;
@@ -1565,28 +1654,14 @@ function pushReply(st, id, text, cb, { respond = false, onOutput = null } = {}) 
     if (handled != null) return cb(null, { sessionId: id, sent: 0, ...handled });
   }
   const drv = driverFor(st);
-  if (drv) {
-    // Bash mode stays hooked's on every engine: `!cmd` must never reach the model as prose.
-    const bang = parts.length === 1 && drv.bash ? parseBangCommand(parts[0]) : null;
-    if (bang) return runDriverCommand(st, id, drv, bang, cb, { respond, onOutput });
-    markReplied(st);
-    drv.prompt(st, parts.join('\n')).catch((e) => { st.error = `${st.provider} prompt failed: ` + ((e && e.message) || e); });
-    return cb(null, { sessionId: id, sent: parts.length });
-  }
-  // Mode bash : `!commande` s'exécute localement au lieu de partir au modèle (cf. runLocalCommand).
-  // Seulement sur une saisie SIMPLE — un envoi multiple est une file de messages, pas une commande.
-  if (parts.length === 1) {
-    const bang = parseBangCommand(parts[0]);
-    if (bang) {
-      return bang.interactive
-        ? runInteractiveCommand(id, bang.command, cb)
-        : runLocalCommand(id, bang.command, cb, { respond, onOutput });
-    }
-  }
-  for (const p of parts) {
-    if (!st.input.push(userMessage(p))) return cb(new Error('session input closed'));
-  }
+  // Bash mode stays hooked's on every engine that can keep the output: `!cmd` must never reach the
+  // model as prose. Only on a SINGLE entry — several are a queue of messages, not a command.
+  const bang = parts.length === 1 && drv.bash ? parseBangCommand(parts[0]) : null;
+  if (bang) return runDriverCommand(st, id, drv, bang, cb, { respond, onOutput });
+  // Fire and forget: the live state arrives through the driver's own events. `parts` lets a driver
+  // keep several messages apart (Claude: one user message each).
   markReplied(st);
+  drv.prompt(st, parts.join('\n'), { parts }).catch((e) => { st.error = `${st.provider} prompt failed: ` + ((e && e.message) || e); });
   cb(null, { sessionId: id, sent: parts.length });
 }
 
@@ -1631,16 +1706,10 @@ function answerQuestion(id, selections, note, cb) {
   if (!Object.keys(answers).length) return cb(err400('empty selections'));
 
   const n = typeof note === 'string' ? note.trim() : '';
-  const resolve = ask.resolve;
   const drv = driverFor(st);
-  if (drv) {
-    if (typeof drv.answerQuestion === 'function') drv.answerQuestion(st, ask, { selections, answers });
-    else resolve({ behavior: 'allow', selections, answers });
-    if (n) drv.prompt(st, n).catch(() => {});
-    return cb(null, { sessionId: id, answers });
-  }
-  resolve({ behavior: 'allow', updatedInput: { ...(ask.input || {}), answers } });
-  if (n) st.input.push(userMessage(n)); // la note part comme message de suivi, comme avant
+  if (typeof drv.answerQuestion === 'function') drv.answerQuestion(st, ask, { selections, answers });
+  else ask.resolve({ behavior: 'allow', selections, answers });
+  if (n) drv.prompt(st, n).catch(() => {}); // la note part comme message de suivi
   cb(null, { sessionId: id, answers });
 }
 
@@ -1658,13 +1727,7 @@ function answerQuestionFreeText(id, text, cb) {
     // Plus de question en attente (déjà résolue entre-temps) → message normal.
     return deliverReply(id, answer, cb);
   }
-  const first = (ask.questions || [])[0];
-  const answers = first ? { [first.question]: answer } : {};
-  if (driverFor(st)) {
-    ask.resolve({ behavior: 'allow', freeTextAnswer: answer });
-    return cb(null, { sessionId: id, freeText: true });
-  }
-  ask.resolve({ behavior: 'allow', updatedInput: { ...(ask.input || {}), answers } });
+  ask.resolve({ behavior: 'allow', freeTextAnswer: answer });
   cb(null, { sessionId: id, freeText: true });
 }
 
@@ -1681,28 +1744,12 @@ function answerPlan(id, action, feedback, cb) {
   if (action === 'keep-feedback' && !fb) return cb(err400('feedback required'));
   const ask = st.pendingAsk;
   if (!ask || ask.kind !== 'plan') return cb(err400('no plan awaiting approval for this session'));
-  if (driverFor(st)) {
-    // A driver's plan card (hooked's pi package): the driver applies the action, the agent side
-    // switches its own mode on approval.
-    const target = action === 'approve-auto' ? 'auto' : action === 'approve' ? 'acceptEdits' : null;
-    ask.resolve({ behavior: target ? 'allow' : 'deny', action, feedback: fb });
-    if (target) st.permissionMode = target;
-    return cb(null, { sessionId: id, action, ...(target ? { mode: target } : {}) });
-  }
-
-  if (action === 'approve' || action === 'approve-auto') {
-    const target = action === 'approve-auto' ? 'auto' : 'acceptEdits';
-    ask.resolve({ behavior: 'allow' });
-    // Après l'approbation, on épingle le mode d'exécution demandé (l'équivalent des options
-    // « Yes, auto-accept edits » / « Yes, and use auto mode » du menu du TUI).
-    st.q.setPermissionMode(target).then(() => { st.permissionMode = target; }).catch(() => {});
-    return cb(null, { sessionId: id, action, mode: target });
-  }
-  // keep / keep-feedback : refus. Le message de refus est ce que Claude lit → c'est là que va le
-  // feedback (l'ancien chemin le tapait en message séparé après le refus).
-  const message = fb || 'Keep planning: the plan was not approved yet.';
-  ask.resolve({ behavior: 'deny', message });
-  cb(null, { sessionId: id, action });
+  // The ask applies the action: approving pins the requested run mode (the TUI's « Yes, auto-accept
+  // edits » / « Yes, and use auto mode »), keeping sends the feedback as the refusal the agent reads.
+  const target = action === 'approve-auto' ? 'auto' : action === 'approve' ? 'acceptEdits' : null;
+  ask.resolve({ behavior: target ? 'allow' : 'deny', action, feedback: fb });
+  if (target) st.permissionMode = target;
+  cb(null, { sessionId: id, action, ...(target ? { mode: target } : {}) });
 }
 
 // Répond à une demande de permission d'outil (le 3ᵉ type d'attente). `choice` : 'allow' |
@@ -1713,20 +1760,13 @@ function answerPermission(id, choice, message, cb) {
   if (!st) return cb(err400('no live agent session for this id'));
   const ask = st.pendingAsk;
   if (!ask || ask.kind !== 'permission') return cb(err400('no permission request awaiting an answer'));
-  if (driverFor(st)) {
-    // The driver translates { behavior, allowAlways } into its protocol (ACP option ids…).
-    if (choice === 'deny') { ask.resolve({ behavior: 'deny', message: (typeof message === 'string' && message.trim()) || 'Denied from the hooked dashboard.' }); return cb(null, { sessionId: id, choice }); }
-    if (choice === 'allow-always') { ask.resolve({ behavior: 'allow', allowAlways: true }); return cb(null, { sessionId: id, choice }); }
-    if (choice !== 'allow') return cb(err400('unknown choice: ' + choice));
-    ask.resolve({ behavior: 'allow' });
-    return cb(null, { sessionId: id, choice });
-  }
+  // The ask translates { behavior, allowAlways } into its protocol (Claude's rules, ACP option ids…).
   if (choice === 'deny') {
     ask.resolve({ behavior: 'deny', message: (typeof message === 'string' && message.trim()) || 'Denied from the hooked dashboard.' });
     return cb(null, { sessionId: id, choice });
   }
   if (choice === 'allow-always') {
-    ask.resolve({ behavior: 'allow', updatedPermissions: alwaysAllowRules(ask.toolName, ask.suggestions) });
+    ask.resolve({ behavior: 'allow', allowAlways: true });
     return cb(null, { sessionId: id, choice });
   }
   if (choice !== 'allow') return cb(err400('unknown choice: ' + choice));
@@ -1774,15 +1814,9 @@ function interruptSession(id, cb) {
     st.pendingAsk = null;
     try { r({ behavior: 'deny', message: 'Interrupted from the hooked dashboard.' }); } catch (_) {}
   }
+  // A driver's cancel may resolve to a receipt (Claude: the SDK's).
   const drv = driverFor(st);
-  if (drv) {
-    return Promise.resolve(drv.cancel(st)).then(() => {
-      st.busy = false;
-      st.activity = null;
-      cb(null, { sessionId: id, receipt: null });
-    }).catch((e) => cb(new Error('interrupt failed: ' + ((e && e.message) || e))));
-  }
-  st.q.interrupt().then((receipt) => {
+  Promise.resolve(drv.cancel(st)).then((receipt) => {
     st.busy = false;
     st.activity = null;
     cb(null, { sessionId: id, receipt: receipt || null });
@@ -1802,7 +1836,7 @@ function setAutoApprove(id, on, cb) {
   st.autoApprove = !!on;
   // A driver whose agent decides on its own side (hooked's pi package) is told too.
   const drv = driverFor(st);
-  if (drv && typeof drv.setAutoApprove === 'function') drv.setAutoApprove(st, st.autoApprove);
+  if (typeof drv.setAutoApprove === 'function') drv.setAutoApprove(st, st.autoApprove);
   if (st.autoApprove && st.pendingAsk && st.pendingAsk.kind === 'permission') {
     const r = st.pendingAsk.resolve;
     st.pendingAsk = null;
@@ -1819,83 +1853,45 @@ function setMode(id, target, cb) {
   if (!st) return cb(err400('no live agent session for this id'));
   if (!PERMISSION_MODES.includes(target)) return cb(err400('unknown mode: ' + target));
   const drv = driverFor(st);
-  if (drv) {
-    if (typeof drv.setMode !== 'function') return cb(err400(`${st.provider} sessions have no permission modes`));
-    return Promise.resolve(drv.setMode(st, target))
-      .then(() => cb(null, { sessionId: id, mode: target }))
-      .catch((e) => cb(new Error('set_mode failed: ' + ((e && e.message) || e))));
-  }
-  st.q.setPermissionMode(target).then(() => {
-    st.permissionMode = target;
-    cb(null, { sessionId: id, mode: target });
-  }).catch((e) => cb(new Error('setPermissionMode failed: ' + ((e && e.message) || e))));
+  if (typeof drv.setMode !== 'function') return cb(err400(`${st.provider} sessions have no permission modes`));
+  Promise.resolve(drv.setMode(st, target))
+    .then(() => cb(null, { sessionId: id, mode: target }))
+    .catch((e) => cb(new Error('set_mode failed: ' + ((e && e.message) || e))));
 }
 
-// Change modèle et/ou effort : deux requêtes de contrôle, plus de `/model` tapé au clavier.
-// The confirm dialog the TUI shows for a model switch while the prompt cache is warm comes back
-// here as a HOLD: the PreModelSwitch hook (cf. decideModelSwitch) denies the switch and keeps the
-// CLI's own figures, the caller gets `{ held: true, cacheImpact }` instead of a result, and the
-// user confirms by calling again with `force`.
+// Change modèle et/ou effort, validés par le moteur (Claude : contre le profil de la session). The
+// driver may HOLD the switch instead (Claude, while the prompt cache is warm, cf. claudeSetConfig):
+// the caller gets `{ held: true, cacheImpact }` and confirms by calling again with `force`.
 function setModelEffort(id, { model, effort, force = false } = {}, cb) {
   const st = drivableSession(id);
   if (!st) return cb(err400('no live agent session for this id'));
   const drv = driverFor(st);
-  if (drv) {
-    // Non-Claude engine: validated by the engine, applied directly (no PreModelSwitch hold).
-    const engine = getEngine(st.engine);
-    const mErr = model && engine && typeof engine.validateModel === 'function' ? engine.validateModel(model) : null;
-    const eErr = effort && engine && typeof engine.validateEffort === 'function' ? engine.validateEffort(effort) : null;
-    if (mErr || eErr) return cb(err400(mErr || eErr));
-    if (!model && !effort) return cb(err400('model or effort required'));
-    if (typeof drv.setConfig !== 'function') return cb(err400(`${st.provider} sessions cannot switch model or effort`));
-    return Promise.resolve(drv.setConfig(st, { model: model || null, effort: effort || null }))
-      .then(() => {
-        const prev = sessionLaunchMap().get(id) || {};
-        persistLaunch(id, model || prev.model || null, effort || prev.effort || null);
-        cb(null, { sessionId: id, model: model || null, effort: effort || null });
-      })
-      .catch((e) => cb(new Error('model/thinking change failed: ' + ((e && e.message) || e))));
-  }
-  if (model) {
-    // Against the session's own profile: a local server's model ids are not Claude family names.
-    const profile = findProfile(st.profileId);
-    if (!profile) return cb(err400(`profile "${st.profileId}" is no longer configured`));
-    if (!isValidModelForProfile(profile, model)) return cb(err400('unknown model: ' + model));
-  }
-  if (effort && !isValidEffort(effort)) return cb(err400('unknown effort: ' + effort));
+  const engine = (st.engine && getEngine(st.engine)) || engineForSession(st);
+  // Against the session's own profile: a local server's model ids are not Claude family names.
+  const vctx = { profile: findProfile(st.profileId), profileId: st.profileId };
+  const argErr = badLaunchArg(engine, 'model', model, vctx) || badLaunchArg(engine, 'effort', effort, vctx);
+  if (argErr) return cb(err400(argErr));
   if (!model && !effort) return cb(err400('model or effort required'));
-  st.modelSwitch = { force: !!force, held: null };
-  const held = () => (st.modelSwitch && st.modelSwitch.held) || null;
-  const finish = (fn) => { const h = held(); st.modelSwitch = null; fn(h); };
-  const heldReply = (h) => cb(null, { sessionId: id, held: true, cacheImpact: h });
-  const switchModel = model
-    ? st.q.setModel(model).then(() => { if (!held()) { st.model = model; st.launchModel = model; } })
-    : Promise.resolve();
-  switchModel.then(() => {
-    if (held()) return finish(heldReply);
-    const applyEffort = effort
-      ? st.q.applyFlagSettings({ effortLevel: effort }).then(() => { st.effort = effort; st.launchEffort = effort; })
-      : Promise.resolve();
-    return applyEffort.then(() => finish(() => {
+  if (typeof drv.setConfig !== 'function') return cb(err400(`${st.provider} sessions cannot switch model or effort`));
+  Promise.resolve(drv.setConfig(st, { model: model || null, effort: effort || null, force: !!force }))
+    .then((r) => {
+      if (r && r.held) return cb(null, { sessionId: id, held: true, cacheImpact: r.held });
       const prev = sessionLaunchMap().get(id) || {};
       persistLaunch(id, model || prev.model || null, effort || prev.effort || null, st.profileId);
       cb(null, { sessionId: id, model: model || null, effort: effort || null });
-    }));
-  }).catch((e) => {
-    // A denied switch may surface as a rejected control request: still a hold, not a failure.
-    if (held()) return finish(heldReply);
-    finish(() => cb(new Error('model/effort change failed: ' + ((e && e.message) || e))));
-  });
+    })
+    .catch((e) => cb(new Error('model/effort change failed: ' + ((e && e.message) || e))));
 }
 
-// Fork d'une session pi via RPC (process jetable : --session <src> + fork/clone).
-// Le `forkUuid` (point de coupe au message) est passé comme entryId au fork RPC ;
-// l'historique entier (cf. docs/port-pi.md, M3).
 function sessCwd(id) {
   try { return scanAllSessions().find((s) => s.id === id)?.project || process.cwd(); } catch (_) { return process.cwd(); }
 }
 
-// Fork through a non-Claude engine's driver (pi: a throwaway RPC process, cf. piFork).
+// Fork through the session's engine: its driver's `fork(id, opts, ctx)` writes the branch (Claude:
+// a copy of the transcript up to the message; pi: a throwaway RPC process) and resolves to
+// `{ sessionId, cwd, …, launch?, discard? }`. The branch is then resumed as a driven session, with
+// the prompt; `launch` adds launch options (model, profile), `discard()` removes a branch that did
+// not start.
 function forkDriven(id, opts, cb) {
   const src = scanAllSessions().find((s) => s.id === id);
   const pconf = src ? getProvider(src.provider) : null;
@@ -1903,33 +1899,24 @@ function forkDriven(id, opts, cb) {
   if (!engine || !engine.driver || typeof engine.driver.fork !== 'function') {
     return cb(err400(`${(src && src.provider) || 'this'} sessions cannot be forked`));
   }
-  engine.driver.fork(id, { ...opts, providerConfig: pconf }, {
+  Promise.resolve().then(() => engine.driver.fork(id, { ...opts, providerConfig: pconf, source: src }, {
     setLive: (st) => { live.set(st.id, st); },
     persistLaunch: (sid, m, e) => persistLaunch(sid, m, e),
     emit: (st, now) => emitAgent(st.id, () => streamSnapshot(st), now),
-    liveSt: live.get(id) || null, // session live : sa connexion est fermée le temps du fork
-    // Rouvre la session source avec un nouveau process pi (piStart en mode resume, sans
-    // prompt) — piStart réutilise le même st et réassigne st.pi.
-    reopenSource: (sid) => {
-      const st = live.get(sid);
-      if (!st || st.pi) return Promise.resolve();
-      if (st.ended && !st.forkClosing) return Promise.resolve(); // vraiment terminée : on ne rouvre pas
-      st.forkClosing = false;
-      st.ended = false;
-      const noop = () => {};
-      return engine.driver.start(st, { resumeId: sid, env: process.env }, {
-        setLive: (s2, s) => { live.set(s, s); },
-        persistLaunch: noop, done: noop, failStartup: noop,
-        emit: (s2, now) => emitAgent(s2.id, () => streamSnapshot(s2), now),
-      });
-    },
-  }).then((info) => {
-    // Comme côté claude : on reprend la branche forkee dans une session pilotée (avec le prompt).
-    launchSession({ resumeId: info.sessionId, cwd: info.cwd || sessCwd(id), prompt: opts.prompt, model: opts.model, effort: opts.effort, permissionMode: opts.permissionMode, provider: src.provider }, (err, li) => {
-      if (err) return cb(err);
+    profileOf: profileOfSession,
+  })).then((forked) => {
+    const { launch = {}, discard, ...info } = forked;
+    launchSession({
+      resumeId: info.sessionId, cwd: info.cwd || sessCwd(id), prompt: opts.prompt, model: opts.model, effort: opts.effort,
+      permissionMode: opts.permissionMode, provider: src.provider, ...launch,
+    }, (err, li) => {
+      if (err) {
+        if (typeof discard === 'function') { try { discard(); } catch (_) {} }
+        return cb(err);
+      }
       cb(null, { ...info, ...li, forkedFrom: id });
     });
-  }).catch((e) => cb(err400(`${src.provider} fork failed: ` + ((e && e.message) || e))));
+  }).catch((e) => cb(e && e.code === 400 ? e : err400(`${src.provider} fork failed: ` + ((e && e.message) || e))));
 }
 
 // Stoppe la session : on ferme la file d'entrée puis on avorte. La boucle de lecture nettoie.
@@ -1937,13 +1924,13 @@ function killSession(id, cb) {
   const st = agentSession(id);
   if (!st) return cb(err400('no live agent session for this id'));
   const drv = driverFor(st);
-  if (drv) drv.kill(st);
+  drv.kill(st);
   st.input.close();
   st.abort.abort();
   st.ended = true;
   live.delete(id);
-  // The Claude path reports its end from readLoop; another engine has no readLoop to do it.
-  if (drv) emitExtensionEvent('session:end', { sessionId: id, reason: 'killed' });
+  // A driver with its own stream loop (Claude's readLoop) reports the end itself.
+  if (!drv.reportsEnd) emitExtensionEvent('session:end', { sessionId: id, reason: 'killed' });
   cb(null, { sessionId: id });
 }
 
@@ -1958,17 +1945,16 @@ function restartSession(id, { model, effort, profile, noEffort } = {}, cb) {
   // unless one is asked for — the CLI restores it, forcing one would empty the prompt cache.
   const relaunch = () => launchSession({ resumeId: id, model: model || undefined, effort: noEffort ? undefined : (effort || (st && st.effort) || undefined), profile: profile || (st && st.profileId) || undefined }, cb);
   if (!st) return relaunch();
-  // A driver's kill resolves once its process is gone (agents such as Vibe lock their sessions).
-  const drv = driverFor(st);
-  let gone = null;
-  if (drv) { try { gone = Promise.resolve(drv.kill(st)).catch(() => {}); } catch (_) { gone = Promise.resolve(); } }
+  // A driver's kill resolves once its process is gone (the Claude CLI, agents such as Vibe: they lock
+  // their sessions). A fixed delay was shorter than the time a CLI mid-turn needs to exit, so the old
+  // and the new one overlapped.
+  let gone;
+  try { gone = Promise.resolve(driverFor(st).kill(st)).catch(() => {}); } catch (_) { gone = Promise.resolve(); }
   st.input.close();
   st.abort.abort();
   st.ended = true;
   live.delete(id);
-  // Let the old CLI give the session back before the next one resumes it: a fixed delay was shorter
-  // than the time a CLI mid-turn needs to exit, so the two overlapped.
-  (gone ? capped(gone, 5000) : waitForExit(st)).then(relaunch);
+  capped(gone, 5000).then(relaunch);
 }
 
 const capped = (p, ms) => new Promise((resolve) => {
@@ -1977,16 +1963,17 @@ const capped = (p, ms) => new Promise((resolve) => {
   p.then(() => { clearTimeout(t); resolve(); });
 });
 
-// Moves a Claude session to another connection profile: stopped if it is running, then resumed on the
-// target from its transcript, same id, same group and tags. A turn in progress is lost, like for a
-// restart. The rules of what has to be picked live in planProfileMove.
+// Moves a session to another connection profile (engines with the `profiles` capability): stopped
+// if it is running, then resumed on the target from its transcript, same id, same group and tags. A
+// turn in progress is lost, like for a restart. The rules of what has to be picked live in
+// planProfileMove.
 function moveSession(id, { profile: profileId, model, effort } = {}, cb) {
   if (!/^[A-Za-z0-9._-]+$/.test(id || '')) return cb(err400('invalid session id'));
   const sess = scanAllSessions().find((s) => s.id === id);
   if (!sess) return cb(err400('session not found'));
-  const pconf = getProvider(sess.provider || 'claude');
-  const engine = pconf ? getEngine(pconf.engine) : null;
-  if (engine && engine.id !== 'claude') return cb(err400('Only Claude sessions can move to another account.'));
+  if (!capabilitiesOf(sess.provider).profiles) {
+    return cb(err400('This session cannot move to another account: its provider has no connection profiles.'));
+  }
   const st = agentSession(id);
   const fromId = profileOfSession(id);
   // A profile that has been removed since: its kind is unknown, so it is treated as a server.
@@ -2158,21 +2145,15 @@ function shouldAutoCompact(st, { enabled = false, minContextK = 0 } = {}, now = 
   return compactDue(cache, now);
 }
 
-// Another engine compacts through its driver (`compact(st)`, null when it cannot); the driver
-// reports the work itself, so busy is left to it.
+// Through the driver's `compact(st)`: a promise for the end of the compaction, or null when it
+// cannot. The driver reports the work itself, so busy is left to it.
 function startAutoCompact(st) {
   const drv = driverFor(st);
-  if (drv) {
-    let run = null;
-    try { run = typeof drv.compact === 'function' ? drv.compact(st) : null; } catch (_) { run = null; }
-    if (!run) return false;
-    st.autoCompacting = true;
-    Promise.resolve(run).catch(() => {}).finally(() => { st.autoCompacting = false; });
-    return true;
-  }
-  if (!st.input.push(userMessage('/compact'))) return false;
+  let run = null;
+  try { run = drv && typeof drv.compact === 'function' ? drv.compact(st) : null; } catch (_) { run = null; }
+  if (!run) return false;
   st.autoCompacting = true;
-  st.busy = true;
+  Promise.resolve(run).catch(() => {}).finally(() => { st.autoCompacting = false; });
   return true;
 }
 
@@ -2235,22 +2216,28 @@ function clearAgentState() {
   for (const st of live.values()) { st.activity = null; st.followup = null; }
 }
 
-// A throwaway fork of a live Claude session, for work that must not touch its conversation (cf.
-// extensions/learning). Same options as the parent, so the request reuses its cached prefix; tools are
-// refused by a PreToolUse hook rather than removed, since removing them would change that prefix.
-// Not persisted, and hook.cjs skips it (HOOKED_SIDE_FORK), so no session shows up in the dashboard.
-// Another engine serves it through its driver's `sideFork(st, opts)` (pi: piSideFork), same answer.
+// One prompt on a throwaway fork of a live session, for work that must not touch its conversation
+// (cf. extensions/learning), through its driver's `sideFork(st, opts)` (Claude: claudeSideFork; pi:
+// piSideFork). Answers { text, costUsd, turns, isError }.
 function canSideFork(st) {
   if (!st || !st.id) return false;
   const drv = driverFor(st);
-  return drv ? typeof drv.sideFork === 'function' : (st.engine === 'claude' && !!st.sdkLaunch);
+  return !!drv && typeof drv.sideFork === 'function' && (typeof drv.canSideFork !== 'function' || drv.canSideFork(st));
 }
 
 async function sideFork(id, { prompt, allowTool = () => false, maxTurns = 8, timeoutMs = 5 * 60_000 } = {}) {
   const st = agentSession(id);
   if (!canSideFork(st)) throw err400('no live session with a side fork for this id');
-  const drv = driverFor(st);
-  if (drv) return drv.sideFork(st, { prompt, allowTool, maxTurns, timeoutMs });
+  return driverFor(st).sideFork(st, { prompt, allowTool, maxTurns, timeoutMs });
+}
+
+// Claude's: same options as the parent, so the request reuses its cached prefix; tools are refused
+// by a PreToolUse hook rather than removed, since removing them would change that prefix. Not
+// persisted, and hook.cjs skips it (HOOKED_SIDE_FORK), so no session shows up in the dashboard.
+// Needs the parent's launch (its env and MCP servers).
+function claudeCanSideFork(st) { return !!st.sdkLaunch; }
+
+async function claudeSideFork(st, { prompt, allowTool = () => false, maxTurns = 8, timeoutMs = 5 * 60_000 } = {}) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   timer.unref?.();
@@ -2259,7 +2246,7 @@ async function sideFork(id, { prompt, allowTool = () => false, maxTurns = 8, tim
   const opts = {
     ...sdkOptions({
       cwd: st.cwd, model: st.model, effort: st.effort, permissionMode: st.permissionMode, resumeId: st.id, st,
-      env: { ...st.sdkLaunch.env, HOOKED_SIDE_FORK: '1' }, mcp: st.sdkLaunch.mcp,
+      env: { ...st.sdkLaunch.env, HOOKED_SIDE_FORK: '1' }, mcp: st.sdkLaunch.mcp, ...launchInputs(st.cwd),
     }),
     abortController: abort,
     forkSession: true,
@@ -2311,7 +2298,9 @@ export {
   closeAfterTurn, resumeDrivenSessions, startDrivenSnapshot, pickResumable, saveDriven, failStartup, resumeLaunchArgs,
   withTerminalTools,
   isRequestStart, shouldAutoCompact, startAutoCompact, autoCompactTick, startAutoCompactScheduler, agentCacheInfo, decideModelSwitch,
-  runInteractiveCommand, formatInteractiveCommand, whenReady, settleReady,
-  parseBangCommand, formatLocalCommand, stripAnsi, runLocalCommand,
-  PLAN_ACTIONS, err400, sideFork, canSideFork, trackClaudeTools,
+  formatInteractiveCommand, whenReady, settleReady,
+  parseBangCommand, formatLocalCommand, stripAnsi,
+  PLAN_ACTIONS, err400, sideFork, canSideFork, trackClaudeTools, sdkPermissionResult, launchInputs,
+  claudeStart, claudeReady, claudePrompt, claudeCancel, claudeKill, claudeSetMode, claudeSetConfig, claudeCompact,
+  claudeBash, claudeRecordCommand, claudeLiveCommands, claudeToolCatalog, claudeCanSideFork, claudeSideFork,
 };

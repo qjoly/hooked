@@ -25,10 +25,8 @@ import { PI_SESSIONS_DIR, PI_AGENT_DIR } from './config.js';
 import { syncCommonMcpToPi } from './piCommonMcp.js';
 import { hookedPiPackage, hookedPackageEnabled, hookedPackageEnv, handleUiRequest } from './piHooked.js';
 import { sessionToolFiles } from './extensions.js';
-import { readSettings } from './settings.js';
 import { toolSignature } from '../src/lib/loopGuard.js';
 import { suggestFollowup, followupsOn } from './followup.js';
-import { extensionPlugins } from './agentExtensions.js';
 
 
 const err400 = (msg) => Object.assign(new Error(msg), { code: 400 });
@@ -382,19 +380,19 @@ function splitModelRef(ref, fallbackProvider = null) {
 
 const HOOKED_MCP_TOOLS = 'mcp__hooked__*';
 
-// The skills of the extensions' SDK plugins (`plugins(ctx)`, cf. server/agentExtensions.js): a
-// Claude Code plugin keeps them in skills/, which pi loads with --skill. Decided at launch, so the
+// The skills of the extensions' Claude Code plugins (the launch's `plugins`, cf. launchInputs in
+// agent.js): a plugin keeps them in skills/, which pi loads with --skill. Decided at launch, so the
 // system prompt stays the same for the whole session.
-function extensionSkillArgs(cwd) {
+function extensionSkillArgs(plugins) {
   const out = [];
-  for (const p of extensionPlugins({ cwd })) {
+  for (const p of plugins || []) {
     const dir = p && p.type === 'local' && p.path ? path.join(p.path, 'skills') : null;
     try { if (dir && fs.statSync(dir).isDirectory()) out.push('--skill', dir); } catch (_) {}
   }
   return out;
 }
 
-function piArgsFor(st, { resumeId, model, effort, name }, provider) {
+function piArgsFor(st, { resumeId, model, effort, name, instructions, plugins }, provider) {
   const args = ['--mode', 'rpc'];
   if (resumeId) {
     const src = scanPiSessions(piSessionsDirFor(provider)).find((s) => s.id === resumeId);
@@ -418,10 +416,10 @@ function piArgsFor(st, { resumeId, model, effort, name }, provider) {
   // From here on, what shapes the prompt and the tools: kept for piSideFork, which must send the
   // same prefix to reuse the cache.
   const shared = args.length;
-  // Settings → System prompt, after pi's own (same text on every launch, so a resume keeps it).
-  const append = readSettings().systemPromptAppend;
-  if (append) args.push('--append-system-prompt', append);
-  args.push(...extensionSkillArgs(st.cwd));
+  // Settings → System prompt (the launch's `instructions`), after pi's own (same text on every
+  // launch, so a resume keeps it).
+  if (instructions) args.push('--append-system-prompt', instructions);
+  args.push(...extensionSkillArgs(plugins));
   const extra = provider && Array.isArray(provider.args) ? [...provider.args] : [];
   // hooked's own package: tools, permission / question / plan cards, quotas (cf. pi-package/).
   if (hookedPackageEnabled(provider)) {

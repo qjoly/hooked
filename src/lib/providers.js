@@ -14,7 +14,7 @@ const ALL_CAPS = [
   'permissions', 'questions', 'plan', 'modes', 'autoApprove', 'models', 'effort', 'resume', 'fork',
   'forkAtMessage', 'worktree', 'ephemeral', 'images', 'todos', 'subagents', 'backgroundJobs', 'workflows',
   'screenshots', 'subSessions', 'trace', 'search', 'trash', 'rateLimits', 'promptCache', 'commands',
-  'skills', 'mcp', 'mcpLogin', 'memory', 'plugins', 'remoteControl', 'account', 'accounts',
+  'skills', 'mcp', 'mcpLogin', 'memory', 'plugins', 'remoteControl', 'account', 'accounts', 'profiles',
 ];
 const caps = (on) => Object.fromEntries(ALL_CAPS.map((k) => [k, on.includes(k)]));
 

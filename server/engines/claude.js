@@ -1,16 +1,25 @@
 /*
  * Engine `claude`: Claude Code through the Agent SDK.
  *
- * The driver itself stays in server/agent.js (`driver: null` = the built-in path): it is the
- * reference implementation every other engine mirrors, and the registry state it owns (canUseTool
- * waits, prompt-cache clock, PreModelSwitch hold…) is too intertwined with the SDK to move without
- * risk. What this module exposes is the session STORE (transcripts under ~/.claude/projects) and
- * the capabilities, so the rest of hooked dispatches on the engine instead of testing
- * `provider === 'claude'`.
+ * A regular engine: the session STORE (transcripts under ~/.claude/projects), the capabilities, and
+ * a driver like any other. The driver's code stays in server/agent.js (claude* functions), next to
+ * the registry state it shares with readLoop (canUseTool waits, prompt-cache clock, PreModelSwitch
+ * hold…); this module only exposes it. The wrappers resolve those functions at call time: agent.js
+ * and this module import each other.
  */
 import { spawnSync } from 'node:child_process';
-import { scanSessions } from '../transcript.js';
+import { scanSessions, agentTranscriptPath } from '../transcript.js';
 import { buildConversation, readMessageText } from '../conversation.js';
+import { buildFileChanges } from '../changes.js';
+import { findProfile, isValidModelForProfile } from '../profiles.js';
+import { isValidEffort, fetchModelGroups, fetchEfforts } from '../capabilities.js';
+import { readClaudeDefaults, LAUNCH_PERMISSION_MODES } from '../config.js';
+import { slashCommands, rememberSdkCommands, persistedSdkCommands } from '../commands.js';
+import {
+  claudeStart, claudeReady, claudePrompt, claudeCancel, claudeKill, claudeSetMode, claudeSetConfig, claudeCompact,
+  claudeBash, claudeRecordCommand, claudeLiveCommands, claudeToolCatalog, claudeCanSideFork, claudeSideFork,
+} from '../agent.js';
+import { forkClaudeSession } from './claudeFork.js';
 import { buildSubSessions } from '../subSessions.js';
 import { buildSubagents } from '../subagents.js';
 import { buildScreenshots } from '../screenshots.js';
@@ -40,6 +49,7 @@ const claudeEngine = {
     todos: true, subagents: true, backgroundJobs: true, workflows: true, screenshots: true, subSessions: true,
     trace: true, search: true, trash: true, rateLimits: true, promptCache: true, commands: true, skills: true,
     mcp: true, mcpLogin: true, memory: true, plugins: true, remoteControl: true, account: true,
+    profiles: true, // connection profiles (server/profiles.js): which account or server a session talks to
     accounts: false, // Claude's sign-in is the account section itself (profiles, OAuth)
   },
   // Which flavour of the shared lenses this engine uses (MCP config, skills folders).
@@ -50,16 +60,33 @@ const claudeEngine = {
     return which((provider && provider.command) || process.env.HOOKED_CLAUDE_BIN || 'claude');
   },
   available() { return null; },
+  // Against the session's connection profile: a compatible server's model ids are not Claude names.
+  validateModel(m, { profile, profileId } = {}) {
+    const p = profile === undefined ? findProfile(profileId) : profile;
+    if (!p) return `profile "${profileId}" is no longer configured`;
+    return isValidModelForProfile(p, m) ? null : `unknown model: ${m}`;
+  },
+  validateEffort(e) { return isValidEffort(e) ? null : `unknown effort: ${e}`; },
 
   // ── Store ──────────────────────────────────────────────────────────────────────────────────
   // Without pi-claude-bridge's shadow transcripts: they are the model side of a pi session.
   scan() { return withoutBridgeShadows(scanSessions()); },
   conversation(s) { return conversationOf(s.file); },
-  messageText(s, uuid) { return readMessageText(s.file, uuid); },
+  // `agentId`: a line of one of its sub-agents' transcripts.
+  messageText(s, uuid, agentId) {
+    const fp = agentId ? agentTranscriptPath(s.id, agentId) : s.file;
+    return fp ? readMessageText(fp, uuid) : null;
+  },
   trace(s) { return buildTrace(s.file); },
   toolDetail(s, id) { return readToolDetail(s.file, id); },
   todos(s) { return latestTodos(s.file); },
   subagents(s) { return buildSubagents(s.file); },
+  // A sub-agent's own run (tools, reads, edits), from its transcript; null when it has none.
+  subagentDetail(s, agentId) {
+    const fp = agentTranscriptPath(s.id, agentId);
+    if (!fp) return null;
+    return { agent: agentId, messages: buildConversation(fp, true), changes: buildFileChanges(fp) };
+  },
   subSessions(s) { return subSessionsOf(s.file, s.id); },
   screenshots(s) { return buildScreenshots(s.file, s.id); },
   backgroundJobs(s) { return buildBackgroundJobs(s.file); },
@@ -69,7 +96,49 @@ const claudeEngine = {
   // Sign-in stays the account section (account.js); only its shutdown goes through the hook.
   accounts: { shutdown: () => cancelAllAccountLogins() },
 
-  driver: null,
+  // The pickers' lists, from the binary the SDK spawns (cf. server/capabilities.js), and the
+  // defaults of ~/.claude/settings.json. `modelGroups` keeps the family grouping.
+  options() {
+    const groups = fetchModelGroups();
+    const efforts = fetchEfforts();
+    const defaults = readClaudeDefaults();
+    return {
+      models: groups.flatMap((g) => g.opts.map(([name, label]) => ({
+        name, alias: name, label: name === g.label.toLowerCase() ? label : `${g.label} ${label}`, thinking: efforts.length ? efforts : null,
+      }))),
+      modelGroups: groups,
+      activeModel: defaults.model,
+      defaultEffort: defaults.effort,
+      thinkingLevels: efforts,
+      modes: LAUNCH_PERMISSION_MODES.map((id) => ({ id, label: id })),
+    };
+  },
+  // The binary's built-ins and the folder's commands, plus what the CLI declared live (`live`,
+  // remembered for when nothing is driven: the bundled skills only come from there).
+  slashCommands(provider, cwd, live) {
+    const sdk = live ? rememberSdkCommands(live.commands, live.cwd) : persistedSdkCommands();
+    return slashCommands(cwd, sdk);
+  },
+
+  driver: {
+    start: (st, opts, ctx) => claudeStart(st, opts, ctx),
+    ready: (st) => claudeReady(st),
+    prompt: (st, text, opts) => claudePrompt(st, text, opts),
+    cancel: (st) => claudeCancel(st),
+    kill: (st) => claudeKill(st),
+    // readLoop reports the session's end (session:end) itself.
+    reportsEnd: true,
+    setMode: (st, mode) => claudeSetMode(st, mode),
+    setConfig: (st, cfg) => claudeSetConfig(st, cfg),
+    compact: (st) => claudeCompact(st),
+    bash: (st, command, opts) => claudeBash(st, command, opts),
+    recordCommand: (st, text) => claudeRecordCommand(st, text),
+    liveCommands: (st) => claudeLiveCommands(st),
+    toolCatalog: (st) => claudeToolCatalog(st),
+    fork: (id, opts, ctx) => forkClaudeSession(id, opts, ctx),
+    canSideFork: (st) => claudeCanSideFork(st),
+    sideFork: (st, opts) => claudeSideFork(st, opts),
+  },
 };
 
 export { claudeEngine };
