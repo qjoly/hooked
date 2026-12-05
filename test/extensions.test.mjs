@@ -199,6 +199,7 @@ describe('what the registry refuses', () => {
     ['bad-section', { 'extension.json': manifest('bad-section', { contributes: { settingsSection: { order: 1 } } }) }, 'settingsSection needs a title'],
     ['no-section-ui', { 'extension.json': manifest('no-section-ui', { contributes: { settingsSection: { title: 'X' } } }) }, 'settingsSection needs ui/Settings.svelte'],
     ['bad-claude', { 'extension.json': manifest('bad-claude', { claudeAccount: 'yes' }) }, 'claudeAccount must be true or false'],
+    ['bad-capability', { 'extension.json': manifest('bad-capability', { requiresCapability: 'claude' }) }, 'requiresCapability must name a provider capability'],
     ['bad-lens', { 'extension.json': manifest('bad-lens', { contributes: { lens: { key: 'review', label: 'R' } } }) }, 'is a core lens'],
     ['bad-kbd', { 'extension.json': manifest('bad-kbd', { contributes: { lens: { key: 'x-ray', label: 'X', kbd: '3' } } }) }, 'is taken or not a digit'],
     ['no-lens-ui', { 'extension.json': manifest('no-lens-ui', { contributes: { lens: { key: 'x-ray', label: 'X' } } }) }, 'lens needs ui/Lens.svelte'],

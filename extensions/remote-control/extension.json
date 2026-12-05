@@ -6,7 +6,7 @@
   "description": "Keeps a claude remote-control server running per project, so each shows up as an environment in the Claude app.",
   "icon": "plug",
   "default": true,
-  "claudeAccount": true,
+  "requiresCapability": "account",
   "contributes": {
     "settingsSection": { "title": "Remote control", "order": 10 }
   }

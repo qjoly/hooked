@@ -16,7 +16,7 @@ Claude app (claude.ai/code, mobile).
 - **Their sessions stay hidden** from the dashboard whether the extension is on or not: the daemons
   run with `HOOKED_RC=1`, `hook.cjs` copies it into an `rc` flag on every event, and the core's
   session list drops those sessions.
-- **Claude account only** (`"claudeAccount": true`): the settings section is hidden when no
+- **Claude account only** (`"requiresCapability": "account"`): the settings section is hidden when no
   provider uses the Claude account.
 - **Settings stay in `settings.json`** (`remoteControlProjects`), where the desktop and Android
   apps edit them natively.

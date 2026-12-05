@@ -58,8 +58,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 <id>/
   extension.json     id (= folder), label, version, api, description, icon, default,
                      page { key, order, tint, defaultNav }, desktop { view },
-                     claudeAccount, toolsWhen, contributes { sessionMenu: [...],
-                     settingsSection: { title, order, claudeAccount }, lens: { key, label, icon, kbd },
+                     requiresCapability, toolsWhen, contributes { sessionMenu: [...],
+                     settingsSection: { title, order, requiresCapability }, lens: { key, label, icon, kbd },
                      window: {}, toolChip: [...], codeBlock: [...], tags: [...] }
   README.md          rules and traps of the extension
   settings.json      the keys it adds to hooked's settings: { "<key>": { type, default, … } }
@@ -100,9 +100,11 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   a pi session settled after an extension command, with no model turn).
   Session events cover sessions driven by hooked. On a non-Claude engine, `session:end` comes from a
   kill or restart by hooked, not from the agent exiting on its own.
-- **`claudeAccount: true`**: the extension is about the Claude account (Memory, the 5-hour window,
-  Remote control). Its page and settings section are hidden where no provider uses that account
-  (a pi-only install). `settingsSection.claudeAccount` hides the section only (Digest).
+- **`requiresCapability: '<capability>'`**: the extension needs a provider capability
+  (`docs/providers.md`), e.g. `'account'` for the Claude account (Memory, the 5-hour window, Remote
+  control). Its page and settings section are hidden where no enabled provider has it (a pi-only
+  install). `settingsSection.requiresCapability` hides the section only. `claudeAccount: true`, the
+  older spelling, still reads as `'account'`; `GET /api/extensions` sends `requiresCapability`.
 - **Settings section** (`contributes.settingsSection: { title, order }` + `ui/Settings.svelte`, no
   props): rendered as a card of Settings, after "Default project", by `order` (Auto-tags 5,
   Show your work 6, Remote control 10, Digest 20, 5-hour window 30, PR approval gate 40, GitHub 45,

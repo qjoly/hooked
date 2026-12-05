@@ -14,7 +14,7 @@
   import ModelEffort from '#lib/components/ModelEffort.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import ProvidersSettings from '#lib/components/ProvidersSettings.svelte';
-  import { usesClaudeAccount, providerListAll } from '#lib/providers.js';
+  import { usesClaudeAccount, anyProviderCan, providerListAll } from '#lib/providers.js';
   import { EDITORS } from '#lib/editors.js';
   import { fold, findTermRanges } from '#lib/textMatch.js';
   import { highlightsSupported } from '#lib/codeHit.js';
@@ -55,15 +55,16 @@
     { key: 'nl-NL', label: 'Nederlands' },
   ];
   let activeSec = $state(NAV[0].id);
-  // Claude-only cards (Claude Code, auto-compact…, and the sections of extensions marked
-  // `claudeAccount`: Remote control, 5-hour window, Daily digest) are hidden when nothing
-  // uses the Claude account — pi-only install. Claude through pi still does (the bridge runs Claude
-  // Code on that account), with the claude provider off.
+  // Claude-only cards (Claude Code, auto-compact…) are hidden when nothing uses the Claude account —
+  // pi-only install. Claude through pi still does (the bridge runs Claude Code on that account), with
+  // the claude provider off. An extension's section hides when no enabled provider has the
+  // capability it requires (`requiresCapability`: Remote control, 5-hour window need 'account').
   const claudeAccount = $derived(usesClaudeAccount(data.providers, data.providerList));
   const CLAUDE_ONLY_SECS = new Set(['pset-claude']);
   // Settings sections of the active extensions (contributes.settingsSection), after the default
   // project card, by `order`. Their card id is `pset-<id>`.
-  const extSections = $derived(extensions.list.filter((e) => e.active && e.settingsModule && (claudeAccount || !(e.claudeAccount || e.settingsSection.claudeAccount)))
+  const extSections = $derived(extensions.list.filter((e) => e.active && e.settingsModule
+    && anyProviderCan(data.providers, e.requiresCapability, data.providerList) && anyProviderCan(data.providers, e.settingsSection.requiresCapability, data.providerList))
     .sort((a, b) => (a.settingsSection.order ?? 1000) - (b.settingsSection.order ?? 1000) || a.id.localeCompare(b.id)));
   const navAll = $derived.by(() => {
     const at = NAV.findIndex((n) => n.id === 'pset-project') + 1;

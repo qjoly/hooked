@@ -111,3 +111,16 @@ describe('usesClaudeAccount', () => {
     expect(usesClaudeAccount(null, list)).toBe(false);
   });
 });
+
+describe('anyProviderCan', () => {
+  it('answers an extension\'s requiresCapability from the enabled providers', async () => {
+    const { anyProviderCan } = await import('../src/lib/providers.js');
+    const list = [
+      { id: 'claude', engine: 'claude', capabilities: { account: true, mcp: true } },
+      { id: 'pi', engine: 'pi', capabilities: { mcp: true } },
+    ];
+    expect(anyProviderCan({ claude: false, pi: true }, 'mcp', list)).toBe(true);
+    expect(anyProviderCan({ claude: false, pi: true }, 'account', list)).toBe(false);
+    expect(anyProviderCan({ claude: false, pi: true }, null, list)).toBe(true);
+  });
+});

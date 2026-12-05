@@ -84,11 +84,16 @@ export function can(id, cap, list = LIST) {
   return !!(c && c[cap]);
 }
 
+// Some enabled provider has capability `cap` (an extension's `requiresCapability`); none asked: true.
+export function anyProviderCan(p, cap, list = LIST) {
+  return !cap || enabledProviderIds(p, list).some((id) => can(id, cap, list));
+}
+
 // The Claude account (5h / 7d quotas, account, memory, 5 h window, Claude Code settings) is in
 // use: an enabled provider declares the `account` capability (the claude provider, or Claude
 // through pi-claude-bridge: same subscription).
 export function usesClaudeAccount(p, list = LIST) {
-  return enabledProviderIds(p, list).some((id) => can(id, 'account', list));
+  return anyProviderCan(p, 'account', list);
 }
 
 // Models hidden from a provider's pickers: the list its engine's providers share (a settings key,

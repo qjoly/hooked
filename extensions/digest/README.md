@@ -11,8 +11,8 @@ its status (shipped, in review, blocked…), plus highlights, blockers and the o
   the model. It backfills yesterday at start, then fires daily at `digest.hour`. Switching the
   extension off stops it; manual generation from the page works whatever `digest.auto` says.
 - **Settings stay in `settings.json`** (`digest: { auto, hour, model }`), where the desktop and
-  Android apps edit them natively. The web edits them in this extension's settings section, shown
-  where a provider uses the Claude account, as before.
+  Android apps edit them natively. The web edits them in this extension's settings section (shown whatever
+  the providers: the digest runs on pi too).
 - **Data stays in `HOOKED_DIR/digests/<date>.json`**, as before the extension.
 - **Our own runs are hidden.** Utility calls leave no session; runs from before that recorded one,
   and the generation prompt starts with `ctx.DIGEST_PROMPT_PREFIX`. The core keeps that constant

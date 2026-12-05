@@ -6,7 +6,7 @@
   "description": "Opens Claude's 5-hour usage window before you start and keeps one open across your working hours.",
   "icon": "clock",
   "default": true,
-  "claudeAccount": true,
+  "requiresCapability": "account",
   "contributes": {
     "settingsSection": { "title": "5-hour window", "order": 30 }
   }

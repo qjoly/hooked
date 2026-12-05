@@ -29,4 +29,4 @@
     </select>
   </label>
 </div>
-<p class="hint" style="margin:var(--space-12) 0 0">A cheaper model (e.g. <code>haiku</code>/<code>sonnet</code>) keeps daily cost low on busy days.</p>
+<p class="hint" style="margin:var(--space-12) 0 0">A cheaper model (e.g. <code>haiku</code>/<code>sonnet</code>) keeps daily cost low on busy days. It applies when Claude Code runs the call; pi uses its default model.</p>

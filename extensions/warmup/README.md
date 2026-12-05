@@ -20,7 +20,7 @@ while you are away.
   wall-clock time (Node timers do not advance while a laptop sleeps).
 - **The ping is archived on sight** (`ctx.setSessionMeta`): it unlocks budget, it is not a
   conversation. Its state stays in `HOOKED_DIR/warmup.json`, as before.
-- **Claude account only** (`"claudeAccount": true`).
+- **Claude account only** (`"requiresCapability": "account"`).
 - API: `GET /api/warmup` → the day's plan and the scheduler's current decision; `POST /api/warmup`
   → pings now, bypassing the "window already open" guard (`api.js`).
 - **Settings keys** (`warmup`) are declared in this folder's `settings.json`, with their defaults and

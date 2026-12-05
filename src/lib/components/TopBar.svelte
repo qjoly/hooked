@@ -6,7 +6,7 @@
   import { ui, data, settings, account, cycleTheme, toggleNotify, toggleIncognitoMode, openModal, isArchived, isSessionArchived, snoozeUntil } from '#lib/state.svelte.js';
   import { getUsage } from '#lib/api.js';
   import { initials, needsDecision, sessionDot, fmtTokens, fmtCost } from '#lib/format.js';
-  import { providerShort, usesClaudeAccount, enabledProviderIds, can } from '#lib/providers.js';
+  import { providerShort, usesClaudeAccount, anyProviderCan, enabledProviderIds, can } from '#lib/providers.js';
   import { NAV_KEYS, navTabsWith, pageHref, pageAvailable } from '#lib/nav.js';
   import { extensions, extensionTabs } from '#lib/extensions.svelte.js';
   import Icon from '#lib/components/Icon.svelte';
@@ -26,7 +26,7 @@
   // (Claude through pi-claude-bridge: same subscription, same 5h / 7d quotas).
   const hasClaude = $derived(usesClaudeAccount(data.providers, data.providerList));
   // A switched-off extension's page is gone from both (Settings → Extensions).
-  const pages = $derived(navTabsWith(extensionTabs()).filter((t) => pageAvailable(t.key, extensions.list) && (!t.claudeAccount || hasClaude)));
+  const pages = $derived(navTabsWith(extensionTabs()).filter((t) => pageAvailable(t.key, extensions.list) && anyProviderCan(data.providers, t.requiresCapability, data.providerList)));
   const tabs = $derived(pages.filter((t) => (settings.navTabs || NAV_KEYS).includes(t.key)));
   const hiddenTabs = $derived(pages.filter((t) => !tabs.includes(t)));
   // On a hidden page, the More button wears that page's name so the bar still says where you are.
