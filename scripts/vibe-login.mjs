@@ -36,14 +36,19 @@ function fail(message) {
 
 const auth = async (action, extra = {}) => {
   const res = await call('authenticate', { methodId: 'browser-auth-delegated', _meta: { action, ...extra } });
-  if (res.error) fail(res.error.message || JSON.stringify(res.error));
+  if (res.error) return { error: res.error.message || JSON.stringify(res.error) };
   return res.result?._meta?.['browser-auth-delegated'] || {};
 };
 
 await call('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { 'browser-auth-delegated': true } } });
-const { attemptId, signInUrl, expiresAt } = await auth('start');
-if (!signInUrl) fail('no sign-in URL returned');
+const { attemptId, signInUrl, expiresAt, error } = await auth('start');
+if (!signInUrl) fail(error || 'no sign-in URL returned');
 console.log(`Open this URL and sign in with your Mistral account (expires ${expiresAt}):\n\n${signInUrl}\n`);
-const done = await auth('complete', { attemptId });
+// Mistral answers 429 after ~40 s of Vibe's 3 s polling and Vibe gives up; the attempt stays valid, so back off and retry.
+let done;
+while (!(done = await auth('complete', { attemptId })).status) {
+  if (!/could not be retrieved/.test(done.error) || Date.now() > Date.parse(expiresAt)) fail(done.error);
+  await new Promise((r) => setTimeout(r, 20_000));
+}
 console.log(`Signed in (${done.persistResult || done.status}).`);
 agent.kill();
