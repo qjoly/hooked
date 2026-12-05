@@ -63,7 +63,10 @@ describe('claude engine — a regular engine', () => {
     expect(o.models.map((m) => [m.name, m.label])).toEqual([['opus', 'Opus (default)'], ['claude-opus-4-8', 'Opus 4.8'], ['sonnet', 'Sonnet (default)']]);
     expect(o.models[0].thinking).toEqual(['low', 'high', 'max']);
     expect(o.thinkingLevels).toEqual(['low', 'high', 'max']);
-    expect(o.modes.map((m) => m.id)).toEqual(LAUNCH_PERMISSION_MODES);
+    // the pickers' modes (dontAsk is accepted at launch, never offered)
+    expect(o.modes.map((m) => m.id)).toEqual(LAUNCH_PERMISSION_MODES.filter((m) => m !== 'dontAsk'));
+    // family aliases can never be hidden in Settings → Visible models
+    expect(o.models.map((m) => m.hideable)).toEqual([false, true, false]);
     expect(o).toHaveProperty('activeModel');
   });
 

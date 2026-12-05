@@ -7,6 +7,7 @@
  * hold…); this module only exposes it. The wrappers resolve those functions at call time: agent.js
  * and this module import each other.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { scanSessions, agentTranscriptPath } from '../transcript.js';
@@ -14,7 +15,7 @@ import { buildConversation, readMessageText } from '../conversation.js';
 import { buildTranscriptChanges, transcriptFileOps, transcriptOpsSig } from '../changes.js';
 import { findProfile, isValidModelForProfile } from '../profiles.js';
 import { isValidEffort, fetchModelGroups, fetchEfforts } from '../capabilities.js';
-import { readClaudeDefaults, LAUNCH_PERMISSION_MODES } from '../config.js';
+import { HOME, readClaudeDefaults, LAUNCH_PERMISSION_MODES } from '../config.js';
 import { slashCommands, rememberSdkCommands, persistedSdkCommands } from '../commands.js';
 import {
   claudeStart, claudeReady, claudePrompt, claudeCancel, claudeKill, claudeSetMode, claudeSetConfig, claudeCompact,
@@ -33,12 +34,21 @@ import { trashTranscript, restoreTranscript, listTrashedTranscripts } from './cl
 import { memoByFile } from '../transcriptCache.js';
 import { withoutBridgeShadows } from '../bridgeShadows.js';
 import { cancelAllAccountLogins } from '../account.js';
+import { listMcp, getMcp, logoutMcp, startLogin } from '../mcp.js';
+import { isHideableModel } from '../../src/lib/models.js';
 
 const conversationOf = memoByFile(buildConversation);
 const subSessionsOf = memoByFile(buildSubSessions);
 
 // The projects folder a transcript lives in (<projects>/<project>/<id>.jsonl).
 const projectsDirOf = (s) => path.dirname(path.dirname(s.file));
+
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
+}
+
+// Launch modes offered by the pickers, in Claude Code's own order.
+const PICKER_MODES = ['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'];
 
 function which(bin) {
   try { return spawnSync('which', [bin], { stdio: 'ignore' }).status === 0; } catch (_) { return false; }
@@ -58,9 +68,13 @@ const claudeEngine = {
     profiles: true, // connection profiles (server/profiles.js): which account or server a session talks to
     accounts: false, // Claude's sign-in is the account section itself (profiles, OAuth)
   },
-  // Which flavour of the shared lenses this engine uses (MCP config, skills folders).
+  // Historical flavour names of the MCP lens and Skills page (desktop app).
   mcpKind: 'claude',
   skillsKind: 'claude',
+  // hooked's Settings → New session defaults are Claude Code's.
+  settingsDefaults: true,
+  // Settings key of the versions hidden from the pickers (src/lib/models.js).
+  hiddenModelsSetting: 'hiddenModels',
   // `s.file` is a Claude Code transcript: readers of that format (extensions) may parse it as is.
   transcriptKind: 'claude',
 
@@ -117,7 +131,7 @@ const claudeEngine = {
   listTrashed() { return listTrashedTranscripts(); },
   restore(provider, id) { return restoreTranscript(id); },
   context() { return null; }, // the statusline / agent-status snapshot carries it
-  resumeCommand(s) { return `claude --resume=${s.id}`; },
+  resumeCommand(s) { return s.id ? `claude --resume=${s.id}` : null; },
   // Sign-in stays the account section (account.js); only its shutdown goes through the hook.
   accounts: { shutdown: () => cancelAllAccountLogins() },
 
@@ -130,13 +144,45 @@ const claudeEngine = {
     return {
       models: groups.flatMap((g) => g.opts.map(([name, label]) => ({
         name, alias: name, label: name === g.label.toLowerCase() ? label : `${g.label} ${label}`, thinking: efforts.length ? efforts : null,
+        // Family aliases (opus, sonnet…) stay in every picker.
+        hideable: isHideableModel(name),
       }))),
       modelGroups: groups,
       activeModel: defaults.model,
       defaultEffort: defaults.effort,
+      defaultMode: defaults.mode || null,
       thinkingLevels: efforts,
-      modes: LAUNCH_PERMISSION_MODES.map((id) => ({ id, label: id })),
+      modes: LAUNCH_PERMISSION_MODES.filter((id) => PICKER_MODES.includes(id)).map((id) => ({ id, label: id })),
     };
+  },
+  // Skills: ~/.claude/skills, the projects' .claude/skills, and the installed plugins' (`<plugin>:<skill>`).
+  skillRoots(provider, cwds) {
+    const installed = readJson(path.join(HOME, '.claude', 'plugins', 'installed_plugins.json'));
+    const enabled = (readJson(path.join(HOME, '.claude', 'settings.json')) || {}).enabledPlugins || {};
+    const plugins = Object.entries((installed && installed.plugins) || {}).flatMap(([key, insts]) => (insts || [])
+      .filter((i) => i && i.installPath)
+      .map((i) => ({ root: path.join(i.installPath, 'skills'), source: 'plugin', plugin: key.split('@')[0], enabled: enabled[key] !== false })));
+    return [
+      { root: path.join(HOME, '.claude', 'skills'), source: 'user' },
+      ...cwds.map((cwd) => ({ root: path.join(cwd, '.claude', 'skills'), source: 'project', project: cwd })),
+      ...plugins,
+    ];
+  },
+  // MCP lens: `claude mcp list|get|login|logout`, per connection profile.
+  mcp: {
+    descriptor: () => ({
+      editable: false, scopes: [], legacyMigrate: null, loginOpensBrowser: false,
+      hint: 'health-checked live. Re-authenticate one here instead of running /mcp in a terminal.',
+    }),
+    list: (provider, cwd, { cached, profile }) => listMcp(cwd, { cached, profile }),
+    async get(provider, cwd, name, { profile }) {
+      const r = await getMcp(cwd, name, profile);
+      const d = r.detail || {};
+      const rows = [['Scope', d.scopeLabel], ['Status', d.status], ['Type', d.type], ['URL', d.url], ['Command', d.command], ['Args', d.args], ['Environment', d.env]];
+      return { ...r, rows };
+    },
+    login: (provider, cwd, name, { profile }) => startLogin(cwd, name, profile),
+    logout: async (provider, cwd, name, { profile }) => ({ ok: true, ...(await logoutMcp(cwd, name, profile)) }),
   },
   // The binary's built-ins and the folder's commands, plus what the CLI declared live (`live`,
   // remembered for when nothing is driven: the bundled skills only come from there).

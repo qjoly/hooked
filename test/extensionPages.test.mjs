@@ -87,7 +87,7 @@ describe('facades (EXTENSION_API ' + 1 + ')', () => {
       'piAgentDir', 'projectsDir', 'readJson', 'readSessionMeta', 'readTags', 'readWorktreeRegistry',
       'removeWorktree', 'renameGroup', 'reservedTags', 'resolveClaudeBin', 'resultEnvelope', 'runClaude',
       'runPiHeadless', 'scanAllSessions', 'service', 'sessionIdForLaunchKey', 'sessionTranscriptPath',
-      'setSessionMeta', 'setTags', 'settings', 'sideFork', 'sweepStaleTmpPacks', 'toPromise', 'worktreeOf',
+      'setSessionMeta', 'setTags', 'settings', 'sideFork', 'skillRoots', 'sweepStaleTmpPacks', 'toPromise', 'worktreeOf',
       'writeHookedSettings',
     ]);
   });

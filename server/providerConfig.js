@@ -135,6 +135,12 @@ function sanitizeEntry(id, raw) {
     if (v === '' && k === 'titleModel') out[k] = '';
     else if (MODEL_REF_RE.test(v)) out[k] = v;
   }
+  // Skill folders: `~/…` or absolute = user scope, relative = inside each project (no `..`).
+  if (Array.isArray(raw.skillDirs)) {
+    const dirs = [...new Set(raw.skillDirs.filter((d) => typeof d === 'string' && d.length <= 1024 && d.trim()
+      && !d.split('/').includes('..')))].slice(0, 16);
+    if (dirs.length) out.skillDirs = dirs;
+  }
   const agentDir = str(raw.agentDir, 4096);
   if (agentDir && /^(\/|~\/)/.test(agentDir)) out.agentDir = agentDir;
   if (isObj(raw.modes)) {

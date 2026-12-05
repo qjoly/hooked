@@ -174,6 +174,13 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
 - **Files and storage go through engine hooks**: trash (`setArchived`, `listTrashed`, `restore`, once
   per store like the scan), Review (`fileOps`), served files and screenshots (`toolPaths`,
   `screenshots`), background output (`backgroundJobs`). A missing hook degrades to an empty answer.
+- **So do the UI's per-engine features**: the MCP lens (`mcp` hook, its `descriptor` in the provider
+  list), the Skills page (`skillRoots`), the resume command (`resumeCommand`, sent in the session
+  detail), the pickers (`options` for every provider, hide list `hiddenModelsSetting` +
+  `hiddenModels`). A request that names no provider means Claude Code (`legacy` in the list); a new
+  session without one goes to `isDefault`. Wire values from before providers stay (`/api/pi-options`,
+  `/api/mcp` `provider: "pi"`, `hiddenPiModels`, `usage.pi`, review `author: "claude"` =
+  `AGENT_AUTHOR`): the desktop, iOS and Android apps read them.
 - **Claude is a regular engine.** Its driver's code stays in `agent.js` (`claude*` functions, next
   to readLoop's state) and `server/engines/claude.js` exposes it; its fork is
   `server/engines/claudeFork.js`. Every control goes through `driverFor(st)`, and a Claude card's
@@ -433,6 +440,8 @@ SDK, there is no interactive terminal to open it in, so a server that fell back 
 authentication* could not be fixed from hooked. The workspace's MCP lens (key `4`, next to
 Converse / Review) replaces it. It is built on the non-interactive subcommands
 `claude mcp list|get|login|logout`.
+It is the `mcp` hook of the Claude engine; pi's (`server/piMcp.js`) edits its mcp.json files, and
+an engine without the hook has no lens (`mcp` capability).
 
 - **It is a session lens, not a nav page.** MCP scopes are per directory, so the lens uses the open
   session's `project`. The project picker (and the `Browse…` button) of the old `/mcp` page no

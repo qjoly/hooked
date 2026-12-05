@@ -1,13 +1,14 @@
 # Skills extension
 
-The Skills page: every `SKILL.md` the agents can load, with its source (user, project, plugin, pi),
+The Skills page: every `SKILL.md` the agents can load, with its source (user, project, plugin) and provider,
 its body and the files bundled with it. Read straight from disk; the skills built into the Claude
 Code binary (`/simplify`, `/loop`…) are not listed.
 
-- **Roots.** Claude: `~/.claude/skills`, `<project>/.claude/skills`, and the `skills/` of installed
-  plugins (named `<plugin>:<skill>`). pi: `<project>/.pi/skills`, `<project>/.agents/skills`,
-  `<pi agent dir>/skills`, `~/.agents/skills`. A provider id reads the roots of its engine's
-  flavour (`skillsKind`, through `ctx.engineOf`).
+- **Roots.** Each engine names the folders it reads (`skillRoots` hook, through `ctx.skillRoots`).
+  Claude: `~/.claude/skills`, `<project>/.claude/skills`, and the `skills/` of installed plugins
+  (named `<plugin>:<skill>`). pi: `<project>/.pi/skills`, `<project>/.agents/skills`,
+  `<pi agent dir>/skills`, `~/.agents/skills`. ACP: the provider's `skillDirs`, if any.
+  `?provider=all` lists every enabled provider, a folder once.
 - **Project skills** come from the projects of the sessions the page sees (`data`, the filtered
   view: incognito applies).
 - **Only listed ids resolve**: `?id=` never reads an arbitrary path.

@@ -95,7 +95,7 @@ setting hides it from the launch pickers, not from the history.
 | `command`, `args` | pi, acp, external | binary and extra arguments (pi: defaults to the resolved `pi`; acp: required) |
 | `env` | pi, acp, external | variables for the agent's process. `""` removes one, for example `"ANTHROPIC_API_KEY": ""` |
 | `models` | pi, acp | glob patterns (`mistral/*`, `*devstral*`). Filter the model picker, scope pi's `--models`, and attribute sessions (below) |
-| `hiddenModels` | pi, acp | ids hidden from this provider's pickers |
+| `hiddenModels` | all | ids hidden from this provider's pickers, on top of its engine's shared list (`hiddenModels` for Claude, `hiddenPiModels` for pi) |
 | `defaultModel`, `defaultEffort` | pi, acp | used when a launch names none |
 | `modelProvider` | pi | qualifies a bare model id (`devstral` → `mistral/devstral`) |
 | `hookedPackage` | pi | `false` to launch pi without hooked's package ([pi-package.md](pi-package.md)): no cards, tools auto-approved, `auto` mode only |
@@ -103,6 +103,7 @@ setting hides it from the launch pickers, not from the history.
 | `agentDir` | pi | a separate pi profile (`PI_CODING_AGENT_DIR`): its own auth, models and sessions |
 | `modes` | acp | hooked permission mode → agent mode id (`{"plan": "architect"}`). Without it, modes are matched by name |
 | `injectHookedMcp` | acp | `false` to not hand hooked's MCP server to the agent (default `true`) |
+| `skillDirs` | acp | skill folders the agent reads (`~/…` or absolute: user; relative: in each project), listed by the Skills page |
 | `capabilities` | all | overrides of the engine's capabilities (`{"plan": false}`), see below |
 | `options` | external | free-form JSON passed to the engine (≤ 16 KB) |
 
@@ -248,7 +249,9 @@ feature (an empty list, a hidden control).
 |---|---|
 | `id`, `label` | engine id (built-in ids `claude`, `pi`, `acp` are reserved), display name |
 | `capabilities` | defaults, see [Capabilities](#capabilities) |
-| `mcpKind`, `skillsKind` | which flavour of the MCP lens / Skills page applies: `'claude'`, `'pi'`, or none |
+| `mcpKind`, `skillsKind` | historical flavour names (`'claude'`, `'pi'`, or none), kept for the desktop app |
+| `settingsDefaults` | its launches take hooked's Settings → New session defaults |
+| `hiddenModelsSetting` | settings key of the hide list its providers share (Settings → Visible models) |
 | `transcriptKind` | the format of `s.file` when a reader may parse it as is (`'claude'`: the Artifacts extension) |
 | `detect(provider)` | is the agent installed (for `enabled: "auto"`), memoised 30 s |
 | `available(provider)` | `null`, or the reason a launch is refused |
@@ -266,8 +269,10 @@ feature (an empty list, a hidden control).
 | `fileOps(s)`, `fileOpsSig(s)` | Review lens: a `Map` path → `{ file, name, tool, ops, count, lastTs }`, ops `{ kind: 'edit', old, new, all, ts }` / `{ kind: 'write', content, old?, ts }`; the signature (default: the session file's mtime and size) keys the memo |
 | `setArchived(s, archived)` | trash: takes a listed session out of the store; may return its new path |
 | `listTrashed(provider)`, `restore(provider, id)` | the trash list (summaries with `trashedAt`) and restore (`{ from, to }`, null when not there), called once per store |
-| `resumeCommand(s)` | shell command to resume by hand, or null |
-| `options(provider)` | `{ models, activeModel, thinkingLevels, modes }` for the pickers |
+| `resumeCommand(s, provider)` | shell command to resume by hand, or null; the session detail sends it as `resumeCommand` (with the `cd`) |
+| `skillRoots(provider, cwds)` | skill folders `[{ root, source: 'user' \| 'project' \| 'plugin', project?, plugin?, enabled? }]` (Skills page, `ctx.skillRoots`) |
+| `mcp` | the MCP lens, below |
+| `options(provider)` | `{ models, activeModel, defaultEffort?, defaultMode?, thinkingLevels, modes, modelGroups? }` for every picker (a model: `{ name, alias, label, thinking, hideable? }`) |
 | `slashCommands(provider, cwd, live)` | « / » commands; `live` is what a driven session declared (`{ commands, cwd }`) or null |
 | `accounts` | sign-in hook for Accounts and `/api/provider-accounts`, below |
 | `driver` | the live driver, below. Without one, the provider cannot launch |
@@ -301,6 +306,17 @@ The composer's bash mode needs two more methods. Without them, a `!cmd` goes to 
   use it: hooked runs that command itself and sends the output through `prompt`.
 - `recordCommand(st, text)` keeps the `pty` fence of a `!!cmd` terminal that hooked opened. Without
   it, hooked refuses `!!cmd`.
+
+`mcp` (with the `mcp` capability) drives the MCP lens and `/api/mcp`. Only `descriptor` and `list`
+are needed; an action without its method answers 400:
+
+| Member | Purpose |
+|---|---|
+| `descriptor(provider)` | what the lens shows: `{ editable, scopes: [{ id, label, path }], legacyMigrate: { from, to, note } \| null, loginOpensBrowser, hint }` (`providerList[].mcp`) |
+| `list(provider, cwd, { cached, check, profile })` | `{ servers, diagnostics, cwd }`; `cached`: the last result at once, `check`: the health check |
+| `get(provider, cwd, name, { profile })` | one server, with `rows` (`[[label, value]]`) for the lens |
+| `save`, `remove`, `migrate` | config edits of an `editable` engine (`{ cwd, scope, name, config }`) |
+| `login`, `logout` | OAuth from the lens; `login` resolves to a login snapshot of `server/mcp.js` |
 
 `accounts` (with the `accounts` capability) gives the provider a section in Accounts. Every member is
 optional except `list`:
@@ -342,8 +358,9 @@ reads the same fields whatever the engine:
 | `POST /api/providers` `{ action: 'reload' }` | reload external engine modules |
 | `GET /api/provider-options?provider=<id>` | launch options of one provider |
 | `GET` / `POST /api/provider-accounts?provider=<id>` | sign-in through the engine's `accounts` hook (`login`, `login-status`, `login-input`, `login-cancel`, `logout`); `scripts/provider-login.mjs <provider>` drives it from a shell |
-| `GET /api/sessions` | adds `providerList`, and `providers` (`{ id: enabled }`) |
-| `POST /api/launch` | `provider` is any provider id (default: `defaultProvider`) |
+| `GET /api/sessions` | adds `providerList` (with `isDefault`, `legacy`: the provider of records naming none, `mcp`, `hiddenModelsSetting`), and `providers` (`{ id: enabled }`) |
+| `GET` / `POST /api/mcp?provider=<id>` | MCP lens through the engine's `mcp` hook; no `provider` = Claude Code, `provider=pi` for any pi-based provider (the apps) |
+| `POST /api/launch` | `provider` is any provider id (default: `defaultProvider` when usable, else Claude when enabled, else the first enabled provider that can drive) |
 | MCP `list_providers`, `start_session { provider }` | the same from an agent |
 
 `/api/pi-options` stays as an alias of `/api/provider-options?provider=pi` for older clients, and

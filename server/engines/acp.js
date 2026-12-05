@@ -24,6 +24,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { providerEnv, modelMatches } from '../providerConfig.js';
 import { toolSignature } from '../../src/lib/loopGuard.js';
@@ -661,6 +662,10 @@ const acpEngine = {
   },
   mcpKind: null,
   skillsKind: null,
+  // Skills are listed only when the provider names its folders.
+  capabilitiesFor(provider) {
+    return provider && provider.skillDirs ? { ...this.capabilities, skills: true } : this.capabilities;
+  },
 
   detect(provider) { return commandAvailable(commandOf(provider)); },
   available(provider) {
@@ -688,6 +693,13 @@ const acpEngine = {
   listTrashed(provider) { return journalListTrashed([provider.id]); },
   restore(provider, id) { return journalRestore(provider.id, id); },
   resumeCommand() { return null; },
+  // The provider's `skillDirs` (Vibe: ~/.vibe/skills, .vibe/skills): the agent reads them itself.
+  skillRoots(provider, cwds) {
+    const home = os.homedir();
+    return (provider.skillDirs || []).flatMap((d) => (/^(\/|~(\/|$))/.test(d)
+      ? [{ root: d.replace(/^~(?=\/|$)/, home), source: 'user' }]
+      : cwds.map((cwd) => ({ root: path.join(cwd, d), source: 'project', project: cwd }))));
+  },
   journalFileFor(providerId, id) { return journalFile(providerId, id); },
 
   driver: {

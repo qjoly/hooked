@@ -6,7 +6,7 @@ import path from 'node:path';
 import { statSafe, truncTitle } from './util.js';
 import { scanSessions, blankSummary } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
-import { engineForSession, engineOf, providerConfigs, providerCapabilities, BUILTIN_PROVIDERS } from './providers.js';
+import { engineForSession, engineOf, providerConfigs, providerCapabilities, BUILTIN_PROVIDERS, sessionResumeCommand } from './providers.js';
 import { repoSlug, worktreeOf } from './git.js';
 import { prApprovalForSession } from './prApprovals.js';
 import { readEvents, lastEventBySession, lastActivityEventBySession, modeForSession, liveQuestionForSession, liveQuestionBySession, livePlanForSession, livePlanBySession, eventSessionMeta, rcSessionIdsFromEvents } from './events.js';
@@ -540,6 +540,8 @@ function buildSessionDetail(id) {
     sideQuests: readSessionMeta()[id]?.sideQuests || {},
     // deep-link relatif vers cette session (à émettre par un agent en markdown : `[label](/session/<id>)`).
     link: '/session/' + encodeURIComponent(id),
+    // shell line that resumes it by hand, from its engine (null: it only resumes through hooked).
+    resumeCommand: sessionResumeCommand(s),
     // mode courant : lu dans le registre quand la session est pilotée (le SDK le publie sur
     // `system/init` et `system/status`, fiable et temps-réel), sinon dernier mode vu par les hooks.
     permissionMode: agentMode(id) || modeForSession(id),

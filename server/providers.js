@@ -156,14 +156,65 @@ function providerLaunchError(id, { resume = false } = {}) {
   return why || null;
 }
 
+// A request that names no provider predates providers: it meant Claude Code (desktop, Android).
+const LEGACY_PROVIDER = Object.keys(BUILTIN_PROVIDERS).find((k) => BUILTIN_PROVIDERS[k].engine === FALLBACK_ENGINE);
+
 // Provider for a launch that names none: settings.defaultProvider when it is usable, else the
-// first enabled provider, else claude.
+// first enabled provider whose engine can drive (built-ins come first, so Claude when enabled).
 function defaultProviderId() {
-  let wanted = 'claude';
-  try { wanted = readSettings().defaultProvider || 'claude'; } catch (_) {}
-  if (isProviderEnabled(wanted)) return wanted;
-  const first = providerConfigs().find((p) => isEnabled(p));
-  return first ? first.id : 'claude';
+  let wanted = null;
+  try { wanted = readSettings().defaultProvider || null; } catch (_) {}
+  const all = providerConfigs();
+  const usable = (p) => isEnabled(p) && !!(getEngine(p.engine) || {}).driver;
+  const hit = all.find((p) => p.id === wanted && usable(p)) || all.find(usable);
+  return hit ? hit.id : (wanted || LEGACY_PROVIDER);
+}
+
+// The MCP hook of a provider's engine ({ provider, mcp }), or null without one or the capability.
+function mcpFor(providerId) {
+  const p = getProvider(providerId || LEGACY_PROVIDER);
+  const engine = p ? getEngine(p.engine) : null;
+  if (!engine || !engine.mcp || !providerCapabilities(p).mcp) return null;
+  return { provider: p, mcp: engine.mcp };
+}
+
+// Skill folders of a provider ('all': every enabled provider, a folder listed once, under the first
+// provider that reads it). Each root: { root, source, project?, plugin?, enabled?, provider }.
+// `plugins`: one of them loads plugins (learned skills reach it).
+function skillRootsFor(providerId, cwds = []) {
+  const projects = [...new Set(cwds || [])].filter((c) => typeof c === 'string' && path.isAbsolute(c)).slice(0, 100);
+  const configs = providerConfigs();
+  const picked = providerId === 'all'
+    ? configs.filter((p) => isEnabled(p))
+    : [getProvider(providerId || LEGACY_PROVIDER)].filter(Boolean);
+  const roots = [];
+  const seen = new Set();
+  let plugins = false;
+  for (const p of picked) {
+    const engine = getEngine(p.engine);
+    const caps = providerCapabilities(p);
+    if (!engine || typeof engine.skillRoots !== 'function' || !caps.skills) continue;
+    if (caps.plugins) plugins = true;
+    for (const r of engine.skillRoots(p, projects) || []) {
+      if (!r || !r.root || seen.has(r.root)) continue;
+      seen.add(r.root);
+      roots.push({ ...r, provider: p.id });
+    }
+  }
+  return { roots, plugins };
+}
+
+const shellQuote = (v) => "'" + String(v).replace(/'/g, "'\\''") + "'";
+
+// Shell line that resumes a session by hand (`cd <dir> && <engine command>`), or null.
+function sessionResumeCommand(s) {
+  if (!s || !s.id) return null;
+  const engine = engineForSession(s);
+  let cmd = null;
+  try { cmd = engine && typeof engine.resumeCommand === 'function' ? engine.resumeCommand(s, getProvider(s.provider)) : null; } catch (_) { cmd = null; }
+  if (!cmd) return null;
+  const dir = s.project || s.cwd || '';
+  return dir ? `cd ${shellQuote(dir)} && ${cmd}` : cmd;
 }
 
 // An engine's capabilities for one provider: `capabilitiesFor(provider)` when the engine depends on
@@ -200,6 +251,7 @@ function accountsScope(engine, p, caps) {
 
 // Provider list for the UI (GET /api/providers, /api/sessions → providerList).
 function providerList() {
+  const def = defaultProviderId();
   return providerConfigs().map((p) => {
     const engine = getEngine(p.engine);
     const capabilities = mergeCapabilities(engineCaps(engine, p), p.capabilities);
@@ -220,8 +272,16 @@ function providerList() {
       skillsKind: engine ? engine.skillsKind || null : null,
       defaultModel: p.defaultModel || null,
       defaultEffort: p.defaultEffort || null,
+      // Its launches take hooked's Settings → New session defaults (defaultModel / Effort / Mode).
+      settingsDefaults: !!(engine && engine.settingsDefaults),
+      isDefault: p.id === def,
+      // The provider of records that name none.
+      legacy: p.id === LEGACY_PROVIDER,
       models: p.models || null,
       hiddenModels: p.hiddenModels || null,
+      // Settings key of the hide list shared by the engine's providers (their own `hiddenModels` adds to it).
+      hiddenModelsSetting: (engine && engine.hiddenModelsSetting) || null,
+      mcp: engine && engine.mcp && capabilities.mcp && typeof engine.mcp.descriptor === 'function' ? engine.mcp.descriptor(p) : null,
       capabilities,
       accountsScope: accountsScope(engine, p, capabilities),
     };
@@ -348,6 +408,6 @@ function externalEngineStatus() {
 export {
   applyProviderOverride, configuredProviders, BUILTIN_PROVIDERS,
   registerEngine, getEngine, listEngines, providerConfigs, getProvider, engineOf, engineForSession, driverFor,
-  isProviderEnabled, providerLaunchError, defaultProviderId, capabilitiesOf, providerCapabilities, accountsFor, providerList, providerOptions,
+  isProviderEnabled, providerLaunchError, defaultProviderId, mcpFor, skillRootsFor, sessionResumeCommand, capabilitiesOf, providerCapabilities, accountsFor, providerList, providerOptions,
   providerStores, attributeIn, scanProviderSessions, loadExternalEngines, externalEngineStatus, externalDir,
 };

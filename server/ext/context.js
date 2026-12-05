@@ -20,7 +20,7 @@ import { findGitConfig, worktreeOf, sweepStaleTmpPacks } from '../git.js';
 import { resolveClaudeBin } from '../commands.js';
 import { runPiHeadless } from '../piCli.js';
 import { resultEnvelope, modelJson, objFromBraces } from '../claudeJson.js';
-import { engineOf, engineForSession } from '../providers.js';
+import { engineOf, engineForSession, skillRootsFor } from '../providers.js';
 import { buildConversation } from '../conversation.js';
 import { currentUtilization, accountLimit } from '../utilization.js';
 import { buildStats } from '../stats.js';
@@ -75,6 +75,8 @@ function buildContext({ id, service, reservedTags = () => ['incognito'], extensi
     readTags, setTags, reservedTags, scanAllSessions, findSessionAny, readSessionMeta, setSessionMeta, buildConversation,
     sessionTranscriptPath, agentTranscriptPath,
     engineOf, engineForSession,
+    // Skill folders the providers' engines read: (provider id | 'all' | none = Claude Code, cwds).
+    skillRoots: skillRootsFor,
     // Worktrees and git.
     readWorktreeRegistry, removeWorktree, isInsidePath, createWorktree, attachWorktreeSession, autoNameBranch, findGitConfig, worktreeOf, sweepStaleTmpPacks,
     // Headless agent runs: the CLI's path, the login shell's environment, pi in print mode, and the

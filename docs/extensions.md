@@ -237,7 +237,7 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   `liveSessionCwds`, `liveSessionIds`, `agentSession` (`{ engine, cwd, sideFork }` or null; `sideFork`: the engine can fork it), `sideFork` (Claude and pi),
   `extensionActive`, `sessionIdForLaunchKey`, `findSessionAny`, `scanAllSessions`,
   `sessionTranscriptPath`, `agentTranscriptPath`, `buildConversation`, `engineOf`,
-  `engineForSession`); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,
+  `engineForSession`, `skillRoots(provider, cwds)` (the skill folders each engine reads)); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,
   `setSessionMeta`, `renameGroup`); worktrees and git (`createWorktree`, `attachWorktreeSession`,
   `autoNameBranch`, `readWorktreeRegistry`, `removeWorktree`, `isInsidePath`, `findGitConfig`,
   `worktreeOf`, `sweepStaleTmpPacks`); GitHub through the core's request policy (`ghRest`,
@@ -247,10 +247,10 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   (`json`, `ok`, `fail`, `err400`, `readJson`, `toPromise`, `broadcast`, `openWindow`); `log`.
 - `@hooked/ext/ui`: `jget`, `jpost`, `pickFolder`, `goto`, `page`; `data` (filtered), `sessionTitle`, `settings`,
   `updateSettings`, `extensionSettings`, `liveTick()` (read it in an effect to refetch on live
-  events); `providerListAll`, `providerEngine`, `effectiveProvider`, `knownProjects`; `fmtSpan`,
+  events); `providerListAll`, `providerInfo`, `can`, `providerEngine`, `effectiveProvider`, `knownProjects`; `fmtSpan`,
   `ago`, `tagColor`, `fmtCost`, `fmtTokens`, `fmtDuration`, `shortModel`, `lotColor`, `prLabel`,
   `issueLabel`, `themeType`; `flash`, `copyText`; the components `Icon`, `ModelEffort`, `Markdown`,
-  `BarChart`, `FloatingWindow`, `GhDetail`.
+  `BarChart`, `FloatingWindow`, `GhDetail` (`ModelEffort` takes a `provider`: its options and hide list).
 - An extension page inherits the dashboard's global stylesheet (`src/app.css`, colour schemes
   included): Stats' classes live there.
 

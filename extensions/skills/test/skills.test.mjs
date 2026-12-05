@@ -4,7 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseSkillMd, listSkills, readSkill, useSkillsContext } from '../server/skills.js';
 
-useSkillsContext({ home: os.homedir(), hookedDir: os.tmpdir(), piAgentDir: path.join(os.homedir(), '.pi', 'agent'), engineOf: () => null, extensionActive: () => false });
+// The core's answer for Claude Code (server/providers.js skillRootsFor), without plugins.
+const skillRoots = (provider, cwds = []) => ({
+  plugins: false,
+  roots: [
+    { root: path.join(os.homedir(), '.claude', 'skills'), source: 'user', provider: 'claude' },
+    ...cwds.map((cwd) => ({ root: path.join(cwd, '.claude', 'skills'), source: 'project', project: cwd, provider: 'claude' })),
+  ],
+});
+useSkillsContext({ hookedDir: os.tmpdir(), skillRoots, extensionActive: () => false });
 
 describe('parseSkillMd', () => {
   it('reads quoted scalars and folded multi-line descriptions', () => {
@@ -36,6 +44,14 @@ describe('project skills', () => {
     const d = readSkill(path.join(dir, 'SKILL.md'), [cwd]);
     expect(d.body).toBe('Run the script.');
     expect(d.files).toEqual([path.join('scripts', 'go.sh')]);
+  });
+
+  it('names plugin skills after their plugin', () => {
+    useSkillsContext({ hookedDir: os.tmpdir(), extensionActive: () => false,
+      skillRoots: () => ({ plugins: true, roots: [{ root: path.join(cwd, '.claude', 'skills'), source: 'plugin', plugin: 'ops', enabled: false, provider: 'claude' }] }) });
+    const s = listSkills([]).find((x) => x.file === path.join(dir, 'SKILL.md'));
+    expect(s).toMatchObject({ name: 'ops:deploy', source: 'plugin', plugin: 'ops', enabled: false, provider: 'claude' });
+    useSkillsContext({ hookedDir: os.tmpdir(), skillRoots, extensionActive: () => false });
   });
 
   it('refuses an id that is not in the listing', () => {
