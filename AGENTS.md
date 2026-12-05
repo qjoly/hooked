@@ -193,8 +193,10 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   same agent dir) are scanned once; a session goes to the first provider whose `models` globs match
   its `provider/id`, else the catch-all. So a pi session's provider can change with its model.
 - **pi models are qualified** (`mistral/devstral-medium-latest`, from `pi --list-models`, parsed in
-  `server/piCatalog.js`). Nothing is Mistral-specific any more: the title model, context windows
-  and prices come from the provider config or pi's catalogue (pi's own `usage.cost` wins).
+  `server/piCatalog.js`). Nothing is Mistral-specific any more: the title model and context windows
+  come from the provider config or pi's catalogue. Cost comes from the agent (pi's `usage.cost`, an
+  ACP agent's), else the provider's `prices`; `server/pricing.js` only knows Claude's families, and
+  anything else stays unpriced rather than billed as Opus.
 - **ACP sessions are journaled by hooked** (`server/engines/journal.js`,
   `~/.claude/hooked/agent-sessions/<provider>/<id>.jsonl`): agents keep history in their own
   format, so the journal is what the list, conversation, Trace, search, trash, screenshots and the

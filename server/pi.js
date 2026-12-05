@@ -21,24 +21,17 @@ import { formatLocalCommand } from './localCommand.js';
 const PR_URL_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 const ISSUE_URL_RE = /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/issues|[\w.-]+\/[\w./-]+?\/-\/(?:issues|work_items))\/\d+/g;
 
+// `provider/id` of a model pi records as a bare id plus its provider.
+const qualified = (model, modelProvider) => (modelProvider && model && !String(model).includes('/') ? `${modelProvider}/${model}` : model || '');
+
 // Context windows: pi's catalog when it was listed in this process (server/piCatalog.js, any
-// provider), else rough fallbacks by model family for the CTX gauge.
-const CTX_WINDOW = [
-  [/large/, 1_000_000],
-  [/glm/, 1_000_000],
-  [/devstral/, 262_144],
-  [/medium/, 262_144],
-  [/small|ministral|magistral/, 131_072],
-  [/codestral|pixtral/, 256_000],
-];
+// provider), else a common size until it is.
 const DEFAULT_CTX_WINDOW = 262_144;
 function contextWindowFor(model, modelProvider = null) {
-  const ref = modelProvider && model && !String(model).includes('/') ? `${modelProvider}/${model}` : model;
-  const hit = anyCachedModel(ref);
-  if (hit && hit.contextWindow) return hit.contextWindow;
-  for (const [re, w] of CTX_WINDOW) if (re.test(String(model || ''))) return w;
-  return DEFAULT_CTX_WINDOW;
+  const hit = anyCachedModel(qualified(model, modelProvider));
+  return (hit && hit.contextWindow) || DEFAULT_CTX_WINDOW;
 }
+
 
 // pi's own cost of a message ({ cost: { input, output, cacheRead, cacheWrite, total } }) in the
 // costForUsage shape, or null when pi did not price it.
@@ -180,8 +173,8 @@ function finalizePi(read) {
         if (u && (u.totalTokens || u.input || u.output)) {
           const ua = piUsageToAnthropic(u);
           // pi prices every message from its own catalog (the provider's real rates): prefer that
-          // over hooked's family table, which only knows Anthropic and a Mistral average.
-          const k = piCost(u) || costForUsage(ua, (m.provider || modelProvider) === 'mistral' ? 'mistral' : (m.model || model || ''));
+          // over hooked's table, which only knows Claude's families (the rest stays unpriced).
+          const k = piCost(u) || costForUsage(ua, qualified(m.model || model, m.provider || modelProvider), { guess: false });
           s.usage.input += k.inp; s.usage.output += k.out; s.usage.cacheCreate += k.cc; s.usage.cacheRead += k.cr;
           s.cost += k.total;
           s.costBreak.input += k.cIn; s.costBreak.output += k.cOut; s.costBreak.cacheCreate += k.cCc; s.costBreak.cacheRead += k.cCr;
@@ -200,7 +193,7 @@ function finalizePi(read) {
         const sub = String(m.details.model || '');
         const k = Number(u.cost) > 0
           ? { inp: u.input || 0, out: u.output || 0, cc: u.cacheWrite || 0, cr: u.cacheRead || 0, cIn: 0, cOut: 0, cCc: 0, cCr: 0, total: Number(u.cost) }
-          : costForUsage(piUsageToAnthropic(u), sub.startsWith('mistral/') ? 'mistral' : sub.slice(sub.indexOf('/') + 1));
+          : costForUsage(piUsageToAnthropic(u), sub, { guess: false });
         s.subagents += m.toolName === 'Workflow' ? (Number(m.details.agentCount) || 0) : 1;
         s.subagentCost += k.total;
         s.cost += k.total;

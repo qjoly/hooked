@@ -188,7 +188,9 @@ function addUsage(s, ts, k, cost, turn) {
 const statusOf = (s) => (s === 'completed' || s === 'done' ? 'done' : (s === 'failed' || s === 'error' ? 'error' : 'running'));
 
 // Summary in the scan shape (blankSummary), `provider` from the header (or the folder name).
-function summarize(read, fallbackProvider = null) {
+// Tokens the agent did not price take the provider's `prices`, else stay unpriced (no Opus guess).
+function summarize(read, fallbackProvider = null, { prices = null } = {}) {
+  const price = { prices, guess: false };
   const { header, records, file } = read;
   const s = blankSummary(header.id || path.basename(file).replace(/\.jsonl$/, ''), file);
   s.provider = header.provider || fallbackProvider;
@@ -231,7 +233,7 @@ function summarize(read, fallbackProvider = null) {
         input_tokens: r.input || 0, output_tokens: r.output || 0,
         cache_creation_input_tokens: r.cacheWrite || 0, cache_read_input_tokens: r.cacheRead || 0,
       };
-      const k = costForUsage(ua, model || '');
+      const k = costForUsage(ua, model || '', price);
       addUsage(s, r.ts, k, typeof r.cost === 'number' ? r.cost : (r.input || r.output ? k.total : 0), true);
       if (r.contextWindow) ctxWindow = r.contextWindow;
       const ctx = r.contextTokens || (r.input || 0) + (r.cacheRead || 0) + (r.cacheWrite || 0);
@@ -249,7 +251,7 @@ function summarize(read, fallbackProvider = null) {
       const k = costForUsage({
         input_tokens: d.input || 0, output_tokens: d.output || 0,
         cache_creation_input_tokens: d.cacheWrite || 0, cache_read_input_tokens: d.cacheRead || 0,
-      }, model || '');
+      }, model || '', price);
       addUsage(s, r.ts, k, agentCost ? (d.cost || 0) : (tokens ? k.total : 0), tokens);
       if (r.contextWindow) ctxWindow = r.contextWindow;
       if (r.contextTokens) s.lastUsage = { ts: r.ts || null, contextTokens: r.contextTokens, ttl: null, contextWindow: r.contextWindow || ctxWindow };
@@ -264,7 +266,7 @@ function summarize(read, fallbackProvider = null) {
 }
 
 // Every journaled session of the given providers (all providers when `ids` is null).
-function scanJournal(ids = null, root = journalRoot()) {
+function scanJournal(ids = null, root = journalRoot(), opts = {}) {
   const out = [];
   for (const dir of readdirSafe(root)) {
     if (ids && !ids.includes(dir)) continue;
@@ -274,7 +276,7 @@ function scanJournal(ids = null, root = journalRoot()) {
       if (!f.endsWith('.jsonl')) continue;
       const read = readJournal(path.join(sub, f));
       if (!read) continue;
-      try { out.push(summarize(read, dir)); } catch (_) { /* unreadable: skipped */ }
+      try { out.push(summarize(read, dir, opts)); } catch (_) { /* unreadable: skipped */ }
     }
   }
   out.sort((a, b) => String(b.lastTs || '').localeCompare(String(a.lastTs || '')));
@@ -583,7 +585,7 @@ function findTrashedJournal(id, root = journalRoot(), providerId = null) {
 }
 
 // Trashed journals of providers (all when `ids` is null), as summaries with `trashedAt`.
-function journalListTrashed(ids = null, root = journalRoot()) {
+function journalListTrashed(ids = null, root = journalRoot(), opts = {}) {
   const out = [];
   for (const dir of readdirSafe(root)) {
     if (ids && !ids.includes(dir)) continue;
@@ -595,7 +597,7 @@ function journalListTrashed(ids = null, root = journalRoot()) {
       const read = readJournal(fp);
       if (!read) continue;
       let sum;
-      try { sum = summarize(read, dir); } catch (_) { continue; }
+      try { sum = summarize(read, dir, opts); } catch (_) { continue; }
       const st = statSafe(fp);
       out.push({ ...sum, trashedAt: st ? new Date(st.mtimeMs).toISOString() : null });
     }

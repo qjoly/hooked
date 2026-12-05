@@ -150,6 +150,15 @@ function sanitizeEntry(id, raw) {
     }
     if (Object.keys(modes).length) out.modes = modes;
   }
+  // USD per million tokens by model glob, for sessions whose agent reports no cost.
+  if (isObj(raw.prices)) {
+    const prices = {};
+    const rate = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10_000;
+    for (const [k, v] of Object.entries(raw.prices).slice(0, 64)) {
+      if (MODEL_GLOB_RE.test(k) && isObj(v) && rate(v.in) && rate(v.out)) prices[k] = { in: v.in, out: v.out };
+    }
+    if (Object.keys(prices).length) out.prices = prices;
+  }
   if (typeof raw.injectHookedMcp === 'boolean') out.injectHookedMcp = raw.injectHookedMcp;
   if (typeof raw.hookedPackage === 'boolean') out.hookedPackage = raw.hookedPackage;
   if (isObj(raw.capabilities)) {

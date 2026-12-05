@@ -352,8 +352,8 @@ function buildProviderUsage(sessions, meta = readSessionMeta()) {
   return out;
 }
 
-// Usage pi pour l'entête (TopBar), vue « pi » : Mistral n'expose pas de rate limits compte comme
-// Anthropic, donc l'entête affiche l'usage agrégé des sessions pi — coût et tokens du jour
+// Usage pi pour l'entête (TopBar), vue « pi » : sans rate limits de compte comme ceux
+// d'Anthropic, donc l'entête affiche l'usage agrégé des sessions pi — coût et tokens du jour
 // (byDay de chaque session), coût total, nombre de sessions — plus la session la plus fraîche
 // (pilotée de préférence, son journal est live) pour le modèle et le contexte en tooltip.
 // Pureté : la liste des sessions et la meta sont passées en paramètre (testable sans env).

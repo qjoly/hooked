@@ -86,7 +86,7 @@
     { id: 'codex', name: 'Codex (ACP adapter)', entry: { engine: 'acp', label: 'Codex', short: 'cx', command: 'npx', args: ['-y', '@zed-industries/codex-acp'] } },
     { id: 'opencode', name: 'OpenCode (ACP)', entry: { engine: 'acp', label: 'OpenCode', short: 'oc', command: 'opencode', args: ['acp'] } },
     { id: 'goose', name: 'Goose (ACP)', entry: { engine: 'acp', label: 'Goose', short: 'gs', command: 'goose', args: ['acp'] } },
-    { id: 'vibe', name: 'Mistral Vibe (ACP)', entry: { engine: 'acp', label: 'Mistral Vibe', short: 'vb', color: '#fa520f', command: 'vibe-acp', modes: { default: 'ask', acceptEdits: 'accept-edits', auto: 'smart-approve', bypassPermissions: 'auto-approve' } } },
+    { id: 'vibe', name: 'Mistral Vibe (ACP)', entry: { engine: 'acp', label: 'Mistral Vibe', short: 'vb', color: '#fa520f', command: 'vibe-acp', modes: { default: 'ask', acceptEdits: 'accept-edits', auto: 'smart-approve', bypassPermissions: 'auto-approve' }, prices: { '*': { in: 1.5, out: 7.5 } } } },
   ];
   let tplPick = $state('');
 </script>
@@ -155,6 +155,7 @@
       <code>titleModel</code> (pi; "" = no auto-naming), <code>modelProvider</code> (pi), <code>agentDir</code> (pi profile),
       <code>hookedPackage</code> (pi; false = no cards, tools auto-approved),
       <code>modes</code> (ACP: hooked mode → agent mode id), <code>injectHookedMcp</code> (ACP),
+      <code>prices</code> (ACP: {'{'}"model-glob": {'{'}"in": 1.5, "out": 7.5{'}'}{'}'}, USD per million tokens, when the agent reports no cost),
       <code>capabilities</code> ({'{'}"plan": false{'}'}…), <code>options</code> (free-form, external engines).
     </p>
     {#if editing.error}<div class="pv-err">{editing.error}</div>{/if}

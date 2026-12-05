@@ -930,7 +930,7 @@ function agentSessionStubs(provider, known) {
 }
 
 function scan(provider) {
-  const list = scanJournal([provider.id]);
+  const list = scanJournal([provider.id], undefined, { prices: provider.prices });
   const stubs = agentSessionStubs(provider, new Set(list.map((s) => s.id)));
   // Never on the scan's own path: the next scan sees the refreshed list.
   setImmediate(() => refreshAgentSessions(provider));
@@ -1065,7 +1065,7 @@ const acpEngine = {
     }
     return journalSetArchived(s.file, archived);
   },
-  listTrashed(provider) { return journalListTrashed([provider.id]); },
+  listTrashed(provider) { return journalListTrashed([provider.id], undefined, { prices: provider.prices }); },
   restore(provider, id) { return journalRestore(provider.id, id); },
   resumeCommand() { return null; },
   // The provider's `skillDirs` (Vibe: ~/.vibe/skills, .vibe/skills): the agent reads them itself.

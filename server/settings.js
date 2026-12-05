@@ -98,7 +98,7 @@ const DEFAULTS = {
   // vieilles générations. [] = tout afficher. Purement cosmétique : un modèle masqué reste valide
   // au lancement, et le modèle courant d'une session reste toujours affiché.
   hiddenModels: [...DEFAULT_HIDDEN_MODELS],
-  // Same, for the pi provider's catalogue (`pi --list-models mistral`). Empty by default: pi's list
+  // Same, for the pi provider's catalogue (`pi --list-models`). Empty by default: pi's list
   // is short and versioned by the catalog itself, there is no legacy generation to retire.
   hiddenPiModels: [...DEFAULT_HIDDEN_PI_MODELS],
   // Auto-compact (cf. server/agent.js → shouldAutoCompact): /compact a driven session left waiting

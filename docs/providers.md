@@ -101,6 +101,7 @@ setting hides it from the launch pickers, not from the history.
 | `hookedPackage` | pi | `false` to launch pi without hooked's package ([pi-package.md](pi-package.md)): no cards, tools auto-approved, `auto` mode only |
 | `titleModel` | pi | model that names new sessions (`""` turns naming off; default: a small model of the catalogue) |
 | `agentDir` | pi | a separate pi profile (`PI_CODING_AGENT_DIR`): its own auth, models and sessions |
+| `prices` | acp | USD per million tokens by model glob (`{"mistral-*": {"in": 1.5, "out": 7.5}}`), for an agent that reports no cost. Without it, such tokens stay unpriced. The Mistral Vibe template carries hooked's former Mistral estimate |
 | `modes` | acp | hooked permission mode → agent mode id (`{"plan": "architect"}`). Without it, modes are matched by name |
 | `injectHookedMcp` | acp | `false` to not hand hooked's MCP server to the agent (default `true`) |
 | `skillDirs` | acp | skill folders the agent reads (`~/…` or absolute: user; relative: in each project), listed by the Skills page |
