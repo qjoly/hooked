@@ -40,11 +40,19 @@ ARG PI_VERSION=1.6.1
 RUN npm install -g --no-fund --no-audit "@earendil-works/pi-coding-agent@${PI_VERSION}" \
   && npm cache clean --force && pi --version
 
+# Mistral Vibe, for an `acp` provider running `vibe-acp`; signed in with scripts/vibe-login.mjs.
+ARG VIBE_VERSION=3.2.1
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
+RUN UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/opt/uv/python \
+    uv tool install --no-cache --python 3.13 "mistral-vibe==${VIBE_VERSION}" \
+  && vibe-acp --version
+
 WORKDIR /app
 COPY --from=build /app/build ./build
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./
 COPY hook.cjs install.cjs statusline-tap.sh ./
+COPY scripts/vibe-login.mjs ./scripts/
 COPY mcp ./mcp
 COPY pi-package ./pi-package
 # Extensions load at runtime from here, and their pages compile on the server (server/ext with

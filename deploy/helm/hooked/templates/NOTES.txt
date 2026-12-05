@@ -3,6 +3,7 @@ Keep it behind your own access control.
 
 1. Sign in from the dashboard, top right → Accounts: Claude, and pi's providers (Mistral…).
    Or: kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "hooked.fullname" . }} -- claude, then /login.
+   Mistral Vibe: kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "hooked.fullname" . }} -- node /app/scripts/vibe-login.mjs
    Everything stays on the volume.
 
 2. Open it:
