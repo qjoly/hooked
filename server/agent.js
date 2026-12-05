@@ -1901,6 +1901,8 @@ function forkDriven(id, opts, cb) {
   }
   Promise.resolve().then(() => engine.driver.fork(id, { ...opts, providerConfig: pconf, source: src }, {
     setLive: (st) => { live.set(st.id, st); },
+    // The source's live entry, for a driver that forks on the running agent.
+    liveSession: (sid) => agentSession(sid),
     persistLaunch: (sid, m, e) => persistLaunch(sid, m, e),
     emit: (st, now) => emitAgent(st.id, () => streamSnapshot(st), now),
     profileOf: profileOfSession,

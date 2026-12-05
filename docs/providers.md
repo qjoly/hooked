@@ -159,8 +159,21 @@ What hooked uses from the protocol:
 - `initialize` (the client advertises no `fs` / `terminal` capability: agents use their own tools;
   it does advertise form `elicitation`, without which Vibe disables its ask-the-user tool);
 - `session/new` and `session/load` (resume, when the agent advertises `loadSession`);
-- `session/prompt` and the `session/cancel` notification;
-- `session/set_mode`, `session/set_model` and `session/set_config_option` (model, thought level, mode);
+- `session/prompt` and the `session/cancel` notification. Composer attachments become content
+  blocks: pasted images (hooked's images folder) are `image` blocks when the agent advertises
+  `promptCapabilities.image`, uploaded files `resource_link` blocks (`file://` URI, name, type,
+  size). Only files from those two folders are read; the journal keeps the message as typed;
+- `session/set_mode`, `session/set_model` and `session/set_config_option` (model, thought level,
+  mode). A model or effort is matched against the values the agent advertises (by value, then by
+  name, case-insensitive); one it does not offer is an error, at launch a line in the conversation.
+  Mistral Vibe saves a model switch as its own default (`active_model` in `~/.vibe/config.toml`);
+- `session/fork` (`sessionCapabilities.fork`), on the source's live process or on one that loads
+  it; the fork is closed there and resumed in its own process, its journal starting as a copy;
+- `session/list` (`sessionCapabilities.list`), refreshed in the background every 10 min: sessions
+  hooked has no journal for are listed as stubs, and the first resume journals the agent's replay;
+- `session/delete` (or Vibe's `_session/delete`, else `session/close`) for the throwaway session
+  that learns the launch options. hooked's trash never deletes in the agent: a restored session
+  must stay resumable;
 - `session/update` notifications: message and thought chunks, tool calls and their updates (diffs
   become inline diffs), `plan` (becomes the Tasks card), available commands (the « / » palette),
   session title, usage (`usage_update` and the prompt result's `usage` are session totals: the
@@ -174,9 +187,18 @@ What hooked uses from the protocol:
   `initialize` sets it in `clientCapabilities._meta`, hands back a link; its `complete` is retried
   while Mistral rate-limits Vibe's polling), `logout` when advertised, and Vibe's `_auth/status` /
   `_auth/signOut` extensions. A `session/new` refused with -32000 (authentication required) asks
-  the user to sign in from Accounts.
+  the user to sign in from Accounts;
+- extension notifications (`_…`) that carry a sentence (`message` / `detail` / `text`), such as
+  Vibe's `_session/retrying`, show as the session's activity until the next update.
 
-Tool calls are journaled under the agent's own tool name (`_meta.tool_name`), else their ACP kind.
+Capabilities follow what `initialize` last advertised (cached with the options): `resume` ←
+`loadSession`, `images` ← `promptCapabilities.image`, `fork` ← `sessionCapabilities.fork`
+(`forkAtMessage` stays off: ACP's fork has no message to cut at). A provider's `capabilities` win.
+
+Tool calls are journaled under the agent's own tool name (`_meta.tool_name`), else their ACP kind,
+with `_meta` and a small structured `rawOutput`. The user records keep the agent's `messageId`.
+Sub-agents and background processes come from Mistral Vibe's tool-call `_meta` (`effect_kind`
+`subagent` / `process`), read in `server/engines/acpVibe.js`; other agents report none.
 Auto-compact sends `/compact` only to an agent that advertised that command. Without a `modes`
 mapping, hooked's `auto` prefers a "smart" mode over plain auto-approval.
 
@@ -187,8 +209,10 @@ on its tool calls). hooked's own MCP server is handed to every ACP session
 (`mcpServers` of `session/new`, with `HOOKED_LAUNCH_KEY`), so `start_session`, `show_panel`,
 `archive_this_session`… work from these agents too.
 
-The model, effort and mode pickers of an ACP provider are learnt from the agent's last live session
-(cached next to its journals). Before the first launch, only `defaultModel` shows.
+The model, effort and mode pickers of an ACP provider are learnt from the agent (cached next to its
+journals, effort levels per model as the agent reports them after a switch). With nothing cached
+yet, hooked opens a throwaway session in a temporary folder in the background, reads them, and
+removes it; until then only `defaultModel` shows.
 
 ## External engines
 
@@ -287,7 +311,7 @@ feature (an empty list, a hidden control).
 | `kill(st)` | resolves once the agent's process is gone (a restart waits for it, 5 s at most) |
 | `reportsEnd` | `true` when the driver emits `session:end` itself |
 | `setMode(st, mode)`, `setConfig(st, { model, effort, force })` | live switches; `setConfig` may resolve to `{ held }` to ask the user to confirm (`force`) |
-| `fork(id, opts, ctx)` | writes a branch, resolves to `{ sessionId, cwd, launch?, discard? }`: hooked resumes it with `launch`'s extra options and calls `discard()` if that fails |
+| `fork(id, opts, ctx)` | writes a branch, resolves to `{ sessionId, cwd, launch?, discard? }`: hooked resumes it with `launch`'s extra options and calls `discard()` if that fails; `ctx.liveSession(id)` is the source's live entry, if any |
 | `sideFork(st, opts)`, `canSideFork(st)` | one prompt on a throwaway fork (`{ text, costUsd, turns, isError }`) |
 | `compact(st)` | a promise for the end of the compaction, or null when it cannot |
 | `answerQuestion(st, ask, { selections, answers })` | a question card's answer |

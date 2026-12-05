@@ -16,6 +16,12 @@
  * `browser-auth-delegated` when the client asks for it (not with $FAKE_ACP_NO_DELEGATED), a first `complete` failing with Vibe's
  * POLL_FAILED text, `_auth/status`, `_auth/signOut`, `logout` (advertised with $FAKE_ACP_LOGOUT),
  * and session/new refused with -32000 while signed out.
+ * With $FAKE_ACP_RICH it also advertises images, embedded context and session list / fork / close,
+ * echoes each prompt as a user_message_chunk with its own messageId, lists one session started
+ * elsewhere, forks, answers Vibe's `_session/delete`, and gives model "smart" its own thinking levels
+ * (sent again as config_option_update). Prompts "subagent", "process", "retry" and "attachments"
+ * send Vibe-shaped sub-agent and background-process tool calls, a `_session/retrying` notice, and the
+ * block types received.
  */
 const fs = require('fs');
 const LOG = process.env.FAKE_ACP_LOG || null;
@@ -70,6 +76,17 @@ const CONFIG = [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'fast', options: [{ value: 'fast', name: 'Fast' }, { value: 'smart', name: 'Smart' }] },
   { id: 'thought', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
 ];
+const RICH = !!process.env.FAKE_ACP_RICH;
+let nextFork = 1;
+let nextMsg = 1;
+const configFor = () => {
+  const model = CONFIG[0].currentValue;
+  if (!RICH) return CONFIG;
+  const levels = model === 'smart' ? ['low', 'high', 'max'] : ['low', 'high'];
+  CONFIG[1].options = levels.map((v) => ({ value: v, name: v[0].toUpperCase() + v.slice(1) }));
+  if (!levels.includes(CONFIG[1].currentValue)) CONFIG[1].currentValue = levels[0];
+  return CONFIG;
+};
 const MODES = { currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'yolo', name: 'Bypass permissions' }, { id: 'plan', name: 'Plan' }, { id: 'smart-approve', name: 'Smart approve' }] };
 
 function request(method, params) {
@@ -81,7 +98,29 @@ function request(method, params) {
 async function runPrompt(m) {
   const sid = m.params.sessionId;
   const text = (m.params.prompt || []).map((b) => b.text || '').join('');
+  if (RICH) update(sid, { sessionUpdate: 'user_message_chunk', messageId: 'msg-' + nextMsg++, content: { type: 'text', text } });
   if (text.includes('slow')) { slowPrompt = { id: m.id, sessionId: sid }; return; }
+  if (text.includes('attachments')) return endWith(m, JSON.stringify((m.params.prompt || []).map((b) => b.type)));
+  if (text.includes('subagent')) {
+    const meta = { tool_name: 'task', effect_kind: 'subagent', agent: 'explore', task: 'Find the config\nthen report' };
+    update(sid, { sessionUpdate: 'tool_call', toolCallId: 'sa1', title: 'explore', kind: 'think', status: 'in_progress', rawInput: { agent: 'explore', task: meta.task }, _meta: meta });
+    update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'sa1', status: 'completed', _meta: { ...meta, child_session_id: 'child-1', turn_count: 3, response: 'Found it in a.toml' } });
+    return endWith(m, 'delegated');
+  }
+  if (text.includes('process')) {
+    const meta = (name) => ({ tool_name: name, effect_kind: 'process' });
+    update(sid, { sessionUpdate: 'tool_call', toolCallId: 'p1', title: 'Starting npm run dev', kind: 'execute', status: 'in_progress', rawInput: { command: 'npm run dev' }, _meta: meta('process.start') });
+    update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'p1', status: 'completed', rawOutput: { toolName: 'process.start', processId: 'process-aa-01', status: 'running' }, _meta: meta('process.start') });
+    update(sid, { sessionUpdate: 'tool_call', toolCallId: 'p2', title: 'Starting sleep 5', kind: 'execute', status: 'in_progress', rawInput: { command: 'sleep 5' }, _meta: meta('process.start') });
+    update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'p2', status: 'completed', rawOutput: { toolName: 'process.start', processId: 'process-bb-02', status: 'running' }, _meta: meta('process.start') });
+    update(sid, { sessionUpdate: 'tool_call', toolCallId: 'p3', title: 'Stopping process bb-02', kind: 'execute', status: 'in_progress', rawInput: { processId: 'process-bb-02' }, _meta: meta('process.stop') });
+    update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'p3', status: 'completed', rawOutput: { toolName: 'process.stop', processId: 'process-bb-02', status: 'stopped', exitCode: 143 }, _meta: meta('process.stop') });
+    return endWith(m, 'started');
+  }
+  if (text.includes('retry')) {
+    send({ jsonrpc: '2.0', method: '_session/retrying', params: { sessionId: sid, category: 'rate_limit', detail: 'Rate limited, retrying in 2s' } });
+    return setTimeout(() => endWith(m, 'after retry'), Number(process.env.FAKE_ACP_RETRY_MS || 300));
+  }
   if (text === '/compact') {
     update(sid, { sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Compacting conversation history...', kind: 'other', status: 'in_progress' });
     update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' });
@@ -152,7 +191,10 @@ function handle(m) {
     case 'initialize': {
       const delegated = !!(m.params && m.params.clientCapabilities && m.params.clientCapabilities._meta && m.params.clientCapabilities._meta[DELEGATED]);
       const authMethods = AUTH ? [{ id: 'browser-auth', name: 'Sign in with Mistral' }, ...(delegated && !process.env.FAKE_ACP_NO_DELEGATED ? [{ id: DELEGATED, name: 'Sign in with Mistral (delegated)' }] : [])] : [];
-      const agentCapabilities = { loadSession: true, ...(process.env.FAKE_ACP_LOGOUT ? { auth: { logout: {} } } : {}) };
+      const agentCapabilities = {
+        loadSession: true, ...(process.env.FAKE_ACP_LOGOUT ? { auth: { logout: {} } } : {}),
+        ...(RICH ? { promptCapabilities: { image: true, audio: false, embeddedContext: true }, sessionCapabilities: { list: {}, fork: {}, close: {} } } : {}),
+      };
       return reply({ protocolVersion: 1, agentCapabilities, agentInfo: { name: 'fake-agent', title: 'Fake Agent', version: '0.1' }, authMethods });
     }
     case 'authenticate':
@@ -167,18 +209,28 @@ function handle(m) {
       return reply({});
     case 'session/new':
       if (AUTH && !signedIn()) return fail(-32000, 'Missing API key for mistral provider.');
-      return reply({ sessionId: 'acp-sess-' + nextSession++, modes: MODES, configOptions: CONFIG });
+      return reply({ sessionId: 'acp-sess-' + nextSession++, modes: MODES, configOptions: configFor() });
     case 'session/load':
-      update(m.params.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'replayed prompt' } });
+      update(m.params.sessionId, { sessionUpdate: 'user_message_chunk', messageId: 'imported-1', content: { type: 'text', text: 'replayed prompt' } });
       update(m.params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'replayed answer' } });
       // As if the agent had kept the session's last mode.
-      return reply({ modes: { ...MODES, currentModeId: 'yolo' }, configOptions: CONFIG });
+      return reply({ modes: { ...MODES, currentModeId: 'yolo' }, configOptions: configFor() });
+    case 'session/list':
+      return reply({ sessions: [{ sessionId: 'ext-1', cwd: process.env.FAKE_ACP_LIST_CWD || '/tmp', title: 'Started elsewhere', updatedAt: '2026-01-02T03:04:05Z' }] });
+    case 'session/fork':
+      return reply({ sessionId: 'acp-fork-' + nextFork++, modes: MODES, configOptions: configFor() });
+    case 'session/close':
+      return reply({});
+    case '_session/delete':
+      if (!RICH) return fail(-32601, 'Method not found: _session/delete');
+      return reply({});
     case 'session/set_mode':
       return reply({});
     case 'session/set_config_option': {
       const opt = CONFIG.find((o) => o.id === m.params.configId);
       if (opt) opt.currentValue = m.params.value;
-      return reply({ configOptions: CONFIG });
+      if (RICH && m.params.configId === 'model') update(m.params.sessionId, { sessionUpdate: 'config_option_update', configOptions: configFor() });
+      return reply({ configOptions: configFor() });
     }
     case 'session/prompt':
       runPrompt(m);

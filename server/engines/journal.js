@@ -6,12 +6,13 @@
  * search and the trash without writing any parser of its own.
  *
  * Layout: <root>/<providerId>/<sessionId>.jsonl — append-only, one JSON record per line:
- *   {t:'session', v:1, id, provider, engine, cwd, ts, title?, model?, agent?}   (first line)
+ *   {t:'session', v:1, id, provider, engine, cwd, ts, title?, model?, agent?, forkedFrom?}   (first line)
  *   {t:'user', ts, id, text}
+ *   {t:'user_id', ts, id, agentId}        the agent's own id of a user record (ACP messageId)
  *   {t:'text', ts, text}                    assistant prose (one record per flushed segment)
  *   {t:'thinking', ts, text}
  *   {t:'tool', ts, id, name, title?, kind?, input?, status, meta?}
- *   {t:'tool_update', ts, id, status?, output?, error?, input?, title?, name?, meta?, diffs?}
+ *   {t:'tool_update', ts, id, status?, output?, rawOutput?, error?, input?, title?, name?, meta?, diffs?}
  *   {t:'todos', ts, todos:[{content, status, priority?}]}
  *   {t:'usage', ts, input?, output?, cacheRead?, cacheWrite?, cost?, contextTokens?, contextWindow?}   one request
  *   {t:'usage_total', ts, (same fields)}    the session's running totals so far (ACP): latest wins
@@ -51,7 +52,7 @@ function journalFile(providerId, sessionId, root = journalRoot()) {
 class JournalWriter {
   constructor(file, header) {
     this.file = file;
-    this.buf = { text: '', thinking: '' };
+    this.buf = { text: '', thinking: '', user: null };
     this.paused = false; // true while an agent replays history (ACP session/load): nothing recorded
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (!statSafe(file)) this._append({ t: 'session', v: 1, ts: new Date().toISOString(), ...header });
@@ -63,6 +64,11 @@ class JournalWriter {
   }
 
   _flush(kind) {
+    if (!kind && this.buf.user) {
+      const u = this.buf.user;
+      this.buf.user = null;
+      this._append({ t: 'user', ts: u.ts, id: u.id, text: u.text });
+    }
     for (const k of kind ? [kind] : ['thinking', 'text']) {
       const v = this.buf[k];
       if (v && v.trim()) this._append({ t: k, ts: new Date().toISOString(), text: v });
@@ -72,8 +78,19 @@ class JournalWriter {
 
   user(text, id = null) {
     this.flush();
-    this._append({ t: 'user', ts: new Date().toISOString(), id: id || 'u' + Date.now().toString(36), text: String(text || '') });
+    const uid = id || 'u' + Date.now().toString(36);
+    this._append({ t: 'user', ts: new Date().toISOString(), id: uid, text: String(text || '') });
+    return uid;
   }
+  // A user message replayed in chunks (ACP session/load): one record per message id.
+  userChunk(delta, id = null) {
+    if (this.paused) return;
+    const u = this.buf.user;
+    if (u && (!id || u.id === id)) { u.text += delta; return; }
+    this.flush();
+    this.buf.user = { ts: new Date().toISOString(), id: id || 'u' + Date.now().toString(36), text: String(delta || '') };
+  }
+  userId(id, agentId) { if (id && agentId && id !== agentId) this._append({ t: 'user_id', ts: new Date().toISOString(), id, agentId }); }
   text(delta) { if (this.paused) return; this.buf.text += delta; if (this.buf.text.length > 16000) this._flush('text'); }
   thinking(delta) { if (this.paused) return; this.buf.thinking += delta; if (this.buf.thinking.length > 16000) this._flush('thinking'); }
   tool(rec) { this.flush(); this._append({ t: 'tool', ts: new Date().toISOString(), status: 'running', ...rec }); }
@@ -126,12 +143,19 @@ function mergedTools(records) {
     if (r.t === 'tool' && r.id) byId.set(r.id, { ...r });
     else if (r.t === 'tool_update' && r.id) {
       const cur = byId.get(r.id) || { t: 'tool', id: r.id, name: r.title || 'tool', ts: r.ts };
-      for (const k of ['status', 'output', 'error', 'input', 'title', 'diffs', 'name', 'meta']) if (r[k] !== undefined) cur[k] = r[k];
+      for (const k of ['status', 'output', 'rawOutput', 'error', 'input', 'title', 'diffs', 'name', 'meta']) if (r[k] !== undefined) cur[k] = r[k];
       cur.endTs = r.ts;
       byId.set(r.id, cur);
     }
   }
   return byId;
+}
+
+// Journal user id -> the agent's own id, from `user_id` records (latest wins).
+function agentUserIds(records) {
+  const m = new Map();
+  for (const r of records) if (r.t === 'user_id' && r.id && r.agentId) m.set(r.id, r.agentId);
+  return m;
 }
 
 function toolDiff(tool) {
@@ -262,6 +286,7 @@ function journalConversation(file) {
   const read = readJournal(file);
   if (!read) return [];
   const tools = mergedTools(read.records);
+  const agentIds = agentUserIds(read.records);
   const msgs = [];
   let cur = null;
   const assistant = (ts) => {
@@ -276,7 +301,7 @@ function journalConversation(file) {
       cur = null;
       const text = String(r.text || '');
       if (!text.trim()) continue;
-      msgs.push({ role: 'user', ts: r.ts, text: text.slice(0, 200000), tools: [], parts: [{ type: 'text', text }], forkUuid: r.id || undefined });
+      msgs.push({ role: 'user', ts: r.ts, text: text.slice(0, 200000), tools: [], parts: [{ type: 'text', text }], forkUuid: agentIds.get(r.id) || r.id || undefined });
     } else if (r.t === 'text' && r.text) {
       const a = assistant(r.ts);
       a.text += (a.text ? '\n' : '') + r.text;
@@ -348,7 +373,8 @@ function journalToolDetail(file, toolId) {
 function journalMessageText(file, id) {
   const read = readJournal(file);
   if (!read) return null;
-  const r = read.records.find((x) => x.t === 'user' && x.id === id);
+  const agentIds = agentUserIds(read.records);
+  const r = read.records.find((x) => x.t === 'user' && (x.id === id || agentIds.get(x.id) === id));
   return r ? String(r.text || '') : null;
 }
 
@@ -448,6 +474,87 @@ function journalToolCall(file, toolId) {
   return m ? { name: m.name || 'tool', input: m.input && typeof m.input === 'object' ? m.input : {}, result: m.output != null ? String(m.output) : null } : null;
 }
 
+const msBetween = (a, b) => { const x = Date.parse(a || ''), y = Date.parse(b || ''); return Number.isFinite(x) && Number.isFinite(y) ? Math.max(0, y - x) : null; };
+
+// Sub-agent calls in the shape of server/subagents.js. `extract(tool)` recognises one and returns
+// { agent, task, childSessionId, turns, response }, or null.
+function journalSubagents(file, extract) {
+  const read = typeof extract === 'function' ? readJournal(file) : null;
+  if (!read) return [];
+  const out = [];
+  for (const m of mergedTools(read.records).values()) {
+    const sa = extract(m);
+    if (!sa) continue;
+    const done = statusOf(m.status) !== 'running';
+    const task = sa.task || m.title || '';
+    out.push({
+      id: m.id, agentId: null, type: sa.agent, description: task.split('\n')[0].slice(0, 200), prompt: task.slice(0, 12000),
+      result: done ? String(sa.response || m.output || '').slice(0, 12000) : null, ts: m.ts || null,
+      model: null, totalTokens: null, toolUses: null, turns: sa.turns, durationMs: done ? msBetween(m.ts, m.endTs) : null, cost: null,
+      childSessionId: sa.childSessionId, running: !done,
+    });
+  }
+  return out;
+}
+
+// Background processes in the shape of server/background.js. `extract(tool)` recognises a process
+// call and returns { action: 'start'|'stop'|…, processId, command, status, exitCode }, or null.
+const PROC_DONE = /^(exited|completed|stopped|killed|failed|finished|done)$/i;
+function journalBackgroundJobs(file, extract) {
+  const read = typeof extract === 'function' ? readJournal(file) : null;
+  if (!read) return { jobs: [], active: [] };
+  const byProc = new Map();
+  const jobs = [];
+  for (const m of mergedTools(read.records).values()) {
+    const p = extract(m);
+    if (!p) continue;
+    const ts = m.endTs || m.ts || null;
+    if (p.action === 'start') {
+      const failed = statusOf(m.status) === 'error';
+      const j = {
+        kind: 'bash', toolUseId: m.id, taskId: p.processId, command: String(p.command || '').slice(0, 2000), description: '',
+        startTs: m.ts || null, done: failed, doneReason: failed ? 'failed' : null, doneAt: failed ? ts : null, exitCode: null, outputPath: null,
+      };
+      jobs.push(j);
+      if (p.processId) byProc.set(p.processId, j);
+      continue;
+    }
+    const j = p.processId && byProc.get(p.processId);
+    if (!j || j.done) continue;
+    if (p.action === 'stop' && statusOf(m.status) === 'done') Object.assign(j, { done: true, doneReason: 'stopped', doneAt: ts, exitCode: p.exitCode });
+    else if (p.status && PROC_DONE.test(p.status)) Object.assign(j, { done: true, doneReason: p.status.toLowerCase(), doneAt: ts, exitCode: p.exitCode });
+  }
+  return { jobs, active: jobs.filter((j) => !j.done) };
+}
+
+// The journal's user record ids, in order, with the agent's id when one was recorded.
+function journalUserIds(file) {
+  const read = readJournal(file);
+  if (!read) return [];
+  const agentIds = agentUserIds(read.records);
+  return read.records.filter((r) => r.t === 'user').map((r) => ({ id: r.id, agentId: agentIds.get(r.id) || null }));
+}
+
+// A fork's journal: the source's records (up to the end of the turn of user message `untilId`
+// when given) under a new header. Returns the new file, or null.
+function journalCopy(file, providerId, newId, { untilId = null, header = {} } = {}, root = journalRoot()) {
+  const read = readJournal(file);
+  const to = journalFile(providerId, newId, root);
+  if (!read || !to || statSafe(to)) return null;
+  let recs = read.records;
+  if (untilId) {
+    const agentIds = agentUserIds(recs);
+    const at = recs.findIndex((r) => r.t === 'user' && (r.id === untilId || agentIds.get(r.id) === untilId));
+    if (at < 0) return null;
+    const next = recs.findIndex((r, i) => i > at && r.t === 'user');
+    if (next >= 0) recs = recs.slice(0, next);
+  }
+  const head = { ...read.header, ...header, id: newId, provider: providerId, ts: new Date().toISOString() };
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, [head, ...recs].map((r) => JSON.stringify(r)).join('\n') + '\n', { flag: 'wx' });
+  return to;
+}
+
 // Trash: rename to .trashed (out of the scan), and back.
 function journalSetArchived(file, archived) {
   try {
@@ -508,5 +615,5 @@ export {
   journalRoot, journalFile, openJournal, readJournal, scanJournal, summarize as summarizeJournal,
   journalConversation, journalTrace, journalToolDetail, journalMessageText, journalTodos,
   journalContext, journalToolPaths, journalScreenshots, journalFileOps, journalToolCall, journalSetArchived,
-  findTrashedJournal, journalListTrashed, journalRestore, JournalWriter,
+  journalSubagents, journalBackgroundJobs, journalUserIds, journalCopy, findTrashedJournal, journalListTrashed, journalRestore, JournalWriter,
 };

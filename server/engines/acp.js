@@ -6,7 +6,8 @@
  *
  * Protocol used:
  *   client → agent : initialize, session/new, session/load, session/prompt, session/cancel (notif.),
- *                    session/set_mode, session/set_model, session/set_config_option
+ *                    session/set_mode, session/set_model, session/set_config_option, session/fork,
+ *                    session/list, session/close, session/delete
  *   agent → client : session/update notifications (message/thought chunks, tool_call(_update), plan,
  *                    available_commands_update, current_mode_update, config_option_update,
  *                    session_info_update, usage_update) and requests: session/request_permission
@@ -26,14 +27,20 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { providerEnv, modelMatches } from '../providerConfig.js';
+import { blankSummary } from '../transcript.js';
+import { IMAGES_DIR } from '../images.js';
+import { UPLOADS_DIR, uploadContentType } from '../uploads.js';
 import { toolSignature } from '../../src/lib/loopGuard.js';
 import { suggestFollowup, followupsOn } from '../followup.js';
 import {
   openJournal, journalFile, journalRoot, scanJournal, journalConversation, journalTrace, journalToolDetail,
   journalMessageText, journalTodos, journalContext, journalToolPaths, journalSetArchived,
   journalScreenshots, journalFileOps, journalToolCall, journalListTrashed, journalRestore,
+  journalSubagents, journalBackgroundJobs, journalUserIds, journalCopy, findTrashedJournal, readJournal,
 } from './journal.js';
+import { vibeSubagent, vibeProcess, vibeDeleteSession } from './acpVibe.js';
 import { AcpClient, ACP_DEFER, commandOf } from './acpClient.js';
 import { acpAccounts } from '../acpAccounts.js';
 
@@ -60,6 +67,12 @@ function toolContent(content) {
     else if (c.type === 'diff' && c.path) diffs.push({ path: c.path, oldText: c.oldText ?? null, newText: c.newText ?? '' });
   }
   return { output: output || null, diffs };
+}
+
+// A structured tool result small enough to journal as is.
+function rawObject(raw) {
+  if (!raw || typeof raw !== 'object') return false;
+  try { return JSON.stringify(raw).length <= 4000; } catch (_) { return false; }
 }
 
 function rawOutputText(raw) {
@@ -102,6 +115,29 @@ function configOption(st, category, idRe) {
   const opts = Array.isArray(st.acpConfigOptions) ? st.acpConfigOptions : [];
   return opts.find((o) => o && (o.category === category || (idRe && idRe.test(String(o.id || ''))))) || null;
 }
+const EFFORT_RE = /thought|thinking|effort|reasoning/i;
+
+// A select option's choices, groups flattened.
+function selectChoices(opt) {
+  return (opt && Array.isArray(opt.options) ? opt.options : []).flatMap((o) => (o && Array.isArray(o.options) ? o.options : [o])).filter((o) => o && o.value != null);
+}
+
+// The advertised value matching `wanted` (by value, then by name or description, case-insensitive), or null.
+function matchChoice(choices, wanted) {
+  const w = String(wanted).toLowerCase();
+  const hit = choices.find((c) => String(c.value) === String(wanted))
+    || choices.find((c) => String(c.value).toLowerCase() === w)
+    || choices.find((c) => String(c.name || '').toLowerCase() === w)
+    || choices.find((c) => String(c.description || '').toLowerCase() === w);
+  return hit ? String(hit.value) : null;
+}
+
+function resolveChoice(choices, wanted, what) {
+  if (!choices.length) return String(wanted);
+  const v = matchChoice(choices, wanted);
+  if (v == null) throw err400(`${what} "${wanted}" is not available for this agent (available: ${choices.map((c) => c.value).join(', ')})`);
+  return v;
+}
 
 // What a session/new (or load) response says about models, modes and config options.
 function absorbSessionSetup(st, r) {
@@ -125,24 +161,63 @@ function absorbSessionSetup(st, r) {
 function optionsFile(providerId) {
   return path.join(journalRoot(), providerId, '.options.json');
 }
+// Also keeps what `initialize` advertised (capabilities, sign-in methods) and the effort levels
+// seen per model: the levels follow the model (Vibe resends them after a model switch).
 function rememberOptions(st) {
   const providerId = st.provider;
   if (!providerId) return;
-  const effortOpt = configOption(st, 'thought_level', /thought|thinking|effort|reasoning/i);
+  const prev = readOptionsCache(providerId) || {};
+  const effortOpt = configOption(st, 'thought_level', EFFORT_RE);
   const modelOpt = configOption(st, 'model', /^model$/i);
-  const models = modelOpt && Array.isArray(modelOpt.options)
-    ? modelOpt.options.map((o) => ({ id: String(o.value), name: o.name || String(o.value) }))
-    : (st.acpModels || []);
+  const models = modelOpt
+    ? selectChoices(modelOpt).map((o) => ({ id: String(o.value), name: o.name || String(o.value) }))
+    : (st.acpModels || prev.models || []);
+  const efforts = effortOpt ? selectChoices(effortOpt).map((o) => String(o.value)) : (st.acpConfigOptions ? [] : prev.efforts || []);
+  const current = modelOpt && modelOpt.currentValue != null ? String(modelOpt.currentValue) : null;
+  const effortsByModel = { ...(prev.effortsByModel || {}) };
+  if (current && effortOpt) effortsByModel[current] = efforts;
   const out = {
     at: new Date().toISOString(),
     models,
-    efforts: effortOpt && Array.isArray(effortOpt.options) ? effortOpt.options.map((o) => String(o.value)) : [],
-    modes: st.acpModes || [],
+    efforts,
+    effortsByModel,
+    modes: st.acpModes || prev.modes || [],
+    agentCapabilities: st.acpCaps || prev.agentCapabilities || null,
+    authMethods: st.acpAuthMethods || prev.authMethods || [],
+    agent: st.acpAgent || prev.agent || null,
   };
   try {
     fs.mkdirSync(path.dirname(optionsFile(providerId)), { recursive: true });
     fs.writeFileSync(optionsFile(providerId), JSON.stringify(out));
   } catch (_) { /* best effort */ }
+}
+
+function readOptionsCache(providerId) {
+  try { return JSON.parse(fs.readFileSync(optionsFile(providerId), 'utf8')); } catch (_) { return null; }
+}
+
+// `agentCapabilities` the agent last advertised, memoised on the cache file's mtime.
+const capsMemo = new Map();
+function cachedAgentCaps(providerId) {
+  let mtime;
+  try { mtime = fs.statSync(optionsFile(providerId)).mtimeMs; } catch (_) { return null; }
+  const c = capsMemo.get(providerId);
+  if (c && c.mtime === mtime) return c.caps;
+  const caps = (readOptionsCache(providerId) || {}).agentCapabilities || null;
+  capsMemo.set(providerId, { mtime, caps });
+  return caps;
+}
+
+const sessionCap = (caps, name) => !!(caps && caps.sessionCapabilities && caps.sessionCapabilities[name]);
+
+// hooked capabilities that follow what the agent advertises.
+function capsFromAgent(a) {
+  return {
+    resume: !!a.loadSession,
+    images: !!(a.promptCapabilities && a.promptCapabilities.image),
+    // ACP's session/fork copies the whole session: no message to cut at.
+    fork: sessionCap(a, 'fork'),
+  };
 }
 
 // ACP stdio MCP server entry from hooked's { command, args, env } shape.
@@ -257,9 +332,31 @@ function handleAgentRequest(st, client, reqId, method, params) {
   return { __error: { code: -32601, message: `method not supported by hooked: ${method}` } };
 }
 
+// An extension notification (`_…`) that carries a sentence for the user: { label, text }, or null.
+function extNotice(method, params) {
+  if (!/^_/.test(method) || !params || typeof params !== 'object') return null;
+  const text = ['message', 'detail', 'text', 'reason'].map((k) => params[k]).find((v) => typeof v === 'string' && v.trim());
+  if (!text) return null;
+  const verb = method.slice(method.lastIndexOf('/') + 1).replace(/^_+/, '');
+  const cat = typeof params.category === 'string' ? params.category.replace(/[_-]+/g, ' ') : '';
+  return { label: [verb, cat].filter(Boolean).join(': '), text: text.trim().slice(0, 200) };
+}
+
 // ── session/update → live registry state + journal ──────────────────────────────────────────────
 function handleUpdate(st, method, params) {
-  if (method !== 'session/update') return;
+  // Another session of the same process (a fork being created) is not this one.
+  if (params && params.sessionId && st.acpSessionId && params.sessionId !== st.acpSessionId) return;
+  if (method !== 'session/update') {
+    const n = extNotice(method, params);
+    if (n) {
+      st.activity = `${n.label} — ${n.text}`.slice(0, 200);
+      st._extActivity = true;
+      if (st._emit) st._emit();
+    }
+    return;
+  }
+  // An extension notice lasts until the agent sends anything else.
+  if (st._extActivity) { st._extActivity = false; st.activity = null; }
   const u = params.update || {};
   const kind = u.sessionUpdate;
   const j = st.acpJournal;
@@ -286,9 +383,21 @@ function handleUpdate(st, method, params) {
       dirty = true;
       break;
     }
-    case 'user_message_chunk':
-      // Echo of our own prompt (or replay during session/load): recorded by prompt() already.
+    case 'user_message_chunk': {
+      // Our own prompt's echo (journaled by prompt()) or a session/load replay. The agent's id of
+      // the message is kept, so ids handed back to it (fork at a message) are its own.
+      const mid = typeof u.messageId === 'string' ? u.messageId : null;
+      if (!st.acpReplaying) {
+        if (j && mid && st._userIdPending) { j.userId(st._userIdPending, mid); st._userIdPending = null; }
+      } else if (j && !j.paused) {
+        const text = textOfBlock(u.content);
+        if (text) j.userChunk(text, mid);
+      } else if (mid) {
+        const ids = (st._replayUserIds ??= []);
+        if (ids.at(-1) !== mid) ids.push(mid);
+      }
       break;
+    }
     case 'tool_call': {
       st.busy = true;
       if (!st.pendingAsk) st.sdkState = 'running';
@@ -303,7 +412,7 @@ function handleUpdate(st, method, params) {
       st.stream = st.stream || { text: '', thinking: '', tool: null };
       st.stream.tool = String(title).slice(0, 80);
       const { output, diffs } = toolContent(u.content);
-      if (j) j.tool({ id, name, title, kind: u.kind || null, input: raw, status: u.status || 'pending', ...(meta ? { meta } : {}), ...(output ? { output } : {}), ...(diffs.length ? { diffs } : {}) });
+      if (j) j.tool({ id, name, title, kind: u.kind || null, input: raw, status: u.status || 'pending', ...(meta ? { meta } : {}), ...(output ? { output } : {}), ...(rawObject(u.rawOutput) ? { rawOutput: u.rawOutput } : {}), ...(diffs.length ? { diffs } : {}) });
       noteToolEnd(st, id, u.status);
       dirty = true;
       break;
@@ -318,6 +427,7 @@ function handleUpdate(st, method, params) {
           id,
           ...(u.status ? { status: u.status } : {}),
           ...(out != null ? { output: out } : {}),
+          ...(rawObject(u.rawOutput) ? { rawOutput: u.rawOutput } : {}),
           ...(u.status === 'failed' ? { error: true } : {}),
           ...(u.rawInput && typeof u.rawInput === 'object' ? { input: u.rawInput } : {}),
           ...(u.title ? { title: u.title } : {}),
@@ -354,7 +464,12 @@ function handleUpdate(st, method, params) {
       break;
     case 'config_option_update':
     case 'config_options_update':
-      if (Array.isArray(u.configOptions)) { st.acpConfigOptions = u.configOptions; absorbSessionSetup(st, { configOptions: u.configOptions }); }
+      if (Array.isArray(u.configOptions)) {
+        st.acpConfigOptions = u.configOptions;
+        absorbSessionSetup(st, { configOptions: u.configOptions });
+        // The effort levels may have followed a model switch.
+        if (!st.acpReplaying) rememberOptions(st);
+      }
       dirty = true;
       break;
     case 'session_info_update':
@@ -398,8 +513,58 @@ function noteToolEnd(st, id, status) {
 const lastCommands = new Map();
 
 // ── Driver ──────────────────────────────────────────────────────────────────────────────────────
-function promptBlocks(text) {
-  return [{ type: 'text', text }];
+// Composer attachments → content blocks: image paths (hooked's images dir) become image blocks
+// when the agent takes images, "Attached file:" lines (hooked's uploads) become resource links
+// (ACP baseline), or images. Only files inside those two dirs are read; anything else stays text.
+const ATTACHED_RE = /^Attached file: (\/.+?)[ \t]*$/gm;
+const IMAGE_PATH_RE = /(^|\s)(\/[^\s]*\/images\/[^\s]+\.(?:png|jpe?g|gif|webp))(?=\s|$)[ \t]?/gi;
+const IMAGE_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+
+function realInside(p, dir) {
+  try {
+    const base = fs.realpathSync(dir);
+    const real = fs.realpathSync(p);
+    return real.startsWith(base + path.sep) ? real : null;
+  } catch (_) { return null; }
+}
+
+function attachmentBlock(p, dir, { image }) {
+  const real = realInside(p, dir);
+  let stat;
+  try { stat = real && fs.statSync(real); } catch (_) { stat = null; }
+  if (!stat || !stat.isFile()) return null;
+  const uri = pathToFileURL(real).href;
+  const imageMime = IMAGE_MIME[path.extname(real).toLowerCase()];
+  if (image && imageMime && stat.size <= MAX_IMAGE_BYTES) {
+    try { return { type: 'image', mimeType: imageMime, data: fs.readFileSync(real).toString('base64'), uri }; } catch (_) { return null; }
+  }
+  const mimeType = imageMime || uploadContentType(real).contentType.split(';')[0];
+  return { type: 'resource_link', uri, name: path.basename(real), mimeType, size: stat.size };
+}
+
+function promptBlocks(st, text) {
+  const s = String(text == null ? '' : text);
+  const pc = (st.acpCaps && st.acpCaps.promptCapabilities) || {};
+  const image = !!pc.image;
+  const files = [];
+  let body = s.replace(ATTACHED_RE, (line, p) => {
+    const b = attachmentBlock(p, UPLOADS_DIR, { image });
+    if (!b) return line;
+    files.push(b);
+    return '';
+  });
+  if (image) {
+    body = body.replace(IMAGE_PATH_RE, (m, pre, p) => {
+      const b = attachmentBlock(p, IMAGES_DIR, { image });
+      if (!b || b.type !== 'image') return m;
+      files.push(b);
+      return pre;
+    });
+  }
+  if (!files.length) return [{ type: 'text', text: s }];
+  body = body.trim();
+  return [...(body ? [{ type: 'text', text: body }] : []), ...files];
 }
 
 function prompt(st, text) {
@@ -422,9 +587,10 @@ function prompt(st, text) {
   st._followupSeq = (st._followupSeq || 0) + 1;
   st.followup = null;
   st._followupUser = String(text || '').slice(-4000);
-  if (st.acpJournal) st.acpJournal.user(text);
+  // The journal keeps the text as typed: the conversation renders its attachment chips from it.
+  st._userIdPending = st.acpJournal ? st.acpJournal.user(text) : null;
   if (st._emit) st._emit();
-  return client.call('session/prompt', { sessionId: st.acpSessionId, prompt: promptBlocks(text) }, 0).then((res) => {
+  return client.call('session/prompt', { sessionId: st.acpSessionId, prompt: promptBlocks(st, text) }, 0).then((res) => {
     endTurn(st, res && res.stopReason, res && res.usage);
     return res;
   }).catch((e) => {
@@ -487,14 +653,11 @@ async function start(st, opts, ctx) {
     if (st._emit) st._emit(true);
   };
   try {
-    const init = await client.call('initialize', {
-      protocolVersion: 1,
-      // Form elicitation: agents (Vibe) only offer their ask-the-user tool to a client that has it.
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
-      clientInfo: { name: 'hooked', version: '1' },
-    }, 30_000);
+    const init = await client.call('initialize', INIT_PARAMS, 30_000);
     st.acpAgent = (init && (init.agentInfo || init.agent_info)) || null;
     const caps = (init && init.agentCapabilities) || {};
+    st.acpCaps = caps;
+    st.acpAuthMethods = Array.isArray(init && init.authMethods) ? init.authMethods.map((m) => ({ id: m.id, name: m.name || m.id })) : [];
     // ACP has no field for extra system instructions or skills: the launch's `instructions` and
     // `plugins` do not reach the agent (docs/providers.md).
     const mcpServers = [];
@@ -507,12 +670,25 @@ async function start(st, opts, ctx) {
     if (opts.resumeId) {
       if (!caps.loadSession) throw new Error(`${provider.label || st.provider} cannot resume a session (the agent does not support session/load)`);
       sessionId = opts.resumeId;
-      // The agent replays the conversation as session/update notifications: already journaled.
+      // The agent replays the conversation as session/update notifications: already journaled,
+      // unless hooked never saw this session (started elsewhere, listed by session/list).
+      const jf = journalFile(st.provider, sessionId);
+      const fresh = !!jf && !((readJournal(jf) || {}).records || []).length;
       st.acpJournal = openJournal(st.provider, sessionId, { engine: 'acp', cwd: st.cwd });
-      if (st.acpJournal) st.acpJournal.paused = true;
+      if (st.acpJournal && fresh) {
+        const known = agentSessionList(st.provider).find((x) => x.id === sessionId);
+        if (known && known.title) st.acpJournal.meta({ title: known.title });
+      }
+      if (st.acpJournal && !fresh) st.acpJournal.paused = true;
       st.acpReplaying = true;
+      st._replayUserIds = [];
       try { setup = await client.call('session/load', { sessionId, cwd: st.cwd, mcpServers }, 120_000); } finally { st.acpReplaying = false; }
-      if (st.acpJournal) st.acpJournal.paused = false;
+      if (st.acpJournal) {
+        st.acpJournal.paused = false;
+        if (fresh) st.acpJournal.flush();
+        else remapUserIds(st.acpJournal, st._replayUserIds);
+      }
+      st._replayUserIds = null;
       // The replay drove the live state too: the session is idle once loaded.
       Object.assign(st, { lastProse: null, stream: null, activity: null, busy: false, sdkState: 'idle' });
     } else {
@@ -525,7 +701,6 @@ async function start(st, opts, ctx) {
     }
     st.id = sessionId;
     st.acpSessionId = sessionId;
-    st.acpCaps = caps;
     absorbSessionSetup(st, setup);
     st.sawMsg = true;
     st.stream = null;
@@ -534,7 +709,14 @@ async function start(st, opts, ctx) {
     // not expose one keeps its own default).
     const model = opts.model || (!opts.resumeId && provider.defaultModel) || null;
     const effort = opts.effort || (!opts.resumeId && provider.defaultEffort) || null;
-    if (model || effort) await setConfig(st, { model, effort }).catch(() => {});
+    // A model or effort the agent refuses must not stay silent: the conversation says so.
+    const warn = (e) => {
+      const msg = (e && e.message) || String(e);
+      console.warn(`[hooked] ${st.provider} ${sessionId}: ${msg}`);
+      if (st.acpJournal) st.acpJournal.error(msg);
+    };
+    if (model) await setConfig(st, { model }).catch(warn);
+    if (effort) await setConfig(st, { effort }).catch(warn);
     if (opts.permissionMode) await setMode(st, opts.permissionMode).catch(() => {});
     else st.permissionMode = hookedModeOf(st) || 'default';
     if (st.acpJournal && st.model) st.acpJournal.meta({ model: st.model });
@@ -573,28 +755,35 @@ function setMode(st, target) {
   return call.then(() => { st.permissionMode = target; st.acpModeId = modeId || st.acpModeId; });
 }
 
+// Model and effort are checked against what the agent advertises, so a refused value is an error
+// instead of a switch that silently did not happen.
 async function setConfig(st, { model, effort }) {
   if (model) {
     const opt = configOption(st, 'model', /^model$/i);
+    let value;
     if (opt) {
-      const r = await st.acp.call('session/set_config_option', { sessionId: st.acpSessionId, configId: opt.id, value: model }, 15_000);
-      if (r && Array.isArray(r.configOptions)) st.acpConfigOptions = r.configOptions;
+      value = resolveChoice(selectChoices(opt), model, 'model');
+      const r = await st.acp.call('session/set_config_option', { sessionId: st.acpSessionId, configId: opt.id, value }, 15_000);
+      if (r && Array.isArray(r.configOptions)) absorbSessionSetup(st, { configOptions: r.configOptions });
     } else if (st.acpModels) {
-      await st.acp.call('session/set_model', { sessionId: st.acpSessionId, modelId: model }, 15_000);
+      value = resolveChoice(st.acpModels.map((m) => ({ value: m.id, name: m.name })), model, 'model');
+      await st.acp.call('session/set_model', { sessionId: st.acpSessionId, modelId: value }, 15_000);
     } else {
       throw err400('this agent does not let the client pick a model');
     }
-    st.model = model;
-    st.launchModel = model;
-    if (st.acpJournal) st.acpJournal.meta({ model });
+    st.model = value;
+    st.launchModel = value;
+    if (st.acpJournal) st.acpJournal.meta({ model: value });
+    rememberOptions(st);
   }
   if (effort) {
-    const opt = configOption(st, 'thought_level', /thought|thinking|effort|reasoning/i);
+    const opt = configOption(st, 'thought_level', EFFORT_RE);
     if (!opt) throw err400('this agent exposes no effort / thinking option');
-    const r = await st.acp.call('session/set_config_option', { sessionId: st.acpSessionId, configId: opt.id, value: effort }, 15_000);
-    if (r && Array.isArray(r.configOptions)) st.acpConfigOptions = r.configOptions;
-    st.effort = effort;
-    st.launchEffort = effort;
+    const value = resolveChoice(selectChoices(opt), effort, 'effort');
+    const r = await st.acp.call('session/set_config_option', { sessionId: st.acpSessionId, configId: opt.id, value }, 15_000);
+    if (r && Array.isArray(r.configOptions)) absorbSessionSetup(st, { configOptions: r.configOptions });
+    st.effort = value;
+    st.launchEffort = value;
   }
 }
 
@@ -617,17 +806,186 @@ function compact(st) {
   return prompt(st, '/compact').finally(() => { st.acpCompacting = false; });
 }
 
-// ── Options for the pickers ────────────────────────────────────────────────────────────────────
-function readOptionsCache(providerId) {
-  try { return JSON.parse(fs.readFileSync(optionsFile(providerId), 'utf8')); } catch (_) { return null; }
+// After a session/load into an existing journal: the agent's ids of the replayed user messages,
+// matched in order (a fork replays its history under new ids).
+function remapUserIds(writer, ids) {
+  if (!writer || !Array.isArray(ids) || !ids.length) return;
+  const recs = journalUserIds(writer.file);
+  if (recs.length !== ids.length) return;
+  recs.forEach((r, i) => { if ((r.agentId || r.id) !== ids[i]) writer.userId(r.id, ids[i]); });
 }
 
+// ── Agent processes outside a session (options, session list, fork) ───────────────────────────
+const INIT_PARAMS = {
+  protocolVersion: 1,
+  // Form elicitation: agents (Vibe) only offer their ask-the-user tool to a client that has it.
+  clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
+  clientInfo: { name: 'hooked', version: '1' },
+};
+
+// Runs fn(client, init) on a passive agent process (it answers no request), then stops it.
+async function withAgent(provider, cwd, fn) {
+  const client = new AcpClient(commandOf(provider), Array.isArray(provider.args) ? provider.args : [], { cwd, env: providerEnv(process.env, provider) });
+  client.onNotification = () => {};
+  client.onRequest = (id, method) => ({ __error: { code: -32601, message: `hooked is not driving a session here (${method})` } });
+  try {
+    const init = (await client.call('initialize', INIT_PARAMS, 30_000)) || {};
+    return await fn(client, init);
+  } finally {
+    await client.close();
+  }
+}
+
+const initView = (provider, init) => ({
+  provider: provider.id, providerConfig: provider,
+  acpCaps: init.agentCapabilities || {},
+  acpAuthMethods: Array.isArray(init.authMethods) ? init.authMethods.map((m) => ({ id: m.id, name: m.name || m.id })) : [],
+  acpAgent: init.agentInfo || null,
+});
+
+// Removes a session hooked opened for itself: session/delete when advertised, else Vibe's
+// extension (which also closes it), else session/close.
+async function disposeSession(client, caps, sessionId) {
+  if (sessionCap(caps, 'delete') && await client.call('session/delete', { sessionId }, 15_000).then(() => true, () => false)) return;
+  if (await vibeDeleteSession(client, sessionId)) return;
+  if (sessionCap(caps, 'close')) await client.call('session/close', { sessionId }, 15_000).catch(() => {});
+}
+
+// One background job per provider and kind, retried no sooner than `every` after the last run.
+const BG_KEY = Symbol.for('hooked.acp.background');
+const bgJobs = globalThis[BG_KEY] || (globalThis[BG_KEY] = new Map());
+function backgroundOnce(key, every, run) {
+  const prev = bgJobs.get(key);
+  if (prev && (prev.promise || Date.now() - prev.at < every)) return prev.promise || null;
+  const job = { at: Date.now(), promise: null };
+  job.promise = Promise.resolve().then(run).catch(() => {}).finally(() => { job.promise = null; job.at = Date.now(); });
+  bgJobs.set(key, job);
+  return job.promise;
+}
+
+// Learns models, efforts, modes and capabilities without a user session: a throwaway session in a
+// temporary folder, removed again. Off the request path; concurrent calls share one run.
+function warmOptions(provider) {
+  if (!commandAvailable(commandOf(provider))) return null;
+  return backgroundOnce('warm:' + provider.id, 10 * 60_000, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-acp-warm-'));
+    try {
+      await withAgent(provider, dir, async (client, init) => {
+        const view = initView(provider, init);
+        rememberOptions(view);
+        const r = await client.call('session/new', { cwd: dir, mcpServers: [] }, 60_000);
+        if (!r || !r.sessionId) return;
+        absorbSessionSetup(view, r);
+        rememberOptions(view);
+        await disposeSession(client, view.acpCaps, r.sessionId);
+      });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+}
+
+// ── Sessions the agent knows (session/list) ─────────────────────────────────────────────────────
+function agentSessionsFile(providerId) {
+  return path.join(journalRoot(), providerId, '.agent-sessions.json');
+}
+function agentSessionList(providerId) {
+  try { return JSON.parse(fs.readFileSync(agentSessionsFile(providerId), 'utf8')).sessions || []; } catch (_) { return []; }
+}
+
+const MAX_LISTED = 300;
+function refreshAgentSessions(provider) {
+  if (!sessionCap(cachedAgentCaps(provider.id), 'list')) return null;
+  return backgroundOnce('list:' + provider.id, 10 * 60_000, () => commandAvailable(commandOf(provider)) && withAgent(provider, os.homedir(), async (client) => {
+    const sessions = [];
+    let cursor = null;
+    for (let page = 0; page < 10 && sessions.length < MAX_LISTED; page++) {
+      const r = (await client.call('session/list', cursor ? { cursor } : {}, 30_000)) || {};
+      for (const x of Array.isArray(r.sessions) ? r.sessions : []) {
+        if (x && typeof x.sessionId === 'string') sessions.push({ id: x.sessionId, cwd: x.cwd || null, title: x.title || null, updatedAt: x.updatedAt || null });
+      }
+      cursor = r.nextCursor || null;
+      if (!cursor) break;
+    }
+    const file = agentSessionsFile(provider.id);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), sessions: sessions.slice(0, MAX_LISTED) }));
+  }));
+}
+
+// Sessions the agent listed that hooked has no journal for, as summaries: resuming one fills its
+// journal from the agent's replay.
+function agentSessionStubs(provider, known) {
+  const out = [];
+  for (const x of agentSessionList(provider.id)) {
+    if (!x || known.has(x.id) || !x.cwd || !path.isAbsolute(x.cwd)) continue;
+    const file = journalFile(provider.id, x.id);
+    if (!file || findTrashedJournal(x.id, journalRoot(), provider.id)) continue;
+    const s = blankSummary(x.id, file);
+    Object.assign(s, {
+      provider: provider.id, engine: 'acp', dir: path.dirname(file), project: x.cwd, projectName: path.basename(x.cwd),
+      title: x.title || '(untitled)', startTs: x.updatedAt, lastTs: x.updatedAt, agentListed: true,
+    });
+    out.push(s);
+  }
+  return out;
+}
+
+function scan(provider) {
+  const list = scanJournal([provider.id]);
+  const stubs = agentSessionStubs(provider, new Set(list.map((s) => s.id)));
+  // Never on the scan's own path: the next scan sees the refreshed list.
+  setImmediate(() => refreshAgentSessions(provider));
+  return stubs.length ? [...list, ...stubs].sort((a, b) => String(b.lastTs || '').localeCompare(String(a.lastTs || ''))) : list;
+}
+
+// ── Fork (session/fork) ─────────────────────────────────────────────────────────────────────────
+// Forks on the source's live process when there is one, else on a passive process that loads it.
+// The fork is closed there right away (agents such as Vibe lock a session to one process), its
+// journal starts as a copy of the source's, and hooked resumes it like any session.
+async function fork(id, opts, ctx = {}) {
+  const provider = opts.providerConfig || {};
+  const src = opts.source || {};
+  const cwd = opts.cwd || src.project || process.cwd();
+  const live = typeof ctx.liveSession === 'function' ? ctx.liveSession(id) : null;
+  const srcFile = src.file || journalFile(provider.id, id);
+  let messageId = null;
+  if (opts.forkUuid) {
+    const hit = journalUserIds(srcFile).find((r) => r.agentId === opts.forkUuid || r.id === opts.forkUuid);
+    messageId = hit && hit.agentId;
+    if (!messageId) throw err400('this agent cannot fork at that message');
+  }
+  const onClient = async (client, caps) => {
+    if (!sessionCap(caps, 'fork')) throw err400(`${provider.label || provider.id} cannot fork a session (the agent does not support session/fork)`);
+    const r = await client.call('session/fork', { sessionId: id, cwd, mcpServers: [], ...(messageId ? { messageId } : {}) }, 120_000);
+    if (!r || !r.sessionId) throw new Error('the agent returned no session id');
+    if (sessionCap(caps, 'close')) await client.call('session/close', { sessionId: r.sessionId }, 15_000).catch(() => {});
+    return r.sessionId;
+  };
+  const newId = live && live.acp && live.acpSessionId === id && !live.ended
+    ? await onClient(live.acp, live.acpCaps || {})
+    : await withAgent(provider, cwd, async (client, init) => {
+      const caps = init.agentCapabilities || {};
+      if (!caps.loadSession) throw err400(`${provider.label || provider.id} cannot load the session to fork`);
+      await client.call('session/load', { sessionId: id, cwd, mcpServers: [] }, 120_000);
+      return onClient(client, caps);
+    });
+  const copy = journalCopy(srcFile, provider.id, newId, { untilId: messageId, header: { forkedFrom: id, cwd } });
+  return {
+    sessionId: newId, cwd, forkedFrom: id,
+    discard: () => { if (copy) fs.rmSync(copy, { force: true }); },
+  };
+}
+
+// ── Options for the pickers ────────────────────────────────────────────────────────────────────
 async function options(provider) {
-  const cached = readOptionsCache(provider.id) || {};
+  const cached = readOptionsCache(provider.id);
+  // Nothing learnt yet: ask the agent in the background, answer with what there is.
+  const warming = !cached || !Array.isArray(cached.models) || !cached.models.length ? !!warmOptions(provider) : false;
+  const c = cached || {};
+  const levelsOf = (id) => (c.effortsByModel && c.effortsByModel[id]) || (c.efforts && c.efforts.length ? c.efforts : null);
   const patterns = Array.isArray(provider.models) ? provider.models : null;
-  const models = (cached.models || [])
+  const models = (c.models || [])
     .filter((m) => modelMatches(patterns, m.id))
-    .map((m) => ({ name: m.id, alias: m.id, label: m.name || m.id, thinking: cached.efforts && cached.efforts.length ? cached.efforts : null }));
+    .map((m) => ({ name: m.id, alias: m.id, label: m.name || m.id, thinking: levelsOf(m.id) }));
   // A configured default the agent never listed yet still shows (first launch).
   if (provider.defaultModel && !models.some((m) => m.name === provider.defaultModel)) {
     models.unshift({ name: provider.defaultModel, alias: provider.defaultModel, label: provider.defaultModel, thinking: null });
@@ -636,14 +994,15 @@ async function options(provider) {
     models,
     activeModel: provider.defaultModel || null,
     defaultEffort: provider.defaultEffort || null,
-    thinkingLevels: cached.efforts || [],
+    thinkingLevels: c.efforts || [],
     // hooked's permission-mode vocabulary (what /api/launch validates), limited to the modes this
     // agent has an equivalent for — mapped by the `modes` setting or by name.
     modes: HOOKED_MODES
-      .map((id) => ({ id, agentMode: agentModeFor(id, provider, cached.modes) }))
+      .map((id) => ({ id, agentMode: agentModeFor(id, provider, c.modes) }))
       .filter((m) => m.agentMode)
       .map((m) => ({ id: m.id, label: `${m.id} (${m.agentMode})` })),
-    learnedAt: cached.at || null,
+    learnedAt: c.at || null,
+    warming,
   };
 }
 
@@ -656,15 +1015,18 @@ const acpEngine = {
     permissions: true, questions: true, plan: false, modes: true, autoApprove: true,
     models: true, effort: true, resume: true, fork: false, forkAtMessage: false,
     worktree: true, ephemeral: true, images: false,
-    todos: true, subagents: false, backgroundJobs: false, workflows: false, screenshots: true, subSessions: false,
+    todos: true, subagents: true, backgroundJobs: true, workflows: false, screenshots: true, subSessions: false,
     trace: true, search: true, trash: true, rateLimits: false, promptCache: false, commands: true, skills: false,
     mcp: false, mcpLogin: false, memory: false, plugins: false, remoteControl: false, account: false, accounts: true,
   },
   mcpKind: null,
   skillsKind: null,
-  // Skills are listed only when the provider names its folders.
+  // What the agent advertised at its last `initialize` (resume, images, fork); skills only when the
+  // provider names its folders. The provider's own `capabilities` still win (registry).
   capabilitiesFor(provider) {
-    return provider && provider.skillDirs ? { ...this.capabilities, skills: true } : this.capabilities;
+    const learnt = provider && provider.id ? cachedAgentCaps(provider.id) : null;
+    if (!learnt && !(provider && provider.skillDirs)) return this.capabilities;
+    return { ...this.capabilities, ...(learnt ? capsFromAgent(learnt) : {}), ...(provider && provider.skillDirs ? { skills: true } : {}) };
   },
 
   detect(provider) { return commandAvailable(commandOf(provider)); },
@@ -677,19 +1039,32 @@ const acpEngine = {
   validateEffort(e) { return /^[A-Za-z0-9._-]{1,40}$/.test(String(e || '')) ? null : 'invalid effort: ' + e; },
 
   storeKey(provider) { return 'journal:' + provider.id; },
-  scan(provider) { return scanJournal([provider.id]); },
+  scan,
   conversation(s) { return journalConversation(s.file); },
   messageText(s, id) { return journalMessageText(s.file, id); },
   trace(s) { return journalTrace(s.file); },
   toolDetail(s, id) { return journalToolDetail(s.file, id); },
   toolCall(s, id, agentId) { return agentId ? null : journalToolCall(s.file, id); },
   todos(s) { return journalTodos(s.file); },
+  subagents(s) { return journalSubagents(s.file, vibeSubagent); },
+  backgroundJobs(s) { return journalBackgroundJobs(s.file, vibeProcess); },
   context(s) { return journalContext(s); },
   screenshots(s) { return journalScreenshots(s.file); },
   // The Review lens: the diffs the agent reported on its tool calls.
   fileOps(s) { return journalFileOps(s.file); },
   toolPaths(s, agentId) { return agentId ? [] : journalToolPaths(s.file); },
-  setArchived(s, archived) { return journalSetArchived(s.file, archived); },
+  // A listed session hooked never journaled is trashed as an empty journal (the agent keeps it).
+  setArchived(s, archived) {
+    if (archived && s.agentListed && s.file && !fs.existsSync(s.file)) {
+      try {
+        fs.mkdirSync(path.dirname(s.file), { recursive: true });
+        const head = { t: 'session', v: 1, ts: new Date().toISOString(), id: s.id, provider: s.provider, engine: 'acp', cwd: s.project, title: s.title };
+        fs.writeFileSync(s.file + '.trashed', JSON.stringify(head) + '\n', { flag: 'wx' });
+        return true;
+      } catch (_) { return false; }
+    }
+    return journalSetArchived(s.file, archived);
+  },
   listTrashed(provider) { return journalListTrashed([provider.id]); },
   restore(provider, id) { return journalRestore(provider.id, id); },
   resumeCommand() { return null; },
@@ -710,6 +1085,7 @@ const acpEngine = {
     setConfig,
     kill,
     compact,
+    fork,
     answerQuestion: (st, ask, { selections }) => ask.resolve({ behavior: 'allow', selections }),
     liveCommands: (st) => st.liveCommands || null,
   },

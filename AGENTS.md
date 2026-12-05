@@ -199,8 +199,13 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   `~/.claude/hooked/agent-sessions/<provider>/<id>.jsonl`): agents keep history in their own
   format, so the journal is what the list, conversation, Trace, search, trash, screenshots and the
   Review lens (the diffs the agent reports) read. During
-  `session/load` the replay is not journaled again. hooked's MCP server is injected into every ACP
+  `session/load` the replay is not journaled again, except for a session hooked never saw (listed
+  by `session/list`): its replay becomes its journal. hooked's MCP server is injected into every ACP
   session through `session/new`'s `mcpServers`.
+- **ACP capabilities, models and efforts come from the agent** (`initialize`, a throwaway session
+  when nothing is cached: `.options.json` next to the journals). Never test an agent's name: Vibe's
+  `_meta` and `_session/*` readings live in `server/engines/acpVibe.js` and return nothing for
+  other agents.
 - **pi sessions run hooked's pi package** (`pi-package/`, `server/piHooked.js`,
   `docs/pi-package.md`): hooked's tools as native `hooked_*` tools, `AskUserQuestion` /
   `ExitPlanMode` / `TodoWrite` (the dock reads the last call, `latestPiTodos`), `Agent` (a child
