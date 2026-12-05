@@ -6,7 +6,7 @@ import path from 'node:path';
 import { statSafe, truncTitle } from './util.js';
 import { scanSessions, blankSummary } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
-import { engineForSession, providerConfigs } from './providers.js';
+import { engineForSession, engineOf, providerConfigs, providerCapabilities, BUILTIN_PROVIDERS } from './providers.js';
 import { repoSlug, worktreeOf } from './git.js';
 import { prApprovalForSession } from './prApprovals.js';
 import { readEvents, lastEventBySession, lastActivityEventBySession, modeForSession, liveQuestionForSession, liveQuestionBySession, livePlanForSession, livePlanBySession, eventSessionMeta, rcSessionIdsFromEvents } from './events.js';
@@ -17,7 +17,7 @@ import { sessionStatus, sessionStatusRaw, accountRateLimits, freshestStatusId } 
 import { scopedLimit, accountLimit, currentUtilization, usageFreshness, accountOf } from './utilization.js';
 import { buildFileChanges } from './changes.js';
 import { todoSummary } from './todos.js';
-import { buildBackgroundJobs, jobStatus, jobLabel } from './background.js';
+import { jobStatus, jobLabel } from './background.js';
 import { readSessionMeta, groupInfo } from './sessionMeta.js';
 import { DIGEST_PROMPT_PREFIX } from './config.js';
 import { withSharedRows } from './transcriptCache.js';
@@ -342,11 +342,11 @@ function buildUsage(profileId = null) {
   };
 }
 
-// Usage summary per provider (everything but the Claude engine, whose header shows rate limits).
+// Usage summary per provider, for those without account rate limits (whose header shows gauges).
 function buildProviderUsage(sessions, meta = readSessionMeta()) {
   const out = {};
   for (const p of providerConfigs()) {
-    if (p.engine === 'claude') continue;
+    if (providerCapabilities(p).rateLimits) continue;
     const u = usageSummary((sessions || []).filter((s) => s && s.provider === p.id), meta);
     if (u) out[p.id] = { ...u, label: p.label };
   }
@@ -358,8 +358,10 @@ function buildProviderUsage(sessions, meta = readSessionMeta()) {
 // (byDay de chaque session), coût total, nombre de sessions — plus la session la plus fraîche
 // (pilotée de préférence, son journal est live) pour le modèle et le contexte en tooltip.
 // Pureté : la liste des sessions et la meta sont passées en paramètre (testable sans env).
+// Legacy `pi` key: every session on the built-in pi provider's engine.
 function buildPiUsage(sessions, meta = readSessionMeta()) {
-  return usageSummary((sessions || []).filter((s) => s && (s.engine === 'pi' || (!s.engine && s.provider === 'pi'))), meta);
+  const engine = BUILTIN_PROVIDERS.pi.engine;
+  return usageSummary((sessions || []).filter((s) => s && (s.engine || engineOf(s.provider)?.id) === engine), meta);
 }
 
 function usageSummary(sessions, meta) {
@@ -404,7 +406,9 @@ function resolveBackgroundOutput(sessionId, taskId) {
   if (!sessionId || !taskId) return null;
   const s = scanAllSessions().find((x) => x.id === sessionId);
   if (!s || !s.file) return null;
-  const job = buildBackgroundJobs(s.file).jobs.find((j) => j.taskId === taskId);
+  const eng = engineForSession(s);
+  const jobs = typeof eng.backgroundJobs === 'function' ? eng.backgroundJobs(s) : null;
+  const job = jobs && (jobs.jobs || []).find((j) => j.taskId === taskId);
   return job && job.outputPath ? job.outputPath : null;
 }
 
@@ -451,7 +455,7 @@ function buildSessionDetail(id) {
   }
   // sessions sœurs créées / référencées par cette conversation (cartes vivantes du sous-onglet).
   const subSessions = s.file ? call('subSessions', []) : [];
-  const changes = buildFileChanges(s.file, id);
+  const changes = buildFileChanges(s);
   // Tours (prompts) de la conversation, pour filtrer les changements par prompt dans la lentille
   // Ship. On exclut les tours auto (wakeups SDK) ; l'attribution op→tour se fait par timestamp.
   const changeTurns = messages

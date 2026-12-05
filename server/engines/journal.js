@@ -393,6 +393,61 @@ function journalToolPaths(file) {
   return [...out];
 }
 
+// Images a tool read or wrote, in the shape of server/screenshots.js: newest first, still on disk.
+const SHOT_EXT = /\.(png|jpe?g|webp|gif)$/i;
+const MAX_SHOTS = 40;
+const MAX_SHOT_BYTES = 25 * 1024 * 1024;
+function journalScreenshots(file) {
+  const read = readJournal(file);
+  if (!read) return [];
+  const cwd = read.header.cwd || '';
+  const seen = new Map(); // path -> ts of its last use
+  for (const m of mergedTools(read.records).values()) {
+    const p = m.input && (m.input.path || m.input.file_path);
+    if (typeof p !== 'string' || !SHOT_EXT.test(p)) continue;
+    seen.set(path.isAbsolute(p) ? p : path.resolve(cwd, p), m.ts || null);
+  }
+  const out = [];
+  for (const [abs, ts] of seen) {
+    const st = statSafe(abs);
+    if (!st || !st.isFile() || st.size > MAX_SHOT_BYTES) continue;
+    out.push({ path: abs, name: path.basename(abs), ts, mtime: st.mtimeMs, size: st.size });
+  }
+  return out.sort((a, b) => b.mtime - a.mtime).slice(0, MAX_SHOTS);
+}
+
+// The diffs of journaled tool calls as per-file ops, the shape of scanOps in server/changes.js. A
+// diff without old text creates the file.
+function journalFileOps(file) {
+  const byFile = new Map();
+  const read = readJournal(file);
+  if (!read) return byFile;
+  const cwd = read.header.cwd || '';
+  for (const m of mergedTools(read.records).values()) {
+    const ts = m.endTs || m.ts || null;
+    for (const d of Array.isArray(m.diffs) ? m.diffs : []) {
+      if (!d || typeof d.path !== 'string' || !d.path) continue;
+      const fp = path.isAbsolute(d.path) ? d.path : path.resolve(cwd, d.path);
+      const op = d.oldText == null || d.oldText === ''
+        ? { kind: 'write', content: String(d.newText || ''), ts }
+        : { kind: 'edit', old: String(d.oldText), new: String(d.newText || ''), all: false, ts };
+      const entry = byFile.get(fp) || { file: fp, name: path.basename(fp), tool: m.name || 'tool', ops: [], count: 0, lastTs: null };
+      entry.ops.push(op);
+      entry.count++;
+      if (ts && (!entry.lastTs || ts > entry.lastTs)) entry.lastTs = ts;
+      byFile.set(fp, entry);
+    }
+  }
+  return byFile;
+}
+
+// One tool call as recorded: { name, input, result }, or null.
+function journalToolCall(file, toolId) {
+  const read = readJournal(file);
+  const m = read ? mergedTools(read.records).get(toolId) : null;
+  return m ? { name: m.name || 'tool', input: m.input && typeof m.input === 'object' ? m.input : {}, result: m.output != null ? String(m.output) : null } : null;
+}
+
 // Trash: rename to .trashed (out of the scan), and back.
 function journalSetArchived(file, archived) {
   try {
@@ -408,20 +463,50 @@ function journalSetArchived(file, archived) {
   } catch (_) { return false; }
 }
 
-// A trashed journal by session id (for restore), or null.
-function findTrashedJournal(id, root = journalRoot()) {
+// A trashed journal by session id (for restore), or null. `providerId` limits it to one store.
+function findTrashedJournal(id, root = journalRoot(), providerId = null) {
   const sid = safeId(id);
   if (!sid) return null;
   const name = sid.replace(/:/g, '_') + '.jsonl.trashed';
-  for (const dir of readdirSafe(root)) {
+  for (const dir of providerId ? [providerId] : readdirSafe(root)) {
     const f = path.join(root, dir, name);
     if (statSafe(f)) return f;
   }
   return null;
 }
 
+// Trashed journals of providers (all when `ids` is null), as summaries with `trashedAt`.
+function journalListTrashed(ids = null, root = journalRoot()) {
+  const out = [];
+  for (const dir of readdirSafe(root)) {
+    if (ids && !ids.includes(dir)) continue;
+    const sub = path.join(root, dir);
+    if (!statSafe(sub)?.isDirectory()) continue;
+    for (const f of readdirSafe(sub)) {
+      if (!f.endsWith('.jsonl.trashed')) continue;
+      const fp = path.join(sub, f);
+      const read = readJournal(fp);
+      if (!read) continue;
+      let sum;
+      try { sum = summarize(read, dir); } catch (_) { continue; }
+      const st = statSafe(fp);
+      out.push({ ...sum, trashedAt: st ? new Date(st.mtimeMs).toISOString() : null });
+    }
+  }
+  return out;
+}
+
+// Restores a provider's trashed journal: { from, to }, or null when it is not in its trash.
+function journalRestore(providerId, id, root = journalRoot()) {
+  const from = findTrashedJournal(id, root, providerId);
+  if (!from) return null;
+  if (!journalSetArchived(from, false)) throw new Error('could not restore session');
+  return { from, to: from.slice(0, -'.trashed'.length) };
+}
+
 export {
   journalRoot, journalFile, openJournal, readJournal, scanJournal, summarize as summarizeJournal,
   journalConversation, journalTrace, journalToolDetail, journalMessageText, journalTodos,
-  journalContext, journalToolPaths, journalSetArchived, findTrashedJournal, JournalWriter,
+  journalContext, journalToolPaths, journalScreenshots, journalFileOps, journalToolCall, journalSetArchived,
+  findTrashedJournal, journalListTrashed, journalRestore, JournalWriter,
 };

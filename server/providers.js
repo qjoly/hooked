@@ -174,7 +174,11 @@ function engineCaps(engine, p) {
 }
 
 function capabilitiesOf(providerId) {
-  const p = getProvider(providerId);
+  return providerCapabilities(getProvider(providerId));
+}
+
+// Same, from a resolved provider config (no settings read).
+function providerCapabilities(p) {
   const engine = p ? getEngine(p.engine) : null;
   return mergeCapabilities(engineCaps(engine, p), p && p.capabilities);
 }
@@ -236,29 +240,40 @@ async function providerOptions(id) {
 }
 
 // ── Sessions of every provider ────────────────────────────────────────────────────────────────
-// Providers sharing an engine AND a session store (pi providers on the same agent dir) are scanned
-// once, and each session is attributed by its model (attributeSession). Sessions of a disabled
-// provider stay listed: switching a provider off hides it from the launch pickers, not the history.
-function scanProviderSessions() {
+// Providers sharing an engine AND a session store (pi providers on the same agent dir) form one
+// store: scanned once, each session attributed by its model (attributeSession). Disabled providers
+// count: switching a provider off hides it from the launch pickers, not the history.
+function providerStores() {
   const groups = new Map(); // engineId|storeKey -> { engine, providers }
   for (const p of providerConfigs()) {
     const engine = getEngine(p.engine);
-    if (!engine || typeof engine.scan !== 'function') continue;
+    if (!engine) continue;
     const key = engine.id + '|' + (typeof engine.storeKey === 'function' ? engine.storeKey(p) : '');
     const g = groups.get(key) || { engine, providers: [] };
     g.providers.push(p);
     groups.set(key, g);
   }
+  return [...groups.values()];
+}
+
+// Provider id of a session (or trashed entry) read from a store.
+function attributeIn({ engine, providers }, s) {
+  if (providers.length === 1) return providers[0].id;
+  return attributeSession(providers, typeof engine.modelRef === 'function' ? engine.modelRef(s) : s.model);
+}
+
+function scanProviderSessions() {
   const out = [];
   const seen = new Set();
-  for (const { engine, providers } of groups.values()) {
+  for (const store of providerStores()) {
+    const { engine, providers } = store;
+    if (typeof engine.scan !== 'function') continue;
     let list = [];
     try { list = engine.scan(providers[0]) || []; } catch (e) { console.warn(`[hooked] ${engine.id} scan: ${(e && e.message) || e}`); }
     for (const s of list) {
       if (!s || !s.id || seen.has(s.id)) continue;
       seen.add(s.id);
-      const ref = typeof engine.modelRef === 'function' ? engine.modelRef(s) : s.model;
-      s.provider = providers.length === 1 ? providers[0].id : attributeSession(providers, ref);
+      s.provider = attributeIn(store, s);
       s.engine = engine.id;
       out.push(s);
     }
@@ -333,6 +348,6 @@ function externalEngineStatus() {
 export {
   applyProviderOverride, configuredProviders, BUILTIN_PROVIDERS,
   registerEngine, getEngine, listEngines, providerConfigs, getProvider, engineOf, engineForSession, driverFor,
-  isProviderEnabled, providerLaunchError, defaultProviderId, capabilitiesOf, accountsFor, providerList, providerOptions,
-  scanProviderSessions, loadExternalEngines, externalEngineStatus, externalDir,
+  isProviderEnabled, providerLaunchError, defaultProviderId, capabilitiesOf, providerCapabilities, accountsFor, providerList, providerOptions,
+  providerStores, attributeIn, scanProviderSessions, loadExternalEngines, externalEngineStatus, externalDir,
 };

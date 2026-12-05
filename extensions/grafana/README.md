@@ -9,7 +9,7 @@ dashboard, refreshed on a timer. Three ways in:
   `get_digest` (`after`), so the prompt prefix of sessions does not move.
 - **View on a tool chip** (`contributes.toolChip`): a `…__grafana_query_prometheus|loki` call (or a
   `show_query` call) of a session, once it has a result. The window first shows the result the
-  session got (read from its transcript, `/api/grafana/result`), then hooked can re-run it.
+  session got (read back through its engine's `toolCall`, `/api/grafana/result`), then hooked can re-run it.
 - **View on a code block** (`contributes.codeBlock`): ```` ```promql datasource=mimir-prod range=6h ````
   and ```` ```logql ````; disabled without `datasource=` (or `ds=`) on the info-string.
 

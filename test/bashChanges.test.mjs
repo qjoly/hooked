@@ -5,7 +5,7 @@
  * would", simulate PostToolUse(Bash), then check that:
  *   - only files actually changed BY the command are recorded (a pre-existing dirty file left
  *     untouched is not), as git blob SHAs;
- *   - buildFileChanges(transcript, sessionId) merges them as full-file edit ops alongside the
+ *   - buildFileChanges({ file: transcript, id: sessionId }) merges them as full-file edit ops alongside the
  *     transcript's Edit/Write ops, resolved back to content via `git cat-file`.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -95,7 +95,7 @@ describe('buildFileChanges merge', () => {
       message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: html, old_string: '<h1>before</h1>', new_string: '<h1>after</h1>' } }] },
     }) + '\n');
 
-    const out = changes.buildFileChanges(transcript, SESSION);
+    const out = changes.buildFileChanges({ file: transcript, id: SESSION });
     const names = out.map((c) => c.name).sort();
     expect(names).toEqual(['config.json', 'new.json', 'page.html']);
 
@@ -116,14 +116,14 @@ describe('buildFileChanges merge', () => {
   it('buildFileChangeFull also sees bash-changed files', () => {
     const transcript = path.join(base, 'sess.jsonl');
     // hook.cjs stores paths under the git toplevel, which is symlink-resolved (macOS /var → /private/var)
-    const full = changes.buildFileChangeFull(transcript, path.join(fs.realpathSync(repo), 'config.json'), SESSION);
+    const full = changes.buildFileChangeFull({ file: transcript, id: SESSION }, path.join(fs.realpathSync(repo), 'config.json'));
     expect(full).toBeTruthy();
     expect(full.ops[0].new).toBe('{"version": 2}\n');
   });
 
   it('without a sessionId (subagent transcript), bash ops are not merged', () => {
     const transcript = path.join(base, 'sess.jsonl');
-    const out = changes.buildFileChanges(transcript);
+    const out = changes.buildFileChanges({ file: transcript });
     expect(out.map((c) => c.name)).toEqual(['page.html']);
   });
 });
@@ -131,7 +131,7 @@ describe('buildFileChanges merge', () => {
 describe('blob resolution & caching', () => {
   it('a blob that no longer resolves (gc\'d) is skipped, and the memo sees the new line', () => {
     const transcript = path.join(base, 'sess.jsonl');
-    const before = changes.buildFileChanges(transcript, SESSION).map((c) => c.name);
+    const before = changes.buildFileChanges({ file: transcript, id: SESSION }).map((c) => c.name);
     const jsonl = path.join(dataDir, 'bash-changes', SESSION + '.jsonl');
     const root = fs.realpathSync(repo);
     // well-formed SHA, absent from the object database → `cat-file --batch` reports it missing
@@ -145,7 +145,7 @@ describe('blob resolution & caching', () => {
       file: path.join(root, 'real.txt'), root, old: null, new: sha, ts: '2026-08-21T10:01:00.000Z',
     }) + '\n');
 
-    const after = changes.buildFileChanges(transcript, SESSION);
+    const after = changes.buildFileChanges({ file: transcript, id: SESSION });
     const names = after.map((c) => c.name);
     expect(names).not.toContain('ghost.txt');        // unresolvable blob → op dropped, no fake diff
     expect(names).toContain('real.txt');             // resolvable one merged

@@ -31,6 +31,7 @@ import { suggestFollowup, followupsOn } from '../followup.js';
 import {
   openJournal, journalFile, journalRoot, scanJournal, journalConversation, journalTrace, journalToolDetail,
   journalMessageText, journalTodos, journalContext, journalToolPaths, journalSetArchived,
+  journalScreenshots, journalFileOps, journalToolCall, journalListTrashed, journalRestore,
 } from './journal.js';
 import { AcpClient, ACP_DEFER, commandOf } from './acpClient.js';
 import { acpAccounts } from '../acpAccounts.js';
@@ -654,7 +655,7 @@ const acpEngine = {
     permissions: true, questions: true, plan: false, modes: true, autoApprove: true,
     models: true, effort: true, resume: true, fork: false, forkAtMessage: false,
     worktree: true, ephemeral: true, images: false,
-    todos: true, subagents: false, backgroundJobs: false, workflows: false, screenshots: false, subSessions: false,
+    todos: true, subagents: false, backgroundJobs: false, workflows: false, screenshots: true, subSessions: false,
     trace: true, search: true, trash: true, rateLimits: false, promptCache: false, commands: true, skills: false,
     mcp: false, mcpLogin: false, memory: false, plugins: false, remoteControl: false, account: false, accounts: true,
   },
@@ -676,10 +677,16 @@ const acpEngine = {
   messageText(s, id) { return journalMessageText(s.file, id); },
   trace(s) { return journalTrace(s.file); },
   toolDetail(s, id) { return journalToolDetail(s.file, id); },
+  toolCall(s, id, agentId) { return agentId ? null : journalToolCall(s.file, id); },
   todos(s) { return journalTodos(s.file); },
   context(s) { return journalContext(s); },
-  toolPaths(s) { return journalToolPaths(s.file); },
+  screenshots(s) { return journalScreenshots(s.file); },
+  // The Review lens: the diffs the agent reported on its tool calls.
+  fileOps(s) { return journalFileOps(s.file); },
+  toolPaths(s, agentId) { return agentId ? [] : journalToolPaths(s.file); },
   setArchived(s, archived) { return journalSetArchived(s.file, archived); },
+  listTrashed(provider) { return journalListTrashed([provider.id]); },
+  restore(provider, id) { return journalRestore(provider.id, id); },
   resumeCommand() { return null; },
   journalFileFor(providerId, id) { return journalFile(providerId, id); },
 

@@ -7,10 +7,11 @@
  * hold…); this module only exposes it. The wrappers resolve those functions at call time: agent.js
  * and this module import each other.
  */
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { scanSessions, agentTranscriptPath } from '../transcript.js';
 import { buildConversation, readMessageText } from '../conversation.js';
-import { buildFileChanges } from '../changes.js';
+import { buildTranscriptChanges, transcriptFileOps, transcriptOpsSig } from '../changes.js';
 import { findProfile, isValidModelForProfile } from '../profiles.js';
 import { isValidEffort, fetchModelGroups, fetchEfforts } from '../capabilities.js';
 import { readClaudeDefaults, LAUNCH_PERMISSION_MODES } from '../config.js';
@@ -26,13 +27,18 @@ import { buildScreenshots } from '../screenshots.js';
 import { latestTodos } from '../todos.js';
 import { buildBackgroundJobs } from '../background.js';
 import { buildWorkflows } from '../workflows.js';
-import { buildTrace, readToolDetail } from '../trace.js';
+import { buildTrace, readToolDetail, readToolCall } from '../trace.js';
+import { transcriptSentFiles } from '../userFiles.js';
+import { trashTranscript, restoreTranscript, listTrashedTranscripts } from './claudeTrash.js';
 import { memoByFile } from '../transcriptCache.js';
 import { withoutBridgeShadows } from '../bridgeShadows.js';
 import { cancelAllAccountLogins } from '../account.js';
 
 const conversationOf = memoByFile(buildConversation);
 const subSessionsOf = memoByFile(buildSubSessions);
+
+// The projects folder a transcript lives in (<projects>/<project>/<id>.jsonl).
+const projectsDirOf = (s) => path.dirname(path.dirname(s.file));
 
 function which(bin) {
   try { return spawnSync('which', [bin], { stdio: 'ignore' }).status === 0; } catch (_) { return false; }
@@ -55,6 +61,8 @@ const claudeEngine = {
   // Which flavour of the shared lenses this engine uses (MCP config, skills folders).
   mcpKind: 'claude',
   skillsKind: 'claude',
+  // `s.file` is a Claude Code transcript: readers of that format (extensions) may parse it as is.
+  transcriptKind: 'claude',
 
   detect(provider) {
     return which((provider && provider.command) || process.env.HOOKED_CLAUDE_BIN || 'claude');
@@ -79,18 +87,35 @@ const claudeEngine = {
   },
   trace(s) { return buildTrace(s.file); },
   toolDetail(s, id) { return readToolDetail(s.file, id); },
+  // A call in full; a result the CLI saved aside sits in <project>/<session>/tool-results/.
+  toolCall(s, id, agentId) {
+    const fp = agentId ? agentTranscriptPath(s.id, agentId, projectsDirOf(s)) : s.file;
+    return fp ? readToolCall(fp, id, path.join(path.dirname(s.file), s.id, 'tool-results')) : null;
+  },
   todos(s) { return latestTodos(s.file); },
   subagents(s) { return buildSubagents(s.file); },
   // A sub-agent's own run (tools, reads, edits), from its transcript; null when it has none.
   subagentDetail(s, agentId) {
     const fp = agentTranscriptPath(s.id, agentId);
     if (!fp) return null;
-    return { agent: agentId, messages: buildConversation(fp, true), changes: buildFileChanges(fp) };
+    return { agent: agentId, messages: buildConversation(fp, true), changes: buildTranscriptChanges(fp) };
   },
   subSessions(s) { return subSessionsOf(s.file, s.id); },
   screenshots(s) { return buildScreenshots(s.file, s.id); },
   backgroundJobs(s) { return buildBackgroundJobs(s.file); },
   workflows(s) { return buildWorkflows(s.file); },
+  // Edits of the transcript, its sub-agents and its Bash commands (hook.cjs).
+  fileOps(s) { return s.file ? transcriptFileOps(s.file, s.id) : new Map(); },
+  fileOpsSig(s) { return s.file ? transcriptOpsSig(s.file, s.id) : null; },
+  // What the session handed to the user (SendUserFile, show_*): the /api/user-file allowlist.
+  toolPaths(s, agentId) {
+    const fp = agentId ? agentTranscriptPath(s.id, agentId, projectsDirOf(s)) : s.file;
+    return fp ? transcriptSentFiles(fp) : [];
+  },
+  // Trash: the transcript moves to its project's bin/ folder.
+  setArchived(s, archived) { return archived ? trashTranscript(s.file) : !!restoreTranscript(s.id, projectsDirOf(s)); },
+  listTrashed() { return listTrashedTranscripts(); },
+  restore(provider, id) { return restoreTranscript(id); },
   context() { return null; }, // the statusline / agent-status snapshot carries it
   resumeCommand(s) { return `claude --resume=${s.id}`; },
   // Sign-in stays the account section (account.js); only its shutdown goes through the hook.

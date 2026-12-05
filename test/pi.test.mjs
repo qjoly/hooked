@@ -214,7 +214,7 @@ describe('scanPiOps / buildFileChanges (scope « session » de la lens Review)',
   it('buildFileChanges sur journal pi : fichier absent du disque → ops brutes', () => {
     const dir = cloneFx();
     const f = findPiFile(dir, 'sess-pi-1');
-    const changes = buildFileChanges(f);
+    const changes = buildFileChanges({ file: f, engine: "pi" });
     expect(changes.length).toBe(1);
     expect(changes[0].file).toBe('/tmp/projet-demo/hello.txt');
     expect(changes[0].name).toBe('hello.txt');
@@ -235,7 +235,7 @@ describe('scanPiOps / buildFileChanges (scope « session » de la lens Review)',
       // forme legacy : un seul oldText/newText à la racine des arguments
       JSON.stringify({ type: 'message', id: 'e3', parentId: 'e2', timestamp: '2026-11-21T10:00:03.000Z', message: { role: 'assistant', content: [{ type: 'toolCall', id: 'c2', name: 'edit', arguments: { path: 'a.txt', oldText: 'x', newText: 'y' } }], timestamp: 1763697603000 } }),
     ].join('\n') + '\n');
-    const changes = buildFileChanges(f);
+    const changes = buildFileChanges({ file: f, engine: "pi" });
     expect(changes.length).toBe(1);
     expect(changes[0].file).toBe(path.join(proj, 'a.txt'));
     expect(changes[0].count).toBe(2);
@@ -243,7 +243,7 @@ describe('scanPiOps / buildFileChanges (scope « session » de la lens Review)',
     expect(changes[0].original).toBe('orig');
     expect(changes[0].ops).toEqual([{ kind: 'edit', old: 'orig', new: 'final content\n', all: false, ts: changes[0].lastTs }]);
     // buildFileChangeFull retrouve la même entrée sans plafond
-    const full = buildFileChangeFull(f, path.join(proj, 'a.txt'));
+    const full = buildFileChangeFull({ file: f, engine: "pi" }, path.join(proj, 'a.txt'));
     expect(full.original).toBe('orig');
     expect(full.truncated).toBe(false);
   });
@@ -253,6 +253,6 @@ describe('scanPiOps / buildFileChanges (scope « session » de la lens Review)',
     const f = path.join(dir, 'sess-claude.jsonl');
     fs.writeFileSync(f, JSON.stringify({ type: 'system', subtype: 'init', sessionId: 'sess-claude', cwd: dir }) + '\n');
     expect(scanPiOps(f).size).toBe(0); // piRead sans header → map vide
-    expect(buildFileChanges(f)).toEqual([]);
+    expect(buildFileChanges({ file: f, engine: "pi" })).toEqual([]);
   });
 });

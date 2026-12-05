@@ -171,6 +171,9 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   (conversation, trace, todos…), `driverFor(st)` for the live driver, capabilities for what the UI
   may show (`can(id, cap)` in `src/lib/providers.js`). A custom provider such as `mistral` runs on
   the `pi` engine: `s.provider === 'pi'` misses it.
+- **Files and storage go through engine hooks**: trash (`setArchived`, `listTrashed`, `restore`, once
+  per store like the scan), Review (`fileOps`), served files and screenshots (`toolPaths`,
+  `screenshots`), background output (`backgroundJobs`). A missing hook degrades to an empty answer.
 - **Claude is a regular engine.** Its driver's code stays in `agent.js` (`claude*` functions, next
   to readLoop's state) and `server/engines/claude.js` exposes it; its fork is
   `server/engines/claudeFork.js`. Every control goes through `driverFor(st)`, and a Claude card's
@@ -187,7 +190,8 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   and prices come from the provider config or pi's catalogue (pi's own `usage.cost` wins).
 - **ACP sessions are journaled by hooked** (`server/engines/journal.js`,
   `~/.claude/hooked/agent-sessions/<provider>/<id>.jsonl`): agents keep history in their own
-  format, so the journal is what the list, conversation, Trace, search and trash read. During
+  format, so the journal is what the list, conversation, Trace, search, trash, screenshots and the
+  Review lens (the diffs the agent reports) read. During
   `session/load` the replay is not journaled again. hooked's MCP server is injected into every ACP
   session through `session/new`'s `mcpServers`.
 - **pi sessions run hooked's pi package** (`pi-package/`, `server/piHooked.js`,

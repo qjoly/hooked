@@ -394,6 +394,42 @@ function piSetArchived(file, archived) {
   } catch (_) { return false; }
 }
 
+// Trashed sessions of a sessions folder, as summaries with `trashedAt` (the file's mtime).
+function piListTrashed(sessionsDir = PI_SESSIONS_DIR) {
+  const out = [];
+  for (const sub of readdirSafe(sessionsDir)) {
+    const dir = path.join(sessionsDir, sub);
+    if (!statSafe(dir)?.isDirectory()) continue;
+    for (const f of readdirSafe(dir)) {
+      if (!f.endsWith('.jsonl.trashed')) continue;
+      const fp = path.join(dir, f);
+      const read = piRead(fp);
+      if (!read) continue;
+      let sum;
+      try { sum = finalizePi(read); } catch (_) { continue; }
+      const st = statSafe(fp);
+      out.push({ ...sum, trashedAt: st ? new Date(st.mtimeMs).toISOString() : null });
+    }
+  }
+  return out;
+}
+
+// Restores a trashed session of a sessions folder: { from, to }, or null when it is not there.
+function piRestore(sessionsDir, id) {
+  for (const sub of readdirSafe(sessionsDir)) {
+    const dir = path.join(sessionsDir, sub);
+    if (!statSafe(dir)?.isDirectory()) continue;
+    for (const f of readdirSafe(dir)) {
+      if (!f.endsWith('.jsonl.trashed')) continue;
+      const from = path.join(dir, f);
+      if (piRead(from)?.header?.id !== id) continue;
+      if (!piSetArchived(from, false)) throw new Error('could not restore pi session');
+      return { from, to: from.slice(0, -'.trashed'.length) };
+    }
+  }
+  return null;
+}
+
 // ── Accessoires détail (subagents/screenshots : pi n'en a pas nativement) ──────────────────────
 // Todos: the TodoWrite tool of hooked's pi package (Claude Code's schema, the whole list on every
 // call), so the last call on the active branch is the list. Same shape as server/todos.js.
@@ -631,6 +667,21 @@ function piToolDetail(file, toolCallId) {
   return null;
 }
 
+// One tool call in full: { name, input, result } (result as text), or null.
+function piToolCall(file, toolCallId) {
+  const read = piRead(file);
+  if (!read) return null;
+  let call = null;
+  let result = null;
+  for (const e of activeBranch(read.entries)) {
+    const m = e.type === 'message' ? e.message : null;
+    if (!m) continue;
+    if (!call && m.role === 'assistant' && Array.isArray(m.content)) call = m.content.find((x) => x && x.type === 'toolCall' && x.id === toolCallId) || null;
+    if (m.role === 'toolResult' && m.toolCallId === toolCallId) result = textOf(m.content);
+  }
+  return call ? { name: call.name, input: call.arguments || {}, result } : null;
+}
+
 function piToolOutput(file, toolCallId) {
   const d = piToolDetail(file, toolCallId);
   return d ? d.result : null;
@@ -648,5 +699,5 @@ export {
   scanPiSessions, getPiSession, buildPiConversation, piRead, piSetArchived,
   latestPiTodos, piSubagents, piBackgroundJobs, piSubSessions, piScreenshots, piToolPaths, scanPiOps,
   piContext, buildPiTrace, piToolDetail, piToolOutput, piShortTool, piUsageToAnthropic,
-  piMessageText, contextWindowFor, activeBranch, finalizePi, findPiFile,
+  piMessageText, contextWindowFor, activeBranch, finalizePi, findPiFile, piListTrashed, piRestore, piToolCall,
 };

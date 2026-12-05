@@ -13,6 +13,7 @@ import path from 'node:path';
 import {
   scanPiSessions, buildPiConversation, piMessageText, buildPiTrace, piToolDetail, latestPiTodos,
   piSubagents, piBackgroundJobs, piSubSessions, piScreenshots, piContext, piToolPaths, piSetArchived,
+  scanPiOps, piListTrashed, piRestore, piToolCall,
 } from '../pi.js';
 import {
   piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piToolReport, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piSideFork, piOptions,
@@ -74,14 +75,20 @@ const piEngine = {
   messageText(s, uuid) { return piMessageText(s.file, uuid); },
   trace(s) { return buildPiTrace(s.file); },
   toolDetail(s, id) { return piToolDetail(s.file, id); },
+  toolCall(s, id, agentId) { return agentId ? null : piToolCall(s.file, id); },
   todos(s) { return latestPiTodos(s.file); },
   subagents(s) { return piSubagents(s.file); },
   backgroundJobs(s) { return piBackgroundJobs(s.file); },
   subSessions(s) { return piSubSessions(s.file); },
   screenshots(s) { return piScreenshots(s.file); },
   context(s) { return piContext(s); },
-  toolPaths(s) { return piToolPaths(s.file); },
+  fileOps(s) { return scanPiOps(s.file); },
+  // No sub-agent transcripts: an `agentId` has nothing of its own.
+  toolPaths(s, agentId) { return agentId ? [] : piToolPaths(s.file); },
+  // Trash: the session file is renamed .trashed, which pi and the scan skip.
   setArchived(s, archived) { return piSetArchived(s.file, archived); },
+  listTrashed(provider) { return piListTrashed(piSessionsDirFor(provider)); },
+  restore(provider, id) { return piRestore(piSessionsDirFor(provider), id); },
   resumeCommand(s) { return `pi --session ${s.file || s.id}`; },
 
   // ── Driver ─────────────────────────────────────────────────────────────────────────────────

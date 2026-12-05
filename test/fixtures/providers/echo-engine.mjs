@@ -15,6 +15,8 @@ export function createEngine(api) {
     trace: (s) => journal.journalTrace(s.file),
     todos: (s) => journal.journalTodos(s.file),
     setArchived: (s, archived) => journal.journalSetArchived(s.file, archived),
+    listTrashed: (provider) => journal.journalListTrashed([provider.id]),
+    restore: (provider, id) => journal.journalRestore(provider.id, id),
     driver: {
       start(st, opts, ctx) {
         const id = opts.resumeId || 'echo-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);

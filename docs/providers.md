@@ -181,7 +181,8 @@ mapping, hooked's `auto` prefers a "smart" mode over plain auto-approval.
 
 ACP agents keep their history in their own format, so hooked **journals** what it sees on the wire
 (`server/engines/journal.js`). That journal gives the provider its session list, conversation view,
-Trace lens, todos, search and trash. hooked's own MCP server is handed to every ACP session
+Trace lens, todos, search, trash, screenshots and the Review lens (from the diffs the agent reports
+on its tool calls). hooked's own MCP server is handed to every ACP session
 (`mcpServers` of `session/new`, with `HOOKED_LAUNCH_KEY`), so `start_session`, `show_panel`,
 `archive_this_session`… work from these agents too.
 
@@ -210,6 +211,8 @@ export function createEngine(api) {
     conversation: (s) => journal.journalConversation(s.file),
     trace: (s) => journal.journalTrace(s.file),
     setArchived: (s, archived) => journal.journalSetArchived(s.file, archived),
+    listTrashed: (provider) => journal.journalListTrashed([provider.id]),
+    restore: (provider, id) => journal.journalRestore(provider.id, id),
     driver: {
       start(st, opts, ctx) {
         st.id = opts.resumeId || 'echo-' + Date.now().toString(36);
@@ -246,6 +249,7 @@ feature (an empty list, a hidden control).
 | `id`, `label` | engine id (built-in ids `claude`, `pi`, `acp` are reserved), display name |
 | `capabilities` | defaults, see [Capabilities](#capabilities) |
 | `mcpKind`, `skillsKind` | which flavour of the MCP lens / Skills page applies: `'claude'`, `'pi'`, or none |
+| `transcriptKind` | the format of `s.file` when a reader may parse it as is (`'claude'`: the Artifacts extension) |
 | `detect(provider)` | is the agent installed (for `enabled: "auto"`), memoised 30 s |
 | `available(provider)` | `null`, or the reason a launch is refused |
 | `validateModel(m, { profile })`, `validateEffort(e, { profile })` | `null`, or an error message (`profile`: the session's connection profile) |
@@ -254,11 +258,14 @@ feature (an empty list, a hidden control).
 | `modelRef(s)` | the `provider/id` a session is attributed by |
 | `conversation(s)`, `messageText(s, uuid, agentId)` | messages in the dashboard shape; the full text of one (of a sub-agent's when `agentId` is given) |
 | `trace(s)`, `toolDetail(s, id)` | Trace lens |
+| `toolCall(s, id, agentId)` | one call in full, `{ name, input, result }` (Grafana's result view) |
 | `todos(s)`, `subagents(s)`, `subSessions(s)`, `screenshots(s)`, `backgroundJobs(s)`, `workflows(s)` | dock cards |
 | `subagentDetail(s, agentId)` | a sub-agent's own run, `{ agent, messages, changes }` (with the `subagents` capability) |
 | `context(s)` | `{ pct, size, contextWindow }` for the CTX gauge |
-| `toolPaths(s)` | files the session's tools touched (allowlist of `/api/user-file` and screenshots) |
-| `setArchived(s, archived)` | trash / restore |
+| `toolPaths(s, agentId)` | files the dashboard may serve for the session (or one of its sub-agents): allowlist of `/api/user-file`, and of `/api/screenshot` after `screenshots(s)` |
+| `fileOps(s)`, `fileOpsSig(s)` | Review lens: a `Map` path → `{ file, name, tool, ops, count, lastTs }`, ops `{ kind: 'edit', old, new, all, ts }` / `{ kind: 'write', content, old?, ts }`; the signature (default: the session file's mtime and size) keys the memo |
+| `setArchived(s, archived)` | trash: takes a listed session out of the store; may return its new path |
+| `listTrashed(provider)`, `restore(provider, id)` | the trash list (summaries with `trashedAt`) and restore (`{ from, to }`, null when not there), called once per store |
 | `resumeCommand(s)` | shell command to resume by hand, or null |
 | `options(provider)` | `{ models, activeModel, thinkingLevels, modes }` for the pickers |
 | `slashCommands(provider, cwd, live)` | « / » commands; `live` is what a driven session declared (`{ commands, cwd }`) or null |

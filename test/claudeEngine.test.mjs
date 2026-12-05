@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getEngine, listEngines, providerLaunchError, engineForSession, capabilitiesOf } from '../server/providers.js';
 import { buildConversation, readMessageText } from '../server/conversation.js';
-import { buildFileChanges } from '../server/changes.js';
+import { buildTranscriptChanges } from '../server/changes.js';
 import { findProfile } from '../server/profiles.js';
 import { LAUNCH_PERMISSION_MODES } from '../server/config.js';
 import { forkClaudeSession } from '../server/engines/claudeFork.js';
@@ -75,7 +75,7 @@ describe('claude engine — a regular engine', () => {
 
     const fp = path.join(process.env.HOOKED_PROJECTS_DIR, '-Users-test-proj-alpha', 'sess-alpha', 'subagents', 'agent-aaa.jsonl');
     const res = await agentRoute({ url: new URL('http://x/api/agent?session=sess-alpha&agent=aaa') });
-    expect(await res.json()).toEqual(JSON.parse(JSON.stringify({ agent: 'aaa', messages: buildConversation(fp, true), changes: buildFileChanges(fp) })));
+    expect(await res.json()).toEqual(JSON.parse(JSON.stringify({ agent: 'aaa', messages: buildConversation(fp, true), changes: buildTranscriptChanges(fp) })));
     expect((await agentRoute({ url: new URL('http://x/api/agent?session=sess-alpha&agent=nope') })).status).toBe(404);
   });
 });
