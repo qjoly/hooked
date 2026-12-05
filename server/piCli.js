@@ -16,11 +16,11 @@ function piBin(provider = null) {
 }
 
 // Provider of headless calls that name none (extensions on api 1 calling ctx.runPiHeadless): the
-// first enabled pi-engine provider, built-in `pi` first.
+// first enabled provider on this engine, the built-in one first.
 async function defaultPiProvider() {
   const { providerConfigs, isProviderEnabled } = await import('./providers.js');
   const list = providerConfigs().filter((p) => p.engine === 'pi');
-  return list.find((p) => p.id === 'pi' && isProviderEnabled(p.id)) || list.find((p) => isProviderEnabled(p.id)) || null;
+  return list.find((p) => p.builtin && isProviderEnabled(p.id)) || list.find((p) => isProviderEnabled(p.id)) || null;
 }
 
 // `pi -p <prompt> [--model …]` → the reply's raw text (or '' on failure).
