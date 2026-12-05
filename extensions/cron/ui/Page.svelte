@@ -1,5 +1,5 @@
 <script>
-  import { jget, jpost, data, settings, providerListAll, providerEngine, effectiveProvider, knownProjects, fmtSpan, ago, ModelEffort, Icon } from '@hooked/ext/ui';
+  import { jget, jpost, data, settings, providerListAll, effectiveProvider, can, knownProjects, fmtSpan, ago, ModelEffort, Icon } from '@hooked/ext/ui';
   import { nextRuns } from '../lib/cron.js';
 
   const getCronTasks = () => jget('/api/cron');
@@ -12,7 +12,7 @@
     ['Mondays 9:00', '0 9 * * 1'],
   ];
   // A new task starts on the default provider (the claude one may be switched off).
-  const defaultProvider = () => effectiveProvider(data.providers, settings.defaultProvider || 'claude');
+  const defaultProvider = () => effectiveProvider(data.providers, settings.defaultProvider, data.providerList);
   const EMPTY = { id: null, name: '', schedule: '0 9 * * 1-5', cwd: '', prompt: '', model: '', effort: '', permissionMode: 'default', provider: '', ephemeral: false, enabled: true };
 
   let tasks = $state(null);
@@ -164,13 +164,7 @@
             {/each}
           </select>
         </label>
-        {#if providerEngine(form.provider, data.providerList) === 'claude'}
-        <ModelEffort allowInherit showMode bind:model={form.model} bind:effort={form.effort} bind:mode={form.permissionMode} />
-        {:else}
-        <label class="fld"><span>Model</span>
-          <input class="lf-input mono" bind:value={form.model} placeholder="provider default (e.g. mistral/devstral-medium-latest)" />
-        </label>
-        {/if}
+        <ModelEffort allowInherit showMode={can(form.provider, 'modes', data.providerList)} provider={form.provider} bind:model={form.model} bind:effort={form.effort} bind:mode={form.permissionMode} />
 
         <label class="check">
           <input type="checkbox" bind:checked={form.ephemeral} /> Ephemeral: the session archives itself once it is sure nothing is left for you

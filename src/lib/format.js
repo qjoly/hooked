@@ -1,7 +1,7 @@
 // Helpers de formatage — portés à l'identique depuis l'ancien app.js.
 
 import MarkdownIt from 'markdown-it';
-import { providerLabel, providerEngine } from './providers.js';
+import { providerLabel } from './providers.js';
 import taskLists from 'markdown-it-task-lists';
 
 export const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -103,7 +103,7 @@ export const STATE_LABEL = {
 
 // Display name of the agent behind a session's provider ('claude' by default): the provider's
 // label from the settings (cf. src/lib/providers.js), so a custom provider is named by its label.
-export const agentName = (provider, list) => providerLabel(provider || 'claude', list);
+export const agentName = (provider, list) => providerLabel(provider, list);
 // Libellé d'état provider-aware : seul « working » nomme l'agent ; les autres états sont neutres.
 export function stateLabel(state, provider) {
   if (state === 'working') return `${agentName(provider)} is working`;
@@ -139,25 +139,6 @@ export function isBlockForCommand(text, command) {
 // repaint has not arrived yet and blanking the line meanwhile would make it flicker.
 export function liveLogText(raw) {
   return String(raw).replace(/\r\n/g, '\n').replace(/[^\n]*\r(?=[^\n])/g, '').replace(/\r/g, '');
-}
-
-// Commande à coller dans un terminal pour reprendre une session À LA MAIN. L'Agent SDK spawne
-// exactement ça (`claude --resume=<id>`, vérifiable dans un `ps`), donc c'est bien la MÊME session
-// qui repart, pas une copie. Corollaire à garder en tête : ne pas la lancer pendant que hooked pilote
-// déjà cette session — deux process sur un même transcript se disputent le verrou, et le perdant
-// devient un fantôme qui avale les messages.
-export function resumeCommand(s) {
-  if (!s || !s.id) return '';
-  const dir = s.project || s.cwd || '';
-  // Only engines with a CLI that resumes by id have a command; an ACP agent resumes through hooked.
-  const engine = providerEngine(s.provider || 'claude');
-  const cmd = engine === 'claude' ? `claude --resume=${s.id}` : (engine === 'pi' ? `pi --session-id ${s.id}` : '');
-  if (!cmd) return '';
-  return dir ? `cd ${shellQuote(dir)} && ${cmd}` : cmd;
-}
-// Quoting POSIX : un chemin de projet peut contenir une espace, et rien n'interdit une apostrophe.
-function shellQuote(v) {
-  return "'" + String(v).replace(/'/g, "'\\''") + "'";
 }
 
 // Une session terminée ET froide, c'est-à-dire sans activité depuis 24 h. C'est le seul cas où

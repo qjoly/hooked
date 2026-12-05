@@ -2086,11 +2086,12 @@ code.path { color: var(--muted); font-size: var(--t-micro); word-break: break-al
   color: var(--muted); font-size: var(--t-ui); font-weight: 600;
 }
 .me-pill .me-ico { font-size: 12px; opacity: .8; }
-.me-pill select {
+.me-pill select, .me-pill input {
   border: none; background: transparent; color: var(--text); font: inherit; font-weight: 600;
   font-size: var(--t-ui); padding: var(--space-2) var(--space-2); cursor: pointer; box-shadow: none;
 }
-.me-pill select:focus { outline: none; box-shadow: none; }
+.me-pill input { cursor: text; min-width: 0; }
+.me-pill select:focus, .me-pill input:focus { outline: none; box-shadow: none; }
 .me-pill select:disabled { opacity: .55; cursor: default; }
 /* why a profile's model list is empty (its server is down, the URL is wrong…) */
 .me-note { display: inline-flex; align-items: center; gap: var(--space-5); color: var(--warn); font-size: var(--t-ui); font-weight: 600; }
@@ -2173,7 +2174,7 @@ code.path { color: var(--muted); font-size: var(--t-micro); word-break: break-al
 .ns-pop-proj { width: 360px; }
 .ns-pop-model { min-width: 260px; display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-10); }
 .ns-pop-model .me-inline { flex-direction: column; align-items: stretch; gap: var(--space-6); }
-.ns-pop-model .me-pill select { flex: 1 1 auto; min-width: 0; }
+.ns-pop-model .me-pill select, .ns-pop-model .me-pill input { flex: 1 1 auto; min-width: 0; }
 .ns-pop-field { display: flex; flex-direction: column; gap: var(--space-4); font-size: var(--t-micro); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .ns-pop-field .lf-input { width: 100%; text-transform: none; letter-spacing: normal; font-weight: 500; }
 .ns-pop-search {

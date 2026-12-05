@@ -1,22 +1,9 @@
 /*
- * Règles de visibilité des providers (src/lib/providers.js) : les badges cc/pi des sessions
- * et le sélecteur de provider de la modale « nouvelle session » ne s'affichent que quand les
- * DEUX providers (claude + pi) sont installés — avec un seul, une pillule n'apprendrait rien.
+ * Provider rules of the client (src/lib/providers.js): which provider a new session starts on,
+ * badges, capabilities, hide lists, and what names the agent.
  */
 import { describe, it, expect } from 'vitest';
-import { providersBoth, effectiveProvider } from '../src/lib/providers.js';
-
-describe('providersBoth', () => {
-  it('vrai seulement quand claude ET pi sont installés', () => {
-    expect(providersBoth({ claude: true, pi: true })).toBe(true);
-    expect(providersBoth({ claude: true, pi: false })).toBe(false);
-    expect(providersBoth({ claude: false, pi: true })).toBe(false);
-    expect(providersBoth({ claude: false, pi: false })).toBe(false);
-    expect(providersBoth(null)).toBe(false);
-    expect(providersBoth(undefined)).toBe(false);
-    expect(providersBoth({})).toBe(false);
-  });
-});
+import { effectiveProvider } from '../src/lib/providers.js';
 
 describe('effectiveProvider (nouvelle session)', () => {
   it('les deux installés → le choix de l’utilisateur est respecté', () => {
@@ -33,8 +20,8 @@ describe('effectiveProvider (nouvelle session)', () => {
 });
 
 // ── Provider registry on the client (any number of providers) ─────────────────────────────────
-import { multiProvider, providerInfo, can, enabledProviderIds, setProviderList, providerBadgeStyle } from '../src/lib/providers.js';
-import { agentName, resumeCommand } from '../src/lib/format.js';
+import { multiProvider, providerInfo, can, enabledProviderIds, setProviderList, providerBadgeStyle, providerEngine, defaultProviderId, legacyProviderId, isDefaultProvider, hiddenModelsFor } from '../src/lib/providers.js';
+import { agentName } from '../src/lib/format.js';
 
 describe('multiProvider', () => {
   it('true as soon as two providers are enabled, whichever they are', () => {
@@ -69,14 +56,43 @@ describe('provider descriptors', () => {
     expect(providerBadgeStyle('claude', LIST)).toBe('');
     expect(enabledProviderIds({ gemini: true, claude: true, off: false }, LIST)).toEqual(['claude', 'gemini']);
   });
-  it('name the agent and its resume command per provider', () => {
+  it('name the agent per provider, the legacy one for a record that names none', () => {
     setProviderList(LIST);
     expect(agentName('gemini')).toBe('Gemini');
     expect(agentName(undefined)).toBe('Claude');
-    expect(resumeCommand({ id: 'x', provider: 'gemini' })).toBe(''); // resumed through hooked only
-    expect(resumeCommand({ id: 'x', provider: 'pi' })).toBe('pi --session-id x');
-    expect(resumeCommand({ id: 'x' })).toBe('claude --resume=x');
     setProviderList([]);
+  });
+  it('have no engine for an unknown provider', () => {
+    expect(providerEngine('pi', [])).toBe('pi');
+    expect(providerEngine('my-agent', [])).toBeNull();
+  });
+});
+
+describe('default provider (server flags)', () => {
+  const LIST = [
+    { id: 'claude', engine: 'claude', label: 'Claude', legacy: true, isDefault: false, capabilities: {} },
+    { id: 'pi', engine: 'pi', label: 'Pi', isDefault: true, hiddenModelsSetting: 'hiddenPiModels', capabilities: {} },
+    { id: 'mistral', engine: 'pi', label: 'Mistral', hiddenModelsSetting: 'hiddenPiModels', hiddenModels: ['mistral/old'], capabilities: {} },
+    { id: 'vibe', engine: 'acp', label: 'Vibe', hiddenModels: ['x'], capabilities: {} },
+  ];
+  it('follows isDefault for new sessions and legacy for records that name none', () => {
+    expect(defaultProviderId(LIST)).toBe('pi');
+    expect(legacyProviderId(LIST)).toBe('claude');
+    expect(providerInfo(null, LIST).id).toBe('claude');
+    expect(effectiveProvider({ claude: true, pi: true }, null, LIST)).toBe('pi');
+    expect(effectiveProvider({ claude: true, pi: false }, null, LIST)).toBe('claude');
+    expect(isDefaultProvider('pi', LIST)).toBe(true);
+    expect(isDefaultProvider('claude', LIST)).toBe(false);
+  });
+  it('falls back to Claude before the list arrives', () => {
+    expect(defaultProviderId([])).toBe('claude');
+    expect(isDefaultProvider('claude', [])).toBe(true);
+  });
+  it('merges the shared hide list with the provider\'s own', () => {
+    const settings = { hiddenPiModels: ['openai/gpt-4'], hiddenModels: ['claude-opus-4-1'] };
+    expect(hiddenModelsFor('mistral', settings, LIST)).toEqual(['openai/gpt-4', 'mistral/old']);
+    expect(hiddenModelsFor('vibe', settings, LIST)).toEqual(['x']);
+    expect(hiddenModelsFor('claude', settings, [])).toEqual(['claude-opus-4-1']);
   });
 });
 

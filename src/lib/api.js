@@ -107,14 +107,12 @@ export const getDefaults = () => jget('/api/defaults');
 // pi catalog takes a `pi --list-models`); `fresh` refetches.
 const _provOpts = new Map();
 export const getProviderOptions = (provider, fresh = false) => {
-  const key = provider || 'pi';
-  if (fresh || !_provOpts.has(key)) {
-    _provOpts.set(key, jget('/api/provider-options?provider=' + encodeURIComponent(key)).catch((e) => { _provOpts.delete(key); throw e; }));
+  if (!provider) return Promise.reject(new Error('provider required'));
+  if (fresh || !_provOpts.has(provider)) {
+    _provOpts.set(provider, jget('/api/provider-options?provider=' + encodeURIComponent(provider)).catch((e) => { _provOpts.delete(provider); throw e; }));
   }
-  return _provOpts.get(key);
+  return _provOpts.get(provider);
 };
-// Historical name (built-in pi provider).
-export const getPiOptions = () => getProviderOptions('pi');
 // Providers + engines known to the server (settings page); reloadProviderEngines re-imports the
 // external engine modules.
 export const getProviders = () => jget('/api/providers');
@@ -153,8 +151,11 @@ export const groupOp = (op, id, extra = {}) => jpost('/api/session-meta', { op, 
 // MCP servers of a project (health-checked list, scope, diagnostics) + the OAuth actions.
 // `cwd` selects the project: project- and local-scope servers are per-directory.
 // `profile`: the account of a connection profile (its own servers and connectors, plus the servers
-// hooked adds for it) instead of the default account's. Claude only: another provider has no profiles.
-export const getMcpServers = (cwd, cached = false, provider = 'claude', check = false, profile = '') => jget('/api/mcp?cwd=' + encodeURIComponent(cwd || '') + (cached ? '&cached=1' : '') + (provider && provider !== 'claude' ? '&provider=' + encodeURIComponent(provider) : '') + (check ? '&check=1' : '') + (profile ? '&profile=' + encodeURIComponent(profile) : ''));
+// hooked adds for it) instead of the default account's (providers with the `profiles` capability).
+// `cached`: the last result at once; `check`: the health check of an engine that lists its config first.
+export const getMcpServers = (cwd, provider, { cached = false, check = false, profile = '' } = {}) => jget('/api/mcp?cwd=' + encodeURIComponent(cwd || '')
+  + (provider ? '&provider=' + encodeURIComponent(provider) : '') + (cached ? '&cached=1' : '') + (check ? '&check=1' : '')
+  + (profile ? '&profile=' + encodeURIComponent(profile) : ''));
 // Trace lens: tool-call spans grouped by turn, and one span's input/result on demand.
 export const mcpAction = (body) => jpost('/api/mcp', body);
 

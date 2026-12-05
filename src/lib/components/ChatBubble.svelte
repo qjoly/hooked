@@ -16,7 +16,7 @@
   // Tout absent pour les traces de sous-agents (non reprenables).
   // `session` / `agent` : identifiants pour servir les fichiers SendUserFile (cf. userFileUrl).
   // `agent` non nul quand la bulle appartient au déroulé d'un sous-agent (SubagentCard).
-  let { m, onfork = null, onforkadvanced = null, forkState = null, session = null, agent = null, provider = 'claude' } = $props();
+  let { m, onfork = null, onforkadvanced = null, forkState = null, session = null, agent = null, provider = null } = $props();
   // Lets a shell CodeBlock, two components down, run itself in this session (cf. CodeBlock).
   setContext('hooked.session', () => session);
   setContext('hooked.provider', () => provider);

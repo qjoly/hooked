@@ -13,9 +13,9 @@
   import { extensions, sessionMenuActions, runSessionAction } from '#lib/extensions.svelte.js';
   import ExtensionLens from './ExtensionLens.svelte';
   import { ui, data, settings, loadSessions, openModal, sessionTitle, sessionTags, renameSession, toggleFocus, splitWithMostRecent, canSplit, toggleArchive, isArchived, unarchive } from '#lib/state.svelte.js';
-  import { getSessionDelta, setMode, setModelEffort, setAutoApprove, openInEditor, openInGhostty, fork, launch, deleteSession, removeWorktree, restartClaudeSession, connectSessionStream, listTerminals, openTerminal, killTerminal, getProviderOptions } from '#lib/api.js';
+  import { getSessionDelta, setMode, setModelEffort, setAutoApprove, openInEditor, openInGhostty, fork, launch, deleteSession, removeWorktree, restartClaudeSession, connectSessionStream, listTerminals, openTerminal, killTerminal } from '#lib/api.js';
   import { promptCacheState } from '#lib/promptCache.js';
-  import { stateLabel, agentName, fmtCost, fmtTokens, shortModel, PERMISSION_MODES, modeLabel, modeMeta, tagColor, lotColor, resumeCommand, parseBang, isBlockForCommand } from '#lib/format.js';
+  import { stateLabel, agentName, fmtCost, fmtTokens, shortModel, PERMISSION_MODES, modeLabel, modeMeta, tagColor, lotColor, parseBang, isBlockForCommand } from '#lib/format.js';
   import { page } from '$app/state';
   import ModelEffort from './ModelEffort.svelte';
   import { sessionModelKey } from '#lib/profiles.js';
@@ -33,7 +33,7 @@
   import Mcp from './Mcp.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import { editorFor } from '#lib/editors.js';
-  import { providerInfo, providerEngine, can } from '#lib/providers.js';
+  import { providerInfo, can } from '#lib/providers.js';
   import { conversationToMarkdown } from '#lib/exportConversation.js';
   import { getBinding, matchesEvent, formatKeys } from '#lib/shortcuts.js';
 
@@ -67,26 +67,6 @@
   const pinfo = $derived(providerInfo(s?.provider, data.providerList));
   const agentLbl = $derived(pinfo.label);
   const has = (cap) => can(s?.provider, cap, data.providerList);
-  // Any engine but Claude takes its live model / effort lists from /api/provider-options.
-  const isPi = $derived(providerEngine(s?.provider, data.providerList) !== 'claude');
-  let piOpts = $state(null);
-  let piOptsFor = null;
-  $effect(() => {
-    const p = s?.provider;
-    if (!isPi || !p || piOptsFor === p) return;
-    piOptsFor = p;
-    piOpts = null;
-    let alive = true;
-    getProviderOptions(p).then((o) => { if (alive) piOpts = o; }).catch(() => {});
-    return () => { alive = false; };
-  });
-  const piModelOpts = $derived(piOpts
-    ? piOpts.models.map((m) => [m.alias || m.name, m.label ? `${m.label} · ${m.alias || m.name}` : (m.alias || m.name)])
-    : null);
-  const piEffortList = $derived(piOpts
-    ? (piOpts.models.find((m) => (m.alias || m.name) === editModel)?.thinking
-        || [...new Set(piOpts.models.flatMap((m) => m.thinking || []))])
-    : null);
   // messages envoyés en attente d'apparaître dans le transcript (file d'attente, comme le CLI).
   let queued = $state([]);
   let forceBottom = false;          // force le scroll en bas au prochain rendu (envoi d'un message)
@@ -139,7 +119,8 @@
   const extLenses = $derived(extensions.list.filter((e) => e.active && e.lensModule)
     .map((e) => ({ key: e.lens.key, icon: e.lens.icon || e.icon, label: e.lens.label, kbd: e.lens.kbd || '', ext: e }))
     .sort((a, b) => a.key.localeCompare(b.key)));
-  const LENSES = $derived([...CORE_LENSES, ...extLenses]);
+  // The MCP lens only for a provider whose engine lists its servers.
+  const LENSES = $derived([...CORE_LENSES.filter((l) => l.key !== 'mcp' || has('mcp')), ...extLenses]);
   const lensCount = $derived({
     chat: (s?.messages || []).length,
     review: (s?.changes || []).length,
@@ -520,7 +501,7 @@
       resumeId: s.id, prompt: '',
       effort: s.effort || undefined,
       permissionMode: settings.defaultMode || 'default',
-      provider: s.provider || 'claude', // resume d'une session pi → provider pi
+      provider: pinfo.id, // a session resumes on its own provider (none named: the legacy one)
     }).catch((e) => ({ ok: false, data: { error: e?.message || 'failed' } }));
     if (res.ok) {
       unarchive(s.id);
@@ -551,7 +532,7 @@
     ui.modal = { type: 'fork', data: {
       id: s.id, forkUuid: m.forkUuid, role: m.role, snippet,
       project: s.project, projectName: s.projectName, title: s.title,
-      model: sessionModelKey(s), effort: s.effort, profile: s.profile?.id || '',
+      model: sessionModelKey(s), effort: s.effort, profile: s.profile?.id || '', provider: s.provider,
     } };
   }
 
@@ -766,7 +747,7 @@
   // spawne exactement cette ligne.
   let cmdCopied = $state(false);
   async function copyResumeCmd() {
-    const cmd = resumeCommand(s);
+    const cmd = s.resumeCommand;
     if (!cmd) return;
     if (await copyText(cmd)) { cmdCopied = true; setTimeout(() => (cmdCopied = false), 1500); }
   }
@@ -904,9 +885,7 @@
               {@const cur = modeMeta(modeView)}
               <div class="hdr-menu-cmds">
                 {#if sb.modelEffort !== false}
-                  <ModelEffort compact profile={s.profile?.id || ''} bind:model={editModel} bind:effort={editEffort} onchange={applyModelEffort} disabled={meBusy}
-                               modelOpts={isPi ? piModelOpts : null} effortList={isPi ? piEffortList : null}
-                               modelOptsLabel={`${agentLbl} models`} hiddenExtra={pinfo.hiddenModels || null} />
+                  <ModelEffort compact provider={s.provider} profile={s.profile?.id || ''} bind:model={editModel} bind:effort={editEffort} onchange={applyModelEffort} disabled={meBusy} />
                 {/if}
                 {#if sb.permissionMode !== false}
                   <div class="strip-modes wrap">
@@ -939,10 +918,12 @@
             <button class="vscode-btn" title="Copy a shareable link that opens this session in hooked" onclick={copyLink}>{#if linkCopied}<Icon name="check" size={14} /> copied{:else}<Icon name="link" size={14} /> Copy link{/if}</button>
             <button class="vscode-btn" disabled={editorBusy} onclick={openEditor} title="Open the entire project in {prefEditor.label} (change it in Settings → Editor)">{#if editorBusy}<Icon name="queued" size={14} />{:else}<Icon name={prefEditor.icon} size={14} />{/if} Open in {prefEditor.label}</button>
             <button class="vscode-btn" disabled={ghosttyBusy} onclick={openGhostty} title="Open the project folder in Ghostty">{#if ghosttyBusy}<Icon name="queued" size={14} />{:else}<Icon name="ghostty" size={14} />{/if} Open in Ghostty</button>
-            <button class="vscode-btn" onclick={copyResumeCmd}
+{#if s.resumeCommand}
+                        <button class="vscode-btn" onclick={copyResumeCmd}
                     title={s.live
                       ? `Copy the command that resumes this ${agentLbl} session — WARNING: hooked is driving it right now, running the command too would fight over the session lock`
                       : `Copy the command that resumes this ${agentLbl} session, to reopen it in your own terminal`}>{#if cmdCopied}<Icon name="check" size={14} /> copied{:else}<Icon name="shell" size={14} /> Copy resume command{/if}</button>
+            {/if}
             <button class="vscode-btn" onclick={copyExport} title="Copy the conversation as Markdown to the clipboard">{#if exportCopied}<Icon name="check" size={14} /> copied{:else}<Icon name="copy" size={14} /> Copy as Markdown{/if}</button>
             {#if s.worktreeOf}
               <div class="hdr-div"></div>
@@ -957,7 +938,7 @@
             {#if sb.focusBtn !== false}<button class="vscode-btn" class:on={ui.focus} onclick={toggleFocus} title="Focus mode: full-screen conversation"><Icon name="maximize" size={14} /> {ui.focus ? 'Exit focus' : 'Focus'}</button>{/if}
             <button class="vscode-btn" class:on={ui.toolsOpen} onclick={() => (ui.toolsOpen = !ui.toolsOpen)} title="Expand every tool call's input/result inline (this session only, off on reload)"><Icon name="tool" size={14} /> {ui.toolsOpen ? 'Collapse tool details' : 'Expand tool details'}</button>
             <div class="hdr-div"></div>
-            {#if !isPi}
+            {#if has('profiles')}
               <button class="vscode-btn" onclick={openMoveAccount} title="Stop this session and resume it on another account or server, keeping its conversation"><Icon name="link" size={14} /> Move to account…</button>
             {/if}
             <button class="vscode-btn" disabled={restarting} onclick={restart} title="Stop the {agentLbl} process and resume it from its session (picks up the installed version)">{#if restarting}<Icon name="queued" size={14} />{:else}<Icon name="rotate-cw" size={14} />{/if} Restart</button>
@@ -1008,7 +989,7 @@
                even as the render window slides → the key stays stable across MSG_STEP expansions and new ticks. -->
           {#each (s.messages || []).slice(startIdx) as m, j (startIdx + j)}
             {#each cmdEchoes.get(startIdx + j) || [] as q (q.ts)}{@render commandBubble(q)}{/each}
-            <ChatBubble {m} onfork={quickFork} onforkadvanced={openFork} {forkState} session={id} provider={s.provider || 'claude'} />
+            <ChatBubble {m} onfork={quickFork} onforkadvanced={openFork} {forkState} session={id} provider={s.provider} />
           {/each}
         {:else if !queued.length}
           <div class="pane-empty">Empty conversation.</div>
@@ -1020,9 +1001,7 @@
         {#if s.pendingLeadIn && tab === 'chat'}
           <div class="bubble assistant leadin">
             <div class="who"><Icon name="bot" size={14} /> {agentLbl}
-              <span class="t" title={isPi
-                ? `${agentLbl} only writes this turn to its session once you have answered — this text comes from the live stream`
-                : 'Claude Code only writes this turn to the transcript once you have answered — this text comes from the live stream'}>
+              <span class="t" title={`${agentLbl} only writes this turn to its session once you have answered — this text comes from the live stream`}>
                 <Icon name="activity" size={13} /> live stream
               </span>
             </div>
@@ -1050,9 +1029,9 @@
           </div>
         {/if}
       </div>
-      {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider || 'claude'} />{/if}
+      {#if s.pendingQuestion}<Question {id} pq={s.pendingQuestion} provider={s.provider} />{/if}
       {#if s.pendingPlan}<Plan {id} pp={s.pendingPlan} />{/if}
-      {#if s.pendingPr}<PrApproval pr={s.pendingPr} provider={s.provider || 'claude'} />{/if}
+      {#if s.pendingPr}<PrApproval pr={s.pendingPr} provider={s.provider} />{/if}
       {#if s.stuck}
         <div class="stuck" role="status">
           <Icon name="warning" size={15} />
@@ -1065,10 +1044,10 @@
              (`followupSuggestion` vient du registre de l'Agent SDK), donc rien n'est perdu à la
              faire dépendre de ce `{#if}`. Seul le masquage remonte ici, car il est persisté. -->
         <Composer bind:this={composer} {id} project={s.project} lastPrompt={s.lastPrompt || ''} {onSent}
-                  provider={s.provider || 'claude'}
+                  provider={s.provider}
                   followup={showFollowup ? followup : null} onFollowupDismiss={dismissFollowup}>
           {#snippet above()}
-            {#if sideQuestsOn}<SideQuests {id} project={s.project} provider={s.provider || 'claude'} messages={s.messages} states={s.sideQuests || {}} />{/if}
+            {#if sideQuestsOn}<SideQuests {id} project={s.project} provider={s.provider} messages={s.messages} states={s.sideQuests || {}} />{/if}
           {/snippet}
         </Composer>
         <!-- Comments pile up in the composer draft: nothing is sent until the reply is. -->
@@ -1086,7 +1065,7 @@
     <!-- Lentille MCP : santé des serveurs MCP du projet de la session + ré-authentification. -->
     <div class="pane" class:active={tab === 'mcp'}>
       {#if seen.mcp}
-        <Mcp project={s.project || ''} provider={s.provider || 'claude'} profile={s.profile?.id || ''} profileLabel={s.profile?.label || ''} />
+        <Mcp project={s.project || ''} provider={s.provider} profile={s.profile?.id || ''} profileLabel={s.profile?.label || ''} />
       {/if}
     </div>
 

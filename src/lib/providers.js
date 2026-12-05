@@ -1,5 +1,5 @@
 // Providers on the client side: labels, badges, colours and capabilities of every provider the
-// server knows (built-ins `claude` / `pi` plus custom ones from settings.json — cf.
+// server knows (built-ins plus custom ones from settings.json — cf.
 // server/providers.js, docs/providers.md). The list arrives with /api/sessions (`providerList`)
 // and from /api/providers after a settings change; until then the built-ins fall back to the
 // defaults below, so nothing renders blank on a cold load.
@@ -20,9 +20,13 @@ const caps = (on) => Object.fromEntries(ALL_CAPS.map((k) => [k, on.includes(k)])
 
 // Defaults mirroring the server's built-in engines (used before the list arrives).
 const FALLBACK = {
-  claude: { id: 'claude', engine: 'claude', label: 'Claude', short: 'cc', color: null, mcpKind: 'claude', skillsKind: 'claude', capabilities: caps(ALL_CAPS.filter((k) => k !== 'accounts')) },
+  claude: {
+    id: 'claude', engine: 'claude', label: 'Claude', short: 'cc', color: null, mcpKind: 'claude', skillsKind: 'claude',
+    isDefault: true, legacy: true, settingsDefaults: true, hiddenModelsSetting: 'hiddenModels',
+    capabilities: caps(ALL_CAPS.filter((k) => k !== 'accounts')),
+  },
   pi: {
-    id: 'pi', engine: 'pi', label: 'Pi', short: 'pi', color: null, mcpKind: 'pi', skillsKind: 'pi',
+    id: 'pi', engine: 'pi', label: 'Pi', short: 'pi', color: null, mcpKind: 'pi', skillsKind: 'pi', hiddenModelsSetting: 'hiddenPiModels',
     capabilities: caps(['models', 'effort', 'resume', 'fork', 'forkAtMessage', 'worktree', 'trace', 'search', 'trash', 'promptCache', 'commands', 'skills', 'mcp', 'accounts']),
   },
 };
@@ -37,10 +41,23 @@ export function providerListAll(list = LIST) {
   return list && list.length ? list : Object.values(FALLBACK);
 }
 
+// The provider of records that name none (sessions, requests from before providers existed).
+export function legacyProviderId(list = LIST) {
+  const all = providerListAll(list);
+  return (all.find((p) => p.legacy) || Object.values(FALLBACK).find((p) => p.legacy)).id;
+}
+
+// The server's default provider for a new session (settings.defaultProvider when usable).
+export function defaultProviderId(list = LIST) {
+  const all = providerListAll(list);
+  return (all.find((p) => p.isDefault) || all.find((p) => p.legacy) || all[0]).id;
+}
+
 // Info of one provider: from the server list, else the built-in fallback, else a neutral entry
 // derived from the id (a session of a provider that was since removed from the settings).
+// No id: the provider of records that name none.
 export function providerInfo(id, list = LIST) {
-  const pid = id || 'claude';
+  const pid = id || legacyProviderId(list);
   const hit = (list || []).find((p) => p.id === pid);
   if (hit) return hit;
   if (FALLBACK[pid]) return FALLBACK[pid];
@@ -51,7 +68,9 @@ export function providerInfo(id, list = LIST) {
 export const providerLabel = (id, list = LIST) => providerInfo(id, list).label;
 export const providerShort = (id, list = LIST) => providerInfo(id, list).short || String(id || '').slice(0, 2);
 export const providerColor = (id, list = LIST) => providerInfo(id, list).color || null;
-export const providerEngine = (id, list = LIST) => providerInfo(id, list).engine || (id === 'pi' ? 'pi' : 'claude');
+export const providerEngine = (id, list = LIST) => providerInfo(id, list).engine || null;
+// Badges stay neutral for the default provider and stand out for the others.
+export const isDefaultProvider = (id, list = LIST) => providerInfo(id, list).id === defaultProviderId(list);
 
 // Inline style of a provider badge: its configured colour, if any (`--prov`, cf. .prov-badge).
 export function providerBadgeStyle(id, list = LIST) {
@@ -66,10 +85,18 @@ export function can(id, cap, list = LIST) {
 }
 
 // The Claude account (5h / 7d quotas, account, memory, 5 h window, Claude Code settings) is in
-// use: the claude provider is enabled, or an enabled provider declares the `account` capability
-// (Claude through pi-claude-bridge: same subscription, with the claude provider off).
+// use: an enabled provider declares the `account` capability (the claude provider, or Claude
+// through pi-claude-bridge: same subscription).
 export function usesClaudeAccount(p, list = LIST) {
-  return !!(p && p.claude) || enabledProviderIds(p, list).some((id) => can(id, 'account', list));
+  return enabledProviderIds(p, list).some((id) => can(id, 'account', list));
+}
+
+// Models hidden from a provider's pickers: the list its engine's providers share (a settings key,
+// Settings → Visible models), plus its own `hiddenModels`.
+export function hiddenModelsFor(id, settings, list = LIST) {
+  const info = providerInfo(id, list);
+  const shared = info.hiddenModelsSetting && settings ? settings[info.hiddenModelsSetting] : null;
+  return [...(Array.isArray(shared) ? shared : []), ...(info.hiddenModels || [])];
 }
 
 // Ids of the enabled providers, in settings order.
@@ -85,16 +112,11 @@ export function multiProvider(p) {
   return Object.values(p || {}).filter(Boolean).length > 1;
 }
 
-// Historical helper (claude AND pi enabled), kept for callers that still mean exactly that.
-export function providersBoth(p) {
-  return !!(p && p.claude && p.pi);
-}
-
-// Provider of a NEW session: the user's choice when it is enabled, else the first enabled one
-// (claude first), else claude.
-export function effectiveProvider(p, wanted) {
+// Provider of a NEW session: the user's choice when it is enabled, else the server's default when
+// enabled, else the first enabled one, else the default anyway.
+export function effectiveProvider(p, wanted, list = LIST) {
   if (wanted && p && p[wanted]) return wanted;
-  if (p && p.claude) return 'claude';
-  const first = Object.keys(p || {}).find((k) => p[k]);
-  return first || 'claude';
+  const def = defaultProviderId(list);
+  if (p && p[def]) return def;
+  return enabledProviderIds(p, list)[0] || def;
 }

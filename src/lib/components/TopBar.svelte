@@ -6,7 +6,7 @@
   import { ui, data, settings, account, cycleTheme, toggleNotify, toggleIncognitoMode, openModal, isArchived, isSessionArchived, snoozeUntil } from '#lib/state.svelte.js';
   import { getUsage } from '#lib/api.js';
   import { initials, needsDecision, sessionDot, fmtTokens, fmtCost } from '#lib/format.js';
-  import { providerShort, usesClaudeAccount } from '#lib/providers.js';
+  import { providerShort, usesClaudeAccount, enabledProviderIds, can } from '#lib/providers.js';
   import { NAV_KEYS, navTabsWith, pageHref, pageAvailable } from '#lib/nav.js';
   import { extensions, extensionTabs } from '#lib/extensions.svelte.js';
   import Icon from '#lib/components/Icon.svelte';
@@ -86,43 +86,44 @@
   // frozen gauge that looks live is worse than one that says so.
   const fable = $derived(usage?.account?.fable ?? null);
   const src = $derived(usage?.account?.usage ?? null);
-  // Usage en entête, provider-aware : vue claude = rate limits du compte (5H/7D/FABLE), vue pi =
-  // usage agrégé des sessions pi (coût + tokens du jour, cf. buildPiUsage — Mistral n'a pas de
-  // limites compte exposées), avec la session la plus fraîche (modèle, contexte) en tooltip.
-  // Un seul groupe est affiché à la fois (même design qu'avant) : un clic sur le bloc alterne quand
-  // les deux fournisseurs sont configurés. Le choix est persisté en localStorage.
-  // One view per non-Claude provider with sessions (usage.providers, cf. buildProviderUsage); the
-  // click cycles claude → each provider. Older servers only send `usage.pi`.
+  // Header usage, one view at a time (a click cycles them, the choice persists in localStorage):
+  // the account's rate limits (5H / 7D / FABLE) when an enabled provider has them, then one view per
+  // provider without account limits that has sessions (usage.providers, cf. buildProviderUsage:
+  // today's cost and tokens, the freshest session in the tooltip). Older servers only send `usage.pi`.
+  // Not a provider id (they start with a letter): the account view.
+  const ACCOUNT_VIEW = '@account';
+  const accountGauges = $derived(hasClaude || enabledProviderIds(data.providers, data.providerList).some((id) => can(id, 'rateLimits', data.providerList)));
   const provUsage = $derived(usage?.providers && Object.keys(usage.providers).length
     ? usage.providers
     : (usage?.pi ? { pi: { ...usage.pi, label: 'Pi' } } : {}));
-  const usageViews = $derived([...(hasClaude ? ['claude'] : []), ...Object.keys(provUsage).filter((id) => data.providers?.[id])]);
-  const hasPi = $derived(usageViews.some((v) => v !== 'claude'));
+  const usageViews = $derived([...(accountGauges ? [ACCOUNT_VIEW] : []), ...Object.keys(provUsage).filter((id) => data.providers?.[id])]);
   // Usage of the provider on display (`view` is resolved below, from the persisted choice).
-  const pi = $derived(view !== 'claude' ? (provUsage[view] || null) : null);
-  const piCtx = $derived(pi?.context ?? null);
-  const piAge = $derived(pi?.at ? Math.max(0, Math.round((nowMin - Date.parse(pi.at)) / 60000)) : null);
-  const piTitle = $derived(pi
-    ? `${pi.label || 'pi'} — usage today: ${fmtCost(pi.todayCost)} · ${fmtTokens(pi.todayTokens || 0)} tokens`
-      + `\ntotal: ${fmtCost(pi.cost)} · ${pi.sessions || 1} session${(pi.sessions || 1) > 1 ? 's' : ''}`
-      + `\nlatest: ${pi.title || pi.sessionId}${pi.model ? ` · ${pi.model}` : ''}`
-      + (piCtx ? ` · ctx ${fmtTokens(piCtx.size)}/${fmtTokens(piCtx.contextWindow)}` : '')
-      + (piAge != null ? `\n${pi.live ? 'live' : 'last activity'} ${piAge < 1 ? 'just now' : piAge + 'min ago'}` : '')
+  const prov = $derived(view !== ACCOUNT_VIEW ? (provUsage[view] || null) : null);
+  const provCtx = $derived(prov?.context ?? null);
+  const provAge = $derived(prov?.at ? Math.max(0, Math.round((nowMin - Date.parse(prov.at)) / 60000)) : null);
+  const provTitle = $derived(prov
+    ? `${prov.label || view} — usage today: ${fmtCost(prov.todayCost)} · ${fmtTokens(prov.todayTokens || 0)} tokens`
+      + `\ntotal: ${fmtCost(prov.cost)} · ${prov.sessions || 1} session${(prov.sessions || 1) > 1 ? 's' : ''}`
+      + `\nlatest: ${prov.title || prov.sessionId}${prov.model ? ` · ${prov.model}` : ''}`
+      + (provCtx ? ` · ctx ${fmtTokens(provCtx.size)}/${fmtTokens(provCtx.contextWindow)}` : '')
+      + (provAge != null ? `\n${prov.live ? 'live' : 'last activity'} ${provAge < 1 ? 'just now' : provAge + 'min ago'}` : '')
     : '');
-  let usageView = $state((typeof localStorage !== 'undefined' && localStorage.getItem('hooked.usageView')) || 'claude');
+  // 'claude' was the account view's key before providers.
+  const storedView = typeof localStorage !== 'undefined' ? localStorage.getItem('hooked.usageView') : null;
+  let usageView = $state(!storedView || storedView === 'claude' ? ACCOUNT_VIEW : storedView);
   $effect(() => { if (typeof localStorage !== 'undefined') localStorage.setItem('hooked.usageView', usageView); });
-  const view = $derived(usageViews.includes(usageView) ? usageView : (usageViews[0] || 'claude'));
-  const showPi = $derived(view !== 'claude' && !!pi);
-  const showClaude = $derived(hasClaude && !showPi);
+  const view = $derived(usageViews.includes(usageView) ? usageView : (usageViews[0] || ACCOUNT_VIEW));
+  const showProv = $derived(view !== ACCOUNT_VIEW && !!prov);
+  const showAccount = $derived(accountGauges && !showProv);
   const canToggle = $derived(usageViews.length > 1);
   const toggleUsageView = () => { if (canToggle) usageView = usageViews[(usageViews.indexOf(view) + 1) % usageViews.length]; };
   // The gauges are an account's: on a session of a profile with its own account, that account's.
   const claudeTitle = $derived(onSession
     ? (viewed?.profile ? 'Rate limits of ' + viewed.profile.label : 'Account rate limits')
     : (gaugeProfile ? 'Rate limits of the default account' : 'Account rate limits'));
-  const gaugesTitle = $derived(showClaude
+  const gaugesTitle = $derived(showAccount
     ? (canToggle ? claudeTitle + ' — click to switch to the next provider' : claudeTitle)
-    : `${pi?.label || 'Provider'} session usage${canToggle ? ' — click to switch' : ''}`);
+    : `${prov?.label || 'Provider'} session usage${canToggle ? ' — click to switch' : ''}`);
   const fableAge = $derived(fable?.at ? Math.max(0, Math.round((nowMin - Date.parse(fable.at)) / 60000)) : null);
   const fableStale = $derived(fableAge != null && fableAge >= 10);
   const barW = (pct) => Math.max(0, Math.min(100, pct || 0));
@@ -185,7 +186,7 @@
 
   <!-- `crit` (>=90%) is a second threshold above `warn` (>=75%). Only the datadog scheme styles
        it (app.css); everywhere else it is an inert class, so nothing changes visually. -->
-  {#if (showClaude && !noLimits) || showPi}
+  {#if (showAccount && !noLimits) || showProv}
   <div class="tb-gauges" class:tb-toggle={canToggle} title={gaugesTitle}
        {...canToggle
          ? {
@@ -195,7 +196,7 @@
              onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleUsageView(); } },
            }
          : {}}>
-    {#if showClaude}
+    {#if showAccount}
     <div class="tb-gauge" class:warn={g5 != null && g5 >= 75} class:crit={g5 != null && g5 >= 90}>
       <div class="tb-g-lbl"><span>5H</span><span>{g5 != null ? g5 + '%' : '—'}</span></div>
       <div class="tb-g-track"><div class="tb-g-fill" style="width:{barW(g5)}%"></div></div>
@@ -213,9 +214,9 @@
     {/if}
     {:else}
     <!-- Provider view: today's usage (cost + tokens), no gauge — no account limit is known. -->
-    <div class="tb-gauge tb-usage" title={piTitle}>
-      <div class="tb-g-lbl"><span>{providerShort(view, data.providerList).toUpperCase()}</span><span>{fmtCost(pi.todayCost)}</span></div>
-      <div class="tb-g-sub">{fmtTokens(pi.todayTokens || 0)} tok today</div>
+    <div class="tb-gauge tb-usage" title={provTitle}>
+      <div class="tb-g-lbl"><span>{providerShort(view, data.providerList).toUpperCase()}</span><span>{fmtCost(prov.todayCost)}</span></div>
+      <div class="tb-g-sub">{fmtTokens(prov.todayTokens || 0)} tok today</div>
     </div>
     {/if}
   </div>
@@ -335,7 +336,7 @@
   .tb-gauges { display: flex; gap: var(--space-14); margin-left: auto; flex: 0 0 auto; align-self: center; }
   .tb-gauge { display: flex; flex-direction: column; gap: var(--space-4); width: 82px; }
   .tb-g-sub { font-size: var(--t-micro); color: var(--shell-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  /* Quand les deux fournisseurs sont configurés, un clic sur le bloc alterne claude ↔ pi. */
+  /* With several usage views, a click on the block cycles them. */
   .tb-gauges.tb-toggle { cursor: pointer; padding: var(--space-3) var(--space-8); margin-right: calc(-1 * var(--space-8)); border-radius: var(--radius-8); }
   .tb-gauges.tb-toggle:hover, .tb-gauges.tb-toggle:focus-visible { background: var(--shell-hover); outline: none; }
   .tb-g-lbl {

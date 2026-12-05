@@ -16,7 +16,7 @@
   // pourrait envoyer, donc elle est solidaire de la saisie et ne défile pas avec le transcript.
   // Seul le masquage remonte (`onFollowupDismiss`), parce qu'il est persisté par session.
   let { id, project = null, lastPrompt = '',
-        onSent = null, newSession = false, model = '', effort = '', mode = 'default', profile = '', provider = 'claude', worktree = false, ephemeral = false, onLaunched = null, groupWith = null,
+        onSent = null, newSession = false, model = '', effort = '', mode = 'default', profile = '', provider = null, worktree = false, ephemeral = false, onLaunched = null, groupWith = null,
         followup = null, onFollowupDismiss = null, above = null, toolbar = null, below = null } = $props();
   // `toolbar` (snippet): renders the composer as one card, text area on top and a bar of chips
   // under it that also carries the mic and the send button (the New session page). `below` is

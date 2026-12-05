@@ -7,6 +7,7 @@
   import { highlight } from '#lib/highlight.js';
   import { ago, agentName } from '#lib/format.js';
   import { reanchor } from '#lib/reviewAnchor.js';
+  import { AGENT_AUTHOR } from '#lib/reviewPrompt.js';
   import Icon from '#lib/components/Icon.svelte';
   import Markdown from '#lib/components/Markdown.svelte';
   import { ui } from '#lib/state.svelte.js';
@@ -68,7 +69,7 @@
     // one. Each item sits beside the first visible row of its lines. Unified mode only.
     aside = null,
     asideItems = null,
-    provider = 'claude',     // nom de l'agent affiché sur les threads de review
+    provider = null,         // nom de l'agent affiché sur les threads de review
   } = $props();
   const agent = $derived(agentName(provider));
 
@@ -685,8 +686,8 @@
             </div>
           {:else}
             {#each c.messages as msg, mi (mi)}
-              <div class="dv-msg {msg.author}">
-                <span class="dv-msg-who">{msg.author === 'claude' ? agent : 'You'}</span>
+              <div class="dv-msg" class:agent={msg.author === AGENT_AUTHOR}>
+                <span class="dv-msg-who">{msg.author === AGENT_AUTHOR ? agent : 'You'}</span>
                 <!-- `md` is the global markdown skin (app.css); a <div>, not a <span>: the
                      rendered markdown carries block elements. -->
                 <div class="dv-msg-text md"><Markdown text={msg.text} /></div>
@@ -876,7 +877,7 @@
   .dv-tbtn:hover { color: var(--text); }
   .dv-msg { display: flex; gap: var(--space-8); align-items: baseline; }
   .dv-msg-who { flex: 0 0 52px; font-family: var(--mono); font-size: var(--t-micro); font-weight: 700; color: var(--muted); text-align: right; }
-  .dv-msg.claude .dv-msg-who { color: var(--accent-d); }
+  .dv-msg.agent .dv-msg-who { color: var(--accent-d); }
   /* No `white-space: pre-wrap` here: the text is rendered markdown (breaks:true already turns
      newlines into <br>), pre-wrap would re-render the whitespace BETWEEN the emitted tags. */
   .dv-msg-text { flex: 1 1 auto; min-width: 0; font-size: var(--t-ui); color: var(--text); word-break: break-word; overflow-wrap: anywhere; }

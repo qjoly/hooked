@@ -93,7 +93,7 @@
 
 <div class="pv-default">
   <label class="pv-lbl" for="pv-default">Default provider</label>
-  <select id="pv-default" class="lf-input" value={settings.defaultProvider || 'claude'}
+  <select id="pv-default" class="lf-input" value={settings.defaultProvider || list.find((p) => p.isDefault)?.id || ''}
           onchange={(e) => updateSettings({ defaultProvider: e.currentTarget.value })}>
     {#each list as p (p.id)}<option value={p.id}>{p.label}{p.enabled ? '' : p.mode === 'off' ? ' (hidden)' : ' (unavailable)'}</option>{/each}
   </select>
