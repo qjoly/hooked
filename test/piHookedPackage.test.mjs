@@ -100,7 +100,7 @@ describe('pi package: the extension', () => {
     for (const t of TOOLS) expect(pi.tools.has('hooked_' + t.name)).toBe(true);
     expect(pi.tools.has('AskUserQuestion')).toBe(true);
     expect(pi.tools.has('ExitPlanMode')).toBe(true);
-    expect([...pi.commands.keys()].sort()).toEqual(['hooked-auto-approve', 'hooked-command', 'hooked-mode']);
+    expect([...pi.commands.keys()].sort()).toEqual(['hooked-auto-approve', 'hooked-command', 'hooked-mode', 'hooked-tools']);
     // hooked's instructions: one constant section, so the prompt never changes between turns
     const event = { systemPromptOptions: { sections: {} } };
     await pi.emit('before_agent_start', event, fakeCtx());
@@ -118,6 +118,21 @@ describe('pi package: the extension', () => {
     expect(ctx.titles.length).toBe(2); // the third call did not ask
     // a dismissed card is a denial
     expect(await pi.emit('tool_call', { toolName: 'write', input: {} }, fakeCtx())).toMatchObject({ block: true });
+  });
+
+  it('/hooked-tools reports the tool catalog as a status line', async () => {
+    const pi = load();
+    pi.getAllTools = () => [
+      { name: 'read', description: 'Read a file', parameters: { type: 'object' }, exposure: 'direct', sourceInfo: { source: 'builtin' } },
+      { name: 'mcp__srv__ping', description: 'Ping', exposure: 'codemode', sourceInfo: { source: 'builtin' }, annotations: { readOnlyHint: true } },
+    ];
+    pi.getActiveTools = () => ['read'];
+    const ctx = fakeCtx();
+    await pi.commands.get('hooked-tools').handler('', ctx);
+    expect(ctx.statuses[0][0]).toBe('hooked-tools');
+    const { tools } = JSON.parse(ctx.statuses[0][1]);
+    expect(tools[0]).toMatchObject({ name: 'read', active: true, exposure: 'direct', source: 'builtin', chars: 4 + 11 + 17 });
+    expect(tools[1]).toMatchObject({ name: 'mcp__srv__ping', active: false, exposure: 'codemode', annotations: { readOnlyHint: true } });
   });
 
   it('keeps the fence of a dashboard terminal as a custom message, without a turn', async () => {
@@ -255,6 +270,15 @@ describe('pi package: the driver side (piHooked)', () => {
     piHooked.handleUiRequest(st, { id: 'x', method: 'setStatus', statusKey: 'hooked-ratelimit', statusText: JSON.stringify(rl) }, () => {});
     const snap = JSON.parse(fs.readFileSync(path.join(process.env.HOOKED_DATA_DIR, 'status', 'sess-pkg.json'), 'utf8'));
     expect(snap.rate_limits).toEqual(rl);
+  });
+
+  it('the tools status resolves every waiter', () => {
+    const st = entry();
+    const got = [];
+    st.piToolWaiters = [(r) => got.push(r), (r) => got.push(r)];
+    piHooked.handleUiRequest(st, { id: 'y', method: 'setStatus', statusKey: 'hooked-tools', statusText: JSON.stringify({ tools: [] }) }, () => {});
+    expect(got).toEqual([{ tools: [] }, { tools: [] }]);
+    expect(st.piToolWaiters).toEqual([]);
   });
 
   it('the package env carries hooked\'s MCP context and the session controls', () => {

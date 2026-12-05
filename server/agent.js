@@ -40,7 +40,7 @@ import { getProvider, getEngine, driverFor, providerLaunchError, defaultProvider
 import { refreshAgentStatus } from './agent-status.js';
 import { extensionPlugins, emitTurnEnd, emitInterrupt, extensionCommand } from './agentExtensions.js';
 import { toolSignature, trackToolResult } from '../src/lib/loopGuard.js';
-import { buildToolCatalog } from './llmTools.js';
+import { buildToolCatalog, buildPiToolCatalog } from './llmTools.js';
 import { contextFromUsage, compactDue } from '../src/lib/promptCache.js';
 import { joinGroup, setSessionMeta, isIncognitoSession } from './sessionMeta.js';
 import { createWorktree, removeWorktree, restoreWorktree, attachWorktreeSession, autoNameBranch } from './worktrees.js';
@@ -1308,17 +1308,17 @@ async function agentToolCatalog(id) {
   const sessions = liveSessionIds().filter((sid) => drivableSession(sid))
     .map((sid) => ({ id: sid, cwd: live.get(sid).cwd || null, model: live.get(sid).model || null, provider: live.get(sid).provider || 'claude' }));
   if (!st) return { session: null, sessions, builtin: [], mcp: [], totals: null };
-  // Non-Claude engine: no SDK Query, so no getContextUsage / mcpServerStatus to ask.
-  if (driverFor(st)) {
+  // Non-Claude engine: no SDK Query, so no getContextUsage / mcpServerStatus to ask. The driver
+  // reports its tools if it can (pi, through hooked's package), with estimated token counts.
+  const drv = driverFor(st);
+  if (drv) {
     const sessionId = [...live].find(([, v]) => v === st)?.[0] || null;
-    const cmds = []; // pi : pas de catalogue live → builtin/mcp lus depuis la config pi
+    const report = typeof drv.toolReport === 'function' ? await drv.toolReport(st).catch(() => null) : null;
     return {
       session: { id: sessionId, cwd: st.cwd || null, model: st.model || null, provider: st.provider },
       sessions,
-      available: true,
-      builtin: cmds.map((c) => ({ name: c.name, tokens: null, deferred: null, description: c.description || '' })),
-      mcp: [],
-      totals: null,
+      available: !!report,
+      ...(report ? buildPiToolCatalog(report) : { builtin: [], mcp: [], totals: null }),
     };
   }
   const call = (fn) => (typeof fn === 'function' ? fn.call(st.q).catch(() => null) : Promise.resolve(null));
