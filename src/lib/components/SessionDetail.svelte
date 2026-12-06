@@ -132,21 +132,48 @@
   let stickToBottom = true;
 
   // Sauvegarde la position de lecture de .pane-body pour cette session (débouncée au scroll,
-  // et immédiatement quand la page se cache / est déchargée → quitter hooked par un changement
-  // de fenêtre enregistre le point exact où on l'a quitté).
+  // et immédiatement quand la fenêtre perd le focus / se cache / est déchargée → quitter hooked
+  // par un changement de fenêtre enregistre le point exact où on l'a quitté).
   let scrollSaveTimer = null;
-  function saveScrollPos() {
-    if (!body || !id) return;
-    const at = (body.scrollHeight - body.scrollTop - body.clientHeight) < 60;
-    rememberScroll(id, Math.round(body.scrollTop), visibleCount, at);
+  let away = false;        // fenêtre cachée ou sans focus : on ne sauvegarde PLUS (les ticks SSE
+                           // qui ramènent en bas pendant qu'on est parti ne doivent pas écraser
+                           // la position quittée) — elle est restaurée au retour (focus/visible).
+  let leavePos = null;     // position capturée au moment de quitter la fenêtre
+  function readPos() {
+    if (!body) return null;
+    return {
+      top: Math.round(body.scrollTop), count: visibleCount,
+      at: (body.scrollHeight - body.scrollTop - body.clientHeight) < 60,
+    };
+  }
+  function saveScrollPos(force = false) {
+    if ((away && !force) || !body || !id) return;
+    const p = readPos();
+    if (p) rememberScroll(id, p.top, p.count, p.at);
   }
   function onBodyScroll() {
     if (!body) return;
     stickToBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 60;
     clearTimeout(scrollSaveTimer);
-    scrollSaveTimer = setTimeout(saveScrollPos, 250);
+    scrollSaveTimer = setTimeout(() => saveScrollPos(), 250);
   }
-  function flushScrollPos() { clearTimeout(scrollSaveTimer); saveScrollPos(); }
+  function flushScrollPos() { clearTimeout(scrollSaveTimer); saveScrollPos(true); }
+  // Au moment de quitter la fenêtre : on fige la position de lecture courante.
+  function captureLeave() {
+    const p = readPos();
+    if (!p || !id) return;
+    leavePos = p;
+    rememberScroll(id, p.top, p.count, p.at);
+  }
+  // Au retour dans la fenêtre : on remet le point où la conversation a été quittée (en bas si
+  // on y était), au lieu de rester là où les refetchs de ticks SSE ont laissé le scroll.
+  function restoreLeave() {
+    if (!body || !id || forceBottom || queued.length) return;
+    const mem = leavePos || scrollMem.get(id);
+    if (!mem) return;
+    stickToBottom = !!mem.at;
+    body.scrollTop = mem.at ? body.scrollHeight : Math.min(mem.top, body.scrollHeight);
+  }
 
   // Le dock droit n'apparaît que s'il a quelque chose à montrer (tasks / changes / workflows /
   // agents / sub-sessions / jobs / liens) — sinon ni panneau ni rail de réouverture.
@@ -447,14 +474,24 @@
 
   onMount(() => {
     load(false);
-    // Quitter hooked (changement de fenêtre, onglet caché, fermeture) enregistre la position de
-    // lecture telle quelle, même sans évènement scroll récent.
-    const onVis = () => { if (document.hidden) flushScrollPos(); };
+    // Quitter hooked (changement de fenêtre, onglet caché, fermeture) fige la position de lecture ;
+    // y revenir la restaure — la page étant vivante, aucun remount ne se produit au changement de
+    // fenêtre, ce sont ces événements qui rappellent le point où on a quitté.
+    const onVis = () => {
+      if (document.hidden) { away = true; captureLeave(); }
+      else { away = false; restoreLeave(); }
+    };
+    const onBlur = () => { away = true; captureLeave(); };
+    const onFocus = () => { away = false; restoreLeave(); };
     window.addEventListener('pagehide', flushScrollPos);
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener('pagehide', flushScrollPos);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
     };
   });
 
