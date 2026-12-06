@@ -72,11 +72,11 @@ describe('acp engine, from what the agent advertises', () => {
     const o = await until(async () => { const r = await acpEngine.options(PROVIDER); return r.models.length > 1 && r; });
     expect(o.models.map((m) => m.name)).toEqual(['fast', 'smart']);
     expect(o.models[0].thinking).toEqual(['low', 'high']);
-    const msgs = received();
-    const neu = msgs.find((m) => m.method === 'session/new');
+    // The options are published before the throwaway session and its folder are removed.
+    const neu = received().find((m) => m.method === 'session/new');
     expect(path.basename(neu.params.cwd)).toMatch(/^hooked-acp-warm-/);
-    expect(fs.existsSync(neu.params.cwd)).toBe(false);
-    expect(msgs.some((m) => m.method === '_session/delete')).toBe(true);
+    await until(() => !fs.existsSync(neu.params.cwd) && received().some((m) => m.method === '_session/delete'));
+    const msgs = received();
     expect(msgs.some((m) => m.method === 'session/prompt')).toBe(false);
     expect(acpEngine.capabilitiesFor(PROVIDER)).toMatchObject({ resume: true, images: true, fork: true, forkAtMessage: false, subagents: true, backgroundJobs: true });
   });
