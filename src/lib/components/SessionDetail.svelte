@@ -4,6 +4,28 @@
   // and its `tab` state, so the pane came back on Converse whatever lens was open. Module scope
   // survives remounts; it is display memory, not data — deliberately not persisted.
   const lastLens = new Map(); // session id → lens key
+
+  // Mémoire de la position de lecture, PAR SESSION, persistée (localStorage) : rouvrir une session
+  // (rechargement de page, fenêtre desktop fermée puis rouverte, changement de fenêtre qui remonte
+  // le panneau) restaure le point où la conversation a été quittée au lieu de sauter en bas.
+  // `{ top, count, at }` = scrollTop de .pane-body, fenêtre de messages rendue (visibleCount),
+  // et « collé en bas » (stickToBottom) au moment de quitter.
+  const SCROLL_LS = 'hooked.scroll';
+  const SCROLL_MEM_MAX = 200;   // plafond d'entrées pour ne pas faire grossir localStorage sans fin
+  const scrollMem = new Map();  // session id → { top, count, at }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SCROLL_LS) || '{}') || {};
+      for (const k of Object.keys(raw)) if (raw[k]) scrollMem.set(k, raw[k]);
+    } catch (_) {}
+  }
+  function rememberScroll(sid, top, count, at) {
+    scrollMem.delete(sid);                       // réinsertion = entrée la plus récente (éviction LRU)
+    scrollMem.set(sid, { top, count, at });
+    while (scrollMem.size > SCROLL_MEM_MAX) scrollMem.delete(scrollMem.keys().next().value);
+    if (typeof localStorage === 'undefined') return;
+    try { localStorage.setItem(SCROLL_LS, JSON.stringify(Object.fromEntries(scrollMem))); } catch (_) {}
+  }
 </script>
 
 <script>
@@ -108,6 +130,23 @@
   // « collé en bas » : vrai tant que l'utilisateur suit la conversation (proche du bas). Dès qu'il
   // scrolle vers le haut (lire l'historique / composer), on NE le ramène plus en bas aux ticks SSE.
   let stickToBottom = true;
+
+  // Sauvegarde la position de lecture de .pane-body pour cette session (débouncée au scroll,
+  // et immédiatement quand la page se cache / est déchargée → quitter hooked par un changement
+  // de fenêtre enregistre le point exact où on l'a quitté).
+  let scrollSaveTimer = null;
+  function saveScrollPos() {
+    if (!body || !id) return;
+    const at = (body.scrollHeight - body.scrollTop - body.clientHeight) < 60;
+    rememberScroll(id, Math.round(body.scrollTop), visibleCount, at);
+  }
+  function onBodyScroll() {
+    if (!body) return;
+    stickToBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 60;
+    clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = setTimeout(saveScrollPos, 250);
+  }
+  function flushScrollPos() { clearTimeout(scrollSaveTimer); saveScrollPos(); }
 
   // Le dock droit n'apparaît que s'il a quelque chose à montrer (tasks / changes / workflows /
   // agents / sub-sessions / jobs / liens) — sinon ni panneau ni rail de réouverture.
@@ -319,11 +358,25 @@
     await tick();
     // ancre #msg-<ts> (depuis l'omnibar) : scroll vers la bulle ciblée au 1er load.
     if (!isRefresh && scrollToHashMsg()) return;
-    // On force le bas UNIQUEMENT si : envoi (forceBottom), 1er chargement, ou l'utilisateur suivait
-    // déjà (collé en bas). Sinon on NE touche PAS à scrollTop → un lecteur scrollé vers le haut (ou en
-    // train de composer) n'est JAMAIS ramené en bas par un refetch de tick SSE. (L'ancien code
-    // restaurait un scrollTop capturé AVANT le fetch async → il combattait le scroll/typing en cours.)
-    if (body && (forceBottom || !isRefresh || stickToBottom)) body.scrollTop = body.scrollHeight;
+    if (!isRefresh) {
+      // 1er chargement : on restaure la position de lecture laissée sur cette session (mémoire
+      // persistée) au lieu de sauter en bas — sauf ancre #msg- (déjà traitée au-dessus) ou envoi.
+      // Sans mémoire (1re visite), on retombe sur le comportement habituel : le bas.
+      const mem = scrollMem.get(id);
+      if (!forceBottom && mem && msgCount > 0) {
+        visibleCount = Math.min(Math.max(mem.count || MSG_WINDOW, MSG_WINDOW), msgCount);
+        stickToBottom = !!mem.at;
+        await tick();                    // le fenêtrage élargi doit être rendu avant de scroller
+        if (body) body.scrollTop = mem.at ? body.scrollHeight : Math.min(mem.top, body.scrollHeight);
+      } else if (body) {
+        body.scrollTop = body.scrollHeight;
+      }
+    } else if (body && (forceBottom || stickToBottom)) {
+      // refetch (tick SSE) : on ne force le bas que si envoi ou si l'utilisateur suivait déjà le
+      // bas. Un lecteur scrollé vers le haut n'est JAMAIS ramené en bas par un refetch. (L'ancien
+      // code restaurait un scrollTop capturé AVANT le fetch async → il combattait le scroll en cours.)
+      body.scrollTop = body.scrollHeight;
+    }
     forceBottom = false;
   }
 
@@ -392,7 +445,18 @@
     if (composer) composer.sendText(prompt);
   }
 
-  onMount(() => load(false));
+  onMount(() => {
+    load(false);
+    // Quitter hooked (changement de fenêtre, onglet caché, fermeture) enregistre la position de
+    // lecture telle quelle, même sans évènement scroll récent.
+    const onVis = () => { if (document.hidden) flushScrollPos(); };
+    window.addEventListener('pagehide', flushScrollPos);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flushScrollPos);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  });
 
   // Retour sur l'onglet Conversation : re-scroll en bas. Les sous-onglets partagent le même
   // conteneur scrollable (.pane-body) → en revenant de Ship/Branch, il gardait la position
@@ -472,6 +536,8 @@
     window.removeEventListener('pointerdown', closeMoreOnOutside, true);
     window.removeEventListener('keydown', closeMoreOnEscape);
     clearTimeout(queuedRetry);
+    clearTimeout(scrollSaveTimer);
+    flushScrollPos();   // démontage (changement de session / fermeture du panneau) : on fige la position
   });
 
   // live : sur chaque tick, refetch ciblé (question (dis)paraît, ou chat actif qui bouge)
@@ -976,7 +1042,7 @@
 
   <div class="body-row">
   <div class="pane-body" class:flush={tab === 'review'} bind:this={body}
-       onscroll={() => { if (body) stickToBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 60; }}>
+       onscroll={onBodyScroll}>
     <!-- la conversation reste montée en lentille Build (colonne copilote à côté de l'IDE) -->
     <div class="pane" class:active={tab === 'chat'}>
       <div class="chat">
