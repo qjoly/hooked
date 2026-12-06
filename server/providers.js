@@ -1,7 +1,7 @@
 /*
  * Provider registry: which agents hooked can drive, and which code drives them.
  *
- *   ENGINES   (code)   claude (Agent SDK, built-in driver in agent.js), pi (pi RPC), acp (any Agent
+ *   ENGINES   (code)   claude (Agent SDK, driver code in agent.js), pi (pi RPC), acp (any Agent
  *                      Client Protocol agent), plus external engine modules dropped in the
  *                      providers folder (HOOKED_PROVIDERS_DIR, default ~/.claude/hooked/providers).
  *   PROVIDERS (config) settings.json `providers` — built-ins `claude` and `pi`, plus any custom
@@ -90,17 +90,20 @@ function engineOf(providerId) {
   return p ? getEngine(p.engine) : null;
 }
 
-// Engine of a scanned session (or a registry entry): its provider's, else the engine it was read
-// by, else the historical rule (pi sessions are pi, everything else Claude).
+// Engine of whatever names none: records from before providers existed, which are all Claude Code's.
+const FALLBACK_ENGINE = BUILTIN_PROVIDERS.claude.engine;
+
+// Engine of a scanned session (or a registry entry): its provider's, else the engine it was read by.
 function engineForSession(s) {
-  if (!s) return getEngine('claude');
-  return engineOf(s.provider) || (s.engine && getEngine(s.engine)) || getEngine(s.provider === 'pi' ? 'pi' : 'claude');
+  if (!s) return getEngine(FALLBACK_ENGINE);
+  return engineOf(s.provider) || (s.engine && getEngine(s.engine)) || getEngine(FALLBACK_ENGINE);
 }
 
-// The live driver of a registry entry, or null for the built-in Claude path.
+// The live driver of a registry entry (null for an engine that cannot drive). The entry's own
+// engine first: it is fixed at launch, and resolving the provider reads the settings.
 function driverFor(st) {
   if (!st) return null;
-  const e = engineForSession(st);
+  const e = (st.engine && getEngine(st.engine)) || engineForSession(st);
   return e && e.driver ? e.driver : null;
 }
 
@@ -148,19 +151,70 @@ function providerLaunchError(id, { resume = false } = {}) {
       ? `provider ${id} uses engine "${p.engine}", which is not installed (no such module in ${externalDir()})`
       : `provider ${id} uses engine "${p.engine}", which is still loading`;
   }
-  if (p.engine !== 'claude' && !engine.driver) return `engine ${p.engine} cannot drive sessions`;
+  if (!engine.driver) return `engine ${p.engine} cannot drive sessions`;
   const why = typeof engine.available === 'function' ? engine.available(p) : null;
   return why || null;
 }
 
+// A request that names no provider predates providers: it meant Claude Code (desktop, Android).
+const LEGACY_PROVIDER = Object.keys(BUILTIN_PROVIDERS).find((k) => BUILTIN_PROVIDERS[k].engine === FALLBACK_ENGINE);
+
 // Provider for a launch that names none: settings.defaultProvider when it is usable, else the
-// first enabled provider, else claude.
+// first enabled provider whose engine can drive (built-ins come first, so Claude when enabled).
 function defaultProviderId() {
-  let wanted = 'claude';
-  try { wanted = readSettings().defaultProvider || 'claude'; } catch (_) {}
-  if (isProviderEnabled(wanted)) return wanted;
-  const first = providerConfigs().find((p) => isEnabled(p));
-  return first ? first.id : 'claude';
+  let wanted = null;
+  try { wanted = readSettings().defaultProvider || null; } catch (_) {}
+  const all = providerConfigs();
+  const usable = (p) => isEnabled(p) && !!(getEngine(p.engine) || {}).driver;
+  const hit = all.find((p) => p.id === wanted && usable(p)) || all.find(usable);
+  return hit ? hit.id : (wanted || LEGACY_PROVIDER);
+}
+
+// The MCP hook of a provider's engine ({ provider, mcp }), or null without one or the capability.
+function mcpFor(providerId) {
+  const p = getProvider(providerId || LEGACY_PROVIDER);
+  const engine = p ? getEngine(p.engine) : null;
+  if (!engine || !engine.mcp || !providerCapabilities(p).mcp) return null;
+  return { provider: p, mcp: engine.mcp };
+}
+
+// Skill folders of a provider ('all': every enabled provider, a folder listed once, under the first
+// provider that reads it). Each root: { root, source, project?, plugin?, enabled?, provider }.
+// `plugins`: one of them loads plugins (learned skills reach it).
+function skillRootsFor(providerId, cwds = []) {
+  const projects = [...new Set(cwds || [])].filter((c) => typeof c === 'string' && path.isAbsolute(c)).slice(0, 100);
+  const configs = providerConfigs();
+  const picked = providerId === 'all'
+    ? configs.filter((p) => isEnabled(p))
+    : [getProvider(providerId || LEGACY_PROVIDER)].filter(Boolean);
+  const roots = [];
+  const seen = new Set();
+  let plugins = false;
+  for (const p of picked) {
+    const engine = getEngine(p.engine);
+    const caps = providerCapabilities(p);
+    if (!engine || typeof engine.skillRoots !== 'function' || !caps.skills) continue;
+    if (caps.plugins) plugins = true;
+    for (const r of engine.skillRoots(p, projects) || []) {
+      if (!r || !r.root || seen.has(r.root)) continue;
+      seen.add(r.root);
+      roots.push({ ...r, provider: p.id });
+    }
+  }
+  return { roots, plugins };
+}
+
+const shellQuote = (v) => "'" + String(v).replace(/'/g, "'\\''") + "'";
+
+// Shell line that resumes a session by hand (`cd <dir> && <engine command>`), or null.
+function sessionResumeCommand(s) {
+  if (!s || !s.id) return null;
+  const engine = engineForSession(s);
+  let cmd = null;
+  try { cmd = engine && typeof engine.resumeCommand === 'function' ? engine.resumeCommand(s, getProvider(s.provider)) : null; } catch (_) { cmd = null; }
+  if (!cmd) return null;
+  const dir = s.project || s.cwd || '';
+  return dir ? `cd ${shellQuote(dir)} && ${cmd}` : cmd;
 }
 
 // An engine's capabilities for one provider: `capabilitiesFor(provider)` when the engine depends on
@@ -171,15 +225,42 @@ function engineCaps(engine, p) {
 }
 
 function capabilitiesOf(providerId) {
-  const p = getProvider(providerId);
+  return providerCapabilities(getProvider(providerId));
+}
+
+// Same, from a resolved provider config (no settings read).
+function providerCapabilities(p) {
   const engine = p ? getEngine(p.engine) : null;
   return mergeCapabilities(engineCaps(engine, p), p && p.capabilities);
 }
 
+// A scanned session's: its provider's, else its engine's (a provider no longer configured).
+function sessionCapabilities(s) {
+  const p = s && getProvider(s.provider);
+  return p ? providerCapabilities(p) : mergeCapabilities(engineCaps(engineForSession(s), null), null);
+}
+
+// The sign-in hook of a provider ({ provider, accounts }), or null when it has none or it is off.
+function accountsFor(providerId) {
+  const p = getProvider(providerId);
+  const engine = p ? getEngine(p.engine) : null;
+  if (!engine || !engine.accounts || typeof engine.accounts.list !== 'function') return null;
+  return mergeCapabilities(engineCaps(engine, p), p.capabilities).accounts ? { provider: p, accounts: engine.accounts } : null;
+}
+
+// Providers with the same scope share their logins: the Accounts panel shows them once.
+function accountsScope(engine, p, caps) {
+  if (!caps.accounts || !engine || !engine.accounts || typeof engine.accounts.list !== 'function') return null;
+  const scope = typeof engine.accounts.scope === 'function' ? engine.accounts.scope(p) : null;
+  return engine.id + ':' + (scope || p.id);
+}
+
 // Provider list for the UI (GET /api/providers, /api/sessions → providerList).
 function providerList() {
+  const def = defaultProviderId();
   return providerConfigs().map((p) => {
     const engine = getEngine(p.engine);
+    const capabilities = mergeCapabilities(engineCaps(engine, p), p.capabilities);
     return {
       id: p.id,
       engine: p.engine,
@@ -197,50 +278,70 @@ function providerList() {
       skillsKind: engine ? engine.skillsKind || null : null,
       defaultModel: p.defaultModel || null,
       defaultEffort: p.defaultEffort || null,
+      // Its launches take hooked's Settings → New session defaults (defaultModel / Effort / Mode).
+      settingsDefaults: !!(engine && engine.settingsDefaults),
+      // It can run hooked's utility calls (server/oneShot.js).
+      oneShot: !!(engine && typeof engine.oneShot === 'function'),
+      isDefault: p.id === def,
+      // The provider of records that name none.
+      legacy: p.id === LEGACY_PROVIDER,
       models: p.models || null,
       hiddenModels: p.hiddenModels || null,
-      capabilities: mergeCapabilities(engineCaps(engine, p), p.capabilities),
+      // Settings key of the hide list shared by the engine's providers (their own `hiddenModels` adds to it).
+      hiddenModelsSetting: (engine && engine.hiddenModelsSetting) || null,
+      mcp: engine && engine.mcp && capabilities.mcp && typeof engine.mcp.descriptor === 'function' ? engine.mcp.descriptor(p) : null,
+      capabilities,
+      accountsScope: accountsScope(engine, p, capabilities),
     };
   });
 }
 
 // Launch options of a provider for the pickers ({ models, activeModel, thinkingLevels, modes }).
-// Claude's come from the capabilities of its binary (/api/defaults): `{ claude: true }` here.
 async function providerOptions(id) {
   const p = getProvider(id);
   if (!p) return { provider: id, error: 'unknown provider', models: [], thinkingLevels: [], modes: [] };
   const e = getEngine(p.engine);
   if (!e) return { provider: id, error: `engine ${p.engine} is not installed`, models: [], thinkingLevels: [], modes: [] };
-  if (e.id === 'claude') return { provider: id, claude: true };
   let opts = {};
   try { opts = typeof e.options === 'function' ? (await e.options(p)) || {} : {}; } catch (err) { opts = { error: (err && err.message) || String(err) }; }
   return { models: [], thinkingLevels: [], modes: [], ...opts, provider: id };
 }
 
 // ── Sessions of every provider ────────────────────────────────────────────────────────────────
-// Providers sharing an engine AND a session store (pi providers on the same agent dir) are scanned
-// once, and each session is attributed by its model (attributeSession). Sessions of a disabled
-// provider stay listed: switching a provider off hides it from the launch pickers, not the history.
-function scanProviderSessions() {
+// Providers sharing an engine AND a session store (pi providers on the same agent dir) form one
+// store: scanned once, each session attributed by its model (attributeSession). Disabled providers
+// count: switching a provider off hides it from the launch pickers, not the history.
+function providerStores() {
   const groups = new Map(); // engineId|storeKey -> { engine, providers }
   for (const p of providerConfigs()) {
     const engine = getEngine(p.engine);
-    if (!engine || typeof engine.scan !== 'function') continue;
+    if (!engine) continue;
     const key = engine.id + '|' + (typeof engine.storeKey === 'function' ? engine.storeKey(p) : '');
     const g = groups.get(key) || { engine, providers: [] };
     g.providers.push(p);
     groups.set(key, g);
   }
+  return [...groups.values()];
+}
+
+// Provider id of a session (or trashed entry) read from a store.
+function attributeIn({ engine, providers }, s) {
+  if (providers.length === 1) return providers[0].id;
+  return attributeSession(providers, typeof engine.modelRef === 'function' ? engine.modelRef(s) : s.model);
+}
+
+function scanProviderSessions() {
   const out = [];
   const seen = new Set();
-  for (const { engine, providers } of groups.values()) {
+  for (const store of providerStores()) {
+    const { engine, providers } = store;
+    if (typeof engine.scan !== 'function') continue;
     let list = [];
     try { list = engine.scan(providers[0]) || []; } catch (e) { console.warn(`[hooked] ${engine.id} scan: ${(e && e.message) || e}`); }
     for (const s of list) {
       if (!s || !s.id || seen.has(s.id)) continue;
       seen.add(s.id);
-      const ref = typeof engine.modelRef === 'function' ? engine.modelRef(s) : s.model;
-      s.provider = providers.length === 1 ? providers[0].id : attributeSession(providers, ref);
+      s.provider = attributeIn(store, s);
       s.engine = engine.id;
       out.push(s);
     }
@@ -315,6 +416,6 @@ function externalEngineStatus() {
 export {
   applyProviderOverride, configuredProviders, BUILTIN_PROVIDERS,
   registerEngine, getEngine, listEngines, providerConfigs, getProvider, engineOf, engineForSession, driverFor,
-  isProviderEnabled, providerLaunchError, defaultProviderId, capabilitiesOf, providerList, providerOptions,
-  scanProviderSessions, loadExternalEngines, externalEngineStatus, externalDir,
+  isProviderEnabled, providerLaunchError, defaultProviderId, mcpFor, skillRootsFor, sessionResumeCommand, capabilitiesOf, providerCapabilities, sessionCapabilities, accountsFor, providerList, providerOptions,
+  providerStores, attributeIn, scanProviderSessions, loadExternalEngines, externalEngineStatus, externalDir,
 };

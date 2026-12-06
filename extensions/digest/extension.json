@@ -8,6 +8,6 @@
   "default": true,
   "page": { "key": "digest", "order": 30, "defaultNav": true, "tint": "var(--warn)" },
   "contributes": {
-    "settingsSection": { "title": "Daily digest", "order": 20, "claudeAccount": true }
+    "settingsSection": { "title": "Daily digest", "order": 20 }
   }
 }

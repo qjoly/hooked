@@ -1134,7 +1134,7 @@
                 {/if}
                 <MarkdownDiff oldStr={d.oldStr} newStr={d.newStr} />
               {:else}
-                <DiffView oldStr={d.oldStr} newStr={d.newStr} name={activeFile.name} mode={rendered ? 'unified' : effMode} compact={ui.shipCompact} provider={s?.provider || 'claude'}
+                <DiffView oldStr={d.oldStr} newStr={d.newStr} name={activeFile.name} mode={rendered ? 'unified' : effMode} compact={ui.shipCompact} provider={s?.provider}
                           aside={mdBlock} asideItems={rendered ? mdBlockDiff(d.oldStr, d.newStr) : null}
                           blame={blameFor}
                           wholeFile={!!d.wholeFile}

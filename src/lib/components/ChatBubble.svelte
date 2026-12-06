@@ -1,5 +1,5 @@
 <script>
-  import { ago, splitMessageImages, fmtTokens, agentName } from '#lib/format.js';
+  import { ago, splitMessageImages, splitMessageFiles, fmtTokens, agentName } from '#lib/format.js';
   import { data } from '#lib/state.svelte.js';
   import { getMessageText } from '#lib/api.js';
   import { setContext } from 'svelte';
@@ -16,7 +16,7 @@
   // Tout absent pour les traces de sous-agents (non reprenables).
   // `session` / `agent` : identifiants pour servir les fichiers SendUserFile (cf. userFileUrl).
   // `agent` non nul quand la bulle appartient au déroulé d'un sous-agent (SubagentCard).
-  let { m, onfork = null, onforkadvanced = null, forkState = null, session = null, agent = null, provider = 'claude' } = $props();
+  let { m, onfork = null, onforkadvanced = null, forkState = null, session = null, agent = null, provider = null } = $props();
   // Lets a shell CodeBlock, two components down, run itself in this session (cf. CodeBlock).
   setContext('hooked.session', () => session);
   setContext('hooked.provider', () => provider);
@@ -56,8 +56,12 @@
   let overflowing = $state(false); // measured while collapsed: is there anything hidden?
 
   // user message: pasted images are stored as absolute paths prefixed to the text → render them as
-  // expandable thumbnails and drop the raw paths from the displayed text.
-  const userMsg = $derived(m.role === 'user' ? splitMessageImages(fullText ?? m.text) : null);
+  // expandable thumbnails and drop the raw paths from the displayed text. Attached files → chips.
+  const userMsg = $derived.by(() => {
+    if (m.role !== 'user') return null;
+    const f = splitMessageFiles(fullText ?? m.text);
+    return { ...splitMessageImages(f.text), files: f.files };
+  });
   // The tail can only be fetched when we know which session (and, in a subagent trace, which
   // agent) the bubble belongs to, and where to cut in the transcript.
   const canLoadFull = $derived(!!(m.truncated && session && m.forkUuid));
@@ -139,7 +143,7 @@
     {/if}
   </div>
   {#if m.role === 'user'}
-    {#if userMsg.images.length}<MessageImages images={userMsg.images} />{/if}
+    {#if userMsg.images.length || userMsg.files.length}<MessageImages images={userMsg.images} files={userMsg.files} />{/if}
     {#if userMsg.text}
       <div class="md" class:clamped={foldable && !expanded} style="--clamp-lines:{CLAMP_LINES}"
            bind:this={bodyEl}><Markdown text={userMsg.text} /></div>

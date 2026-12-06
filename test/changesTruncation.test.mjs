@@ -28,7 +28,7 @@ afterAll(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch
 
 describe('capped buildFileChanges', () => {
   it('flags the large edit as truncated and caps its rawOps content', () => {
-    const c = buildFileChanges(transcript).find((x) => x.file === target);
+    const c = buildFileChanges({ file: transcript }).find((x) => x.file === target);
     expect(c).toBeTruthy();
     expect(c.truncated).toBe(true);
     expect(c.rawOps[0].new.length).toBe(12000); // EDIT_MAX
@@ -38,7 +38,7 @@ describe('capped buildFileChanges', () => {
 
 describe('on-demand buildFileChangeFull', () => {
   it('returns the same file uncapped (full content, not truncated)', () => {
-    const f = buildFileChangeFull(transcript, target);
+    const f = buildFileChangeFull({ file: transcript }, target);
     expect(f).toBeTruthy();
     expect(f.truncated).toBe(false);
     expect(f.rawOps[0].new.length).toBe(BIG.length);
@@ -46,6 +46,6 @@ describe('on-demand buildFileChangeFull', () => {
     expect(f.ops[0].new.length).toBe(BIG.length);
   });
   it('returns null for a file not touched in the transcript', () => {
-    expect(buildFileChangeFull(transcript, path.join(dir, 'nope.txt'))).toBeNull();
+    expect(buildFileChangeFull({ file: transcript }, path.join(dir, 'nope.txt'))).toBeNull();
   });
 });

@@ -1,15 +1,15 @@
 <script>
   // The Skills extension's page: every skill the agents can load (GET /api/skills).
   import { untrack } from 'svelte';
-  import { jget, data, copyText, Markdown } from '@hooked/ext/ui';
+  import { jget, data, copyText, Markdown, providerInfo } from '@hooked/ext/ui';
 
   const cwdQuery = (cwds) => (cwds || []).map((c) => '&cwd=' + encodeURIComponent(c)).join('');
   const getSkills = (cwds, provider = 'all') => jget('/api/skills?provider=' + provider + cwdQuery(cwds));
   const getSkill = (id, cwds, provider = 'all') => jget('/api/skills?id=' + encodeURIComponent(id) + '&provider=' + provider + cwdQuery(cwds));
 
   const SOURCES = [
-    { key: 'user', label: 'User', hint: '~/.claude/skills' },
-    { key: 'project', label: 'Project', hint: '<project>/.claude/skills' },
+    { key: 'user', label: 'User', hint: 'Your skill folders (~/.claude/skills…)' },
+    { key: 'project', label: 'Project', hint: 'The projects\' skill folders (<project>/.claude/skills…)' },
     { key: 'plugin', label: 'Plugin', hint: 'Installed plugins' },
   ];
 
@@ -88,7 +88,10 @@
               <span class="row">
                 <span class="name">{s.name}</span>
                 <span class="badge src-{s.source}">{s.source === 'project' ? projectName(s.project) : s.source}</span>
-                {#if s.provider === 'pi'}<span class="badge src-plugin" title="pi skill (.pi/skills, ~/.pi/agent/skills)">pi</span>{/if}
+                {#if s.provider && !providerInfo(s.provider, data.providerList).isDefault}
+                  {@const p = providerInfo(s.provider, data.providerList)}
+                  <span class="badge src-plugin" title="{p.label} skill">{p.short}</span>
+                {/if}
               </span>
               {#if s.description}<span class="desc">{s.description}</span>{/if}
             </button>

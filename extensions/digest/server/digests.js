@@ -1,7 +1,7 @@
 /*
  * Daily digests: an AI-written recap of what happened across all Claude Code sessions on a given
  * local-timezone day. Deterministic aggregation (sessions touched, prompts, tools, PR/issue links,
- * pending questions) is built from the transcripts; a headless `claude -p` pass then writes the
+ * pending questions) is built from the transcripts; a utility call (ctx.oneShot) then writes the
  * prose summary / highlights / per-session accomplished+pending. The deterministic data is the
  * source of truth for links and pending items — the LLM only enriches it, so a bad/empty model
  * response still leaves a usable digest.
@@ -11,7 +11,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 
 // The core's facade (server/ext/context.js), handed over by the lifecycle and by api.js.
 let ctx = null;
@@ -49,8 +48,8 @@ function ensureStatus(s) {
   if (!s.statusKind) s.statusKind = fb.statusKind;
 }
 
-// Our own `claude -p` digest runs get recorded as sessions like any other. Skip them so a digest
-// doesn't summarize itself — matched by the fixed prefix of buildPrompt's instruction.
+// Digest runs from before utility calls were traceless were recorded as sessions. Skip them so a
+// digest doesn't summarize itself — matched by the fixed prefix of buildPrompt's instruction.
 
 // Local-timezone day string (YYYY-MM-DD). Digest days follow the user's wall clock, not UTC —
 // transcript `byDay` slices ISO timestamps to UTC dates, so we recompute from Date locally.
@@ -125,7 +124,7 @@ function collectSessionsForDay(date) {
     const ld = tsToLocalDay(s.lastTs);
     if (sd && ld && (date < sd || date > ld)) continue; // day outside the session's span
     const eng = ctx.engineForSession(s);
-    const msgs = eng && eng.id !== 'claude' ? (s.file && eng.conversation ? eng.conversation(s) : []) : ctx.buildConversation(s.file);
+    const msgs = s.file && eng && eng.conversation ? eng.conversation(s) : [];
     const prompts = [];
     const dayTools = {};
     let assistantTurns = 0;
@@ -229,45 +228,17 @@ statusKind guide: "shipped" = merged/deployed, nothing left; "in-review" = PR op
 Keep it factual and grounded in the briefs above. Prefer specifics (file/feature/PR names) over generic phrasing. Include a perSession entry for every session id, always with both a status and a statusKind.`;
 }
 
-const parseModelJson = (stdout) => ctx.modelJson(stdout);
+// The model's answer (a `claude -p` envelope reads too) → its JSON, or null.
+const parseModelJson = (text) => ctx.modelJson(text);
 
-// Run `claude -p` headless, feeding the prompt on stdin. The binary is resolved up front and
-// spawned directly with the login-shell environment (loginEnv), like the other headless calls: a
-// `$SHELL -l -i -c` wrapper inherits hooked's own PATH, which under launchd can lack even /bin, so
-// the rc files and then `claude` itself failed (exit 127). Returns parsed model JSON or { error }.
-// The digest's model: `claude -p` when the binary is installed, else `pi -p --output json` (same
-// contract: the model's parsed JSON, or { error }).
+// The digest's model: a utility call (ctx.oneShot) on `digest.model` when its backend takes it, else
+// its default. Returns the model's parsed JSON, or { error }.
 async function runDigestModel(prompt) {
-  if (ctx.resolveClaudeBin()) return runClaude(prompt);
-  const r = await ctx.runPiHeadless(prompt);
-  if (!r.ok) return { error: 'pi -p failed: ' + (r.error || 'no output') };
-  return { parsed: ctx.objFromBraces(r.text) };
-}
-
-async function runClaude(prompt) {
-  const bin = ctx.resolveClaudeBin();
-  if (!bin) return { error: 'claude binary not found' };
-  const env = { ...process.env, ...(await ctx.loginEnv()) };
-  return new Promise((resolve) => {
-    const model = ctx.hookedSettings().digest?.model;
-    const args = ['-p', '--output-format', 'json'];
-    if (model && ctx.isValidModelArg(model)) args.push('--model', model);
-    const child = spawn(bin, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '', err = '';
-    let done = false;
-    const finish = (val) => { if (!done) { done = true; resolve(val); } };
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) {} finish({ error: 'claude -p timed out' }); }, GEN_TIMEOUT_MS);
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => { clearTimeout(timer); finish({ error: 'claude -p failed to start: ' + (e.message || e) }); });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      const parsed = parseModelJson(out);
-      if (parsed) return finish({ parsed });
-      finish({ error: `claude -p produced no parseable output (exit ${code})${err ? ': ' + err.slice(0, 300) : ''}` });
-    });
-    try { child.stdin.write(prompt); child.stdin.end(); } catch (_) {}
-  });
+  const model = ctx.hookedSettings().digest?.model || null;
+  const r = await ctx.oneShot(prompt, { purpose: 'digest', json: true, model, timeout: GEN_TIMEOUT_MS });
+  const parsed = parseModelJson(r.text);
+  if (parsed) return { parsed };
+  return { error: r.error || 'the model produced no parseable output' };
 }
 
 // Merge the LLM enrichment onto the deterministic sessions (matched by id).
@@ -295,7 +266,7 @@ function isRunning(date) {
 }
 
 // Kick off (async) generation of the digest for `date`. Writes a `running` marker synchronously and
-// returns it; the actual work (aggregation + claude -p) runs in the background and rewrites the file
+// returns it; the actual work (aggregation + model call) runs in the background and rewrites the file
 // with status `done` or `error`. `force` re-generates even if a digest already exists.
 function startGeneration(date, { force = false } = {}) {
   if (!isValidDate(date)) throw new Error('invalid digest date');
@@ -311,7 +282,7 @@ function startGeneration(date, { force = false } = {}) {
   return marker;
 }
 
-// The background work. Separated so tests can drive it directly (with claude -p stubbed via
+// The background work. Separated so tests can drive it directly (with the model call stubbed via
 // HOOKED_DIGEST_STUB — see below) and so startGeneration stays fire-and-forget.
 async function generate(date) {
   const all = collectSessionsForDay(date);
@@ -333,7 +304,7 @@ async function generate(date) {
     return writeDigest(date, { ...base, summary: '_No Claude Code activity recorded on this day._', sessions: [], pending: [] });
   }
 
-  const stub = process.env.HOOKED_DIGEST_STUB; // test hook: JSON string returned instead of calling claude
+  const stub = process.env.HOOKED_DIGEST_STUB; // test hook: JSON string returned instead of calling the model
   const res = stub
     ? { parsed: JSON.parse(stub) }
     : await runDigestModel(buildPrompt(date, sessions, truncated));
@@ -355,7 +326,7 @@ async function generate(date) {
   return writeDigest(date, {
     ...base,
     status: 'partial',
-    aiError: res.error || 'unknown claude -p error',
+    aiError: res.error || 'unknown model error',
     summary: '',
     sessions,
     pending: pendingItems(sessions),

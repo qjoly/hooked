@@ -1,6 +1,6 @@
 /*
- * /api/skills: GET lists the skills (`?cwd=` repeatable adds those projects', `?provider=` is
- * 'claude', 'pi', 'all' or a provider id); with `?id=`, one skill with its body and files.
+ * /api/skills: GET lists the skills (`?cwd=` repeatable adds those projects', `?provider=` is a
+ * provider id or 'all', none = Claude Code); with `?id=`, one skill with its body and files.
  */
 import { useSkillsContext, listSkills, readSkill } from './server/skills.js';
 

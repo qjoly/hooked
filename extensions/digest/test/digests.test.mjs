@@ -1,7 +1,7 @@
 /*
  * Daily digests (extensions/digest/server/digests.js). Builds throwaway transcript fixtures under a temp
  * HOOKED_PROJECTS_DIR, then exercises the deterministic per-day aggregation, persistence, and the
- * generate() orchestration with the `claude -p` call stubbed via HOOKED_DIGEST_STUB.
+ * generate() orchestration with the model call stubbed via HOOKED_DIGEST_STUB.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';

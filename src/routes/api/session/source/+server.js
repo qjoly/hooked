@@ -17,6 +17,6 @@ export async function GET({ url }) {
   // Claude also edits files outside the session's repos (the Review lens lists them): those are
   // allowed through the same allowlist as /api/session/file-changes, resolved from their own repo.
   // ponytail: still needs the file to live in a git repo, read it off disk directly if that bites.
-  if (r.supported || !s.file || !buildFileChanges(s.file, s.id).some((c) => c.file === file)) return json(r);
+  if (r.supported || !s.file || !buildFileChanges(s).some((c) => c.file === file)) return json(r);
   return json(await symbols.readSlice(path.dirname(file), opts));
 }

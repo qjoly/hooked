@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { HOOKED_DIR } from './config.js';
+import { CAPABILITY_KEYS } from './providerConfig.js';
 import { readSettings, registerExtensionSettings, unregisterExtensionSettings, onSettingsWritten, ownSettings, writeOwnSettings } from './settings.js';
 import { settingsSchemaError, formEntries, checkSetting } from './settingsSchema.js';
 import { checkoutDir } from './checkout.js';
@@ -110,6 +111,7 @@ function manifestError(m, folder) {
   if (m.api !== EXTENSION_API) return `api ${m.api}, hooked offers ${EXTENSION_API}`;
   if (m.legacy) return 'legacy extensions are no longer supported: follow the contract (docs/extensions.md)';
   if (m.claudeAccount != null && typeof m.claudeAccount !== 'boolean') return 'claudeAccount must be true or false';
+  if (m.requiresCapability != null && !CAPABILITY_KEYS.includes(m.requiresCapability)) return 'requiresCapability must name a provider capability';
   if (m.toolsWhen != null && !(typeof m.toolsWhen === 'string' && /^[A-Za-z]\w*(\.\w+)*$/.test(m.toolsWhen))) return 'toolsWhen must name a setting (a.b.c)';
   if (m.page != null) {
     if (typeof m.page.key !== 'string' || !EXTENSION_ID.test(m.page.key)) return 'page.key missing or invalid';
@@ -123,6 +125,7 @@ function manifestError(m, folder) {
     if (!sec || typeof sec.title !== 'string' || !sec.title) return 'settingsSection needs a title';
     if (sec.order != null && typeof sec.order !== 'number') return 'settingsSection.order must be a number';
     if (sec.claudeAccount != null && typeof sec.claudeAccount !== 'boolean') return 'settingsSection.claudeAccount must be true or false';
+    if (sec.requiresCapability != null && !CAPABILITY_KEYS.includes(sec.requiresCapability)) return 'settingsSection.requiresCapability must name a provider capability';
   }
   if (c.window != null && (typeof c.window !== 'object' || Array.isArray(c.window))) return 'window must be an object';
   if (c.lens != null) {
@@ -548,14 +551,19 @@ function isActive(entry, settings) {
   return entry.running && enabled(entry, settings) && !entry.errors.length;
 }
 
+// The capability an enabled provider must have for the page or section to show. `claudeAccount: true`
+// is the older spelling of 'account'.
+const requiredCapability = (o) => (o && (o.requiresCapability || (o.claudeAccount === true ? 'account' : null))) || null;
+
 function describe(entry, settings) {
   const m = entry.manifest;
+  const section = m.contributes?.settingsSection;
   return {
     id: entry.id, label: m.label, version: m.version || '', description: m.description || '', icon: m.icon || 'package',
     page: m.page || null,
-    claudeAccount: m.claudeAccount === true,
+    requiresCapability: requiredCapability(m),
     pageModule: entry.page?.url || null,
-    settingsSection: m.contributes?.settingsSection || null,
+    settingsSection: section ? { ...section, requiresCapability: requiredCapability(section) } : null,
     settingsModule: entry.page?.settingsUrl || null,
     window: m.contributes?.window || null,
     windowModule: entry.page?.windowUrl || null,

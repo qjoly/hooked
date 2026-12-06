@@ -34,7 +34,7 @@ export function extensionsReady() {
 export function extensionTabs() {
   return extensions.list.filter((e) => e.page).map((e) => ({
     key: e.page.key, label: e.label, icon: e.icon, href: '/' + e.page.key,
-    tint: e.page.tint || 'var(--accent)', order: e.page.order ?? 1000, extension: e.id, claudeAccount: !!e.claudeAccount,
+    tint: e.page.tint || 'var(--accent)', order: e.page.order ?? 1000, extension: e.id, requiresCapability: e.requiresCapability || null,
   }));
 }
 

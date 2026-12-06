@@ -8,7 +8,7 @@ function snapshot() {
   return {
     providers: providerList(),
     enabled: configuredProviders(),
-    engines: listEngines().map((e) => ({ id: e.id, label: e.label || e.id, builtin: !!e.builtin, driver: e.id === 'claude' || !!e.driver })),
+    engines: listEngines().map((e) => ({ id: e.id, label: e.label || e.id, builtin: !!e.builtin, driver: !!e.driver })),
     external: externalEngineStatus(),
   };
 }

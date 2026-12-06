@@ -7,10 +7,10 @@
   import Composer from './Composer.svelte';
   import ModelEffort from './ModelEffort.svelte';
   import Icon from '#lib/components/Icon.svelte';
-  import { defaultModelForQuota, isFableModel, isQuotaExhausted } from '#lib/models.js';
+  import { defaultModelForQuota, isFableModel, isQuotaExhausted, filterModelOpts } from '#lib/models.js';
   import { knownProjects } from '#lib/projects.js';
-  import { MODE_OPTS, modeMeta, shortModel, isActiveSession } from '#lib/format.js';
-  import { multiProvider, effectiveProvider, enabledProviderIds, providerInfo, providerEngine, can } from '#lib/providers.js';
+  import { modeMeta, shortModel, isActiveSession } from '#lib/format.js';
+  import { multiProvider, effectiveProvider, enabledProviderIds, providerInfo, hiddenModelsFor, can } from '#lib/providers.js';
   import { isCompatible } from '#lib/profiles.js';
 
   const projs = $derived(knownProjects(data.sessions, settings.favoriteProjects || []));
@@ -43,49 +43,53 @@
   let search = $state('');
   let selected = $state(null);
   let customCwd = $state('');
-  // Défauts provisoires, remplacés par ceux des Réglages hooked (settings) puis, à défaut, ceux
-  // de ~/.claude (config Claude Code). L'utilisateur peut ensuite les changer à la main.
-  let model = $state('opus');
-  let effort = $state('high');
-  let mode = $state('default'); // mode de permission au lancement (claude --permission-mode)
+  // Placeholders until the provider's options arrive (cf. the seeding effect below).
+  let model = $state('');
+  let effort = $state('');
+  let mode = $state('default'); // launch permission mode
   // Agent provider (any provider of the settings, cf. #lib/providers.js): starts on the settings'
   // default provider, and is pinned to the only one when a single provider is enabled (the picker
   // is hidden then).
-  // Claude-engine providers are offered only when Claude can run somewhere: the main account is
-  // signed in (or not known yet), or a profile has an account of its own or is a server (LM Studio).
+  // A provider on the Claude account (`account`) is offered only when it can run somewhere: the
+  // account is signed in (or not known yet), or, for one with connection profiles, a profile has an
+  // account of its own or is a server (LM Studio).
   let profiles = $state([]);
-  const claudeUsable = $derived(account.loggedIn !== false || profiles.some((p) => p.hasAccount || isCompatible(p)));
-  const launchable = $derived(claudeUsable ? data.providers : Object.fromEntries(
-    Object.entries(data.providers || {}).map(([id, on]) => [id, !!on && providerEngine(id, data.providerList) !== 'claude']),
-  ));
-  let provider = $state(untrack(() => effectiveProvider(launchable, settings.defaultProvider || 'claude')));
+  const profileUsable = $derived(profiles.some((p) => p.hasAccount || isCompatible(p)));
+  const launchable = $derived(Object.fromEntries(Object.entries(data.providers || {}).map(([id, on]) => [id,
+    !!on && (account.loggedIn !== false || !can(id, 'account', data.providerList) || (profileUsable && can(id, 'profiles', data.providerList)))])));
+  let provider = $state(untrack(() => effectiveProvider(launchable, settings.defaultProvider, data.providerList)));
   const showProviderPicker = $derived(multiProvider(launchable));
   const providerIds = $derived(enabledProviderIds(launchable, data.providerList));
   // Until a provider is picked by hand, the form follows the settings' default provider: the
-  // settings can arrive after the form opens (a page load on /new), and until then the default
-  // reads 'claude'. Once picked, the choice only moves when that provider gets switched off.
+  // settings can arrive after the form opens (a page load on /new). Once picked, the choice only
+  // moves when that provider gets switched off.
   let pickedProvider = false;
   $effect(() => {
     const p = launchable;
     const wanted = settings.defaultProvider;
     untrack(() => {
-      if (!pickedProvider || !p[provider]) provider = effectiveProvider(p, wanted || provider);
+      if (!pickedProvider || !p[provider]) provider = effectiveProvider(p, wanted || provider, data.providerList);
     });
   });
   const pinfo = $derived(providerInfo(provider, data.providerList));
-  // Claude runs on the built-in path (its pickers come from the binary's capabilities); every other
-  // engine takes its options from /api/provider-options.
-  const isClaude = $derived(providerEngine(provider, data.providerList) === 'claude');
-  let piOpts = $state(null);
-  let piOptsFor = null;
+  // Connection profiles only for a provider that has them.
+  const hasProfiles = $derived(can(provider, 'profiles', data.providerList));
+  // Every provider's pickers come from /api/provider-options (models, effort levels, modes).
+  let opts = $state(null);
+  let optsFor = $state(null);
+  $effect(() => {
+    const p = provider;
+    let alive = true;
+    getProviderOptions(p).then((o) => { if (alive) { opts = o; optsFor = p; } }).catch(() => {});
+    return () => { alive = false; };
+  });
   let worktree = $state(false);
   let wtBase = $state('');
   let wtBranch = $state('');
   let bases = $state(null);
   let ephemeral = $state(false);
 
-  // Défauts de la config Claude Code (~/.claude), chargés au montage. Les défauts hooked (settings)
-  // les surchargent quand ils sont définis (non vides).
+  // The default folder (Settings → Default folder), shown in the project picker.
   let claudeDefaults = $state(null);
   onMount(async () => { try { claudeDefaults = await getDefaults(); } catch (_) {} });
 
@@ -103,25 +107,20 @@
     if (profileTouched || !list.length) return;
     untrack(() => { profileId = d && list.some((p) => p.id === d && p.hasAccount) ? d : ''; });
   });
-  const profile = $derived(profiles.find((p) => p.id === profileId) || null);
+  const profile = $derived(hasProfiles ? profiles.find((p) => p.id === profileId) || null : null);
   const compatible = $derived(isCompatible(profile));
   function pickProfile(id) {
     profileTouched = true;
-    if (isCompatible(profiles.find((p) => p.id === id))) {
-      // The model of another server: empty until ModelEffort fills in the first one it offers. The
-      // defaults below are Claude names and would not mean anything there.
-      picked = true;
-      model = '';
-    } else {
-      picked = false;
-      model = defaultModelForQuota(settings.defaultModel || claudeDefaults?.model || 'opus', fableQuota);
-    }
+    // The model of another server: empty until ModelEffort fills in the first one it offers. The
+    // provider's defaults would not mean anything there.
+    picked = isCompatible(profiles.find((p) => p.id === id));
+    if (picked) model = '';
   }
 
   // Fable's own weekly quota (same source as the TopBar gauges). It says nothing about the 5h / 7d
   // buckets: it is a limit SCOPED to the model, and once it is full, launching on Fable does not
   // degrade gracefully — the session errors out on its first turn. Hence the fallback of the
-  // DEFAULT model to "Opus (default)" (cf. defaultModelForQuota).
+  // DEFAULT model to "Opus (default)" (cf. defaultModelForQuota), for a provider on rate limits.
   let fableQuota = $state(null);
   // Of the account the session is about to run on: another profile's account has its own quota,
   // and a server with no account (LM Studio…) has none.
@@ -132,26 +131,47 @@
     getUsage(pid || undefined).then((u) => { if (alive) fableQuota = u?.account?.fable ?? null; }).catch(() => {});
     return () => { alive = false; };
   });
-  // The configured default (hooked settings, else ~/.claude) BEFORE the fallback — it is the one
-  // the warning names, and whether it is a Fable model decides if that warning shows at all.
-  const wantedModel = $derived(settings.defaultModel || claudeDefaults?.model || 'opus');
-  const fableFallback = $derived(isFableModel(wantedModel) && isQuotaExhausted(fableQuota));
+  const rateLimited = $derived(can(provider, 'rateLimits', data.providerList));
+  // The configured default BEFORE the fallback: the one the warning names. hooked's Settings → New
+  // session for a provider that takes them, else its own `defaultModel`, else its options' choice.
+  const sd = $derived(pinfo.settingsDefaults ? { model: settings.defaultModel, effort: settings.defaultEffort, mode: settings.defaultMode } : {});
+  const wantedModel = $derived(sd.model || pinfo.defaultModel || opts?.activeModel || '');
+  const fableFallback = $derived(rateLimited && isFableModel(wantedModel) && isQuotaExhausted(fableQuota));
 
-  // Tant que l'utilisateur n'a pas touché aux sélecteurs, on (re)dérive les valeurs depuis
-  // settings + claudeDefaults (deps lues AVANT la garde, cf. règle réactivité Svelte 5).
+  // Levels of the selected model, else the provider's list (none: no effort to pick).
+  const optIds = $derived(optsFor === provider ? (opts?.models || []).map((m) => m.alias || m.name) : []);
+  const levels = $derived(optsFor === provider
+    ? ((opts.models || []).find((m) => (m.alias || m.name) === model)?.thinking || opts.thinkingLevels || [])
+    : []);
+
+  // Until the user touches the pickers, model / effort / mode follow the provider's defaults
+  // (tracked deps read BEFORE the guard, cf. Svelte 5 reactivity rule). A switch of provider
+  // starts over; an effort the picked model does not support falls back.
   let picked = false;
+  let seededFor = null;
   $effect(() => {
-    const sm = settings.defaultModel, se = settings.defaultEffort, smo = settings.defaultMode;
-    const d = claudeDefaults;
-    const q = fableQuota;
-    if (picked || !isClaude) return; // another engine: its own options decide
+    const p = provider, o = opts, ready = optsFor === provider;
+    const want = wantedModel, d = sd, q = fableQuota, rl = rateLimited, comp = compatible;
+    const lv = levels, ids = optIds, m = model;
+    if (!ready || !o) return;
     untrack(() => {
-      // The fallback applies to the DEFAULT only: picking Fable by hand stays possible (the quota
-      // we read can be minutes old — Claude Code's cache is the fallback source — and the user may
-      // know better than we do).
-      model = defaultModelForQuota(sm || d?.model || 'opus', q);
-      effort = se || d?.effort || 'high';
-      mode = smo || d?.mode || 'default';
+      if (seededFor !== p) { seededFor = p; picked = false; }
+      if (!picked && !comp) {
+        // The default never lands on a hidden model when a visible one exists.
+        const visible = filterModelOpts(ids.map((id) => [id, id]), hiddenModelsFor(p, settings, data.providerList)).map(([id]) => id);
+        let next = want || visible[0] || ids[0] || '';
+        if (visible.length && !visible.includes(next) && ids.includes(next)) next = visible[0];
+        model = rl ? defaultModelForQuota(next, q) : next;
+        const modes = o.modes || [];
+        const wantMode = d.mode || o.defaultMode || 'default';
+        mode = !modes.length || modes.some((x) => x.id === wantMode) ? wantMode : modes[0].id;
+      }
+      if (!lv.length) effort = '';
+      else if (!picked || !lv.includes(effort)) {
+        const e = d.effort || pinfo.defaultEffort || o.defaultEffort;
+        effort = e && lv.includes(e) ? e : (lv.includes('high') ? 'high' : lv[0]);
+      }
+      void m;
     });
   });
 
@@ -229,64 +249,20 @@
     if (e.key === 'Enter') { e.preventDefault(); if (hits.length) pick(hits[0][0]); }
   }
 
-  // Chip labels
-  const modeOpts = $derived(isClaude ? MODE_OPTS.map(([v]) => [v, modeMeta(v).label]) : (piOpts?.modes || []).map((m) => [m.id, m.label]));
+  // Chip labels: the provider's modes, with the dashboard's labels for the ones it knows.
+  const modeOpts = $derived((optsFor === provider ? opts?.modes || [] : []).map((m) => [m.id, m.label && m.label !== m.id ? m.label : modeMeta(m.id).label]));
   // The chip shows the short name ("Normal" of "Normal — ask before command"), the menu the full one.
   const modeText = $derived(String(modeOpts.find(([v]) => v === mode)?.[1] || modeMeta(mode).label).split(/\s+[—–-]\s+/)[0]);
-  const profileLabel = $derived(profileId ? profiles.find((p) => p.id === profileId)?.label || '' : '');
+  const profileLabel = $derived(hasProfiles && profileId ? profiles.find((p) => p.id === profileId)?.label || '' : '');
+  const bareId = (id) => (String(id).includes('/') ? String(id).slice(String(id).indexOf('/') + 1) : id);
   const modelText = $derived.by(() => {
-    const m = isClaude ? (model ? shortModel(model) : 'model') : (model ? shortModel(bareId(modelLabel(model))) : 'agent default');
-    const e = isClaude ? (compatible ? '' : effort) : (piThinking.length ? effort : '');
+    const m = model ? shortModel(bareId(model)) : 'agent default';
+    const e = compatible || !levels.length ? '' : effort;
     return m + (e ? ' · ' + e : '');
   });
 
   // '' = no folder: the server runs the session in the default folder (cf. workspaceDir).
   const cwd = $derived(selected === '__custom' ? customCwd.trim() : selected === '__default' ? '' : selected);
-
-  // Non-Claude provider: its options (models of its catalog, thinking / effort levels, modes)
-  // come from /api/provider-options, and model / effort / mode are re-seeded on a switch.
-  // Levels supported by the selected model, else the provider's list.
-  const piThinking = $derived(
-    (piOpts && piOpts.models || []).find((m) => (m.alias || m.name) === model)?.thinking
-    || (piOpts && piOpts.thinkingLevels) || [],
-  );
-  // Visible models: the same hide list as the Claude pickers (Settings → Visible models) — the pi
-  // catalogue list for pi-engine providers, plus the provider's own `hiddenModels`. The current
-  // model always survives the filter (a bound <select> would lose its value otherwise).
-  const hiddenForProvider = $derived([
-    ...(providerEngine(provider, data.providerList) === 'pi' ? (settings.hiddenPiModels || []) : []),
-    ...(pinfo.hiddenModels || []),
-  ]);
-  const bareId = (id) => (String(id).includes('/') ? String(id).slice(String(id).indexOf('/') + 1) : id);
-  const piVisibleModels = $derived(
-    (piOpts?.models || [])
-      .map((m) => m.alias || m.name)
-      .filter((id) => id === model || !(hiddenForProvider.includes(id) || hiddenForProvider.includes(bareId(id)))),
-  );
-  const modelLabel = (id) => (piOpts?.models || []).find((m) => (m.alias || m.name) === id)?.label || id;
-  $effect(() => {
-    const p = provider;
-    if (isClaude) return;
-    if (!piOpts || piOptsFor !== p) {
-      piOptsFor = p;
-      piOpts = null;
-      getProviderOptions(p).then((o) => { if (piOptsFor === p) piOpts = o; }).catch(() => {});
-      return;
-    }
-    untrack(() => {
-      const all = (piOpts.models || []).map((m) => m.alias || m.name);
-      // The default never lands on a hidden model: the provider's default when visible, else the
-      // first visible one. A model already picked stays as it is.
-      const pool = piVisibleModels.length ? piVisibleModels : all;
-      if (!all.includes(model)) model = pool.includes(piOpts.activeModel) ? piOpts.activeModel : (pool[0] || '');
-      if (piThinking.length && !piThinking.includes(effort)) {
-        effort = piOpts.defaultEffort && piThinking.includes(piOpts.defaultEffort) ? piOpts.defaultEffort : (piThinking.includes('high') ? 'high' : piThinking[0]);
-      }
-      if (!piThinking.length) effort = '';
-      const modes = piOpts.modes || [];
-      if (modes.length && !modes.some((m) => m.id === mode)) mode = modes[0].id;
-    });
-  });
 
   $effect(() => {
     const dir = cwd, on = worktree;
@@ -421,38 +397,16 @@
     </button>
     {#if pop === 'model'}
       <div class="ns-pop ns-pop-model" role="dialog" aria-label="Model and effort">
-        {#if !isClaude}
-          {#if piOpts}
-            <label class="ns-pop-field"><span>Model</span>
-              {#if piVisibleModels.length}
-                <select class="lf-input" bind:value={model} title="Model ({pinfo.label} catalog)">
-                  {#each piVisibleModels as id (id)}<option value={id}>{modelLabel(id)}</option>{/each}
-                </select>
-              {:else}
-                <input class="lf-input" bind:value={model} placeholder="model (agent default)" title="No model list known yet: the agent's default is used, or type an id" />
-              {/if}
-            </label>
-            {#if piThinking.length}
-              <label class="ns-pop-field"><span>Effort</span>
-                <select class="lf-input" bind:value={effort} title="Thinking / effort level (supported by this model)">
-                  {#each piThinking as t (t)}<option value={t}>{t}</option>{/each}
-                </select>
-              </label>
-            {/if}
-            {#if piOpts.error}<div class="ns-wt-err"><Icon name="warning" size={13} /> {piOpts.error}</div>{/if}
-          {:else}
-            <div class="ns-pi-loading">loading {pinfo.label} options…</div>
-          {/if}
-        {:else}
-          {#if profiles.length > 1}
-            <label class="ns-pop-field" title="Where this session sends its requests (profiles.json)"><span>Account</span>
-              <select class="lf-input" bind:value={profileId} onchange={(e) => pickProfile(e.currentTarget.value)} aria-label="Connection profile">
-                {#each profiles as p (p.id)}<option value={p.implicit ? '' : p.id}>{p.label}</option>{/each}
-              </select>
-            </label>
-          {/if}
-          <ModelEffort compact profile={profileId} bind:model bind:effort onchange={() => (picked = true)} />
+        {#if hasProfiles && profiles.length > 1}
+          <label class="ns-pop-field" title="Where this session sends its requests (profiles.json)"><span>Account</span>
+            <select class="lf-input" bind:value={profileId} onchange={(e) => pickProfile(e.currentTarget.value)} aria-label="Connection profile">
+              {#each profiles as p (p.id)}<option value={p.implicit ? '' : p.id}>{p.label}</option>{/each}
+            </select>
+          </label>
         {/if}
+        <ModelEffort compact {provider} profile={hasProfiles ? profileId : ''} bind:model bind:effort onchange={() => (picked = true)} />
+        {#if optsFor !== provider}<div class="ns-pi-loading">loading {pinfo.label} options…</div>{/if}
+        {#if optsFor === provider && opts?.error}<div class="ns-wt-err"><Icon name="warning" size={13} /> {opts.error}</div>{/if}
       </div>
     {/if}
   </span>
@@ -461,7 +415,7 @@
   {#if modeOpts.length}
     <label class="ns-chip" title="Permission mode at launch">
       <Icon name="lock" size={14} /><span class="ns-chip-txt">{modeText}</span><Icon name="chevron-down" size={13} class="ns-caret" />
-      <select class="ns-chip-sel" aria-label="Permission mode" bind:value={mode} onchange={() => { if (isClaude) picked = true; }}>
+      <select class="ns-chip-sel" aria-label="Permission mode" bind:value={mode} onchange={() => { picked = true; }}>
         {#each modeOpts as [v, l] (v)}<option value={v}>{l}</option>{/each}
       </select>
     </label>
@@ -516,7 +470,7 @@
       <div class="ns-group"><Icon name="sessions" size={14} /> Joins the group <b>{groupName(groupWith)}</b></div>
     {/if}
 
-    <Composer bind:this={composer} newSession project={cwd} profile={isClaude ? profileId : ""} {model} effort={compatible ? '' : effort} {mode} {provider} worktree={worktreeSpec} {ephemeral} {onLaunched} {groupWith} {toolbar} {below} />
+    <Composer bind:this={composer} newSession project={cwd} profile={hasProfiles ? profileId : ''} {model} effort={compatible ? '' : effort} {mode} {provider} worktree={worktreeSpec} {ephemeral} {onLaunched} {groupWith} {toolbar} {below} />
 
     <div class="ns-target">
       {#if projPath}<span class="mono" title={projPath}>{projPath}</span>{/if}

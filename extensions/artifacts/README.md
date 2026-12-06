@@ -14,8 +14,9 @@ them the same list when they do.
   (`withTerminalTools` in `server/agent.js`); the CLI leaves it off for SDK launches otherwise.
 - **`/api/artifacts?id=`** answers `{ artifacts: [{ url, title, at }] }`, oldest first. The app asks
   again every time the session moves, so a transcript is read incrementally
-  (`server/transcript.js`): only the complete lines appended since the last call. Only a Claude
-  Code transcript has these rows; another engine's session has an empty list.
+  (`server/transcript.js`): only the complete lines appended since the last call. Only a session
+  whose provider has the `artifacts` capability (Claude Code's transcripts) has these rows; another
+  has an empty list.
 - **The desktop lens** (`desktop/src/artifacts.rs`, `desktop/src/view/artifacts.rs`) shows the tab
   once the list is not empty. An artifact that appears while the session is open opens the tab
   and becomes the shown one; opening a session that already has some does not switch the lens.

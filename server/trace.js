@@ -5,6 +5,7 @@
  * lens fetches one span's detail on click through readToolDetail.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { chatText, toolDetail, toolInputText, toolResultText } from './util.js';
 
 const ms = (ts) => { const t = Date.parse(ts); return Number.isFinite(t) ? t : null; };
@@ -71,4 +72,30 @@ function readToolDetail(fp, toolId) {
   return out;
 }
 
-export { buildTrace, readToolDetail };
+// One tool call in full: { name, input, result } (result as text), or null. A result the CLI saved
+// aside (too large for the transcript) is read back from `resultsDir`, by file name only.
+const fullText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (b && b.text) || '').join('') : '');
+function readToolCall(fp, toolId, resultsDir = null) {
+  if (!fp || !toolId) return null;
+  let data;
+  try { data = fs.readFileSync(fp, 'utf8'); } catch (_) { return null; }
+  let use = null;
+  let result = null;
+  for (const line of data.split('\n')) {
+    if (!line || !line.includes(toolId)) continue;
+    let j;
+    try { j = JSON.parse(line); } catch (_) { continue; }
+    for (const b of (j.message && Array.isArray(j.message.content) ? j.message.content : [])) {
+      if (b && b.type === 'tool_use' && b.id === toolId) use = b;
+      if (b && b.type === 'tool_result' && b.tool_use_id === toolId) result = fullText(b.content);
+    }
+  }
+  if (!use) return null;
+  const saved = result && resultsDir ? /\/tool-results\/([^\s/]+?\.(?:txt|json))/.exec(result) : null;
+  if (saved) {
+    try { result = fs.readFileSync(path.join(resultsDir, saved[1]), 'utf8'); } catch (_) { /* gone: the message stays */ }
+  }
+  return { name: use.name, input: use.input || {}, result };
+}
+
+export { buildTrace, readToolDetail, readToolCall };

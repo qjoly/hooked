@@ -1,7 +1,7 @@
 // Helpers de formatage — portés à l'identique depuis l'ancien app.js.
 
 import MarkdownIt from 'markdown-it';
-import { providerLabel, providerEngine } from './providers.js';
+import { providerLabel } from './providers.js';
 import taskLists from 'markdown-it-task-lists';
 
 export const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -96,6 +96,32 @@ export function splitMessageImages(text) {
   return { images, text: stripped };
 }
 
+// Composer attachments other than images: one "Attached file: <path>" line each, before the text,
+// so every engine reads a plain, unambiguous path (images keep their bare path prefix for Claude).
+export const ATTACHED_FILE = 'Attached file: ';
+export function formatAttachments(text, imagePaths = [], filePaths = []) {
+  const t = String(text == null ? '' : text).trim();
+  const imgs = imagePaths.join(' ');
+  const body = imgs ? (t ? imgs + ' ' + t : imgs) : t;
+  const lines = filePaths.map((p) => ATTACHED_FILE + p).join('\n');
+  return lines ? (body ? lines + '\n\n' + body : lines) : body;
+}
+// Inverse for display: only paths under an uploads/<id>/ dir (the upload route's layout) match.
+const MSG_FILE_RE = /^Attached file: (\/.*\/uploads\/[A-Za-z0-9-]+\/[^/\n]+?)[ \t]*$/gm;
+export function splitMessageFiles(text) {
+  const s = String(text == null ? '' : text);
+  const files = [];
+  const stripped = s.replace(MSG_FILE_RE, (_, p) => { files.push(p); return ''; }).trim();
+  return { files, text: files.length ? stripped : s };
+}
+// Short human size: « 812 B », « 14 KB », « 3.2 MB ».
+export function fmtBytes(n) {
+  n = Math.max(0, Number(n) || 0);
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return Math.round(n / 1024) + ' KB';
+  return (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+}
+
 export const STATE_LABEL = {
   working: 'Claude is working', waiting: 'Waiting for you', attention: 'Action required',
   background: 'Running in background', idle: 'Paused', ended: 'Ended', past: 'Past',
@@ -103,7 +129,7 @@ export const STATE_LABEL = {
 
 // Display name of the agent behind a session's provider ('claude' by default): the provider's
 // label from the settings (cf. src/lib/providers.js), so a custom provider is named by its label.
-export const agentName = (provider, list) => providerLabel(provider || 'claude', list);
+export const agentName = (provider, list) => providerLabel(provider, list);
 // Libellé d'état provider-aware : seul « working » nomme l'agent ; les autres états sont neutres.
 export function stateLabel(state, provider) {
   if (state === 'working') return `${agentName(provider)} is working`;
@@ -139,25 +165,6 @@ export function isBlockForCommand(text, command) {
 // repaint has not arrived yet and blanking the line meanwhile would make it flicker.
 export function liveLogText(raw) {
   return String(raw).replace(/\r\n/g, '\n').replace(/[^\n]*\r(?=[^\n])/g, '').replace(/\r/g, '');
-}
-
-// Commande à coller dans un terminal pour reprendre une session À LA MAIN. L'Agent SDK spawne
-// exactement ça (`claude --resume=<id>`, vérifiable dans un `ps`), donc c'est bien la MÊME session
-// qui repart, pas une copie. Corollaire à garder en tête : ne pas la lancer pendant que hooked pilote
-// déjà cette session — deux process sur un même transcript se disputent le verrou, et le perdant
-// devient un fantôme qui avale les messages.
-export function resumeCommand(s) {
-  if (!s || !s.id) return '';
-  const dir = s.project || s.cwd || '';
-  // Only engines with a CLI that resumes by id have a command; an ACP agent resumes through hooked.
-  const engine = providerEngine(s.provider || 'claude');
-  const cmd = engine === 'claude' ? `claude --resume=${s.id}` : (engine === 'pi' ? `pi --session-id ${s.id}` : '');
-  if (!cmd) return '';
-  return dir ? `cd ${shellQuote(dir)} && ${cmd}` : cmd;
-}
-// Quoting POSIX : un chemin de projet peut contenir une espace, et rien n'interdit une apostrophe.
-function shellQuote(v) {
-  return "'" + String(v).replace(/'/g, "'\\''") + "'";
 }
 
 // Une session terminée ET froide, c'est-à-dire sans activité depuis 24 h. C'est le seul cas où

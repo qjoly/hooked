@@ -93,4 +93,13 @@ describe('readUserFile — allowlist', () => {
   it('refuse une session inconnue', () => {
     expect(lib.readUserFile('nope', '', sent, pdir())).toBeNull();
   });
+  it("serves a sub-agent's file through its own transcript only", () => {
+    const sub = path.join(projDir, 'sess-1', 'subagents');
+    fs.mkdirSync(sub, { recursive: true });
+    const line = { type: 'assistant', sessionId: 'sess-1', agentId: 'a1', cwd: root, message: { content: [{ type: 'tool_use', id: 'tu2', name: 'SendUserFile', input: { files: [notSent] } }] } };
+    fs.writeFileSync(path.join(sub, 'agent-a1.jsonl'), JSON.stringify(line) + '\n');
+    expect(lib.readUserFile('sess-1', 'a1', notSent, pdir())).not.toBeNull();
+    expect(lib.readUserFile('sess-1', 'a1', sent, pdir())).toBeNull();
+    expect(lib.readUserFile('sess-1', '', notSent, pdir())).toBeNull();
+  });
 });

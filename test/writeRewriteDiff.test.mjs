@@ -40,7 +40,7 @@ describe('Write over an existing file', () => {
       writeUse('toolu_1', target, AFTER),
       writeResult('toolu_1', target, BEFORE, AFTER),
     ]);
-    const c = buildFileChanges(fp).find((x) => x.file === target);
+    const c = buildFileChanges({ file: fp }).find((x) => x.file === target);
     expect(c.original).toBe(BEFORE);
     expect(c.ops).toEqual([{ kind: 'edit', old: BEFORE, new: AFTER, all: false, ts: '2026-09-07T10:00:00.000Z' }]);
     expect(c.rawOps[0].old).toBe(BEFORE); // le replay par prompt (lentille Ship) le voit aussi
@@ -58,7 +58,7 @@ describe('Write over an existing file', () => {
         message: { content: [{ type: 'tool_use', id: 'toolu_3', name: 'Edit', input: { file_path: target, old_string: 'three', new_string: 'THREE' } }] },
       },
     ]);
-    const c = buildFileChanges(fp).find((x) => x.file === target);
+    const c = buildFileChanges({ file: fp }).find((x) => x.file === target);
     expect(c.original).toBe(BEFORE);
     expect(c.ops).toHaveLength(1); // un seul diff net, pas deux états intermédiaires
     expect(c.ops[0].new).toBe(final);
@@ -71,7 +71,7 @@ describe('Write over an existing file', () => {
       writeUse('toolu_4', target, AFTER),
       writeResult('toolu_4', target, '', AFTER),
     ]);
-    const c = buildFileChanges(fp).find((x) => x.file === target);
+    const c = buildFileChanges({ file: fp }).find((x) => x.file === target);
     expect(c.original).toBe('');
     expect(c.rawOps[0]).toMatchObject({ kind: 'write', content: AFTER });
     expect(c.rawOps[0].old).toBeUndefined();
@@ -81,7 +81,7 @@ describe('Write over an existing file', () => {
     const target = path.join(dir, 'no-result.txt');
     fs.writeFileSync(target, AFTER);
     const fp = transcriptFor('no-result', [writeUse('toolu_5', target, AFTER)]);
-    const c = buildFileChanges(fp).find((x) => x.file === target);
+    const c = buildFileChanges({ file: fp }).find((x) => x.file === target);
     expect(c.original).toBe('');
     expect(c.rawOps[0].old).toBeUndefined();
   });

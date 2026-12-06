@@ -4,7 +4,7 @@
   import { loadSessions, ui, wakeSession } from '#lib/state.svelte.js';
   import Icon from '#lib/components/Icon.svelte';
 
-  let { id, pq, provider = 'claude' } = $props();
+  let { id, pq, provider = null } = $props();
   const questions = $derived(pq.questions || []);
   // The TUI's automatic "Other" choice: every REAL question also accepts a typed answer. Not on a
   // permission request (it is rendered through this component too): its Allow/Always/Deny options

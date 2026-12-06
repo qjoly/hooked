@@ -5,7 +5,7 @@
 </script>
 
 <h2>Daily digest</h2>
-<p class="hint">Generate an AI recap of the previous day's sessions each morning — see the <strong>Digest</strong> tab. Runs a headless <code>claude -p</code> pass. Manual generation from the tab always works, even with auto off.</p>
+<p class="hint">Generate an AI recap of the previous day's sessions each morning — see the <strong>Digest</strong> tab. Runs a background call on the utility model (Settings → Providers). Manual generation from the tab always works, even with auto off.</p>
 <label class="check">
   <input type="checkbox" checked={settings.digest?.auto ?? true}
          onchange={(e) => updateSettings({ digest: { ...settings.digest, auto: e.currentTarget.checked } })} />
@@ -29,4 +29,4 @@
     </select>
   </label>
 </div>
-<p class="hint" style="margin:var(--space-12) 0 0">A cheaper model (e.g. <code>haiku</code>/<code>sonnet</code>) keeps daily cost low on busy days.</p>
+<p class="hint" style="margin:var(--space-12) 0 0">A cheaper model (e.g. <code>haiku</code>/<code>sonnet</code>) keeps daily cost low on busy days. It applies when Claude Code runs the call; pi uses its default model.</p>

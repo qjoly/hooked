@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 'use strict';
 /*
- * Faux serveur ACP pour les tests de server/vibeAgent.js : parle JSON-RPC 2.0
- * newline-delimited sur stdio comme `vibe-acp`, selon un scénario fixe :
- *   initialize → OK ; session/new → session_id "fake-sess-1" ;
- *   session/prompt → notification tool_call, requête session/request_permission,
- *   attend la réponse du client, notification agent_message_chunk, réponse stop_reason.
- * Tout ce que le client envoie est loggé (une ligne JSON par message) dans $FAKE_ACP_LOG.
+ * Fake ACP agent for the acp engine's tests: newline-delimited JSON-RPC 2.0 on stdio, like
+ * `vibe-acp`, following a fixed script: initialize → OK; session/new → session_id "fake-sess-1";
+ * session/prompt → a tool_call notification, a session/request_permission request, waits for the
+ * client's answer, an agent_message_chunk notification, then the stop_reason response.
+ * Everything the client sends is logged (one JSON line per message) to $FAKE_ACP_LOG.
  */
 const fs = require('fs');
 const LOG = process.env.FAKE_ACP_LOG || null;

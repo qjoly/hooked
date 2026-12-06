@@ -5,7 +5,7 @@ The Memory page: what Claude Code remembers about each project, read from
 project, filtered by type and searchable.
 
 - **Read-only.** The page never writes a memory; Claude Code owns those files.
-- **Claude account only** (`"claudeAccount": true`): the tab and the palette entry are hidden when
+- **Claude account only** (`"requiresCapability": "account"`): the tab and the palette entry are hidden when
   no provider uses the Claude account (a pi-only install has no such memory).
 - **The project of a slug** comes from the `cwd` of one of its transcripts: a slug cannot be turned
   back into a path (a `-` in a folder name looks like a separator).

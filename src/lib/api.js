@@ -107,14 +107,12 @@ export const getDefaults = () => jget('/api/defaults');
 // pi catalog takes a `pi --list-models`); `fresh` refetches.
 const _provOpts = new Map();
 export const getProviderOptions = (provider, fresh = false) => {
-  const key = provider || 'pi';
-  if (fresh || !_provOpts.has(key)) {
-    _provOpts.set(key, jget('/api/provider-options?provider=' + encodeURIComponent(key)).catch((e) => { _provOpts.delete(key); throw e; }));
+  if (!provider) return Promise.reject(new Error('provider required'));
+  if (fresh || !_provOpts.has(provider)) {
+    _provOpts.set(provider, jget('/api/provider-options?provider=' + encodeURIComponent(provider)).catch((e) => { _provOpts.delete(provider); throw e; }));
   }
-  return _provOpts.get(key);
+  return _provOpts.get(provider);
 };
-// Historical name (built-in pi provider).
-export const getPiOptions = () => getProviderOptions('pi');
 // Providers + engines known to the server (settings page); reloadProviderEngines re-imports the
 // external engine modules.
 export const getProviders = () => jget('/api/providers');
@@ -153,8 +151,11 @@ export const groupOp = (op, id, extra = {}) => jpost('/api/session-meta', { op, 
 // MCP servers of a project (health-checked list, scope, diagnostics) + the OAuth actions.
 // `cwd` selects the project: project- and local-scope servers are per-directory.
 // `profile`: the account of a connection profile (its own servers and connectors, plus the servers
-// hooked adds for it) instead of the default account's. Claude only: another provider has no profiles.
-export const getMcpServers = (cwd, cached = false, provider = 'claude', check = false, profile = '') => jget('/api/mcp?cwd=' + encodeURIComponent(cwd || '') + (cached ? '&cached=1' : '') + (provider && provider !== 'claude' ? '&provider=' + encodeURIComponent(provider) : '') + (check ? '&check=1' : '') + (profile ? '&profile=' + encodeURIComponent(profile) : ''));
+// hooked adds for it) instead of the default account's (providers with the `profiles` capability).
+// `cached`: the last result at once; `check`: the health check of an engine that lists its config first.
+export const getMcpServers = (cwd, provider, { cached = false, check = false, profile = '' } = {}) => jget('/api/mcp?cwd=' + encodeURIComponent(cwd || '')
+  + (provider ? '&provider=' + encodeURIComponent(provider) : '') + (cached ? '&cached=1' : '') + (check ? '&check=1' : '')
+  + (profile ? '&profile=' + encodeURIComponent(profile) : ''));
 // Trace lens: tool-call spans grouped by turn, and one span's input/result on demand.
 export const mcpAction = (body) => jpost('/api/mcp', body);
 
@@ -162,8 +163,9 @@ export const mcpAction = (body) => jpost('/api/mcp', body);
 // `profile`: the account of a connection profile that has one of its own (default: the main one).
 export const getAccount = (profile) => jget('/api/account' + (profile ? '?profile=' + encodeURIComponent(profile) : ''));
 export const accountAction = (body) => jpost('/api/account', body);
-export const getPiAccounts = (fresh = false) => jget('/api/pi-accounts' + (fresh ? '?fresh=1' : ''));
-export const piAccountAction = (body) => jpost('/api/pi-accounts', body);
+// Sign-in of any provider whose engine has an `accounts` hook (pi's model providers, ACP agents).
+export const getProviderAccounts = (provider, fresh = false) => jget('/api/provider-accounts?provider=' + encodeURIComponent(provider) + (fresh ? '&fresh=1' : ''));
+export const providerAccountAction = (provider, body) => jpost('/api/provider-accounts', { provider, ...body });
 
 
 // GitHub page: marks notification threads as done. → { ok, data: { done: [threadId…], error } }.
@@ -227,6 +229,29 @@ export const answerPrApproval = (id, decision, title, body, note = '') =>
 // The branch's changes against its base, for the approval card.
 export const getPrApprovalChanges = (id) => jget('/api/pr-approval/changes?id=' + encodeURIComponent(id));
 export const uploadImage = (dataUrl) => jpost('/api/upload-image', { dataUrl });
+// Any other attachment, as the raw body (XHR for upload progress). Resolves { ok, status, data }
+// like jpost; `data.aborted` when `signal` fired.
+export function uploadFile(file, { onProgress, signal } = {}) {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload-file');
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name || ''));
+    if (onProgress) xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let d = {};
+      try { d = JSON.parse(xhr.responseText); } catch (_) {}
+      resolve({ ok: xhr.status < 300 && !!d.ok, status: xhr.status, data: d });
+    };
+    // A body over the server limit can get the connection cut before any answer.
+    xhr.onerror = () => resolve({ ok: false, status: 0, data: { error: 'upload failed (network error, or file over the server limit)' } });
+    xhr.onabort = () => resolve({ ok: false, status: 0, data: { aborted: true, error: 'cancelled' } });
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}
+// URL to open/download a file attached from the composer, by its absolute path on the server.
+export const uploadUrl = (p) => '/api/upload?path=' + encodeURIComponent(p);
 // URL to display an attached image (served from hooked's images dir) by its absolute path.
 export const imageUrl = (p) => '/api/image?path=' + encodeURIComponent(p);
 // URL to display/download a file delivered by SendUserFile. Served only if it appears in the

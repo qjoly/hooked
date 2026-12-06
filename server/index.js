@@ -45,6 +45,7 @@ export * from './profilesFile.js';
 export * from './profileRemoval.js';
 export * from './mcpServers.js';
 export * from './images.js';
+export * from './uploads.js';
 export * from './userFiles.js';
 export * from './userTheme.js';
 export * from './screenshots.js';
@@ -72,4 +73,5 @@ export * as searchIndex from './searchIndex.js';
 // erreur — le barrel deviendrait faux en silence.
 export * as symbols from './symbols.js';
 export * from './sessionSchedules.js';
+// /api/pi-accounts (the apps' alias) still reads pi's logins directly.
 export * from './piAccounts.js';

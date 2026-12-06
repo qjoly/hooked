@@ -8,7 +8,7 @@
   import { dragSession, dropSession, dropDetach } from '#lib/groupDnd.js';
   import { getSession, reply } from '#lib/api.js';
   import { ago, tagColor, lotColor, stateLabel, agentName, needsDecision, isActiveSession as isLive, sessionDot as dotClass } from '#lib/format.js';
-  import { multiProvider, providerEngine, providerColor, providerBadgeStyle, providerLabel, providerShort } from '#lib/providers.js';
+  import { multiProvider, isDefaultProvider, providerColor, providerBadgeStyle, providerLabel, providerShort } from '#lib/providers.js';
   import Question from './Question.svelte';
   import Plan from './Plan.svelte';
   import PrApproval from './PrApproval.svelte';
@@ -327,7 +327,7 @@
         </button>
       {:else}
         {#if isGrouped(s.id)}<span class="tgroup" title="Session group"><Icon name="sessions" size={11} /> {groupName(s.id)}</span>{/if}
-        <span class="tmeta">{#if projectKey(s) !== '—'}<span class="lot" style="--lot:{lotColor(projectKey(s))}"></span>{/if}{s.repo || s.projectName || ''}{#if showProviders}<span class="tprov" class:pi={providerEngine(s.provider, data.providerList) !== 'claude'} class:colored={!!providerColor(s.provider, data.providerList)} style={providerBadgeStyle(s.provider, data.providerList)} title="{providerLabel(s.provider, data.providerList)} session">{providerShort(s.provider, data.providerList)}</span>{/if}{#if s.gitBranch} · <Icon name="git-branch" size={12} /> {s.gitBranch}{/if}</span>
+        <span class="tmeta">{#if projectKey(s) !== '—'}<span class="lot" style="--lot:{lotColor(projectKey(s))}"></span>{/if}{s.repo || s.projectName || ''}{#if showProviders}<span class="tprov" class:alt={!isDefaultProvider(s.provider, data.providerList)} class:colored={!!providerColor(s.provider, data.providerList)} style={providerBadgeStyle(s.provider, data.providerList)} title="{providerLabel(s.provider, data.providerList)} session">{providerShort(s.provider, data.providerList)}</span>{/if}{#if s.gitBranch} · <Icon name="git-branch" size={12} /> {s.gitBranch}{/if}</span>
         <span class="tago">{ago(s.lastActivity)}</span>
       {/if}
     </header>
@@ -336,9 +336,9 @@
       <div class="tbody-wrap" class:is-clamped={clamped[s.id]}>
         <div class="tbody tbody-clamp" class:is-clamped={clamped[s.id]} use:measureClamp={s.id}>
           {#if kind === 'pr' && s.pr}
-            <PrApproval pr={s.pr} provider={s.provider || 'claude'} />
+            <PrApproval pr={s.pr} provider={s.provider} />
           {:else if kind === 'question' && s.question}
-            <Question id={s.id} pq={s.question} provider={s.provider || 'claude'} />
+            <Question id={s.id} pq={s.question} provider={s.provider} />
           {:else if kind === 'plan'}
             {#if planCache[s.id]?.pp}
               <Plan id={s.id} pp={planCache[s.id].pp} />
@@ -558,9 +558,9 @@
   }
   .ttitle:hover { color: var(--accent-d); }
   .tmeta { font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* provider badge beside the repo — same look as the sidebar (.ssb-prov) */
+  /* provider badge beside the repo — same look as the sidebar (.ssb-prov); `alt`: not the default provider */
   .tprov { font-family: var(--mono); font-size: 9px; line-height: 1; color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-4); padding: var(--space-2) var(--space-3); margin: 0 var(--space-4); text-transform: lowercase; }
-  .tprov.pi { color: var(--accent, var(--muted)); border-color: var(--accent, var(--border)); }
+  .tprov.alt { color: var(--accent, var(--muted)); border-color: var(--accent, var(--border)); }
   .tprov.colored { color: var(--prov); border-color: var(--prov); }
   .tago { font-size: var(--t-meta); color: var(--muted); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
   .tbody { padding: var(--space-6) var(--space-16); }

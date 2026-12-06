@@ -6,14 +6,16 @@
  * search and the trash without writing any parser of its own.
  *
  * Layout: <root>/<providerId>/<sessionId>.jsonl — append-only, one JSON record per line:
- *   {t:'session', v:1, id, provider, engine, cwd, ts, title?, model?, agent?}   (first line)
+ *   {t:'session', v:1, id, provider, engine, cwd, ts, title?, model?, agent?, forkedFrom?}   (first line)
  *   {t:'user', ts, id, text}
+ *   {t:'user_id', ts, id, agentId}        the agent's own id of a user record (ACP messageId)
  *   {t:'text', ts, text}                    assistant prose (one record per flushed segment)
  *   {t:'thinking', ts, text}
- *   {t:'tool', ts, id, name, title?, kind?, input?, status}
- *   {t:'tool_update', ts, id, status?, output?, error?, input?, title?, diffs?}
+ *   {t:'tool', ts, id, name, title?, kind?, input?, status, meta?}
+ *   {t:'tool_update', ts, id, status?, output?, rawOutput?, error?, input?, title?, name?, meta?, diffs?}
  *   {t:'todos', ts, todos:[{content, status, priority?}]}
- *   {t:'usage', ts, input?, output?, cacheRead?, cacheWrite?, cost?, contextTokens?, contextWindow?}
+ *   {t:'usage', ts, input?, output?, cacheRead?, cacheWrite?, cost?, contextTokens?, contextWindow?}   one request
+ *   {t:'usage_total', ts, (same fields)}    the session's running totals so far (ACP): latest wins
  *   {t:'meta', ts, title?, model?, mode?, effort?}
  *   {t:'turn_end', ts, stopReason?}
  *   {t:'error', ts, message}
@@ -50,7 +52,7 @@ function journalFile(providerId, sessionId, root = journalRoot()) {
 class JournalWriter {
   constructor(file, header) {
     this.file = file;
-    this.buf = { text: '', thinking: '' };
+    this.buf = { text: '', thinking: '', user: null };
     this.paused = false; // true while an agent replays history (ACP session/load): nothing recorded
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (!statSafe(file)) this._append({ t: 'session', v: 1, ts: new Date().toISOString(), ...header });
@@ -62,6 +64,11 @@ class JournalWriter {
   }
 
   _flush(kind) {
+    if (!kind && this.buf.user) {
+      const u = this.buf.user;
+      this.buf.user = null;
+      this._append({ t: 'user', ts: u.ts, id: u.id, text: u.text });
+    }
     for (const k of kind ? [kind] : ['thinking', 'text']) {
       const v = this.buf[k];
       if (v && v.trim()) this._append({ t: k, ts: new Date().toISOString(), text: v });
@@ -71,14 +78,26 @@ class JournalWriter {
 
   user(text, id = null) {
     this.flush();
-    this._append({ t: 'user', ts: new Date().toISOString(), id: id || 'u' + Date.now().toString(36), text: String(text || '') });
+    const uid = id || 'u' + Date.now().toString(36);
+    this._append({ t: 'user', ts: new Date().toISOString(), id: uid, text: String(text || '') });
+    return uid;
   }
+  // A user message replayed in chunks (ACP session/load): one record per message id.
+  userChunk(delta, id = null) {
+    if (this.paused) return;
+    const u = this.buf.user;
+    if (u && (!id || u.id === id)) { u.text += delta; return; }
+    this.flush();
+    this.buf.user = { ts: new Date().toISOString(), id: id || 'u' + Date.now().toString(36), text: String(delta || '') };
+  }
+  userId(id, agentId) { if (id && agentId && id !== agentId) this._append({ t: 'user_id', ts: new Date().toISOString(), id, agentId }); }
   text(delta) { if (this.paused) return; this.buf.text += delta; if (this.buf.text.length > 16000) this._flush('text'); }
   thinking(delta) { if (this.paused) return; this.buf.thinking += delta; if (this.buf.thinking.length > 16000) this._flush('thinking'); }
   tool(rec) { this.flush(); this._append({ t: 'tool', ts: new Date().toISOString(), status: 'running', ...rec }); }
   toolUpdate(rec) { this._append({ t: 'tool_update', ts: new Date().toISOString(), ...rec }); }
   todos(list) { this._append({ t: 'todos', ts: new Date().toISOString(), todos: list }); }
   usage(u) { this._append({ t: 'usage', ts: new Date().toISOString(), ...u }); }
+  usageTotal(u) { this._append({ t: 'usage_total', ts: new Date().toISOString(), ...u }); }
   meta(m) { this._append({ t: 'meta', ts: new Date().toISOString(), ...m }); }
   turnEnd(stopReason = null) { this.flush(); this._append({ t: 'turn_end', ts: new Date().toISOString(), stopReason }); }
   error(message) { this.flush(); this._append({ t: 'error', ts: new Date().toISOString(), message: String(message || '') }); }
@@ -124,12 +143,19 @@ function mergedTools(records) {
     if (r.t === 'tool' && r.id) byId.set(r.id, { ...r });
     else if (r.t === 'tool_update' && r.id) {
       const cur = byId.get(r.id) || { t: 'tool', id: r.id, name: r.title || 'tool', ts: r.ts };
-      for (const k of ['status', 'output', 'error', 'input', 'title', 'diffs', 'name']) if (r[k] !== undefined) cur[k] = r[k];
+      for (const k of ['status', 'output', 'rawOutput', 'error', 'input', 'title', 'diffs', 'name', 'meta']) if (r[k] !== undefined) cur[k] = r[k];
       cur.endTs = r.ts;
       byId.set(r.id, cur);
     }
   }
   return byId;
+}
+
+// Journal user id -> the agent's own id, from `user_id` records (latest wins).
+function agentUserIds(records) {
+  const m = new Map();
+  for (const r of records) if (r.t === 'user_id' && r.id && r.agentId) m.set(r.id, r.agentId);
+  return m;
 }
 
 function toolDiff(tool) {
@@ -147,10 +173,24 @@ function toolDiff(tool) {
   return null;
 }
 
+const TOTAL_KEYS = ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'];
+
+// Adds one usage amount (tokens, cost) to the summary and its day.
+function addUsage(s, ts, k, cost, turn) {
+  s.usage.input += k.inp; s.usage.output += k.out; s.usage.cacheCreate += k.cc; s.usage.cacheRead += k.cr;
+  s.cost += cost;
+  const day = String(ts || '').slice(0, 10) || 'unknown';
+  const d = (s.byDay[day] = s.byDay[day] || { input: 0, output: 0, cacheCreate: 0, cacheRead: 0, cost: 0, turns: 0 });
+  d.input += k.inp; d.output += k.out; d.cacheCreate += k.cc; d.cacheRead += k.cr; d.cost += cost;
+  if (turn) d.turns++;
+}
+
 const statusOf = (s) => (s === 'completed' || s === 'done' ? 'done' : (s === 'failed' || s === 'error' ? 'error' : 'running'));
 
 // Summary in the scan shape (blankSummary), `provider` from the header (or the folder name).
-function summarize(read, fallbackProvider = null) {
+// Tokens the agent did not price take the provider's `prices`, else stay unpriced (no Opus guess).
+function summarize(read, fallbackProvider = null, { prices = null } = {}) {
+  const price = { prices, guess: false };
   const { header, records, file } = read;
   const s = blankSummary(header.id || path.basename(file).replace(/\.jsonl$/, ''), file);
   s.provider = header.provider || fallbackProvider;
@@ -163,6 +203,11 @@ function summarize(read, fallbackProvider = null) {
   let model = header.model || null;
   const prRaw = [];
   const issueRaw = [];
+  // Running totals: each record adds its delta from the previous one; a counter that went down
+  // restarted (a new agent process), so it counts in full.
+  const prevTotal = {};
+  const agentCost = records.some((r) => r.t === 'usage_total' && typeof r.cost === 'number');
+  let ctxWindow = null;
   for (const r of records) {
     if (r.ts && (!lastTs || r.ts > lastTs)) lastTs = r.ts;
     if (r.t === 'user') {
@@ -188,15 +233,28 @@ function summarize(read, fallbackProvider = null) {
         input_tokens: r.input || 0, output_tokens: r.output || 0,
         cache_creation_input_tokens: r.cacheWrite || 0, cache_read_input_tokens: r.cacheRead || 0,
       };
-      const k = costForUsage(ua, model || '');
-      const total = typeof r.cost === 'number' ? r.cost : (r.input || r.output ? k.total : 0);
-      s.usage.input += k.inp; s.usage.output += k.out; s.usage.cacheCreate += k.cc; s.usage.cacheRead += k.cr;
-      s.cost += total;
-      const day = String(r.ts || '').slice(0, 10) || 'unknown';
-      const d = (s.byDay[day] = s.byDay[day] || { input: 0, output: 0, cacheCreate: 0, cacheRead: 0, cost: 0, turns: 0 });
-      d.input += k.inp; d.output += k.out; d.cacheCreate += k.cc; d.cacheRead += k.cr; d.cost += total; d.turns++;
+      const k = costForUsage(ua, model || '', price);
+      addUsage(s, r.ts, k, typeof r.cost === 'number' ? r.cost : (r.input || r.output ? k.total : 0), true);
+      if (r.contextWindow) ctxWindow = r.contextWindow;
       const ctx = r.contextTokens || (r.input || 0) + (r.cacheRead || 0) + (r.cacheWrite || 0);
-      if (ctx) s.lastUsage = { ts: r.ts || null, contextTokens: ctx, ttl: null, contextWindow: r.contextWindow || null };
+      if (ctx) s.lastUsage = { ts: r.ts || null, contextTokens: ctx, ttl: null, contextWindow: r.contextWindow || ctxWindow };
+    } else if (r.t === 'usage_total') {
+      const d = {};
+      for (const key of TOTAL_KEYS) {
+        const v = r[key];
+        if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+        const prev = prevTotal[key] || 0;
+        d[key] = v >= prev ? v - prev : v;
+        prevTotal[key] = v;
+      }
+      const tokens = ['input', 'output', 'cacheRead', 'cacheWrite'].some((key) => key in d);
+      const k = costForUsage({
+        input_tokens: d.input || 0, output_tokens: d.output || 0,
+        cache_creation_input_tokens: d.cacheWrite || 0, cache_read_input_tokens: d.cacheRead || 0,
+      }, model || '', price);
+      addUsage(s, r.ts, k, agentCost ? (d.cost || 0) : (tokens ? k.total : 0), tokens);
+      if (r.contextWindow) ctxWindow = r.contextWindow;
+      if (r.contextTokens) s.lastUsage = { ts: r.ts || null, contextTokens: r.contextTokens, ttl: null, contextWindow: r.contextWindow || ctxWindow };
     }
   }
   s.lastTs = lastTs || s.startTs;
@@ -208,7 +266,7 @@ function summarize(read, fallbackProvider = null) {
 }
 
 // Every journaled session of the given providers (all providers when `ids` is null).
-function scanJournal(ids = null, root = journalRoot()) {
+function scanJournal(ids = null, root = journalRoot(), opts = {}) {
   const out = [];
   for (const dir of readdirSafe(root)) {
     if (ids && !ids.includes(dir)) continue;
@@ -218,7 +276,7 @@ function scanJournal(ids = null, root = journalRoot()) {
       if (!f.endsWith('.jsonl')) continue;
       const read = readJournal(path.join(sub, f));
       if (!read) continue;
-      try { out.push(summarize(read, dir)); } catch (_) { /* unreadable: skipped */ }
+      try { out.push(summarize(read, dir, opts)); } catch (_) { /* unreadable: skipped */ }
     }
   }
   out.sort((a, b) => String(b.lastTs || '').localeCompare(String(a.lastTs || '')));
@@ -230,6 +288,7 @@ function journalConversation(file) {
   const read = readJournal(file);
   if (!read) return [];
   const tools = mergedTools(read.records);
+  const agentIds = agentUserIds(read.records);
   const msgs = [];
   let cur = null;
   const assistant = (ts) => {
@@ -244,7 +303,7 @@ function journalConversation(file) {
       cur = null;
       const text = String(r.text || '');
       if (!text.trim()) continue;
-      msgs.push({ role: 'user', ts: r.ts, text: text.slice(0, 200000), tools: [], parts: [{ type: 'text', text }], forkUuid: r.id || undefined });
+      msgs.push({ role: 'user', ts: r.ts, text: text.slice(0, 200000), tools: [], parts: [{ type: 'text', text }], forkUuid: agentIds.get(r.id) || r.id || undefined });
     } else if (r.t === 'text' && r.text) {
       const a = assistant(r.ts);
       a.text += (a.text ? '\n' : '') + r.text;
@@ -316,7 +375,8 @@ function journalToolDetail(file, toolId) {
 function journalMessageText(file, id) {
   const read = readJournal(file);
   if (!read) return null;
-  const r = read.records.find((x) => x.t === 'user' && x.id === id);
+  const agentIds = agentUserIds(read.records);
+  const r = read.records.find((x) => x.t === 'user' && (x.id === id || agentIds.get(x.id) === id));
   return r ? String(r.text || '') : null;
 }
 
@@ -361,6 +421,142 @@ function journalToolPaths(file) {
   return [...out];
 }
 
+// Images a tool read or wrote, in the shape of server/screenshots.js: newest first, still on disk.
+const SHOT_EXT = /\.(png|jpe?g|webp|gif)$/i;
+const MAX_SHOTS = 40;
+const MAX_SHOT_BYTES = 25 * 1024 * 1024;
+function journalScreenshots(file) {
+  const read = readJournal(file);
+  if (!read) return [];
+  const cwd = read.header.cwd || '';
+  const seen = new Map(); // path -> ts of its last use
+  for (const m of mergedTools(read.records).values()) {
+    const p = m.input && (m.input.path || m.input.file_path);
+    if (typeof p !== 'string' || !SHOT_EXT.test(p)) continue;
+    seen.set(path.isAbsolute(p) ? p : path.resolve(cwd, p), m.ts || null);
+  }
+  const out = [];
+  for (const [abs, ts] of seen) {
+    const st = statSafe(abs);
+    if (!st || !st.isFile() || st.size > MAX_SHOT_BYTES) continue;
+    out.push({ path: abs, name: path.basename(abs), ts, mtime: st.mtimeMs, size: st.size });
+  }
+  return out.sort((a, b) => b.mtime - a.mtime).slice(0, MAX_SHOTS);
+}
+
+// The diffs of journaled tool calls as per-file ops, the shape of scanOps in server/changes.js. A
+// diff without old text creates the file.
+function journalFileOps(file) {
+  const byFile = new Map();
+  const read = readJournal(file);
+  if (!read) return byFile;
+  const cwd = read.header.cwd || '';
+  for (const m of mergedTools(read.records).values()) {
+    const ts = m.endTs || m.ts || null;
+    for (const d of Array.isArray(m.diffs) ? m.diffs : []) {
+      if (!d || typeof d.path !== 'string' || !d.path) continue;
+      const fp = path.isAbsolute(d.path) ? d.path : path.resolve(cwd, d.path);
+      const op = d.oldText == null || d.oldText === ''
+        ? { kind: 'write', content: String(d.newText || ''), ts }
+        : { kind: 'edit', old: String(d.oldText), new: String(d.newText || ''), all: false, ts };
+      const entry = byFile.get(fp) || { file: fp, name: path.basename(fp), tool: m.name || 'tool', ops: [], count: 0, lastTs: null };
+      entry.ops.push(op);
+      entry.count++;
+      if (ts && (!entry.lastTs || ts > entry.lastTs)) entry.lastTs = ts;
+      byFile.set(fp, entry);
+    }
+  }
+  return byFile;
+}
+
+// One tool call as recorded: { name, input, result }, or null.
+function journalToolCall(file, toolId) {
+  const read = readJournal(file);
+  const m = read ? mergedTools(read.records).get(toolId) : null;
+  return m ? { name: m.name || 'tool', input: m.input && typeof m.input === 'object' ? m.input : {}, result: m.output != null ? String(m.output) : null } : null;
+}
+
+const msBetween = (a, b) => { const x = Date.parse(a || ''), y = Date.parse(b || ''); return Number.isFinite(x) && Number.isFinite(y) ? Math.max(0, y - x) : null; };
+
+// Sub-agent calls in the shape of server/subagents.js. `extract(tool)` recognises one and returns
+// { agent, task, childSessionId, turns, response }, or null.
+function journalSubagents(file, extract) {
+  const read = typeof extract === 'function' ? readJournal(file) : null;
+  if (!read) return [];
+  const out = [];
+  for (const m of mergedTools(read.records).values()) {
+    const sa = extract(m);
+    if (!sa) continue;
+    const done = statusOf(m.status) !== 'running';
+    const task = sa.task || m.title || '';
+    out.push({
+      id: m.id, agentId: null, type: sa.agent, description: task.split('\n')[0].slice(0, 200), prompt: task.slice(0, 12000),
+      result: done ? String(sa.response || m.output || '').slice(0, 12000) : null, ts: m.ts || null,
+      model: null, totalTokens: null, toolUses: null, turns: sa.turns, durationMs: done ? msBetween(m.ts, m.endTs) : null, cost: null,
+      childSessionId: sa.childSessionId, running: !done,
+    });
+  }
+  return out;
+}
+
+// Background processes in the shape of server/background.js. `extract(tool)` recognises a process
+// call and returns { action: 'start'|'stop'|…, processId, command, status, exitCode }, or null.
+const PROC_DONE = /^(exited|completed|stopped|killed|failed|finished|done)$/i;
+function journalBackgroundJobs(file, extract) {
+  const read = typeof extract === 'function' ? readJournal(file) : null;
+  if (!read) return { jobs: [], active: [] };
+  const byProc = new Map();
+  const jobs = [];
+  for (const m of mergedTools(read.records).values()) {
+    const p = extract(m);
+    if (!p) continue;
+    const ts = m.endTs || m.ts || null;
+    if (p.action === 'start') {
+      const failed = statusOf(m.status) === 'error';
+      const j = {
+        kind: 'bash', toolUseId: m.id, taskId: p.processId, command: String(p.command || '').slice(0, 2000), description: '',
+        startTs: m.ts || null, done: failed, doneReason: failed ? 'failed' : null, doneAt: failed ? ts : null, exitCode: null, outputPath: null,
+      };
+      jobs.push(j);
+      if (p.processId) byProc.set(p.processId, j);
+      continue;
+    }
+    const j = p.processId && byProc.get(p.processId);
+    if (!j || j.done) continue;
+    if (p.action === 'stop' && statusOf(m.status) === 'done') Object.assign(j, { done: true, doneReason: 'stopped', doneAt: ts, exitCode: p.exitCode });
+    else if (p.status && PROC_DONE.test(p.status)) Object.assign(j, { done: true, doneReason: p.status.toLowerCase(), doneAt: ts, exitCode: p.exitCode });
+  }
+  return { jobs, active: jobs.filter((j) => !j.done) };
+}
+
+// The journal's user record ids, in order, with the agent's id when one was recorded.
+function journalUserIds(file) {
+  const read = readJournal(file);
+  if (!read) return [];
+  const agentIds = agentUserIds(read.records);
+  return read.records.filter((r) => r.t === 'user').map((r) => ({ id: r.id, agentId: agentIds.get(r.id) || null }));
+}
+
+// A fork's journal: the source's records (up to the end of the turn of user message `untilId`
+// when given) under a new header. Returns the new file, or null.
+function journalCopy(file, providerId, newId, { untilId = null, header = {} } = {}, root = journalRoot()) {
+  const read = readJournal(file);
+  const to = journalFile(providerId, newId, root);
+  if (!read || !to || statSafe(to)) return null;
+  let recs = read.records;
+  if (untilId) {
+    const agentIds = agentUserIds(recs);
+    const at = recs.findIndex((r) => r.t === 'user' && (r.id === untilId || agentIds.get(r.id) === untilId));
+    if (at < 0) return null;
+    const next = recs.findIndex((r, i) => i > at && r.t === 'user');
+    if (next >= 0) recs = recs.slice(0, next);
+  }
+  const head = { ...read.header, ...header, id: newId, provider: providerId, ts: new Date().toISOString() };
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, [head, ...recs].map((r) => JSON.stringify(r)).join('\n') + '\n', { flag: 'wx' });
+  return to;
+}
+
 // Trash: rename to .trashed (out of the scan), and back.
 function journalSetArchived(file, archived) {
   try {
@@ -376,20 +572,50 @@ function journalSetArchived(file, archived) {
   } catch (_) { return false; }
 }
 
-// A trashed journal by session id (for restore), or null.
-function findTrashedJournal(id, root = journalRoot()) {
+// A trashed journal by session id (for restore), or null. `providerId` limits it to one store.
+function findTrashedJournal(id, root = journalRoot(), providerId = null) {
   const sid = safeId(id);
   if (!sid) return null;
   const name = sid.replace(/:/g, '_') + '.jsonl.trashed';
-  for (const dir of readdirSafe(root)) {
+  for (const dir of providerId ? [providerId] : readdirSafe(root)) {
     const f = path.join(root, dir, name);
     if (statSafe(f)) return f;
   }
   return null;
 }
 
+// Trashed journals of providers (all when `ids` is null), as summaries with `trashedAt`.
+function journalListTrashed(ids = null, root = journalRoot(), opts = {}) {
+  const out = [];
+  for (const dir of readdirSafe(root)) {
+    if (ids && !ids.includes(dir)) continue;
+    const sub = path.join(root, dir);
+    if (!statSafe(sub)?.isDirectory()) continue;
+    for (const f of readdirSafe(sub)) {
+      if (!f.endsWith('.jsonl.trashed')) continue;
+      const fp = path.join(sub, f);
+      const read = readJournal(fp);
+      if (!read) continue;
+      let sum;
+      try { sum = summarize(read, dir, opts); } catch (_) { continue; }
+      const st = statSafe(fp);
+      out.push({ ...sum, trashedAt: st ? new Date(st.mtimeMs).toISOString() : null });
+    }
+  }
+  return out;
+}
+
+// Restores a provider's trashed journal: { from, to }, or null when it is not in its trash.
+function journalRestore(providerId, id, root = journalRoot()) {
+  const from = findTrashedJournal(id, root, providerId);
+  if (!from) return null;
+  if (!journalSetArchived(from, false)) throw new Error('could not restore session');
+  return { from, to: from.slice(0, -'.trashed'.length) };
+}
+
 export {
   journalRoot, journalFile, openJournal, readJournal, scanJournal, summarize as summarizeJournal,
   journalConversation, journalTrace, journalToolDetail, journalMessageText, journalTodos,
-  journalContext, journalToolPaths, journalSetArchived, findTrashedJournal, JournalWriter,
+  journalContext, journalToolPaths, journalScreenshots, journalFileOps, journalToolCall, journalSetArchived,
+  journalSubagents, journalBackgroundJobs, journalUserIds, journalCopy, findTrashedJournal, journalListTrashed, journalRestore, JournalWriter,
 };

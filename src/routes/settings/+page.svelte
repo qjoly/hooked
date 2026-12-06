@@ -1,11 +1,10 @@
 <script>
   import { untrack, onMount, tick } from 'svelte';
-  import { data, ui, settings, updateSettings, openModal, setTheme, setScheme, setCorners, setInterface, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
+  import { data, ui, settings, updateSettings, loadProviders, openModal, setTheme, setScheme, setCorners, setInterface, loadSessions, allTags, tagUsage, deleteTag } from '#lib/state.svelte.js';
   import { tagColor } from '#lib/format.js';
-  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, getCapabilities, getPiOptions, listWorktrees, removeWorktree, getUserTheme } from '#lib/api.js';
+  import { resync, getGit, checkoutBranch, dismissRestartNotice, getClaudeVersion, upgradeClaude, restartClaudeSession, getProviderOptions, listWorktrees, removeWorktree, getUserTheme } from '#lib/api.js';
   import { pickFolder } from '#lib/folderPicker.js';
   import { COMPACT_LEAD_MS, CACHED_READ_SHARE } from '#lib/promptCache.js';
-  import { isHideableModel, isHideablePiModel } from '#lib/models.js';
   import { knownProjects } from '#lib/projects.js';
   import { getAllBindings, setBinding, resetBinding, resetAll as resetAllShortcuts, formatKeys, keysFromEvent } from '#lib/shortcuts.js';
   import { navTabsWith, pageAvailable } from '#lib/nav.js';
@@ -15,7 +14,7 @@
   import ModelEffort from '#lib/components/ModelEffort.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import ProvidersSettings from '#lib/components/ProvidersSettings.svelte';
-  import { providerEngine, usesClaudeAccount } from '#lib/providers.js';
+  import { usesClaudeAccount, anyProviderCan, providerListAll } from '#lib/providers.js';
   import { EDITORS } from '#lib/editors.js';
   import { fold, findTermRanges } from '#lib/textMatch.js';
   import { highlightsSupported } from '#lib/codeHit.js';
@@ -56,16 +55,16 @@
     { key: 'nl-NL', label: 'Nederlands' },
   ];
   let activeSec = $state(NAV[0].id);
-  // Claude-only cards (Claude Code, auto-compact…, and the sections of extensions marked
-  // `claudeAccount`: Remote control, 5-hour window, Daily digest) are hidden when nothing
-  // uses the Claude account — pi-only install. Claude through pi still does (the bridge runs Claude
-  // Code on that account), with the claude provider off.
-  const hasClaude = $derived(!!data.providers?.claude);
+  // Claude-only cards (Claude Code, auto-compact…) are hidden when nothing uses the Claude account —
+  // pi-only install. Claude through pi still does (the bridge runs Claude Code on that account), with
+  // the claude provider off. An extension's section hides when no enabled provider has the
+  // capability it requires (`requiresCapability`: Remote control, 5-hour window need 'account').
   const claudeAccount = $derived(usesClaudeAccount(data.providers, data.providerList));
   const CLAUDE_ONLY_SECS = new Set(['pset-claude']);
   // Settings sections of the active extensions (contributes.settingsSection), after the default
   // project card, by `order`. Their card id is `pset-<id>`.
-  const extSections = $derived(extensions.list.filter((e) => e.active && e.settingsModule && (claudeAccount || !(e.claudeAccount || e.settingsSection.claudeAccount)))
+  const extSections = $derived(extensions.list.filter((e) => e.active && e.settingsModule
+    && anyProviderCan(data.providers, e.requiresCapability, data.providerList) && anyProviderCan(data.providers, e.settingsSection.requiresCapability, data.providerList))
     .sort((a, b) => (a.settingsSection.order ?? 1000) - (b.settingsSection.order ?? 1000) || a.id.localeCompare(b.id)));
   const navAll = $derived.by(() => {
     const at = NAV.findIndex((n) => n.id === 'pset-project') + 1;
@@ -256,41 +255,45 @@
     updateSettings({ defaultModel: defModel, defaultEffort: defEffort, defaultMode: defMode });
   }
 
-  // Filtre des modèles affichés dans les sélecteurs. La liste complète vient du binaire claude
-  // (/api/capabilities, mémoïsé) ; le réglage est une LISTE NOIRE (cf. src/lib/models.js) → une
-  // version fraîchement livrée par une mise à jour de Claude Code apparaît sans rien cocher ici.
-  let allModelGroups = $state([]);
-  $effect(() => {
-    let alive = true;
-    getCapabilities().then((c) => { if (alive) allModelGroups = c.models || []; }).catch(() => {});
-    return () => { alive = false; };
-  });
-  const hiddenModels = $derived(new Set(settings.hiddenModels || []));
-  function toggleModel(id) {
-    const cur = (settings.hiddenModels || []).filter(isHideableModel);
-    updateSettings({ hiddenModels: cur.includes(id) ? cur.filter((m) => m !== id) : [...cur, id] });
-  }
+  // The provider whose launches take these defaults (`settingsDefaults`): its pickers.
+  const defaultsProvider = $derived(providerListAll(data.providerList).find((p) => p.settingsDefaults)?.id || null);
 
-  // Même chose pour le provider pi, dont la liste vient de /api/pi-options (`pi --list-models`).
-  // Aucun alias de famille à protéger ici : un modèle pi peut toujours être masqué.
-  // The pi catalogue is shared by every pi-based provider: shown when one of them is enabled.
-  const hasPi = $derived(Object.entries(data.providers || {}).some(([id, on]) => on && providerEngine(id, data.providerList) === 'pi'));
-  let piModels = $state([]); // [[id, label], …]
+  // Visible models: a hide list (cf. src/lib/models.js) per catalogue. Providers of one engine
+  // that share a settings key (`hiddenModelsSetting`) share it; any other provider has its own
+  // (`hiddenModels` of its entry). The lists come from /api/provider-options, so a model shipped
+  // by an update shows up without ticking anything here.
+  const catalogues = $derived.by(() => {
+    const out = [];
+    for (const p of providerListAll(data.providerList)) {
+      if (!data.providers?.[p.id] || !p.capabilities?.models) continue;
+      const key = p.hiddenModelsSetting ? 'setting:' + p.hiddenModelsSetting : 'provider:' + p.id;
+      const c = out.find((x) => x.key === key);
+      if (c) c.providers.push(p);
+      else out.push({ key, setting: p.hiddenModelsSetting || null, providers: [p] });
+    }
+    // The broadest provider of a shared catalogue lists it (no `models` filter).
+    return out.map((c) => ({ ...c, source: (c.providers.find((p) => !p.models?.length) || c.providers[0]).id }));
+  });
+  const catalogueSources = $derived(catalogues.map((c) => c.source).join(','));
+  let catalogueOpts = $state({});
   $effect(() => {
-    if (!hasPi) return;
+    const ids = catalogueSources ? catalogueSources.split(',') : [];
     let alive = true;
-    getPiOptions()
-      .then((o) => {
-        if (!alive) return;
-        piModels = (o.models || []).map((m) => [m.alias || m.name, m.label || m.alias || m.name]);
-      })
-      .catch(() => {});
+    for (const id of ids) {
+      getProviderOptions(id).then((o) => { if (alive) catalogueOpts = { ...catalogueOpts, [id]: o }; }).catch(() => {});
+    }
     return () => { alive = false; };
   });
-  const hiddenPiModels = $derived(new Set(settings.hiddenPiModels || []));
-  function togglePiModel(id) {
-    const cur = (settings.hiddenPiModels || []).filter(isHideablePiModel);
-    updateSettings({ hiddenPiModels: cur.includes(id) ? cur.filter((m) => m !== id) : [...cur, id] });
+  const catalogueHidden = (c) => new Set((c.setting ? settings[c.setting] : c.providers[0].hiddenModels) || []);
+  async function toggleModel(c, id) {
+    const cur = [...catalogueHidden(c)];
+    const next = cur.includes(id) ? cur.filter((m) => m !== id) : [...cur, id];
+    if (c.setting) { updateSettings({ [c.setting]: next }); return; }
+    const pid = c.providers[0].id;
+    const raw = settings.providers?.[pid];
+    const entry = typeof raw === 'string' ? { enabled: raw } : { ...(raw || {}) };
+    await updateSettings({ providers: { ...(settings.providers || {}), [pid]: { ...entry, hiddenModels: next } } });
+    loadProviders();
   }
 
   // Projet de démarrage rapide : cwd utilisé quand une session est lancée sans dossier (p.ex. un
@@ -641,51 +644,56 @@
     <div class="card" id="pset-new" data-sec>
       <h2>New session defaults</h2>
       <p class="hint">Model, reasoning effort and permission mode pre-selected when you start a new session or resume one. <strong>Inherit</strong> falls back to your Claude Code config (<code>~/.claude</code>).</p>
-      <ModelEffort showMode allowInherit bind:model={defModel} bind:effort={defEffort} bind:mode={defMode} onchange={saveDefaults} />
+      <ModelEffort showMode allowInherit provider={defaultsProvider} bind:model={defModel} bind:effort={defEffort} bind:mode={defMode} onchange={saveDefaults} />
     </div>
 
     <div class="card" id="pset-models" data-sec>
       <h2>Visible models</h2>
-      <p class="hint">Which models appear in the model selectors (new session, resume, and the live switch in a session header). Each provider's list comes from the installed binary — this only <strong>hides</strong> entries, so a model shipped by a future update shows up on its own. Hiding is cosmetic: a hidden model stays valid, and a session already running on one keeps showing it. Family defaults (<em>Opus</em>, <em>Sonnet</em>…) are never hidden on the Claude side. (Shared setting.)</p>
-      {#if allModelGroups.length}<h3 class="mf-sec">Claude Code</h3>{/if}
-      {#each allModelGroups as g (g.label)}
-        <div class="mf-row">
-          <span class="mf-fam">{g.label}</span>
-          <div class="chips">
-            {#each g.opts as [id, label] (id)}
-              {#if isHideableModel(id)}
-                {@const off = hiddenModels.has(id)}
-                <button class="chip" class:active={!off} onclick={() => toggleModel(id)}
-                        title={off ? `${id} — hidden, click to show` : `${id} — shown, click to hide`}>
-                  <Icon name={off ? 'eye-off' : 'eye'} size={13} /> {label}
-                </button>
+      <p class="hint">Which models appear in the model selectors (new session, resume, and the live switch in a session header). Each provider's list comes from the installed binary — this only <strong>hides</strong> entries, so a model shipped by a future update shows up on its own. Hiding is cosmetic: a hidden model stays valid, and a session already running on one keeps showing it. Family defaults (<em>Opus</em>, <em>Sonnet</em>…) are never hidden. (Shared setting.)</p>
+      {#each catalogues as c (c.key)}
+        {@const o = catalogueOpts[c.source]}
+        {@const off = catalogueHidden(c)}
+        {@const locked = new Set((o?.models || []).filter((m) => m.hideable === false).map((m) => m.alias || m.name))}
+        <h3 class="mf-sec">{c.providers.map((p) => p.label).join(' · ')}</h3>
+        {#if !o}
+          <p class="hint">Loading…</p>
+        {:else if !(o.models || []).length}
+          <p class="hint">No model list available{o.error ? `: ${o.error}` : '.'}</p>
+        {:else if o.modelGroups?.length}
+          {#each o.modelGroups as g (g.label)}
+            <div class="mf-row">
+              <span class="mf-fam">{g.label}</span>
+              <div class="chips">
+                {#each g.opts as [id, label] (id)}
+                  {#if locked.has(id)}
+                    <span class="chip mf-locked" title="Family default — always shown">{label}</span>
+                  {:else}
+                    <button class="chip" class:active={!off.has(id)} onclick={() => toggleModel(c, id)}
+                            title={off.has(id) ? `${id} — hidden, click to show` : `${id} — shown, click to hide`}>
+                      <Icon name={off.has(id) ? 'eye-off' : 'eye'} size={13} /> {label}
+                    </button>
+                  {/if}
+                {/each}
+              </div>
+            </div>
+          {/each}
+        {:else}
+          {#if c.setting && c.providers.length > 1}<p class="hint">Shared by these providers. A provider can also hide models of its own (<code>hiddenModels</code>).</p>{/if}
+          <div class="chips mf-flat">
+            {#each o.models as m (m.alias || m.name)}
+              {@const id = m.alias || m.name}
+              {#if locked.has(id)}
+                <span class="chip mf-locked" title="Always shown">{m.label || id}</span>
               {:else}
-                <span class="chip mf-locked" title="Family default — always shown">{label}</span>
+                <button class="chip" class:active={!off.has(id)} onclick={() => toggleModel(c, id)}
+                        title={off.has(id) ? `${id} — hidden, click to show` : `${id} — shown, click to hide`}>
+                  <Icon name={off.has(id) ? 'eye-off' : 'eye'} size={13} /> {m.label || id}
+                </button>
               {/if}
             {/each}
           </div>
-        </div>
-      {/each}
-      {#if hasClaude && !allModelGroups.length}
-        <p class="hint">No model list available — hooked could not resolve a <code>claude</code> binary.</p>
-      {/if}
-      {#if hasPi}
-        <h3 class="mf-sec">pi catalogue</h3>
-        {#if piModels.length}
-          <p class="hint">Catalogue of <code>pi --list-models</code> (every provider pi is signed in to), shared by all pi-based providers. Every entry can be hidden, including the <code>-latest</code> aliases. A provider can also hide models of its own (<code>hiddenModels</code>).</p>
-          <div class="chips mf-flat">
-            {#each piModels as [id, label] (id)}
-              {@const off = hiddenPiModels.has(id)}
-              <button class="chip" class:active={!off} onclick={() => togglePiModel(id)}
-                      title={off ? `${id} — hidden, click to show` : `${id} — shown, click to hide`}>
-                <Icon name={off ? 'eye-off' : 'eye'} size={13} /> {label}
-              </button>
-            {/each}
-          </div>
-        {:else}
-          <p class="hint">No Pi model list available — hooked could not run <code>pi --list-models</code>.</p>
         {/if}
-      {/if}
+      {/each}
     </div>
 
     <div class="card" id="pset-prompt" data-sec>
@@ -1103,10 +1111,10 @@
   /* Filtre des modèles : une ligne par famille (libellé à gauche, pilules de versions à droite). */
   .mf-row { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-6) 0; flex-wrap: wrap; }
   .mf-fam { flex: 0 0 70px; font-size: var(--t-meta); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
-  /* Sous-sections de la carte « Visible models » : un bloc par provider (Claude Code, pi catalogue). */
+  /* Sub-sections of the « Visible models » card: one block per catalogue. */
   .mf-sec { font-size: var(--t-meta); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: var(--space-16) 0 var(--space-6); }
   .mf-sec:first-of-type { margin-top: var(--space-4); }
-  /* Liste plate (pi n'a pas de familles) : les pilules occupent toute la largeur. */
+  /* Flat list (no families): the pills take the whole width. */
   .mf-flat { margin-top: var(--space-6); }
   /* La famille reste sur la même ligne que ses pilules, qui débordent en interne (Opus en a 8). */
   .mf-row .chips { flex: 1 1 0; min-width: 0; }

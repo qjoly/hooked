@@ -25,13 +25,9 @@ import { PI_SESSIONS_DIR, PI_AGENT_DIR } from './config.js';
 import { syncCommonMcpToPi } from './piCommonMcp.js';
 import { hookedPiPackage, hookedPackageEnabled, hookedPackageEnv, handleUiRequest } from './piHooked.js';
 import { sessionToolFiles } from './extensions.js';
-import { readSettings } from './settings.js';
 import { toolSignature } from '../src/lib/loopGuard.js';
-import { suggestFollowup } from './piFollowup.js';
-import { extensionPlugins } from './agentExtensions.js';
+import { suggestFollowup, followupsOn } from './followup.js';
 
-// Follow-up suggestions at the end of a turn (server/piFollowup.js); HOOKED_PI_FOLLOWUPS=0 turns them off.
-const followupsOn = () => process.env.HOOKED_PI_FOLLOWUPS !== '0';
 
 const err400 = (msg) => Object.assign(new Error(msg), { code: 400 });
 
@@ -98,6 +94,7 @@ class PiRpcClient {
     this.onEvent = null;      // (record) — événements de session (pas les réponses)
     this.stderr = '';         // last 4 KB, surfaced when the start fails
     this.proc = spawn(bin || piBin(), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.exited = new Promise((resolve) => { this.proc.once('exit', resolve); this.proc.once('error', resolve); });
     let buf = '';
     this.proc.stdout.setEncoding('utf8');
     this.proc.stdout.on('data', (d) => {
@@ -162,9 +159,15 @@ class PiRpcClient {
     try { this.proc.stdin.write(JSON.stringify(obj) + '\n'); } catch (_) { /* pi gone */ }
   }
 
+  // Resolves once the process is gone.
   close() {
     try { this.proc.stdin.end(); } catch (_) {}
-    setTimeout(() => { try { this.proc.kill('SIGTERM'); } catch (_) {} }, 3000).unref?.();
+    if (this.proc.exitCode == null && this.proc.signalCode == null) {
+      const t = setTimeout(() => { try { this.proc.kill('SIGTERM'); } catch (_) {} }, 3000);
+      t.unref?.();
+      this.exited.then(() => clearTimeout(t));
+    }
+    return this.exited;
   }
 }
 
@@ -268,8 +271,8 @@ function handleEvent(st, rec) {
     }
     case 'agent_settled': {
       // fin de tout le travail automatique : on vide le tampon de preview (le .jsonl porte le tour)
+      // lastProse stays: turn:end reports it (LOOP_COMPLETE, notifications); the next prompt clears it.
       st.stream = null;
-      st.lastProse = null;
       st.busy = false;
       st.activity = null;
       if (!st.pendingAsk) st.sdkState = 'idle';
@@ -377,19 +380,19 @@ function splitModelRef(ref, fallbackProvider = null) {
 
 const HOOKED_MCP_TOOLS = 'mcp__hooked__*';
 
-// The skills of the extensions' SDK plugins (`plugins(ctx)`, cf. server/agentExtensions.js): a
-// Claude Code plugin keeps them in skills/, which pi loads with --skill. Decided at launch, so the
+// The skills of the extensions' Claude Code plugins (the launch's `plugins`, cf. launchInputs in
+// agent.js): a plugin keeps them in skills/, which pi loads with --skill. Decided at launch, so the
 // system prompt stays the same for the whole session.
-function extensionSkillArgs(cwd) {
+function extensionSkillArgs(plugins) {
   const out = [];
-  for (const p of extensionPlugins({ cwd })) {
+  for (const p of plugins || []) {
     const dir = p && p.type === 'local' && p.path ? path.join(p.path, 'skills') : null;
     try { if (dir && fs.statSync(dir).isDirectory()) out.push('--skill', dir); } catch (_) {}
   }
   return out;
 }
 
-function piArgsFor(st, { resumeId, model, effort, name }, provider) {
+function piArgsFor(st, { resumeId, model, effort, name, instructions, plugins }, provider) {
   const args = ['--mode', 'rpc'];
   if (resumeId) {
     const src = scanPiSessions(piSessionsDirFor(provider)).find((s) => s.id === resumeId);
@@ -413,10 +416,10 @@ function piArgsFor(st, { resumeId, model, effort, name }, provider) {
   // From here on, what shapes the prompt and the tools: kept for piSideFork, which must send the
   // same prefix to reuse the cache.
   const shared = args.length;
-  // Settings → System prompt, after pi's own (same text on every launch, so a resume keeps it).
-  const append = readSettings().systemPromptAppend;
-  if (append) args.push('--append-system-prompt', append);
-  args.push(...extensionSkillArgs(st.cwd));
+  // Settings → System prompt (the launch's `instructions`), after pi's own (same text on every
+  // launch, so a resume keeps it).
+  if (instructions) args.push('--append-system-prompt', instructions);
+  args.push(...extensionSkillArgs(plugins));
   const extra = provider && Array.isArray(provider.args) ? [...provider.args] : [];
   // hooked's own package: tools, permission / question / plan cards, quotas (cf. pi-package/).
   if (hookedPackageEnabled(provider)) {
@@ -519,6 +522,7 @@ function piPrompt(st, text) {
   st._followupSeq = (st._followupSeq || 0) + 1;
   st.followup = null;
   st._followupUser = String(text || '').slice(-4000);
+  if (!st.stream) st.lastProse = null;
   // A turn is running when the preview buffer exists (turn_start → agent_settled).
   const running = !!st.stream;
   st.busy = true;
@@ -638,12 +642,15 @@ async function piSetConfig(st, { model, thinking }) {
   if (thinking) { st.effort = thinking; st.launchEffort = thinking; }
 }
 
+// Resolves once the pi process is gone.
 function piKill(st) {
+  let gone = Promise.resolve();
   if (st.pi) {
     try { st.pi.call('abort', {}, 3_000).catch(() => {}); } catch (_) {}
-    st.pi.close();
+    gone = st.pi.close();
   }
   st.ended = true;
+  return gone;
 }
 
 // Fork d'une session pi dans un process jetable : --session <src> → fork(entryId) ou clone() →
@@ -788,5 +795,5 @@ function questionsFromSchema(schema) { return Array.isArray(schema?.questions) ?
 export {
   resolvePiBin, piBinaryAvailable, piSessionsDirFor, piCatalogFor, piEnvFor, qualifyModel, splitModelRef,
   piStart, piPrompt, piCancel, piCompact, piBash, piRecordCommand, piToolReport, piSetMode, piSetAutoApprove, piSetConfig, piKill, piFork, piSideFork, piModeFor, piOptions,
-  elicitationContent, questionsFromSchema, PiRpcClient,
+  elicitationContent, questionsFromSchema, PiRpcClient, handleEvent as piHandleEvent,
 };

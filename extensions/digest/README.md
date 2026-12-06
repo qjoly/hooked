@@ -4,18 +4,19 @@ A daily AI recap of the previous day's sessions: per session what was accomplish
 its status (shipped, in review, blocked…), plus highlights, blockers and the open questions.
 
 - **Deterministic first, model second.** Sessions, prompts, tools, PR and issue links and pending
-  questions come from the transcripts; a headless `claude -p` (or `pi -p` when Claude Code is not
-  installed) only writes the prose. A model failure leaves a usable `partial` digest.
-- **The scheduler only runs in the service** (`ctx.service`): a bare `npm run live` never spawns
-  `claude -p`. It backfills yesterday at start, then fires daily at `digest.hour`. Switching the
+  questions come from the transcripts; a utility call (`ctx.oneShot`: a traceless `claude -p`, or
+  pi's headless mode) only writes the prose. A model failure leaves a usable `partial` digest.
+  `digest.model` applies when the utility provider takes it (Claude's aliases), else its default.
+- **The scheduler only runs in the service** (`ctx.service`): a bare `npm run live` never runs
+  the model. It backfills yesterday at start, then fires daily at `digest.hour`. Switching the
   extension off stops it; manual generation from the page works whatever `digest.auto` says.
 - **Settings stay in `settings.json`** (`digest: { auto, hour, model }`), where the desktop and
-  Android apps edit them natively. The web edits them in this extension's settings section, shown
-  where a provider uses the Claude account, as before.
+  Android apps edit them natively. The web edits them in this extension's settings section (shown whatever
+  the providers: the digest runs on pi too).
 - **Data stays in `HOOKED_DIR/digests/<date>.json`**, as before the extension.
-- **Our own runs are hidden.** The generation prompt starts with `ctx.DIGEST_PROMPT_PREFIX`; the
-  core keeps that constant (`server/config.js`) so the session list, Stats and auto-tags skip
-  these runs even with the extension off.
+- **Our own runs are hidden.** Utility calls leave no session; runs from before that recorded one,
+  and the generation prompt starts with `ctx.DIGEST_PROMPT_PREFIX`. The core keeps that constant
+  (`server/config.js`) so the session list, Stats and auto-tags skip them even with the extension off.
 - **The agent tool `get_digest` stays in the core** list of tools (its position is part of every
   session's prompt prefix). With the extension off it answers `extension_off`.
 - **Tests stub the model** with `HOOKED_DIGEST_STUB` (a JSON string returned instead of calling it).

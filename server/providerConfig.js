@@ -74,6 +74,9 @@ const CAPABILITY_KEYS = [
   'mcp',            // MCP lens
   'mcpLogin',       // OAuth login from the MCP lens
   'memory', 'plugins', 'remoteControl', 'account',
+  'accounts',       // sign-in panel in Accounts (the engine's `accounts` hook)
+  'profiles',       // connection profiles (server/profiles.js): launch on, and move to, another account
+  'artifacts',      // the transcript records claude.ai artifacts as Claude Code does (Artifacts extension)
 ];
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -133,6 +136,12 @@ function sanitizeEntry(id, raw) {
     if (v === '' && k === 'titleModel') out[k] = '';
     else if (MODEL_REF_RE.test(v)) out[k] = v;
   }
+  // Skill folders: `~/…` or absolute = user scope, relative = inside each project (no `..`).
+  if (Array.isArray(raw.skillDirs)) {
+    const dirs = [...new Set(raw.skillDirs.filter((d) => typeof d === 'string' && d.length <= 1024 && d.trim()
+      && !d.split('/').includes('..')))].slice(0, 16);
+    if (dirs.length) out.skillDirs = dirs;
+  }
   const agentDir = str(raw.agentDir, 4096);
   if (agentDir && /^(\/|~\/)/.test(agentDir)) out.agentDir = agentDir;
   if (isObj(raw.modes)) {
@@ -141,6 +150,15 @@ function sanitizeEntry(id, raw) {
       if (/^[A-Za-z]{1,32}$/.test(k) && typeof v === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(v)) modes[k] = v;
     }
     if (Object.keys(modes).length) out.modes = modes;
+  }
+  // USD per million tokens by model glob, for sessions whose agent reports no cost.
+  if (isObj(raw.prices)) {
+    const prices = {};
+    const rate = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10_000;
+    for (const [k, v] of Object.entries(raw.prices).slice(0, 64)) {
+      if (MODEL_GLOB_RE.test(k) && isObj(v) && rate(v.in) && rate(v.out)) prices[k] = { in: v.in, out: v.out };
+    }
+    if (Object.keys(prices).length) out.prices = prices;
   }
   if (typeof raw.injectHookedMcp === 'boolean') out.injectHookedMcp = raw.injectHookedMcp;
   if (typeof raw.hookedPackage === 'boolean') out.hookedPackage = raw.hookedPackage;

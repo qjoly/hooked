@@ -17,7 +17,7 @@ const enginesReady = loadExternalEngines().catch(() => {});
 
 // Server-init side effects. Skipped for an AD HOC `npm run live`/`npm run dev` (a developer
 // hacking on hooked itself) — we don't want that boot spawning claude processes against the live
-// environment: the daily-digest scheduler (`claude -p`), the remote-control daemons, or resuming
+// environment: the daily-digest scheduler (a model call), the remote-control daemons, or resuming
 // driven sessions. But NOT skipped for the actual installed service running in dev mode
 // (`service-install --dev` — e.g. a stopgap while the prod build is broken on some machine): that
 // IS the real, persistent hooked instance, and its driven sessions still need to survive a restart

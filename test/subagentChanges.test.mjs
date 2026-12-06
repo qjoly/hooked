@@ -42,7 +42,7 @@ afterAll(() => { try { fs.rmSync(base, { recursive: true, force: true }); } catc
 
 describe('buildFileChanges with subagents', () => {
   it('merges agent ops, tagged and chronologically interleaved', () => {
-    const out = changes.buildFileChanges(mainFp, SESSION);
+    const out = changes.buildFileChanges({ file: mainFp, id: SESSION });
     expect(out.map((c) => path.basename(c.file)).sort()).toEqual(['a.txt', 'b.txt']);
 
     const a = out.find((c) => c.file === fileA);
@@ -57,13 +57,13 @@ describe('buildFileChanges with subagents', () => {
   });
 
   it('buildFileChangeFull sees agent-touched files too', () => {
-    const full = changes.buildFileChangeFull(mainFp, fileB, SESSION);
+    const full = changes.buildFileChangeFull({ file: mainFp, id: SESSION }, fileB);
     expect(full).toBeTruthy();
     expect(full.rawOps[0].agent).toBe('abc123');
   });
 
   it('without a sessionId, only the given transcript is scanned', () => {
-    const out = changes.buildFileChanges(mainFp);
+    const out = changes.buildFileChanges({ file: mainFp });
     expect(out.map((c) => c.file)).toEqual([fileA]);
     expect(out[0].rawOps.length).toBe(1);
   });

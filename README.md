@@ -43,7 +43,8 @@ waiting for you, working, background, paused, ended.
 
 - The full conversation, rebuilt from the transcript: Markdown, Mermaid diagrams, inline diffs
   for every edit, images, subagent calls and background jobs.
-- A composer that talks straight to the session: `@` to attach a file, paste an image, `/`
+- A composer that talks straight to the session: `@` to reference a project file, paste, drop or
+  attach any file (uploaded to the server, so it works when hooked runs remotely), `/`
   commands, voice dictation, `!cmd` to run a shell command in the chat. Messages sent while Claude
   works are queued, like in the CLI.
 - **Questions, plans and tool permissions** show up as cards: *Allow once* / *Allow always* /

@@ -4,7 +4,7 @@
   import { launch, setSideQuest } from '#lib/api.js';
   import { loadSessions, settings, ui } from '#lib/state.svelte.js';
 
-  let { id, project = null, provider = 'claude', messages = [], states = {} } = $props();
+  let { id, project = null, provider = null, messages = [], states = {} } = $props();
 
   let local = $state({});
   $effect(() => { id; local = {}; });

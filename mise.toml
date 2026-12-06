@@ -1,12 +1,9 @@
 [tools]
 node = "26"
-# pi (provider Mistral, branche feat/pi-mistral) — dans [tools] RACINE et pas dans une tâche :
-# le service hooked est lancé par launchd/systemd via `mise x -- bash deploy/service-run.sh`
-# (cf. tasks.service-install), donc seuls les tools racine sont dans le PATH du service.
-# Avec le shim pi dispo, `which pi` réussit sous launchd et la détection auto
-# (server/providers.js → providers.pi) marche sans fallback sur les chemins en dur.
-# Sur une machine qui n'utilise pas le provider pi, retirer cette ligne (mise n'installera
-# alors plus le package) — hooked détecte l'absence et masque pi.
+# pi (the `pi` engine) sits in the ROOT [tools], not in a task: the hooked service runs through
+# `mise x -- bash deploy/service-run.sh` (cf. tasks.service-install), so only root tools are on its
+# PATH, and `which pi` (auto-detection of providers.pi) works under launchd. Remove the line on a
+# machine that does not use pi: hooked then detects it is missing and hides the provider.
 "npm:@earendil-works/pi-coding-agent" = "1.8.0"
 
 [env]
@@ -35,23 +32,19 @@ run = "npm run build && (git rev-parse HEAD > build/.hooked-src-commit 2>/dev/nu
 description = "Branche hooked sur les hooks Claude Code (~/.claude/settings.json)"
 run = "node install.cjs"
 
-# Le binaire pi vient de mise ([tools] "npm:@earendil-works/pi-coding-agent" — `mise x` le rend
-# dispo, y compris pour le service). Cette tâche ne couvre que le setup MANUEL machine-spécifique
-# qu'aucun gestionnaire de packages ne peut faire : le package Mistral + le sign-in OAuth
-# (interactif) + le MCP hooked, tous dans ~/.pi/agent (cf. docs/port-pi.md §0).
+# Optional: Mistral models through pi. The pi binary comes from [tools]; this only does the
+# machine-specific part no package manager can: the pi-mistral-subscription package and its sign-in.
+# Nothing in hooked needs Mistral; other pi providers sign in from Accounts.
 [tasks.setup-pi]
-description = "Setup manuel du provider pi (Mistral) : package pi-mistral-subscription + sign-in"
+description = "Optional: Mistral models through pi (pi-mistral-subscription package + sign-in)"
 run = '''
 set -e
-command -v pi >/dev/null || { echo "✗ binaire pi introuvable — lance d'abord: mise use npm:@earendil-works/pi-coding-agent@1.6.0" >&2; exit 1; }
+command -v pi >/dev/null || { echo "✗ pi not found: install it first (mise install, [tools] npm:@earendil-works/pi-coding-agent)" >&2; exit 1; }
 pi install https://github.com/5omeOtherGuy/pi-mistral-subscription
 echo ""
-echo "✅ Package pi-mistral-subscription installé (~/.pi/agent/settings.json)."
-echo "Reste 2 étapes manuelles (interactives, cf. docs/port-pi.md §0) :"
-echo "  1. Sign-in Mistral : lance \`pi\` dans un terminal et fais le sign-in OAuth"
-echo "     (device flow 100 % API documenté dans docs/port-pi.md → ~/.pi/agent/auth.json, mode 0600)."
-echo "  2. MCP hooked dans pi : ~/.pi/agent/mcp.json (stdio vers le serveur hooked, cf. docs/port-pi.md)."
-echo "Dans hooked, providers.pi = 'auto' (défaut) suffit alors ; 'on' force, 'off' masque."
+echo "✅ pi-mistral-subscription installed (~/.pi/agent/settings.json)."
+echo "Then sign in to Mistral: hooked's Accounts page (provider pi), or \`pi\` in a terminal (cf. docs/port-pi.md §0)."
+echo "In hooked, providers.pi = 'auto' (default) is enough; 'on' forces it, 'off' hides it."
 '''
 
 # pi (and Claude through pi-claude-bridge, which excludes Claude Code's own context files) only sees

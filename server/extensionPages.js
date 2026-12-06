@@ -28,7 +28,7 @@ const SVELTE_SHARED = [
 // What src/lib/ext/ui.js exports. test/extensionPages.test.mjs keeps the two in step.
 const UI_EXPORTS = [
   'jget', 'jpost', 'data', 'settings', 'extensionSettings', 'providerListAll', 'providerEngine',
-  'effectiveProvider', 'knownProjects', 'fmtSpan', 'ago', 'flash', 'Icon', 'ModelEffort',
+  'effectiveProvider', 'providerInfo', 'can', 'knownProjects', 'fmtSpan', 'ago', 'flash', 'Icon', 'ModelEffort',
   'pickFolder', 'updateSettings', 'fmtCost', 'fmtTokens', 'fmtDuration', 'shortModel', 'lotColor',
   'prLabel', 'issueLabel', 'copyText', 'Markdown', 'BarChart', 'liveTick', 'FloatingWindow', 'themeType', 'tagColor', 'goto', 'page', 'GhDetail', 'sessionTitle',
 ];

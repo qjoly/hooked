@@ -20,7 +20,8 @@ import { findGitConfig, worktreeOf, sweepStaleTmpPacks } from '../git.js';
 import { resolveClaudeBin } from '../commands.js';
 import { runPiHeadless } from '../piCli.js';
 import { resultEnvelope, modelJson, objFromBraces } from '../claudeJson.js';
-import { engineOf, engineForSession } from '../providers.js';
+import { engineOf, engineForSession, sessionCapabilities, skillRootsFor } from '../providers.js';
+import { oneShot } from '../oneShot.js';
 import { buildConversation } from '../conversation.js';
 import { currentUtilization, accountLimit } from '../utilization.js';
 import { buildStats } from '../stats.js';
@@ -44,7 +45,8 @@ function buildContext({ id, service, reservedTags = () => ['incognito'], extensi
     id,
     api: EXTENSION_API,
     service: !!service,
-    // Places. `projectsDir` holds Claude Code's transcripts; `piAgentDir` is pi's agent folder.
+    // Places. `projectsDir` holds Claude Code's transcripts; `piAgentDir` (pi's agent folder) stays
+    // for api 1 extensions.
     hookedDir: HOOKED_DIR,
     home: HOME,
     projectsDir: PROJECTS_DIR,
@@ -75,10 +77,16 @@ function buildContext({ id, service, reservedTags = () => ['incognito'], extensi
     readTags, setTags, reservedTags, scanAllSessions, findSessionAny, readSessionMeta, setSessionMeta, buildConversation,
     sessionTranscriptPath, agentTranscriptPath,
     engineOf, engineForSession,
+    // What a scanned session's provider supports (docs/providers.md, Capabilities).
+    sessionCapabilities,
+    // Skill folders the providers' engines read: (provider id | 'all' | none = Claude Code, cwds).
+    skillRoots: skillRootsFor,
     // Worktrees and git.
     readWorktreeRegistry, removeWorktree, isInsidePath, createWorktree, attachWorktreeSession, autoNameBranch, findGitConfig, worktreeOf, sweepStaleTmpPacks,
-    // Headless agent runs: the CLI's path, the login shell's environment, pi in print mode, and the
-    // parsers of their JSON output.
+    // One prompt, one answer, no session left (server/oneShot.js): whichever provider can run it.
+    oneShot,
+    // Parsers of a model's JSON answer. The CLI runners (resolveClaudeBin, loginEnv, runClaude,
+    // runPiHeadless) stay for api 1 extensions; new code calls oneShot.
     resolveClaudeBin, loginEnv, runPiHeadless, runClaude, resultEnvelope, modelJson, objFromBraces,
     // GitHub, through the core's request policy (server/ghClient.js: concurrency, quotas, pauses on
     // a rate limit; `background: true` for anything nobody waits on), the cached PR summaries
