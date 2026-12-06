@@ -181,6 +181,40 @@ describe('acp engine', () => {
     expect(journal.journalToolPaths(s.file)).toEqual(expect.arrayContaining([path.join(CWD, 'shot.png'), path.join(CWD, 'before.png')]));
   });
 
+  it('retries a turn that ended on a temporary API error, and shows the error as one line', async () => {
+    process.env.HOOKED_ACP_RETRY_MS = '30';
+    try {
+      // Two Cloudflare 520s, then the agent answers: two retries, no third.
+      await expect(acpEngine.driver.prompt(st, 'flaky2 go')).rejects.toThrow(/Status 520/);
+      await until(() => received().filter((m) => m.method === 'session/prompt' && /Continue where you stopped/.test(m.params.prompt[0].text)).length === 2 && !st.acpTurn && !st.acpRetryTimer);
+      const [s] = journal.scanJournal(['fake']);
+      const lines = journal.journalConversation(s.file).flatMap((m) => m.role === 'user' ? ['You: ' + m.text] : m.parts.filter((p) => p.type === 'text').map((p) => p.text));
+      const tail = lines.slice(lines.lastIndexOf('You: flaky2 go'));
+      expect(tail).toEqual([
+        'You: flaky2 go',
+        '⚠ API error occurred: Status 520 Content-Type "text/html; charset=UTF-8". (example.com | 520: Web server is returning an unknown error)',
+        '↻ Temporary API error. Retrying in 0 s (1 of 3).',
+        '⚠ API error occurred: Status 520 Content-Type "text/html; charset=UTF-8". (example.com | 520: Web server is returning an unknown error)',
+        '↻ Temporary API error. Retrying in 0 s (2 of 3).',
+        'recovered',
+      ]);
+      expect(st.acpRetries).toBe(0);
+
+      // Still failing after 3 retries: hooked gives up and says so.
+      await expect(acpEngine.driver.prompt(st, 'flaky9 go')).rejects.toThrow(/Status 520/);
+      await until(() => !st.acpRetryTimer && !st.acpTurn && st.acpRetries === 0 && journal.journalConversation(s.file).at(-1).text.includes('Still failing'));
+
+      // A message from the user cancels a pending retry.
+      delete process.env.HOOKED_ACP_RETRY_MS;
+      await expect(acpEngine.driver.prompt(st, 'flaky1 go')).rejects.toThrow(/Status 520/);
+      expect(st.acpRetryTimer).toBeTruthy();
+      await acpEngine.driver.cancel(st);
+      expect(st.acpRetryTimer).toBe(null);
+    } finally {
+      delete process.env.HOOKED_ACP_RETRY_MS;
+    }
+  });
+
   it('asks a form elicitation as a question card and answers every field', async () => {
     const p = acpEngine.driver.prompt(st, 'a question please');
     await until(() => st.pendingAsk && st.pendingAsk.kind === 'question');

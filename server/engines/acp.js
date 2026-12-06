@@ -41,6 +41,7 @@ import {
 import { vibeSubagent, vibeProcess, vibeDeleteSession } from './acpVibe.js';
 import { AcpClient, ACP_DEFER, commandOf } from './acpClient.js';
 import { acpAccounts } from '../acpAccounts.js';
+import { RETRY_MAX, isTransientError, retryDelayMs } from './turnErrors.js';
 
 const err400 = (msg) => Object.assign(new Error(msg), { code: 400 });
 
@@ -565,9 +566,49 @@ function promptBlocks(st, text) {
   return [...(body ? [{ type: 'text', text: body }] : []), ...files];
 }
 
-function prompt(st, text) {
+// Sent in place of the user when hooked retries a turn: not journaled as a user message.
+const RETRY_PROMPT = 'Your last request failed with a temporary API error. Continue where you stopped.';
+
+function clearRetry(st) {
+  if (st.acpRetryTimer) clearTimeout(st.acpRetryTimer);
+  st.acpRetryTimer = null;
+  st.retryAt = null;
+}
+
+// A turn ended on a temporary model API error (5xx, 429, a dropped connection): send it again
+// after a wait, at most RETRY_MAX times in a row. A message from the user, an interrupt or the end
+// of the session cancels the wait. HOOKED_ACP_RETRY=0 turns it off.
+function scheduleRetry(st, message) {
+  if (process.env.HOOKED_ACP_RETRY === '0' || st.ended || st.acpCompacting || !isTransientError(message)
+    || (st.acpQueue && st.acpQueue.length)) {
+    st.acpRetries = 0;
+    return false;
+  }
+  const attempt = (st.acpRetries || 0) + 1;
+  if (attempt > RETRY_MAX) {
+    st.acpRetries = 0;
+    if (st.acpJournal) st.acpJournal.notice(`Still failing after ${RETRY_MAX} automatic retries. Send a message to try again.`);
+    return false;
+  }
+  st.acpRetries = attempt;
+  const ms = Number(process.env.HOOKED_ACP_RETRY_MS) || retryDelayMs(attempt); // the env: tests
+  if (st.acpJournal) st.acpJournal.notice(`Temporary API error. Retrying in ${Math.round(ms / 1000)} s (${attempt} of ${RETRY_MAX}).`);
+  clearRetry(st);
+  st.retryAt = Date.now() + ms;
+  st.acpRetryTimer = setTimeout(() => {
+    st.acpRetryTimer = null;
+    st.retryAt = null;
+    if (st.ended || st.acpTurn || st.pendingAsk) return;
+    prompt(st, RETRY_PROMPT, { retry: true }).catch(() => {});
+  }, ms);
+  if (st.acpRetryTimer.unref) st.acpRetryTimer.unref();
+  return true;
+}
+
+function prompt(st, text, { retry = false } = {}) {
   const client = st.acp;
   if (!client || !st.acpSessionId) return Promise.reject(err400('session not started'));
+  if (!retry) { clearRetry(st); st.acpRetries = 0; }
   if (st.acpTurn) {
     // ACP has no steering: a message sent mid-turn waits for the turn to end.
     st.acpQueue = st.acpQueue || [];
@@ -586,13 +627,16 @@ function prompt(st, text) {
   st.followup = null;
   st._followupUser = String(text || '').slice(-4000);
   // The journal keeps the text as typed: the conversation renders its attachment chips from it.
-  st._userIdPending = st.acpJournal ? st.acpJournal.user(text) : null;
+  // A retry is hooked's, not the user's: no "You" bubble for it.
+  st._userIdPending = st.acpJournal && !retry ? st.acpJournal.user(text) : null;
   if (st._emit) st._emit();
   return client.call('session/prompt', { sessionId: st.acpSessionId, prompt: promptBlocks(st, text) }, 0).then((res) => {
     endTurn(st, res && res.stopReason, res && res.usage);
     return res;
   }).catch((e) => {
-    if (st.acpJournal) st.acpJournal.error((e && e.message) || String(e));
+    const message = (e && e.message) || String(e);
+    if (st.acpJournal) st.acpJournal.error(message);
+    scheduleRetry(st, message);
     endTurn(st, 'error');
     throw e;
   });
@@ -615,6 +659,7 @@ function endTurn(st, stopReason, usage = null) {
   const compacting = !!st.acpCompacting;
   if (compacting) st.turnNoop = true;
   if (stopReason === 'error') st.turnError = true;
+  else if (stopReason !== 'cancelled') st.acpRetries = 0; // the API answered: the next failure starts a new count
   st._followupReply = st.lastProse;
   st.stream = null;
   st.activity = null;
@@ -736,6 +781,8 @@ async function start(st, opts, ctx) {
 }
 
 function cancel(st) {
+  clearRetry(st);
+  st.acpRetries = 0;
   if (st.acp && st.acpSessionId) {
     st.acpQueue = [];
     st.acp.notify('session/cancel', { sessionId: st.acpSessionId });

@@ -19,6 +19,7 @@
  *   {t:'meta', ts, title?, model?, mode?, effort?}
  *   {t:'turn_end', ts, stopReason?}
  *   {t:'error', ts, message}
+ *   {t:'notice', ts, message}             a line from hooked itself (an automatic retry)
  * A trashed session is renamed `<id>.jsonl.trashed` and leaves the scan.
  */
 import fs from 'node:fs';
@@ -27,6 +28,7 @@ import { HOOKED_DIR } from '../config.js';
 import { blankSummary } from '../transcript.js';
 import { readdirSafe, statSafe, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolSideQuest, toolShowWork, showToolPaths } from '../util.js';
 import { costForUsage } from '../pricing.js';
+import { errorSummary } from './turnErrors.js';
 
 const ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
 const PR_URL_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
@@ -101,6 +103,7 @@ class JournalWriter {
   meta(m) { this._append({ t: 'meta', ts: new Date().toISOString(), ...m }); }
   turnEnd(stopReason = null) { this.flush(); this._append({ t: 'turn_end', ts: new Date().toISOString(), stopReason }); }
   error(message) { this.flush(); this._append({ t: 'error', ts: new Date().toISOString(), message: String(message || '') }); }
+  notice(message) { this.flush(); this._append({ t: 'notice', ts: new Date().toISOString(), message: String(message || '') }); }
   flush() { this._flush(); }
 }
 
@@ -331,10 +334,12 @@ function journalConversation(file) {
       // An ACP tool's `name` is its kind (`other`, `execute`…): the agent's title carries the real name.
       const show = toolShowWork(m.title, input, read.header.cwd || null) || toolShowWork(tool.name, input, read.header.cwd || null);
       a.parts.push({ type: 'tool', tool, diff: tool.diff, result: tool.result, show, quest: toolSideQuest(tool.name, input, null) });
-    } else if (r.t === 'error') {
+    } else if (r.t === 'error' || r.t === 'notice') {
+      // The raw text stays in the journal; the conversation gets one plain line (cf. turnErrors.js).
       const a = assistant(r.ts);
-      a.parts.push({ type: 'text', text: '⚠ ' + r.message });
-      a.text += (a.text ? '\n' : '') + '⚠ ' + r.message;
+      const line = (r.t === 'error' ? '⚠ ' : '↻ ') + errorSummary(r.message);
+      a.parts.push({ type: 'text', text: line });
+      a.text += (a.text ? '\n' : '') + line;
     } else if (r.t === 'turn_end') {
       cur = null;
     }

@@ -200,7 +200,12 @@ What hooked uses from the protocol:
   `_auth/signOut` extensions. A `session/new` refused with -32000 (authentication required) asks
   the user to sign in from Accounts;
 - extension notifications (`_…`) that carry a sentence (`message` / `detail` / `text`), such as
-  Vibe's `_session/retrying`, show as the session's activity until the next update.
+  Vibe's `_session/retrying`, show as the session's activity until the next update;
+- a turn that fails on a temporary model API error (5xx, 429, a dropped connection) is sent again
+  by hooked after 5 s, 20 s, then 60 s, at most 3 times in a row (`server/engines/turnErrors.js`).
+  The retry prompt asks the agent to continue and gets no "You" bubble. A message from the user
+  or an interrupt cancels a pending retry. `HOOKED_ACP_RETRY=0` turns it off. The error itself
+  shows as one plain line: an HTML body (a CDN error page) is cut down to its `<title>`.
 
 Capabilities follow what `initialize` last advertised (cached with the options): `resume` ←
 `loadSession`, `images` ← `promptCapabilities.image`, `fork` ← `sessionCapabilities.fork`
