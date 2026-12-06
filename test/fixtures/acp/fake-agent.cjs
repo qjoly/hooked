@@ -63,6 +63,7 @@ let nextReq = 900;
 const waiting = new Map(); // request id we sent -> resolver
 let slowPrompt = null;     // { id, sessionId } of a prompt waiting for a cancel
 let turns = 0;             // session totals grow by a fixed amount per turn
+let flakyLeft = 0;         // prompts still to fail with a Cloudflare 520 (`flakyN` arms N)
 const totals = () => ({ inputTokens: 1000 * turns, outputTokens: 100 * turns, totalTokens: 1100 * turns, cachedReadTokens: 500 * turns });
 const usageUpdate = (sid) => update(sid, { sessionUpdate: 'usage_update', used: 2000 + turns, size: 128000, cost: { amount: 0.01 * turns, currency: 'USD' } });
 const endWith = (m, text) => {
@@ -99,6 +100,14 @@ async function runPrompt(m) {
   const sid = m.params.sessionId;
   const text = (m.params.prompt || []).map((b) => b.text || '').join('');
   if (RICH) update(sid, { sessionUpdate: 'user_message_chunk', messageId: 'msg-' + nextMsg++, content: { type: 'text', text } });
+  const fl = /flaky(\d)/.exec(text);
+  if (fl) flakyLeft = Number(fl[1]);
+  if (flakyLeft > 0) {
+    flakyLeft--;
+    const body = '<!DOCTYPE html><html><head><title>example.com | 520: Web server is returning an unknown error</title></head><body><h1>Web server is returning an unknown error</h1></body></html>';
+    return send({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: `API error occurred: Status 520 Content-Type "text/html; charset=UTF-8". Body: ${body}` } });
+  }
+  if (text.includes('Continue where you stopped')) return endWith(m, 'recovered');
   if (text.includes('slow')) { slowPrompt = { id: m.id, sessionId: sid }; return; }
   if (text.includes('attachments')) return endWith(m, JSON.stringify((m.params.prompt || []).map((b) => b.type)));
   if (text.includes('subagent')) {
