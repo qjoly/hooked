@@ -3534,8 +3534,11 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
             // next event closes this one, and the loop opens another on the new address.
             let epoch = api::server_epoch();
             // A (re)connection may follow a restart of the service, or point at another one: its
-            // extensions may have changed.
+            // extensions and models may have changed, or were never read if it was down at launch.
             h.update(|s, _| s.load_extensions());
+            if let Ok(caps) = api::capabilities() {
+                h.update(move |s, _| s.caps = caps);
+            }
             crate::prwin::sync();
             let r = api::follow("/api/stream", |payload| on_stream_event(&h, &tick, epoch, payload));
             if r.is_err() {
@@ -3549,9 +3552,6 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
     });
     crate::app::spawn_named("hooked-usage", move || {
         let h = h2;
-        if let Ok(caps) = api::capabilities() {
-            h.update(move |s, _| s.caps = caps);
-        }
         loop {
             rune::task::sleep(Duration::from_secs(60));
             h.update(|s, _| s.refresh_usage());
