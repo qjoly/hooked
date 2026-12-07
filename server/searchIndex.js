@@ -16,7 +16,7 @@ import { createRequire } from 'node:module';
 // `node:sqlite` est un module natif Node 24+. On le charge via createRequire pour que
 // le résolveur de Vite ne tente pas de le transformer (sinon : "Failed to load url sqlite").
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
-import { HOOKED_DIR, PROJECTS_DIR, PI_SESSIONS_DIR } from './config.js';
+import { HOOKED_DIR } from './config.js';
 import { scanAllSessions } from './sessions.js';
 import { engineForSession } from './providers.js';
 import { readdirSafe, statSafe } from './util.js';
@@ -101,7 +101,10 @@ function indexFile(d, sum, mtimeMs) {
 
 // Rafraîchit l'index : pour chaque fichier de session (transcript, fichier pi, journal), ré-indexe
 // si mtime change. Supprime aussi les sessions disparues du FS. Renvoie un compte des opérations.
-function refresh(projectsDir = PROJECTS_DIR, piSessionsDir = PI_SESSIONS_DIR) {
+// With no directory given, the scan goes through the providers, as the session list does: it skips
+// pi-claude-bridge's shadow transcripts (a hit there opens a session /api/session answers 404 for)
+// and covers every provider's store. Explicit directories are for tests.
+function refresh(projectsDir, piSessionsDir) {
   const d = open();
   const sums = scanAllSessions(projectsDir, piSessionsDir);
   const seen = new Set();
@@ -148,7 +151,7 @@ function quotePhrase(s) {
 // chacun cité en phrase. Filtre optionnel sur project. Renvoie au plus `limit` résultats
 // classés par bm25(), avec un snippet HTML <mark>...</mark> autour du match.
 function search(q, opts = {}) {
-  const { project = null, limit = 50, projectsDir = PROJECTS_DIR, piSessionsDir = PI_SESSIONS_DIR } = opts;
+  const { project = null, limit = 50, projectsDir, piSessionsDir } = opts;
   const query = String(q || '').trim();
   if (!query) return [];
   refresh(projectsDir, piSessionsDir);
