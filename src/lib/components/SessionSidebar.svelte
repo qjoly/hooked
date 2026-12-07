@@ -261,8 +261,7 @@
     ...(byStatus ? sections.filter((x) => x.key !== 'archived').flatMap((x) => x.units) : shown),
   ]);
 
-  function popoverPosInSidebar(el, width) {
-    const r = el.getBoundingClientRect();
+  function popoverPosInSidebar(el, width, r = el.getBoundingClientRect()) {
     const box = el.closest('.ssb').getBoundingClientRect();
     const right = Math.max(4, Math.min(box.right - r.right, box.width - width - 4));
     return box.bottom - r.bottom < 280 ? { bottom: box.bottom - r.top + 4, right } : { top: r.bottom - box.top + 4, right };
@@ -278,6 +277,13 @@
   function openFolderMenu(e, s) {
     e.stopPropagation();
     folderMenu = folderMenu?.id === s.id ? null : { id: s.id, ...popoverPosInSidebar(e.currentTarget, 170) };
+  }
+  // Right-click: on a session the folders it can go into, elsewhere only « New folder… ».
+  function openSidebarMenu(e) {
+    if (e.target.closest('input, .ssb-menu')) return;
+    e.preventDefault();
+    const at = { top: e.clientY, bottom: e.clientY, right: e.clientX + 170 };
+    folderMenu = { id: e.target.closest('[data-session]')?.dataset.session ?? null, ...popoverPosInSidebar(e.currentTarget, 170, at) };
   }
   function pickFolder(folder) {
     if (folder === undefined) naming = { id: null, sessionId: folderMenu.id };
@@ -392,7 +398,8 @@
 </script>
 
 {#if ui.sideMenuOpen}
-  <aside class="ssb" style="width:{ui.sidebarWidth}px;min-width:{ui.sidebarWidth}px">
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <aside oncontextmenu={openSidebarMenu} class="ssb" style="width:{ui.sidebarWidth}px;min-width:{ui.sidebarWidth}px">
     <div class="ssb-head">
       <div class="ssb-tabs">
         {#if byStatus}
@@ -589,7 +596,7 @@
     <div class="ssb-resize" onpointerdown={startResize} title="Drag to resize"></div>
     {#if folderMenu}
       <div class="ssb-menu ssb-folder ssb-snooze-menu" role="menu" aria-label="Move to folder" style={placeStyle(folderMenu)}>
-        {#each ui.folders as f (f.id)}
+        {#each folderMenu.id ? ui.folders : [] as f (f.id)}
           {@const on = folderOf(folderMenu.id) === f.id}
           <button class="ssb-mi" class:on role="menuitem" onclick={() => pickFolder(f.id)}>
             <span class="ssb-mi-check">{#if on}<Icon name="check" size={12} tint={false} />{/if}</span><span class="ssb-mi-txt">{f.name}</span>
@@ -598,7 +605,7 @@
         <button class="ssb-mi" role="menuitem" onclick={() => pickFolder(undefined)}>
           <span class="ssb-mi-check"><Icon name="plus" size={12} tint={false} /></span><span class="ssb-mi-txt">New folder…</span>
         </button>
-        {#if folderOf(folderMenu.id)}
+        {#if folderMenu.id && folderOf(folderMenu.id)}
           <button class="ssb-mi" role="menuitem" onclick={() => pickFolder(null)}>
             <span class="ssb-mi-check"><Icon name="close" size={12} tint={false} /></span><span class="ssb-mi-txt">Remove from folder</span>
           </button>
@@ -672,7 +679,7 @@
   {@const sch = nextSchedule(s)}
   <div class="ssb-row" class:cur={s.id === currentId} class:dim={wake || (unit ? !unitHas(unit, isActive) : !isActive(s))}
        class:child={depth > 0} class:ghead={!!unit} style:--depth={depth || null}
-       role="button" tabindex="0" onclick={() => open(s)}
+       role="button" tabindex="0" data-session={s.id} onclick={() => open(s)}
        use:dragSession={s.id} use:dropSession={s.id}
        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(s); } }}>
     <div class="ssb-line">

@@ -1774,6 +1774,8 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 .grow(1.0)
                 .h_full()
                 .min_w(0.0)
+                // No session id: the right-click landed outside any row.
+                .on_secondary_press(|s: &mut Hooked, p, _| s.row_menu = Some((String::new(), p)))
                 .child(sb.build(k))
                 .child(menu_anchor),
         )
@@ -1812,11 +1814,24 @@ fn drop_zone(k: &Kit, key: &'static str, label: &'static str) -> El {
         )
 }
 
-/// The right-click menu of a sidebar row, at the click.
+/// The right-click menu of a sidebar row, or of the sidebar itself, at the click.
 fn row_menu(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some((id, point)) = s.row_menu.clone() else {
         return el();
     };
+    if id.is_empty() {
+        return rune_kit::context_menu("ssb-menu", el().key("ssb-row-anchor"), Some(point))
+            .on_close(|s: &mut Hooked| s.row_menu = None)
+            .item(
+                MenuItem::new("New folder…")
+                    .icon(&icons::FOLDER)
+                    .on_select(|s: &mut Hooked| {
+                        s.row_menu = None;
+                        s.open_folder_name(None, None)
+                    }),
+            )
+            .build(k, layer);
+    }
     let Some(x) = s.session(&id) else { return el() };
     let grouped = s.group_of(&id).is_some();
     let leads = !grouped && s.group_members(&id).len() > 1;
