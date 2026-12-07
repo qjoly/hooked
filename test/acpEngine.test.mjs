@@ -286,4 +286,22 @@ describe('acp engine', () => {
     expect(journal.journalSetArchived(trashed, false)).toBe(true);
     expect(journal.scanJournal(['fake'])).toHaveLength(1);
   });
+
+  it('hands the resolved common/profile MCP servers (opts.mcp) to the ACP session too, hooked last', async () => {
+    const st2 = newSt();
+    await start(st2, {
+      prompt: 'again',
+      mcp: {
+        email: { type: 'stdio', command: 'npx', args: ['-y', '@codefuturist/email-mcp@0.6.0', 'stdio'], env: { XDG_CONFIG_HOME: '/etc/hooked/secrets' } },
+        wiki: { type: 'http', url: 'https://wiki.example.com/mcp', headers: { Authorization: 'Bearer tok' } },
+      },
+    });
+    const news = received().filter((m) => m.method === 'session/new');
+    const neu = news[news.length - 1];
+    expect(neu.params.mcpServers).toEqual([
+      { name: 'email', command: 'npx', args: ['-y', '@codefuturist/email-mcp@0.6.0', 'stdio'], env: [{ name: 'XDG_CONFIG_HOME', value: '/etc/hooked/secrets' }] },
+      { type: 'http', name: 'wiki', url: 'https://wiki.example.com/mcp', headers: [{ name: 'Authorization', value: 'Bearer tok' }] },
+      { name: 'hooked', command: 'node', args: ['/x/mcp/server.cjs'], env: [{ name: 'HOOKED_PORT', value: '4123' }, { name: 'HOOKED_LAUNCH_KEY', value: 'launch:test' }] },
+    ]);
+  });
 });

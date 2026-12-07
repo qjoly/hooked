@@ -219,15 +219,23 @@ function capsFromAgent(a) {
   };
 }
 
-// ACP stdio MCP server entry from hooked's { command, args, env } shape.
+// ACP wire entry from hooked's normalized MCP server shape: { command, args, env } for stdio,
+// { type, url, headers } for http/sse. Returns null for a shape ACP cannot carry.
 function acpMcpServer(name, srv) {
-  if (!srv || !srv.command) return null;
-  return {
-    name,
-    command: srv.command,
-    args: Array.isArray(srv.args) ? srv.args : [],
-    env: Object.entries(srv.env || {}).map(([k, v]) => ({ name: k, value: String(v) })),
-  };
+  if (!srv) return null;
+  if (srv.command) {
+    return {
+      name,
+      command: srv.command,
+      args: Array.isArray(srv.args) ? srv.args : [],
+      env: Object.entries(srv.env || {}).map(([k, v]) => ({ name: k, value: String(v) })),
+    };
+  }
+  if (srv.url) {
+    const headers = Object.entries(srv.headers || {}).map(([k, v]) => ({ name: k, value: String(v) }));
+    return { type: srv.type === 'sse' ? 'sse' : 'http', name, url: srv.url, headers };
+  }
+  return null;
 }
 
 // ── Incoming requests (permissions, questions) ──────────────────────────────────────────────────
@@ -704,6 +712,15 @@ async function start(st, opts, ctx) {
     // ACP has no field for extra system instructions or skills: the launch's `instructions` and
     // `plugins` do not reach the agent (docs/providers.md).
     const mcpServers = [];
+    // The common (mcp-common.json) and profile servers the caller resolved (opts.mcp) are handed
+    // to the agent too — the same set the Claude SDK and pi sessions get — so an ACP agent sees
+    // the same tools. hooked's own server comes last; its name is reserved (server/mcpServers.js),
+    // so nothing here can shadow it.
+    for (const [name, srv] of Object.entries(opts.mcp || {})) {
+      const m = acpMcpServer(name, srv);
+      if (m) mcpServers.push(m);
+      else console.log(`[hooked] MCP server "${name}" has no ACP-compatible shape, not handed to the ACP session`);
+    }
     if (provider.injectHookedMcp !== false && ctx.hookedMcp) {
       const m = acpMcpServer('hooked', ctx.hookedMcp());
       if (m) mcpServers.push(m);

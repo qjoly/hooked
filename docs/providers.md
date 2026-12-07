@@ -221,9 +221,11 @@ mapping, hooked's `auto` prefers a "smart" mode over plain auto-approval.
 ACP agents keep their history in their own format, so hooked **journals** what it sees on the wire
 (`server/engines/journal.js`). That journal gives the provider its session list, conversation view,
 Trace lens, todos, search, trash, screenshots and the Review lens (from the diffs the agent reports
-on its tool calls). hooked's own MCP server is handed to every ACP session
-(`mcpServers` of `session/new`, with `HOOKED_LAUNCH_KEY`), so `start_session`, `show_panel`,
-`archive_this_session`… work from these agents too.
+on its tool calls). The MCP servers hooked adds to a session — the common ones of `mcp-common.json`
+and the profile's own, resolved at launch — are handed to every ACP session too, in `mcpServers`
+of `session/new` / `session/load`, so an ACP agent (Vibe…) gets the same tools as a Claude or pi
+session. hooked's own MCP server is added on top (`HOOKED_LAUNCH_KEY`), so `start_session`,
+`show_panel`, `archive_this_session`… work from these agents too.
 
 The model, effort and mode pickers of an ACP provider are learnt from the agent (cached next to its
 journals, effort levels per model as the agent reports them after a switch). With nothing cached
