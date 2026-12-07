@@ -30,8 +30,11 @@ knobs! {
 
 pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(d) = s.detail.as_ref() else {
-        let msg = if s.detail_loading || s.selected.is_some() {
+        // A failed load (the error went out as a flash) must not read as a load that never ends.
+        let msg = if s.detail_loading {
             "Loading…"
+        } else if s.selected.is_some() {
+            "Could not load this session."
         } else {
             "Pick a session in the sidebar."
         };
