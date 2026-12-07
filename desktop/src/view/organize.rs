@@ -115,12 +115,7 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
             let q = query.text.trim().to_lowercase();
             let me = id.clone();
             // Any session can take this one under it, a member of another group included.
-            let group_label_of = |x: &Session| {
-                let mother = s.group_of(&x.id).unwrap_or(&x.id);
-                (s.group_members(mother).len() > 1)
-                    .then(|| s.session(mother).map(|m| s.group_label(m)))
-                    .flatten()
-            };
+            let group_label_of = |x: &Session| grouped_label(s, &x.id);
             let targets: Vec<_> = s
                 .sessions
                 .iter()
@@ -200,7 +195,21 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
                         .build(k)
                         .key("group-query"),
                 )
-                .child(list);
+                .child(list)
+                .children(grouped_label(s, &me).map(|g| {
+                    let sid = me.clone();
+                    row()
+                        .w_full()
+                        .child(
+                            Button::new(format!("Detach from “{g}”"))
+                                .variant(ButtonVariant::GhostMuted)
+                                .on_press(move |s: &mut Hooked| {
+                                    s.group_op("leave", sid.clone(), serde_json::json!({}))
+                                })
+                                .build(k)
+                                .key("group-detach"),
+                        )
+                }));
             modal(k, "group-modal", "Move to group", body)
         }
         Some(Picker::Filter { repos, query }) => filter_picker(s, k, *repos, query),
@@ -1618,4 +1627,12 @@ fn move_modal(s: &Hooked, k: &Kit, w: &crate::profiles::MoveWin) -> El {
             ),
     );
     modal(k, "move-modal", "Move to another account", body)
+}
+
+/// The label of `id`'s group, None for a lone session.
+fn grouped_label(s: &Hooked, id: &str) -> Option<String> {
+    let mother = s.group_of(id).unwrap_or(id);
+    (s.group_members(mother).len() > 1)
+        .then(|| s.session(mother).map(|m| s.group_label(m)))
+        .flatten()
 }
