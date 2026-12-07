@@ -352,7 +352,7 @@ fn untilde(p: &str) -> String {
     }
 }
 
-fn base_name(path: &str) -> String {
+pub(super) fn base_name(path: &str) -> String {
     let p = path.trim_end_matches('/');
     match p.rsplit('/').next().filter(|n| !n.is_empty()) {
         Some(n) => n.to_string(),

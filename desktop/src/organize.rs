@@ -583,7 +583,7 @@ impl Hooked {
         self.picker = None;
         self.popup = None;
         self.spawn(
-            move || api::group_op(op, &id, extra),
+            move || api::meta_op(op, &id, extra),
             move |s, r, _| {
                 match r {
                     Ok(()) => s.flash(

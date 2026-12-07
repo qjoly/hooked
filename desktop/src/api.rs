@@ -675,6 +675,8 @@ pub struct Meta {
     pub group_name: Option<String>,
     pub snooze_until: Option<f64>,
     pub folder: Option<String>,
+    /// Worktrees attached to the session, reviewed in its Review lens's Worktree scope.
+    pub worktrees: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -707,7 +709,9 @@ pub fn patch_meta(id: &str, mut patch: Value) -> Result<(), String> {
     post("/api/session-meta", patch).map(|_| ())
 }
 
-pub fn group_op(op: &str, id: &str, extra: Value) -> Result<(), String> {
+/// A session-meta op: groups (`join`, `leave`, `mother`, `rename`), its sidebar folder
+/// (`folder`) and the worktrees attached to the session (`attach-worktree`, `detach-worktree`).
+pub fn meta_op(op: &str, id: &str, extra: Value) -> Result<(), String> {
     let mut body = json!({ "op": op, "id": id });
     if let (Some(b), Some(e)) = (body.as_object_mut(), extra.as_object()) {
         b.extend(e.clone());
@@ -1626,8 +1630,30 @@ pub struct BaseDiff {
     pub truncated: bool,
 }
 
-pub fn vcs_base_diff(id: &str) -> Result<BaseDiff, String> {
-    decode(get(&format!("/api/session/vcs-base-diff?id={}", enc(id)))?)
+/// The session's own worktree vs its base, or `root`, a worktree attached to the session.
+pub fn vcs_base_diff(id: &str, root: Option<&str>) -> Result<BaseDiff, String> {
+    let root = root.map_or(String::new(), |r| format!("&root={}", enc(r)));
+    decode(get(&format!(
+        "/api/session/vcs-base-diff?id={}{root}",
+        enc(id)
+    ))?)
+}
+
+/// A linked worktree of a repository hooked knows of.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KnownWorktree {
+    pub path: String,
+    /// The main checkout it belongs to.
+    pub root: String,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+}
+
+/// The worktrees that can be attached to session `id`, read from the instance it runs on.
+pub fn worktrees(id: &str) -> Result<Vec<KnownWorktree>, String> {
+    let v = get(&format!("/api/worktrees?pr=0&id={}", enc(id)))?;
+    decode(v.get("worktrees").cloned().unwrap_or_default())
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
