@@ -1,6 +1,6 @@
 /*
- * Sidebar folders (folders.json in HOOKED_DIR), shared across clients: [{ id, name }], in creation
- * order. Which sessions a folder holds lives in session-meta (`folder`).
+ * Sidebar folders (folders.json in HOOKED_DIR), shared across clients: [{ id, name, cwd? }], in
+ * creation order. `cwd` is the project a session launched from the folder's « + » starts in. Which sessions a folder holds lives in session-meta (`folder`).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,6 +38,15 @@ function createFolder(name) {
   return writeFolders([...readFolders(), { id: randomUUID(), name: clean }]);
 }
 
+function setFolderCwd(id, cwd) {
+  if (cwd !== '' && (typeof cwd !== 'string' || !cwd.startsWith('/'))) throw new Error('invalid folder cwd');
+  return writeFolders(readFolders().map((f) => {
+    if (f.id !== id) return f;
+    const { cwd: _, ...rest } = f;
+    return cwd ? { ...rest, cwd: cwd.slice(0, 4096) } : rest;
+  }));
+}
+
 function renameFolder(id, name) {
   const clean = cleanName(name);
   if (!clean) throw new Error('invalid folder name');
@@ -50,4 +59,4 @@ function deleteFolder(id) {
   return writeFolders(readFolders().filter((f) => f.id !== id));
 }
 
-export { readFolders, createFolder, renameFolder, deleteFolder };
+export { readFolders, createFolder, renameFolder, setFolderCwd, deleteFolder };

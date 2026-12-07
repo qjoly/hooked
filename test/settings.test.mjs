@@ -11,10 +11,10 @@ import path from 'node:path';
 const TMP = path.join(os.tmpdir(), 'hooked-settings-test-' + process.pid);
 process.env.HOOKED_DATA_DIR = TMP;
 
-let readSettings, writeSettings, sanitizeSettings;
+let readSettings, writeSettings, sanitizeSettings, profileForDir;
 beforeAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
-  ({ readSettings, writeSettings, sanitizeSettings } = await import('../server/settings.js'));
+  ({ readSettings, writeSettings, sanitizeSettings, profileForDir } = await import('../server/settings.js'));
   // The keys of the bundled extensions (remoteControlProjects, digest…), as the registry hands them.
   const { registerBundledSettings } = await import('./bundledSettings.mjs');
   await registerBundledSettings();
@@ -73,6 +73,30 @@ describe('remoteControlProjects', () => {
   it('caps the list at 32 entries', () => {
     const many = Array.from({ length: 40 }, (_, i) => `/p/${i}`);
     expect(writeSettings({ remoteControlProjects: many }).remoteControlProjects.length).toBe(32);
+  });
+});
+
+describe('dirProfiles', () => {
+  it('keeps absolute directories mapped to a profile id', () => {
+    expect(readSettings().dirProfiles).toEqual({});
+    const s = writeSettings({ dirProfiles: { '/r/lucca': 'lucca', 'rel': 'perso', '/r/bad': 'Bad Id', '/r/n': 42 } });
+    expect(s.dirProfiles).toEqual({ '/r/lucca': 'lucca' });
+    expect(writeSettings({ dirProfiles: ['/r'] }).dirProfiles).toEqual({});
+  });
+});
+
+describe('profileForDir', () => {
+  const map = { '/r/lucca': 'lucca', '/r/lucca/oss': 'perso', '/r/x/': 'x' };
+  it('takes the deepest configured ancestor of the directory', () => {
+    expect(profileForDir(map, '/r/lucca')).toBe('lucca');
+    expect(profileForDir(map, '/r/lucca/api/src')).toBe('lucca');
+    expect(profileForDir(map, '/r/lucca/oss/hooked')).toBe('perso');
+    expect(profileForDir(map, '/r/x/y')).toBe('x');
+  });
+  it('matches whole path segments only', () => {
+    expect(profileForDir(map, '/r/lucca-old')).toBe('');
+    expect(profileForDir(map, '')).toBe('');
+    expect(profileForDir(undefined, '/r/lucca')).toBe('');
   });
 });
 

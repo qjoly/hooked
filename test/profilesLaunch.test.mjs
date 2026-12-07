@@ -152,4 +152,17 @@ describe('profileForNewSession — the account of a launch that names none', () 
     settings = { defaultProfile: 'work' };
     expect(await fromLiveParent('lm')).toBe('work');
   });
+
+  it('takes the account set for the working directory first, the main one included', () => {
+    settings = { defaultProfile: 'work', dirProfiles: { '/r/perso': 'default', '/r/work': 'work' } };
+    expect(profileForNewSession(null, '/r/perso/app')).toBe('default');
+    settings = { dirProfiles: { '/r/work': 'work' } };
+    expect(profileForNewSession(null, '/r/work')).toBe('work');
+  });
+
+  it('ignores a directory set to a server profile or a removed one', () => {
+    settings = { defaultProfile: 'work', dirProfiles: { '/r/a': 'lm', '/r/b': 'gone' } };
+    expect(profileForNewSession(null, '/r/a')).toBe('work');
+    expect(profileForNewSession(null, '/r/b')).toBe('work');
+  });
 });
