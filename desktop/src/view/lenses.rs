@@ -4,6 +4,7 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Spinner, TextArea, TextInput,
 };
 
+use super::new_session::base_name;
 use super::{column_grip, column_width, glyph, section_title};
 use crate::api::{Detail, McpServer, TraceSpan};
 use crate::app::Hooked;
@@ -251,6 +252,146 @@ fn branch_panel(s: &Hooked, k: &Kit) -> El {
         .child(c)
 }
 
+/// From how many worktrees the picker offers to filter them, as the web's does.
+const WORKTREE_FILTER_FROM: usize = 8;
+
+/// The Worktree scope's picker: the worktree under review among those the session offers, and
+/// every other worktree hooked knows of, to attach to the session.
+fn worktree_panel(s: &Hooked, d: &Detail, k: &Kit) -> El {
+    use super::settings::{chip, chips};
+    let ld = &s.lens_data;
+    let hint = |t: &str| {
+        text(t.to_string())
+            .font(k.ty.text_small)
+            .color(k.c.text_faint)
+    };
+    let known = ld.known_worktrees.as_deref().unwrap_or_default();
+    let inside = |p: &str, dir: &str| p == dir || p.starts_with(&format!("{dir}/"));
+    // Named after its repository and branch once hooked has listed it.
+    let label = |p: &str| match known.iter().find(|w| inside(p, &w.path)) {
+        Some(w) => format!(
+            "{} · {}",
+            base_name(&w.root),
+            w.branch.clone().unwrap_or_else(|| {
+                let head = w.head.as_deref().unwrap_or_default();
+                head.chars().take(8).collect()
+            })
+        ),
+        None => base_name(p),
+    };
+    let project = d.session.project.as_deref().unwrap_or_default();
+    let offered = s.review_worktrees();
+    let current = s.review_worktree();
+
+    let mut under = col()
+        .w_full()
+        .gap(6.0)
+        .child(section_title(k, "WORKTREE · under review"));
+    if offered.is_empty() {
+        under = under.child(hint(
+            "This session does not run in a git worktree, and none is attached to it yet.",
+        ));
+    } else {
+        let items = offered
+            .iter()
+            .map(|w| {
+                let path = w.as_deref().unwrap_or(project);
+                let pick = w.clone();
+                chip(
+                    k,
+                    format!("wt-{path}"),
+                    format!(
+                        "{} · {}",
+                        label(path),
+                        if w.is_none() { "session" } else { "attached" }
+                    ),
+                    current.as_ref() == Some(w),
+                    move |s| s.pick_worktree(pick.clone()),
+                )
+            })
+            .collect();
+        under = under.child(chips(items));
+        if let Some(Some(root)) = &current {
+            let r = root.clone();
+            under = under
+                .child(hint(
+                    "Detaching only takes it off this session's review: the worktree stays on disk.",
+                ))
+                .child(chips(vec![chip(
+                    k,
+                    format!("wt-detach-{root}"),
+                    format!("Detach {}", label(root)),
+                    false,
+                    move |s| s.detach_worktree(r.clone()),
+                )]));
+        }
+    }
+
+    let candidates: Vec<&crate::api::KnownWorktree> = known
+        .iter()
+        .filter(|w| {
+            !offered
+                .iter()
+                .any(|o| inside(o.as_deref().unwrap_or(project), &w.path))
+        })
+        .collect();
+    let filterable = candidates.len() > WORKTREE_FILTER_FROM;
+    let typed = ld.worktree_filter.text.trim();
+    let needle = typed.to_lowercase();
+    let shown: Vec<El> = candidates
+        .iter()
+        .filter(|w| {
+            let hay = format!("{} {}", w.path, w.branch.as_deref().unwrap_or_default());
+            !filterable || needle.is_empty() || hay.to_lowercase().contains(&needle)
+        })
+        .map(|w| {
+            let p = w.path.clone();
+            chip(
+                k,
+                format!("wt-attach-{p}"),
+                format!("+ {}", label(&w.path)),
+                false,
+                move |s| s.attach_worktree(p.clone()),
+            )
+        })
+        .collect();
+    let title = "ATTACH A WORKTREE · kept with this session";
+    let mut attach = col().w_full().gap(6.0).child(section_title(k, title));
+    if filterable {
+        attach = attach.child(
+            TextInput::new(&ld.worktree_filter)
+                .placeholder("Filter worktrees…")
+                .width(Some(280.0))
+                .on_edit(|s: &mut Hooked| &mut s.lens_data.worktree_filter)
+                .build(k)
+                .key("wt-filter"),
+        );
+    }
+    attach = if ld.known_worktrees.is_none() {
+        attach.child(hint("Looking for worktrees…"))
+    } else if shown.is_empty() {
+        attach.child(hint(&if filterable && !needle.is_empty() {
+            format!("No other worktree matching “{typed}”.")
+        } else {
+            "No other worktree.".to_string()
+        }))
+    } else {
+        attach.child(chips(shown))
+    };
+
+    col()
+        .key("review-worktree")
+        .w_full()
+        .max_h(340.0)
+        .px(12.0)
+        .py(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(col().w_full().gap(10.0).child(under).child(attach))
+}
+
 fn turns_panel(s: &Hooked, d: &Detail, k: &Kit) -> El {
     let ld = &s.lens_data;
     let files_of = |turn: usize| {
@@ -366,14 +507,12 @@ fn thread_row(s: &Hooked, k: &Kit, t: &serde_json::Value, archived: bool) -> El 
     let first = fmt::first_line(t["messages"][0]["text"].as_str().unwrap_or(""), 90);
     let sent = t["sent"].as_bool() == Some(true);
     let armed = s.lens_data.delete_armed.as_deref() == Some(tid.as_str());
-    // No scope shows a retired key any more, nor a worktree's diff outside a worktree.
-    let in_worktree = s
-        .detail
-        .as_ref()
-        .is_some_and(|d| d.session.worktree_of.is_some());
+    // No scope shows a retired key any more, nor a worktree the session no longer offers.
     let reachable = archived
         || match crate::lenses::thread_context(t["opIndex"].as_str().unwrap_or("")) {
-            Some(crate::lenses::ThreadContext::Worktree) => in_worktree,
+            Some(crate::lenses::ThreadContext::Worktree { root }) => {
+                s.review_worktrees().contains(&root)
+            }
             Some(_) => true,
             None => false,
         };
@@ -1077,7 +1216,6 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
         ReviewSource::Branch,
     ]
     .into_iter()
-    .filter(|&x| x != ReviewSource::Worktree || d.session.worktree_of.is_some())
     .collect();
     let labels: Vec<String> = sources
         .iter()
@@ -1184,6 +1322,30 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
                 .on_press(|s: &mut Hooked| s.lens_data.branch_open = !s.lens_data.branch_open)
                 .build(k)
                 .key("review-branch-toggle"),
+        );
+    }
+    if ld.review_source == ReviewSource::Worktree {
+        let label = match s.review_worktree() {
+            Some(root) => base_name(
+                root.as_deref()
+                    .or(d.session.project.as_deref())
+                    .unwrap_or_default(),
+            ),
+            None => "Attach a worktree…".to_string(),
+        };
+        top = top.child(
+            Button::new(label)
+                .icon(&icons::GIT_BRANCH)
+                .variant(if ld.worktree_open {
+                    ButtonVariant::Outline
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+                .control_size(ControlSize::Regular)
+                .help("Pick the worktree under review, or attach another one to this session")
+                .on_press(|s: &mut Hooked| s.toggle_worktree_picker())
+                .build(k)
+                .key("review-worktree-toggle"),
         );
     }
     if ld.review_source == ReviewSource::Worktree
@@ -1455,6 +1617,9 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
     }
     if ld.branch_open && ld.review_source == ReviewSource::Branch {
         out = out.child(branch_panel(s, k));
+    }
+    if ld.worktree_open && ld.review_source == ReviewSource::Worktree {
+        out = out.child(worktree_panel(s, d, k));
     }
     if ld.review_source == ReviewSource::Branch
         && ld.branch_info.merged

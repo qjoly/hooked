@@ -12,6 +12,7 @@ const TMP = fs.realpathSync(os.tmpdir()) + '/hooked-worktrees-test-' + process.p
 const REPO = path.join(TMP, 'repo');
 const LOCATION = path.join(TMP, 'wt');
 process.env.HOOKED_DATA_DIR = path.join(TMP, 'data');
+process.env.HOOKED_PROJECTS_DIR = path.join(TMP, 'projects');
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
 });
@@ -148,6 +149,50 @@ describe('review against the base', () => {
     expect(d).toMatchObject({ vcs: 'git', root: res.path, base: 'main', branch: 'feat/review', commits: 1, truncated: false });
     expect(d.mergeBase).toBe(git(res.path, 'rev-parse', 'HEAD~1'));
     expect(d.changes.map((c) => path.relative(res.path, c.file)).sort()).toEqual(['a.txt', 'committed.txt', 'untracked.txt']);
+    await wt.removeWorktree(res.path, { force: true });
+  });
+});
+
+describe('attaching a worktree to a session', () => {
+  const post = async (body) => {
+    const route = await import('../src/routes/api/session-meta/+server.js');
+    return (await route.POST({ request: new Request('http://x/api/session-meta', { method: 'POST', body: JSON.stringify(body) }) })).json();
+  };
+
+  it('stores the worktree holding the given path, and detaches it', async () => {
+    const res = await wt.createWorktree({ cwd: REPO, base: 'main', branch: 'feat/attach' });
+    fs.mkdirSync(path.join(res.path, 'sub'));
+    const r = await post({ op: 'attach-worktree', id: 'sess-a', path: path.join(res.path, 'sub') });
+    expect(r).toMatchObject({ ok: true, meta: { 'sess-a': { worktrees: [res.path] } } });
+    const d = await post({ op: 'detach-worktree', id: 'sess-a', path: res.path });
+    expect(d.meta['sess-a']).toBeUndefined();
+    await wt.removeWorktree(res.path, { force: true });
+  });
+
+  it('refuses the main checkout, a relative path and a plain directory', async () => {
+    for (const p of [REPO, 'repo', TMP]) {
+      expect(await post({ op: 'attach-worktree', id: 'sess-b', path: p })).toMatchObject({ ok: false, error: expect.stringMatching(/linked git worktree/) });
+    }
+  });
+
+  it('lets a session that runs in the main checkout review an attached worktree, and no other', async () => {
+    const proj = path.join(process.env.HOOKED_PROJECTS_DIR, 'repo');
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(path.join(proj, 'sess-r.jsonl'), JSON.stringify({
+      type: 'user', isSidechain: false, sessionId: 'sess-r', cwd: REPO, timestamp: '2026-06-10T10:00:00.000Z', message: { role: 'user', content: 'hi' },
+    }) + '\n');
+    const res = await wt.createWorktree({ cwd: REPO, base: 'main', branch: 'feat/attached' });
+    fs.writeFileSync(path.join(res.path, 'new.txt'), 'n\n');
+    const route = await import('../src/routes/api/session/vcs-base-diff/+server.js');
+    const get = async (root) => (await route.GET({ url: new URL('http://x/api/session/vcs-base-diff?id=sess-r' + (root ? '&root=' + encodeURIComponent(root) : '')) })).json();
+
+    expect(await get(res.path)).toMatchObject({ root: null, changes: [] });
+    await post({ op: 'attach-worktree', id: 'sess-r', path: res.path });
+    const d = await get(res.path);
+    expect(d).toMatchObject({ root: res.path, base: 'main', branch: 'feat/attached', commits: 0 });
+    expect(d.changes.map((c) => path.relative(res.path, c.file))).toEqual(['new.txt']);
+    expect(await get(TMP)).toMatchObject({ root: null, changes: [] });
+    expect((await get(null)).root).toBe(REPO);
     await wt.removeWorktree(res.path, { force: true });
   });
 });

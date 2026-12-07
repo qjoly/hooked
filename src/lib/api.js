@@ -31,7 +31,9 @@ export const searchTranscripts = (q, limit = 50) =>
 // Diff du working tree (git/jj) du projet de la session, dépôts imbriqués compris.
 // { vcs:'git'|'jj'|null, root, changes, truncated, repos:[{ kind, root, label, primary, changes }] }.
 export const getVcsDiff = (id) => jget('/api/session/vcs-diff?id=' + encodeURIComponent(id));
-export const getVcsBaseDiff = (id) => jget('/api/session/vcs-base-diff?id=' + encodeURIComponent(id));
+// `root`: a worktree attached to the session instead of its own checkout.
+export const getVcsBaseDiff = (id, root = null) =>
+  jget('/api/session/vcs-base-diff?id=' + encodeURIComponent(id) + (root ? '&root=' + encodeURIComponent(root) : ''));
 // Branches locales (git) / bookmarks (jj) d'un dépôt du projet — sélecteur de la lentille Branch.
 // { vcs, root, branches:[{ name, current }], default, repos:[{ kind, root, label, primary }] }.
 export const getVcsBranches = (id, root = null) =>
@@ -150,7 +152,7 @@ export const suggestTags = (id) => jpost('/api/tags', { suggest: id });
 export const getSessionMeta = () => jget('/api/session-meta');
 export const saveSessionMeta = (id, patch) => jpost('/api/session-meta', { id, ...patch });
 // Session groups: op = 'join' ({ target }) | 'leave' | 'mother' | 'rename' ({ name }).
-export const groupOp = (op, id, extra = {}) => jpost('/api/session-meta', { op, id, ...extra });
+export const sessionMetaOp = (op, id, extra = {}) => jpost('/api/session-meta', { op, id, ...extra });
 export const getFolders = () => jget('/api/folders');
 export const folderOp = (op, extra) => jpost('/api/folders', { op, ...extra });
 // MCP servers of a project (health-checked list, scope, diagnostics) + the OAuth actions.

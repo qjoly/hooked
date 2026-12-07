@@ -11,10 +11,12 @@ import path from 'node:path';
 const TMP = path.join(os.tmpdir(), 'hooked-session-meta-test-' + process.pid);
 process.env.HOOKED_DATA_DIR = TMP;
 
-let readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder, readFolders, createFolder, deleteFolder;
+let readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder, readFolders, createFolder, deleteFolder,
+  attachWorktree, detachWorktree, attachedWorktrees, reviewCheckoutFor;
 beforeAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
-  ({ readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder } = await import('../server/sessionMeta.js'));
+  ({ readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder,
+    attachWorktree, detachWorktree, attachedWorktrees, reviewCheckoutFor } = await import('../server/sessionMeta.js'));
   ({ readFolders, createFolder, deleteFolder } = await import('../server/folders.js'));
 });
 
@@ -306,5 +308,36 @@ describe('folders', () => {
     moveToFolder('a', id);
     expect(deleteFolder(id)).toEqual([]);
     expect(folderOf('a')).toBeUndefined();
+  });
+});
+
+describe('attached worktrees', () => {
+  it('attaches a worktree once, in order, and detaching the last one drops the entry', () => {
+    attachWorktree('sess-wt', '/repo/wt-a');
+    attachWorktree('sess-wt', '/repo/wt-a');
+    expect(attachWorktree('sess-wt', '/repo/wt-b')['sess-wt']).toEqual({ worktrees: ['/repo/wt-a', '/repo/wt-b'] });
+    expect(attachedWorktrees('sess-wt')).toEqual(['/repo/wt-a', '/repo/wt-b']);
+    expect(detachWorktree('sess-wt', '/repo/wt-a')['sess-wt']).toEqual({ worktrees: ['/repo/wt-b'] });
+    expect(detachWorktree('sess-wt', '/repo/wt-b')['sess-wt']).toBeUndefined();
+    expect(attachedWorktrees('sess-wt')).toEqual([]);
+  });
+
+  it('keeps them alongside the other facts', () => {
+    attachWorktree('sess-wt2', '/repo/wt');
+    expect(setSessionMeta('sess-wt2', { archived: true })['sess-wt2']).toEqual({ archived: true, worktrees: ['/repo/wt'] });
+  });
+
+  it('reads a file from the attached worktree holding it, else from the session project', () => {
+    attachWorktree('sess-wt3', '/repo/wt');
+    expect(reviewCheckoutFor('sess-wt3', '/repo/main', '/repo/wt/src/a.js')).toBe('/repo/wt');
+    expect(reviewCheckoutFor('sess-wt3', '/repo/main', '/repo/wt')).toBe('/repo/wt');
+    expect(reviewCheckoutFor('sess-wt3', '/repo/main', '/repo/wt-other/a.js')).toBe('/repo/main');
+    expect(reviewCheckoutFor('sess-wt3', '/repo/main', 'src/a.js')).toBe('/repo/main');
+    expect(reviewCheckoutFor('sess-none', '/repo/main', '/repo/wt/a.js')).toBe('/repo/main');
+  });
+
+  it('keeps only distinct absolute paths from a payload', () => {
+    const map = writeSessionMeta({ x: { worktrees: ['/ok', 'relative', 42, '/ok', ''] } });
+    expect(map.x).toEqual({ worktrees: ['/ok'] });
   });
 });

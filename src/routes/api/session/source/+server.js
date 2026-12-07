@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { json } from '@sveltejs/kit';
-import { findSessionAny, symbols, buildFileChanges } from '#lib/server/core.js';
+import { findSessionAny, symbols, buildFileChanges, reviewCheckoutFor } from '#lib/server/core.js';
 
 // Tranche de lignes d'un fichier du projet, à une révision — ce que lit le panneau de
 // définition quand la cible n'est pas dans la review. Sert des octets, donc durci : chemin
@@ -9,7 +9,7 @@ import { findSessionAny, symbols, buildFileChanges } from '#lib/server/core.js';
 export async function GET({ url }) {
   const q = url.searchParams;
   const s = findSessionAny(q.get('id'));
-  const cwd = s ? s.project : null;
+  const cwd = s ? reviewCheckoutFor(s.id, s.project, q.get('file')) : null;
   if (!cwd) return json({ supported: false, root: null, rel: null, lines: [] });
   const file = q.get('file') || '';
   const opts = { file, rev: q.get('rev') || '', from: Number(q.get('from')) || 0, to: Number(q.get('to')) || 0 };

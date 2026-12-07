@@ -108,6 +108,8 @@ pub struct ReviewPlace {
     pub branch: Option<String>,
     pub base: Option<String>,
     pub picked: Vec<String>,
+    /// The attached worktree the Worktree scope shows; none for the session's own.
+    pub worktree: Option<String>,
     /// The file at the top of the diff.
     pub file: Option<String>,
     /// Write order: past [`PLACES_MAX`] the least recently written place is forgotten.
@@ -201,6 +203,20 @@ pub struct LensData {
     /// Parallel to the diff's files in the Working tree scope; see `TreeDiffs::repos`.
     pub file_repos: Vec<String>,
     pub worktree: Option<api::BaseDiff>,
+    /// The attached worktree `worktree` was read from; none for the session's own. Threads are
+    /// keyed after the diff on screen, which lags a pick until it is read.
+    pub worktree_root: Option<String>,
+    /// The attached worktree picked for the Worktree scope; none for the session's own. Kept
+    /// while it is not offered (see [`chosen_worktree`]).
+    pub worktree_pick: Option<String>,
+    /// The Worktree scope has nothing to show: the session runs in no worktree and none is
+    /// attached to it.
+    pub no_worktree: bool,
+    pub worktree_open: bool,
+    /// What the worktree picker's filter holds.
+    pub worktree_filter: TextEdit,
+    /// The worktrees hooked knows of, to attach; None until the picker has read them.
+    pub known_worktrees: Option<Vec<api::KnownWorktree>>,
     pub commits: Vec<Value>,
     pub picked: Vec<String>,
     pub branch_info: BranchInfo,
@@ -293,6 +309,12 @@ impl Default for LensData {
             repos: Vec::new(),
             file_repos: Vec::new(),
             worktree: None,
+            worktree_root: None,
+            worktree_pick: None,
+            no_worktree: false,
+            worktree_open: false,
+            worktree_filter: TextEdit::new(""),
+            known_worktrees: None,
             commits: Vec::new(),
             picked: Vec::new(),
             branch_info: BranchInfo::default(),
@@ -349,6 +371,7 @@ impl LensData {
             branch: self.branch.clone(),
             base: self.base.clone(),
             picked: self.picked.clone(),
+            worktree: self.worktree_pick.clone(),
             file: self
                 .anchors
                 .get(self.diff.visible_file())
@@ -367,7 +390,18 @@ impl LensData {
         self.branch = place.branch.clone();
         self.base = place.base.clone();
         self.picked = place.picked.clone();
+        self.worktree_pick = place.worktree.clone();
         self.goto = place.file.clone();
+    }
+
+    /// Takes the diff off screen, with what belongs to it: a comment being written, an open
+    /// definition.
+    fn clear_diff(&mut self) {
+        self.diff_error = None;
+        self.draft = None;
+        self.draft_at = None;
+        self.def = None;
+        self.show(Sections::default());
     }
 
     /// Puts a scope's diff on screen. The diff is read again each time the session moves, and
@@ -608,12 +642,35 @@ pub fn tree_diffs(repos: &[api::Repo], root: Option<&str>, compact: bool) -> Tre
     out
 }
 
-/// The web's `'wtb:' + wtd.base`, so threads land on the same sections from either client.
-fn worktree_key(wt: Option<&api::BaseDiff>) -> String {
-    format!(
-        "wtb:{}",
-        wt.and_then(|w| w.base.as_deref()).unwrap_or_default()
-    )
+/// The web's `wtKey`, so threads land on the same sections from either client: `wtb:<base>` for
+/// the session's own worktree, `wta:<root>:<base>` for `root`, an attached one.
+fn worktree_key(root: Option<&str>, wt: Option<&api::BaseDiff>) -> String {
+    let base = wt.and_then(|w| w.base.as_deref()).unwrap_or_default();
+    match root {
+        Some(root) => format!("wta:{root}:{base}"),
+        None => format!("wtb:{base}"),
+    }
+}
+
+/// The worktrees the Worktree scope offers, in the picker's order: the session's own checkout
+/// `own` when it runs in a linked worktree (as `None`: the server diffs the session's
+/// directory), then those attached to it.
+pub fn offered_worktrees(own: Option<&str>, attached: &[String]) -> Vec<Option<String>> {
+    let attached = attached
+        .iter()
+        .filter(|p| Some(p.as_str()) != own)
+        .map(|p| Some(p.clone()));
+    own.map(|_| None).into_iter().chain(attached).collect()
+}
+
+/// The worktree on screen: `pick` while it is offered, else the first one offered. `None` when
+/// none is; `Some(None)` for the session's own.
+pub fn chosen_worktree(offered: &[Option<String>], pick: Option<&str>) -> Option<Option<String>> {
+    offered
+        .iter()
+        .find(|w| w.as_deref() == pick)
+        .or(offered.first())
+        .cloned()
 }
 
 /// What a reviewed tick signs off: the file's diff as shown, so a later edit clears it.
@@ -852,6 +909,9 @@ pub fn empty_message(ld: &LensData) -> String {
         },
         ReviewSource::Tree if ld.no_vcs => NO_VCS,
         ReviewSource::Tree => "No uncommitted changes in the working tree.",
+        ReviewSource::Worktree if ld.no_worktree => {
+            "This session does not run in a git worktree. Attach one from the worktree picker to review it here."
+        }
         ReviewSource::Worktree => match ld.worktree.as_ref() {
             None => "Loading the worktree diff…",
             Some(w) if w.base.is_none() => "No base recorded for this worktree.",
@@ -879,7 +939,8 @@ pub const UNREACHABLE: &str = "Written on a diff no scope can show any more: arc
 
 /// The scope a thread was written on. Its `opIndex` is the key of a diff section, so it also
 /// records which scope (and prompt filter, or branch pair and commit slice) produced it:
-/// `full:<j>`, `sel:<turns>[:<j>]`, `vcs:wt:<j>`, `wtb:<base>:<j>`,
+/// `full:<j>`, `sel:<turns>[:<j>]`, `vcs:wt:<j>`, `wtb:<base>:<j>` (the session's own worktree),
+/// `wta:<root>:<base>:<j>` (a worktree attached to the session),
 /// `br:<repo>:<base>:<branch>[:@from..to]:<j>`, with `*` for `<j>` on a thread Claude opened.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ThreadContext {
@@ -887,7 +948,10 @@ pub enum ThreadContext {
         turns: Vec<usize>,
     },
     Tree,
-    Worktree,
+    /// `root` is the attached worktree; none for the session's own.
+    Worktree {
+        root: Option<String>,
+    },
     Branch {
         root: String,
         base: String,
@@ -896,14 +960,18 @@ pub enum ThreadContext {
     },
 }
 
+/// The last segment of a thread key: a section index, or `*` for a thread Claude opened.
+fn is_section(s: &str) -> bool {
+    s == "*" || (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The web's `threadContext`. `None` for a key no scope produces any more.
 pub fn thread_context(op: &str) -> Option<ThreadContext> {
     if let Some(rest) = op.strip_prefix("br:") {
         // Read from the right: a repo path may hold a colon, a branch name may not, and the
         // commit slice is known by the '@' no branch name can carry.
         let mut parts: Vec<&str> = rest.split(':').collect();
-        let section = parts.pop()?;
-        if section != "*" && (section.is_empty() || !section.bytes().all(|b| b.is_ascii_digit())) {
+        if !is_section(parts.pop()?) {
             return None;
         }
         let range = match parts.last().and_then(|p| p.strip_prefix('@')) {
@@ -933,7 +1001,17 @@ pub fn thread_context(op: &str) -> Option<ThreadContext> {
         return Some(ThreadContext::Tree);
     }
     if op.starts_with("wtb:") {
-        return Some(ThreadContext::Worktree);
+        return Some(ThreadContext::Worktree { root: None });
+    }
+    if let Some(rest) = op.strip_prefix("wta:") {
+        // Read from the right, like `br:`: the worktree path may hold a colon, a base may not.
+        let mut parts: Vec<&str> = rest.split(':').collect();
+        if !is_section(parts.pop()?) {
+            return None;
+        }
+        parts.pop()?;
+        let root = parts.join(":");
+        return (!root.is_empty()).then_some(ThreadContext::Worktree { root: Some(root) });
     }
     if op.starts_with("full:") {
         return Some(ThreadContext::Claude { turns: Vec::new() });
@@ -1200,7 +1278,10 @@ impl Hooked {
         match self.lens_data.review_source {
             ReviewSource::Claude if self.lens_data.turns.is_empty() => "full".into(),
             ReviewSource::Claude => turns_key(&self.lens_data.turns),
-            ReviewSource::Worktree => worktree_key(self.lens_data.worktree.as_ref()),
+            ReviewSource::Worktree => worktree_key(
+                self.lens_data.worktree_root.as_deref(),
+                self.lens_data.worktree.as_ref(),
+            ),
             ReviewSource::Tree => "vcs:wt".into(),
             ReviewSource::Branch => format!("br:{}", self.branch_key().unwrap_or_default()),
         }
@@ -1281,7 +1362,10 @@ impl Hooked {
             }
             ReviewSource::Worktree => (
                 format!(
-                    "everything this worktree changed since it forked from `{}` (commits and uncommitted edits)",
+                    "everything {} changed since it forked from `{}` (commits and uncommitted edits)",
+                    ld.worktree_root
+                        .as_ref()
+                        .map_or("this worktree".into(), |r| format!("the worktree `{r}`")),
                     ld.worktree
                         .as_ref()
                         .and_then(|w| w.base.as_deref())
@@ -1822,15 +1906,6 @@ impl Hooked {
         if !self.lens_on(self.lens) {
             self.lens = Lens::Converse;
         }
-        if self.lens == Lens::Review
-            && self.lens_data.review_source == ReviewSource::Worktree
-            && self
-                .detail
-                .as_ref()
-                .is_some_and(|d| d.session.worktree_of.is_none())
-        {
-            self.set_review_source(ReviewSource::Claude);
-        }
         let Some(d) = self.detail.as_ref() else {
             return false;
         };
@@ -1852,7 +1927,24 @@ impl Hooked {
                             ld.full.values().filter(|c| c.is_some()).count()
                         )
                     }
-                    ReviewSource::Worktree => format!("{id}|worktree|{activity}|{compact}"),
+                    ReviewSource::Worktree => match self.review_worktree() {
+                        Some(root) => format!(
+                            "{id}|worktree|{}|{activity}|{compact}",
+                            root.unwrap_or_default()
+                        ),
+                        // Nothing to diff: the lens offers to attach a worktree instead.
+                        None if self.lens_data.no_worktree => return false,
+                        None => {
+                            let ld = &mut self.lens_data;
+                            ld.no_worktree = true;
+                            ld.worktree = None;
+                            ld.worktree_root = None;
+                            ld.diff_count = 0;
+                            ld.diff_sig = None;
+                            ld.clear_diff();
+                            return true;
+                        }
+                    },
                     ReviewSource::Tree => format!("{id}|tree|{activity}|{compact}"),
                     ReviewSource::Branch => {
                         // The list comes first even when the pair is already known (a review
@@ -1961,11 +2053,18 @@ impl Hooked {
                         true
                     }
                     ReviewSource::Worktree => {
+                        let root = self.review_worktree().flatten();
                         self.lens_data.diff_loading = true;
+                        self.lens_data.no_worktree = false;
+                        let asked = root.clone();
                         self.spawn(
-                            move || api::vcs_base_diff(&id),
+                            move || api::vcs_base_diff(&id, asked.as_deref()),
                             move |s, r, _| {
                                 s.lens_data.diff_loading = false;
+                                // Another worktree was picked meanwhile: the next pass reads it.
+                                if s.review_worktree() != Some(root.clone()) {
+                                    return;
+                                }
                                 s.lens_data.diff_sig = Some(sig);
                                 match r {
                                     Ok(wt) => {
@@ -1974,10 +2073,11 @@ impl Hooked {
                                         let sections = file_diffs(
                                             &wt.changes,
                                             wt.root.as_deref(),
-                                            &worktree_key(Some(&wt)),
+                                            &worktree_key(root.as_deref(), Some(&wt)),
                                             compact,
                                         );
                                         s.lens_data.worktree = Some(wt);
+                                        s.lens_data.worktree_root = root;
                                         s.show_diff(sections);
                                         s.annotate();
                                         s.load_threads();
@@ -2517,17 +2617,19 @@ impl Hooked {
             return false;
         };
         let id = d.session.id.clone();
-        let in_worktree = d.session.worktree_of.is_some();
         match ctx {
             ThreadContext::Claude { turns } => {
                 self.set_review_source(ReviewSource::Claude);
                 self.lens_data.turns = turns.into_iter().collect();
             }
             ThreadContext::Tree => self.set_review_source(ReviewSource::Tree),
-            ThreadContext::Worktree if in_worktree => {
-                self.set_review_source(ReviewSource::Worktree)
+            ThreadContext::Worktree { root } => {
+                if !self.review_worktrees().contains(&root) {
+                    return false;
+                }
+                self.set_review_source(ReviewSource::Worktree);
+                self.pick_worktree(root);
             }
-            ThreadContext::Worktree => return false,
             ThreadContext::Branch {
                 root,
                 base,
@@ -2715,16 +2817,123 @@ impl Hooked {
             let ld = &mut self.lens_data;
             ld.review_source = src;
             ld.diff_sig = None;
-            ld.diff_error = None;
             ld.no_vcs = false;
+            ld.no_worktree = false;
             ld.tree_truncated = false;
-            // A comment being written and an open definition belong to the diff being left.
-            ld.draft = None;
-            ld.draft_at = None;
-            ld.def = None;
-            ld.show(Sections::default());
+            ld.clear_diff();
             ld.file_repos.clear();
         }
+    }
+
+    /// The worktrees the open session's Worktree scope offers; see [`offered_worktrees`].
+    pub fn review_worktrees(&self) -> Vec<Option<String>> {
+        let Some(d) = self.detail.as_ref() else {
+            return Vec::new();
+        };
+        let session = &d.session;
+        let own = session.worktree_of.as_ref().and(session.project.as_deref());
+        let attached = self
+            .meta
+            .get(&session.id)
+            .map_or(&[][..], |m| &m.worktrees[..]);
+        offered_worktrees(own, attached)
+    }
+
+    /// The worktree the Worktree scope shows; see [`chosen_worktree`].
+    pub fn review_worktree(&self) -> Option<Option<String>> {
+        chosen_worktree(
+            &self.review_worktrees(),
+            self.lens_data.worktree_pick.as_deref(),
+        )
+    }
+
+    /// Puts `root` (none: the session's own worktree) under review in the Worktree scope.
+    pub fn pick_worktree(&mut self, root: Option<String>) {
+        self.move_worktree(|s| s.lens_data.worktree_pick = root);
+    }
+
+    /// Applies `change` to the pick or to the attached list. When that moves the Worktree scope
+    /// to another worktree, the diff of the one left goes at once, not when the next one is in.
+    fn move_worktree(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.review_worktree();
+        change(self);
+        if self.review_worktree() != before {
+            // A file edited in place belongs to the worktree left: what is typed is saved there.
+            self.close_in_place();
+            let ld = &mut self.lens_data;
+            ld.worktree = None;
+            ld.worktree_root = None;
+            ld.clear_diff();
+        }
+    }
+
+    /// Attaches the worktree at `path` to the open session and puts it under review. It is
+    /// stored with the session (session-meta), so every client offers it.
+    pub fn attach_worktree(&mut self, path: String) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        let (sid, asked) = (id.clone(), path.clone());
+        self.spawn(
+            move || api::meta_op("attach-worktree", &sid, json!({ "path": asked })),
+            move |s, r, _| {
+                match r {
+                    // Shown at once: the session list and its meta are read again behind.
+                    Ok(()) => s.move_worktree(move |s| {
+                        let m = s.meta.entry(id).or_default();
+                        if !m.worktrees.contains(&path) {
+                            m.worktrees.push(path.clone());
+                        }
+                        s.lens_data.worktree_pick = Some(path);
+                    }),
+                    Err(e) => s.flash(format!("✗ Could not attach the worktree: {e}"), true),
+                }
+                s.refresh_sessions();
+            },
+        );
+    }
+
+    /// Takes `path` off the open session's review. The worktree stays on disk.
+    pub fn detach_worktree(&mut self, path: String) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        let (sid, asked) = (id.clone(), path.clone());
+        self.spawn(
+            move || api::meta_op("detach-worktree", &sid, json!({ "path": asked })),
+            move |s, r, _| {
+                match r {
+                    Ok(()) => s.move_worktree(move |s| {
+                        if let Some(m) = s.meta.get_mut(&id) {
+                            m.worktrees.retain(|w| *w != path);
+                        }
+                        if s.lens_data.worktree_pick.as_deref() == Some(path.as_str()) {
+                            s.lens_data.worktree_pick = None;
+                        }
+                    }),
+                    Err(e) => s.flash(format!("✗ Could not detach the worktree: {e}"), true),
+                }
+                s.refresh_sessions();
+            },
+        );
+    }
+
+    /// Opens or closes the worktree picker. Opening it reads the worktrees there are to attach.
+    pub fn toggle_worktree_picker(&mut self) {
+        let ld = &mut self.lens_data;
+        ld.worktree_open = !ld.worktree_open;
+        if !ld.worktree_open {
+            return;
+        }
+        ld.known_worktrees = None;
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        self.spawn(
+            move || api::worktrees(&id),
+            // Unreadable, the list is empty: the picker still offers the attached ones.
+            |s, r, _| s.lens_data.known_worktrees = Some(r.unwrap_or_default()),
+        );
     }
 
     pub fn mcp_toggle_detail(&mut self, name: String) {
@@ -3347,6 +3556,13 @@ mod tests {
         ld.diff_loading = true;
         assert_eq!(empty_message(&ld), "Loading the working-tree diff…");
 
+        let ld = LensData {
+            review_source: ReviewSource::Worktree,
+            no_worktree: true,
+            ..Default::default()
+        };
+        assert!(empty_message(&ld).starts_with("This session does not run in a git worktree"));
+
         let mut ld = LensData {
             review_source: ReviewSource::Branch,
             ..Default::default()
@@ -3415,7 +3631,25 @@ mod tests {
         assert_eq!(thread_context("sel:10,2"), claude(&[10, 2]));
         assert_eq!(thread_context("sel:3:1"), claude(&[3]));
         assert_eq!(thread_context("vcs:wt:0"), Some(Tree));
-        assert_eq!(thread_context("wtb:origin/main:4"), Some(Worktree));
+        assert_eq!(
+            thread_context("wtb:origin/main:4"),
+            Some(Worktree { root: None })
+        );
+        // an attached worktree, read from the right too: its path may hold a colon
+        assert_eq!(
+            thread_context("wta:/w:x/wt:origin/main:3"),
+            Some(Worktree {
+                root: Some("/w:x/wt".into())
+            })
+        );
+        assert_eq!(
+            thread_context("wta:/wt:main:*"),
+            Some(Worktree {
+                root: Some("/wt".into())
+            })
+        );
+        assert_eq!(thread_context("wta:main:0"), None);
+        assert_eq!(thread_context("wta:/wt:main"), None);
         // read from the right: the repo path may hold a colon
         assert_eq!(
             thread_context("br:/r:x/repo:main:feat/a:0"),
@@ -3440,6 +3674,58 @@ mod tests {
         assert_eq!(thread_context("br:/repo:main:feat/a"), None);
         assert_eq!(thread_context("br:main:feat/a:0"), None);
         assert_eq!(thread_context("br:/repo:main:feat/a:@abc:0"), None);
+    }
+
+    #[test]
+    fn the_worktree_scope_offers_the_sessions_own_then_the_attached_ones() {
+        let attached = vec!["/wt/a".to_string(), "/wt/own".to_string()];
+        // the server diffs the session's own checkout from its directory: offered once, first
+        let offered = offered_worktrees(Some("/wt/own"), &attached);
+        assert_eq!(offered, [None, Some("/wt/a".to_string())]);
+        assert_eq!(
+            chosen_worktree(&offered, Some("/wt/a")),
+            Some(Some("/wt/a".into()))
+        );
+        // a pick no longer offered (detached from another client) falls back on the first
+        assert_eq!(chosen_worktree(&offered, Some("/wt/gone")), Some(None));
+        let outside = offered_worktrees(None, &attached);
+        assert_eq!(chosen_worktree(&outside, None), Some(Some("/wt/a".into())));
+        assert_eq!(chosen_worktree(&offered_worktrees(None, &[]), None), None);
+    }
+
+    #[test]
+    fn an_attached_worktree_keys_its_threads_apart() {
+        let wt = api::BaseDiff {
+            base: Some("origin/main".into()),
+            ..Default::default()
+        };
+        assert_eq!(worktree_key(None, Some(&wt)), "wtb:origin/main");
+        assert_eq!(
+            worktree_key(Some("/w:x"), Some(&wt)),
+            "wta:/w:x:origin/main"
+        );
+        // what the key writes, the thread's scope reads back
+        assert_eq!(
+            thread_context(&format!("{}:0", worktree_key(Some("/w:x"), Some(&wt)))),
+            Some(ThreadContext::Worktree {
+                root: Some("/w:x".into())
+            })
+        );
+    }
+
+    #[test]
+    fn a_review_comes_back_on_the_worktree_it_was_left_on() {
+        let ld = LensData {
+            review_source: ReviewSource::Worktree,
+            worktree_pick: Some("/wt/a".into()),
+            ..Default::default()
+        };
+        let mut back = LensData::default();
+        back.restore(&ld.place());
+        assert_eq!(back.worktree_pick.as_deref(), Some("/wt/a"));
+        // a place saved before worktrees could be attached is the session's own
+        let old: ReviewPlace = serde_json::from_value(json!({ "source": "worktree" })).unwrap();
+        assert_eq!(old.worktree, None);
     }
 
     #[test]

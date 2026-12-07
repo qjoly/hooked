@@ -1,5 +1,7 @@
+import path from 'node:path';
 import { json } from '@sveltejs/kit';
-import { readSessionMeta, setSessionMeta, writeSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, moveToFolder } from '#lib/server/core.js';
+import { readSessionMeta, setSessionMeta, writeSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup,
+  moveToFolder, attachWorktree, detachWorktree, findLinkedWorktree } from '#lib/server/core.js';
 import { fail, readJson } from '#lib/server/respond.js';
 
 // Per-session Deck metadata persisted server-side (session-meta.json): archived flag +
@@ -9,6 +11,8 @@ import { fail, readJson } from '#lib/server/respond.js';
 // localStorage state, same scheme as /api/tags).
 // Session groups go through { op, id, … }: 'join' (+ target), 'leave', 'mother', 'rename' (+ name).
 // 'folder' (+ folder, null to take it out) files the session's group in a sidebar folder.
+// Worktrees reviewed in the session's Review lens: 'attach-worktree' / 'detach-worktree' (+ path).
+// An attached path is the linked worktree holding `path`, never an arbitrary directory.
 export function GET() {
   return json({ meta: readSessionMeta() });
 }
@@ -23,6 +27,12 @@ export async function POST({ request }) {
     else if (body.op === 'mother') meta = setGroupMother(body.id);
     else if (body.op === 'rename') meta = renameGroup(body.id, body.name);
     else if (body.op === 'folder') meta = moveToFolder(body.id, body.folder);
+    else if (body.op === 'attach-worktree') {
+      const wt = typeof body.path === 'string' && path.isAbsolute(body.path) ? await findLinkedWorktree(body.path) : null;
+      if (!wt) return fail(400, 'not a linked git worktree');
+      meta = attachWorktree(body.id, wt.path);
+    }
+    else if (body.op === 'detach-worktree') meta = detachWorktree(body.id, body.path);
     else if (body.op) return fail(400, 'unknown op');
     else if (body.replace && typeof body.replace === 'object') meta = writeSessionMeta(body.replace);
     else if (typeof body.id === 'string') meta = setSessionMeta(body.id, body);
