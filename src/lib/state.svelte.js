@@ -8,7 +8,7 @@ import { reloadUserTheme } from './theme.svelte.js';
 import { getSessionsFull, connectSSE, getSettings, saveSettings as apiSaveSettings, getTags, saveTags, replaceTags, suggestTags, getSessionMeta, saveSessionMeta, groupOp, kill, getAccount, getProviders } from './api.js';
 import { setProviderList } from './providers.js';
 import { NOTIFY_KINDS, notifyKeyFor, countsForBadge } from './notify.js';
-import { isFinishedAndCold } from './format.js';
+import { isEffectivelyArchived } from './format.js';
 import { sessionAfter } from './sidebarSections.js';
 import { DEFAULT_HIDDEN_MODELS, DEFAULT_HIDDEN_PI_MODELS } from './models.js';
 import { goto } from '$app/navigation';
@@ -103,6 +103,9 @@ export function toggleArchive(id) {
   // The sidebar always keeps the open session listed, so archiving it changed nothing on screen.
   const leaveOpen = willArchive && ids.includes(open);
   const order = leaveOpen ? sidebarOrder() : []; // read before the archive moves the open row away
+  // A pin keeps a session out of Archived, so archiving the pinned row itself drops its pin.
+  // Pinned members of an archived group keep theirs and stay in view.
+  if (willArchive && ui.pinned.includes(id)) togglePin(id);
   for (const m of ids) {
     if (isArchived(m) === willArchive) continue;
     patchMeta(m, { archived: willArchive });
@@ -134,7 +137,7 @@ export function unarchive(id) { if (isArchived(id)) patchMeta(id, { archived: fa
 // Archived tab. A session that ended in the last 24 h stays where you look for it, with its Resume
 // button. Only an EXPLICIT archive moves a session immediately. A pinned session never goes cold.
 export function isSessionArchived(s) {
-  return !!s && (isArchived(s.id) || (!ui.pinned.includes(s.id) && isFinishedAndCold(s)));
+  return !!s && isEffectivelyArchived(s, { archived: isArchived(s.id), pinned: ui.pinned.includes(s.id) });
 }
 // ─── Mode incognito (drapeau par session dans session-meta, cf. server/sessionMeta.js) ───────
 // Pour les screenshares : quand le mode est actif, le dashboard n'affiche QUE les sessions

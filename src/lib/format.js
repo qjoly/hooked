@@ -181,6 +181,14 @@ export function isFinishedAndCold(s, now = Date.now()) {
   return !t || Number.isNaN(t) || now - t > COLD_MS;
 }
 
+// Effectively archived: explicitly archived, or finished and cold. A pinned session is never
+// archived, whatever its flag: archiving a group mother flags every member, and a pin is the user
+// saying "keep this one in view". Archiving a pinned row by hand unpins it first (toggleArchive).
+export function isEffectivelyArchived(s, { archived = false, pinned = false } = {}, now = Date.now()) {
+  if (!s || pinned) return false;
+  return archived || isFinishedAndCold(s, now);
+}
+
 // Couleur stable d'un tag. Noms connus → index fixe ; sinon hash du nom → index. Renvoie une
 // variable CSS (--tag-N, définie par chaque palette dans app.css et lisible en texte sur sa teinte
 // à 13 %) : tous les appelants l'emploient dans du CSS (`--c:` / `background:`).
