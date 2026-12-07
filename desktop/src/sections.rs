@@ -192,7 +192,10 @@ impl Hooked {
                 |x| self.is_archived(x),
                 |x| self.snoozed_until(&x.id).is_some(),
             );
-            push(sec, u);
+            // folder_units lists it instead.
+            if sec == Section::Snoozed || self.folder_of(&u.mother.id).is_none() {
+                push(sec, u);
+            }
         }
         for u in self.units(archived) {
             push(Section::Archived, u);

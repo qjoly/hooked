@@ -1,0 +1,13 @@
+# macOS builds use Apple's compiler, whatever `cc` the PATH offers first: a GCC installed by Nix or
+# Homebrew does not find the SDK's libraries (-liconv, -lc++). Only Apple targets are affected.
+[target.aarch64-apple-darwin]
+linker = "/usr/bin/cc"
+
+[target.x86_64-apple-darwin]
+linker = "/usr/bin/cc"
+
+[env]
+CC_aarch64_apple_darwin = "/usr/bin/cc"
+CXX_aarch64_apple_darwin = "/usr/bin/c++"
+CC_x86_64_apple_darwin = "/usr/bin/cc"
+CXX_x86_64_apple_darwin = "/usr/bin/c++"

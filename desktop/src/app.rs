@@ -162,6 +162,9 @@ pub struct Hooked {
     pub sessions: Vec<Session>,
     pub meta: HashMap<String, Meta>,
     pub tags: HashMap<String, Vec<String>>,
+    pub folders: Vec<api::Folder>,
+    /// The folder the New session page launches into.
+    pub new_folder: Option<String>,
     pub tag_filter: Vec<String>,
     pub repo_filter: Vec<String>,
     /// Provider filter (a provider id, None = all) — cycled by the filter-provider shortcut.
@@ -528,6 +531,8 @@ impl Hooked {
             sessions: Vec::new(),
             meta: HashMap::new(),
             tags: HashMap::new(),
+            folders: Vec::new(),
+            new_folder: None,
             tag_filter: Vec::new(),
             repo_filter: Vec::new(),
             provider_filter: None,
@@ -714,6 +719,7 @@ impl Hooked {
         }
         s.meta = api::session_meta().unwrap_or_default();
         s.tags = api::tags().unwrap_or_default();
+        s.folders = api::folders().unwrap_or_default();
         // The layout last picked in the lens wins; the Settings default is for a lens whose
         // layout was never picked.
         let split = s
@@ -1845,6 +1851,7 @@ pub fn composer_changed(&mut self) {
 
     pub fn go_new(&mut self, project: Option<String>) {
         self.page = Page::New;
+        self.new_folder = None;
         self.ext.pending_page = None;
         self.popup = None;
         // An account added or signed in elsewhere shows up in the picker.
@@ -2437,6 +2444,7 @@ pub fn composer_changed(&mut self) {
                     provider,
                     profile: None,
                     group_with: Some(parent),
+                    folder: None,
                 })
             },
             move |s, r, _| {
@@ -2946,6 +2954,7 @@ pub fn composer_changed(&mut self) {
         let provider = Some(self.new_provider.clone());
         // The main account is named: left out, the service would pick the default account instead.
         let profile = profile.or_else(|| info.is_claude().then(|| "default".to_string()));
+        let folder = self.new_folder.clone();
         self.sending = true;
         self.spawn(
             move || {
@@ -2961,6 +2970,7 @@ pub fn composer_changed(&mut self) {
                     provider,
                     profile,
                     group_with: None,
+                    folder,
                 })
             },
             |s, r, _| {
@@ -3391,11 +3401,21 @@ mod link_tests {
 impl Hooked {
     pub fn refresh_sessions(&self) {
         self.spawn(
-            || (api::sessions_full(), api::session_meta().ok(), api::tags().ok()),
-            |s, (r, meta, tags), _| match r {
+            || {
+                (
+                    api::sessions_full(),
+                    api::session_meta().ok(),
+                    api::tags().ok(),
+                    api::folders().ok(),
+                )
+            },
+            |s, (r, meta, tags, folders), _| match r {
                 Ok((list, providers)) => {
                     if let Some(t) = tags {
                         s.tags = t;
+                    }
+                    if let Some(f) = folders {
+                        s.folders = f;
                     }
                     // A single provider enabled → no picker, new_provider is pinned on it; a
                     // provider switched off since is dropped for the first enabled one.
@@ -3508,10 +3528,18 @@ fn refresh_on_ticks(h: AppHandle<Hooked>, ticks: std::sync::mpsc::Receiver<()>) 
 }
 
 fn reload_list(h: &AppHandle<Hooked>) {
-    if let (Ok(list), meta, tags) = (api::sessions(), api::session_meta().ok(), api::tags().ok()) {
+    if let (Ok(list), meta, tags, folders) = (
+        api::sessions(),
+        api::session_meta().ok(),
+        api::tags().ok(),
+        api::folders().ok(),
+    ) {
         h.update(move |s, _| {
             if let Some(t) = tags {
                 s.tags = t;
+            }
+            if let Some(f) = folders {
+                s.folders = f;
             }
             s.apply_sessions(list, meta)
         });

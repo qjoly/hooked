@@ -298,7 +298,20 @@ fn agent_summary(s: &Hooked) -> String {
             .filter(|l| !l.is_empty())
             .unwrap_or_else(|| id.to_string()),
     };
-    let mut out = format!("{} · {model}", info.label);
+    // Named whenever there is a choice of account, the main one included.
+    let account = (info.is_claude() && s.profiles.len() > 1)
+        .then(|| {
+            let picked = s.new_profile_now();
+            s.profiles.iter().find(|p| match &picked {
+                Some(id) => p.id == *id,
+                None => p.implicit,
+            })
+        })
+        .flatten();
+    let mut out = match account {
+        Some(a) => format!("{} · {} · {model}", info.label, a.name()),
+        None => format!("{} · {model}", info.label),
+    };
     if let Some(e) = &s.new_effort {
         out.push_str(&format!(" · {e}"));
     }
@@ -840,6 +853,13 @@ fn composer_bar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         proj.build(k, |s| toggle_popup(s, Popup::NewProject)),
         agent.build(k, |s| toggle_popup(s, Popup::NewAgent)),
     ];
+    if let Some(f) = s.folders.iter().find(|f| Some(&f.id) == s.new_folder.as_ref()) {
+        let mut folder = BarChip::new("new-chip-folder", format!("In folder {}", f.name));
+        folder.lead = Some(glyph(&icons::FOLDER, 13.0, k.c.icon_muted));
+        folder.on = true;
+        folder.help = "Click to launch outside any folder".into();
+        chips.push(folder.build(k, |s| s.new_folder = None));
+    }
     if !mode_choices(s).is_empty() {
         let mut mode = BarChip::new("new-chip-mode", mode_summary(s));
         mode.lead = Some(glyph(&icons::LOCK, 13.0, k.c.icon_muted));

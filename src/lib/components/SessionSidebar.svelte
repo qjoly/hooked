@@ -5,13 +5,13 @@
   // and width all live in ui (localStorage). Toggle via the ◀/▶ buttons or ⌘/Ctrl+B.
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { ui, data, settings, sessionTitle, sessionTags, togglePin, openModal, isSessionArchived, isArchived, toggleArchive, isIncognito, toggleIncognito, addSplit, isInSplit, canSplit, groupUnits, isGroupArchived, groupName, isGrouped, dnd, snoozeUntil, snoozeSessionUntil, wakeSession, provideSessionOrder } from '#lib/state.svelte.js';
+  import { ui, data, settings, sessionTitle, sessionTags, togglePin, openModal, isSessionArchived, isArchived, toggleArchive, isIncognito, toggleIncognito, addSplit, isInSplit, canSplit, groupUnits, isGroupArchived, groupName, isGrouped, dnd, snoozeUntil, snoozeSessionUntil, wakeSession, provideSessionOrder, folderOf, moveToFolder, createFolder, renameFolder, deleteFolder } from '#lib/state.svelte.js';
   import { SECTIONS, sectionOf, snoozePresets, wakeLabel, hm } from '#lib/sidebarSections.js';
   import { onMount } from 'svelte';
   import { ago, agoShort, fmtSpan, tagColor, lotColor, isActiveSession as isActive, needsDecision, sessionDot as dotClass } from '#lib/format.js';
   import { multiProvider, isDefaultProvider, providerColor, providerBadgeStyle, providerLabel, providerShort } from '#lib/providers.js';
   import { cacheCountdown } from '#lib/promptCache.js';
-  import { dragSession, dropSession, dropDetach } from '#lib/groupDnd.js';
+  import { dragSession, dropSession, dropDetach, dropFolder } from '#lib/groupDnd.js';
   import Icon from '#lib/components/Icon.svelte';
   import { watchSchedules, tasksOf, scheduleStatus, scheduleIcon } from '#lib/sessionSchedules.svelte.js';
 
@@ -139,7 +139,7 @@
   // Archived tab: only groups whose members are ALL archived — an archived child of a live group
   // stays reachable from its group (dimmed in the group's tabs).
   const archivedUnits = $derived(groupUnits(archived).filter((u) => isGroupArchived(u.key)));
-  const shown = $derived(tab === 'archived' ? archivedUnits : activeUnits);
+  const shown = $derived(tab === 'archived' ? archivedUnits : activeUnits.filter((u) => !folderOf(u.key)));
   const unitHas = (u, pred) => u.all.some(pred);
   // Collapsed group → its header dot summarizes the members. Same precedence as sectionOf: any
   // member at work makes the group working, before any pending decision.
@@ -192,12 +192,54 @@
     return { t, title, n: ts.length };
   }
   const wakeOf = (u) => Math.min(...u.all.map((s) => snoozeUntil(s.id) || Infinity));
+  const flags = { archived: isSessionArchived, snoozed: isSnoozed };
+  const statusUnits = $derived(groupUnits(statusPool.filter((s) => !isSessionArchived(s) && matchesFilters(s)).sort(byActivity)));
+  // Folders sit above every layout. By status, a snoozed group stays in Snoozed.
+  const foldered = $derived(
+    byStatus ? statusUnits.filter((u) => folderOf(u.key) && sectionOf(u.all, flags) !== 'snoozed')
+      : tab === 'archived' ? [] : activeUnits.filter((u) => folderOf(u.key)),
+  );
+  // An empty folder stays listed, except while filtering, and in incognito where its name could leak.
+  const folderList = $derived(
+    !byStatus && tab === 'archived' ? [] : ui.folders
+      .map((f) => ({ ...f, units: foldered.filter((u) => folderOf(u.key) === f.id) }))
+      .filter((f) => f.units.length || (!ui.incognito && !filterCount)),
+  );
+  const folderCollapsed = (f) => !!ui.collapsed['f:' + f.id];
+  function toggleFolder(f) { ui.collapsed = { ...ui.collapsed, ['f:' + f.id]: !folderCollapsed(f) }; }
+  const folderItems = (f) => (folderCollapsed(f) ? f.units.filter((u) => unitHas(u, (s) => s.id === currentId)) : f.units);
+  const folderDot = (f) => (f.units.length ? unitDot({ all: f.units.flatMap((u) => u.all) }) : null);
+
+  // The folder whose name is being typed: { id } to rename it, { id: null, sessionId? } to create one.
+  let naming = $state(null);
+  async function saveName(value) {
+    const target = naming; // null once Escape closed the input, whose blur still lands here
+    naming = null;
+    const name = value.trim();
+    if (!target || !name) return;
+    const { id, sessionId } = target;
+    if (id) return renameFolder(id, name);
+    const made = await createFolder(name);
+    if (made && sessionId) moveToFolder(sessionId, made);
+  }
+  function nameKey(e) {
+    if (e.key === 'Enter') saveName(e.currentTarget.value);
+    else if (e.key === 'Escape') naming = null;
+  }
+  function confirmDelete(f) {
+    openModal('confirm', {
+      title: `Delete the folder “${f.name}”?`, message: 'Its sessions are kept, outside any folder.',
+      confirmLabel: 'Delete', danger: true, onConfirm: () => deleteFolder(f.id),
+    });
+  }
+
   const sections = $derived.by(() => {
     if (!byStatus) return [];
-    const live = statusPool.filter((s) => !isSessionArchived(s) && matchesFilters(s)).sort(byActivity);
-    const flags = { archived: isSessionArchived, snoozed: isSnoozed };
     const buckets = Object.fromEntries(SECTIONS.map((x) => [x.key, []]));
-    for (const u of groupUnits(live)) buckets[sectionOf(u.all, flags)].push(u);
+    for (const u of statusUnits) {
+      const key = sectionOf(u.all, flags);
+      if (key === 'snoozed' || !folderOf(u.key)) buckets[key].push(u);
+    }
     buckets.archived = archivedUnits;
     buckets.snoozed.sort((a, b) => wakeOf(a) - wakeOf(b));
     return SECTIONS.map((x) => ({ ...x, units: buckets[x.key] })).filter((x) => x.units.length);
@@ -214,10 +256,12 @@
     if (!x.window || openSections[x.key]) return x.units;
     return x.units.slice(0, Math.max(x.window, cur + 1));
   }
-  const railUnits = $derived(byStatus ? sections.filter((x) => x.key !== 'archived').flatMap((x) => x.units) : activeUnits);
+  const railUnits = $derived([
+    ...folderList.flatMap((f) => f.units),
+    ...(byStatus ? sections.filter((x) => x.key !== 'archived').flatMap((x) => x.units) : shown),
+  ]);
 
-  function popoverPosInSidebar(el, width) {
-    const r = el.getBoundingClientRect();
+  function popoverPosInSidebar(el, width, r = el.getBoundingClientRect()) {
     const box = el.closest('.ssb').getBoundingClientRect();
     const right = Math.max(4, Math.min(box.right - r.right, box.width - width - 4));
     return box.bottom - r.bottom < 280 ? { bottom: box.bottom - r.top + 4, right } : { top: r.bottom - box.top + 4, right };
@@ -229,6 +273,31 @@
     e.stopPropagation();
     snoozeMenu = snoozeMenu?.id === s.id ? null : { id: s.id, ...popoverPosInSidebar(e.currentTarget, 170), presets: snoozePresets() };
   }
+  let folderMenu = $state(null);
+  function openFolderMenu(e, s) {
+    e.stopPropagation();
+    folderMenu = folderMenu?.id === s.id ? null : { id: s.id, ...popoverPosInSidebar(e.currentTarget, 170) };
+  }
+  // Right-click: on a session the folders it can go into, elsewhere only « New folder… ».
+  function openSidebarMenu(e) {
+    if (e.target.closest('input, .ssb-menu')) return;
+    e.preventDefault();
+    const at = { top: e.clientY, bottom: e.clientY, right: e.clientX + 170 };
+    folderMenu = { id: e.target.closest('[data-session]')?.dataset.session ?? null, ...popoverPosInSidebar(e.currentTarget, 170, at) };
+  }
+  function pickFolder(folder) {
+    if (folder === undefined) naming = { id: null, sessionId: folderMenu.id };
+    else moveToFolder(folderMenu.id, folder);
+    folderMenu = null;
+  }
+  $effect(() => {
+    if (!folderMenu) return;
+    const away = (e) => { if (!(e.target instanceof Element) || !e.target.closest('.ssb-folder')) folderMenu = null; };
+    const esc = (e) => { if (e.key === 'Escape') folderMenu = null; };
+    window.addEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', esc); };
+  });
   function pickSnooze(until) {
     if (until) snoozeSessionUntil(snoozeMenu.id, until); else wakeSession(snoozeMenu.id);
     snoozeMenu = null;
@@ -258,7 +327,10 @@
   // Every live row in list order, folded sections and the window included: archiving the open
   // session opens the one listed below it (toggleArchive). Snoozed and archived rows are left out.
   const listOrder = $derived(
-    (byStatus ? listed.flatMap((x) => x.units) : projectGroups(activeUnits).flatMap((g) => g.items))
+    [
+      ...folderList.flatMap((f) => f.units),
+      ...(byStatus ? listed.flatMap((x) => x.units) : projectGroups(activeUnits.filter((u) => !folderOf(u.key))).flatMap((g) => g.items)),
+    ]
       .flatMap((u) => u.all.map((s) => s.id)),
   );
   onMount(() => provideSessionOrder(() => listOrder));
@@ -326,7 +398,8 @@
 </script>
 
 {#if ui.sideMenuOpen}
-  <aside class="ssb" style="width:{ui.sidebarWidth}px;min-width:{ui.sidebarWidth}px">
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <aside oncontextmenu={openSidebarMenu} class="ssb" style="width:{ui.sidebarWidth}px;min-width:{ui.sidebarWidth}px">
     <div class="ssb-head">
       <div class="ssb-tabs">
         {#if byStatus}
@@ -399,6 +472,9 @@
                 onclick={(e) => { sortPos = popoverPosInSidebar(e.currentTarget, 220); sortOpen = !sortOpen; }}><Icon name="sort" size={14} /></button>
         {#if sortOpen}
           <div class="ssb-menu" role="menu" aria-label="View options" style={placeStyle(sortPos)}>
+            <button class="ssb-mi" role="menuitem" onclick={() => { sortOpen = false; naming = { id: null }; }}>
+              <span class="ssb-mi-check"><Icon name="folder" size={12} tint={false} /></span><span class="ssb-mi-txt">New folder…</span>
+            </button>
             <div class="ssb-mh">Group</div>
             {#each LAYOUTS as l (l.key)}
               <button class="ssb-mi" class:on={layout === l.key} role="menuitemradio"
@@ -421,7 +497,39 @@
       <button class="ssb-icon" title="Collapse sidebar (⌘/Ctrl+B)" aria-label="Collapse sidebar"
               onclick={() => (ui.sideMenuOpen = false)}><Icon name="arrow-left" size={14} /></button>
     </div>
-    <div class="ssb-list" onscroll={() => (snoozeMenu = null)}>
+    <div class="ssb-list" onscroll={() => { snoozeMenu = null; folderMenu = null; }}>
+      {#if naming && !naming.id}
+        <div class="ssb-ghead">
+          <div class="ssb-group">
+            <Icon name="folder" size={13} />
+            <input class="ssb-fname" placeholder="Folder name" aria-label="Folder name" use:focusOnMount
+                   onkeydown={nameKey} onblur={(e) => saveName(e.currentTarget.value)} />
+          </div>
+        </div>
+      {/if}
+      {#each folderList as f (f.id)}
+        {@const folded = folderCollapsed(f)}
+        <div class="ssb-ghead ssb-fhead" use:dropFolder={f.id}>
+          {#if naming?.id === f.id}
+            <div class="ssb-group">
+              <Icon name="folder" size={13} />
+              <input class="ssb-fname" value={f.name} aria-label="Folder name" use:focusOnMount
+                     onkeydown={nameKey} onblur={(e) => saveName(e.currentTarget.value)} />
+            </div>
+          {:else}
+            <button class="ssb-group" class:collapsed={folded} onclick={() => toggleFolder(f)}>
+              <span class="ssb-chev"><Icon name="chevron-right" size={12} /></span><Icon name={folded ? 'folder' : 'folder-open'} size={13} /><span class="ssb-gname">{f.name}</span>
+              {#if folderDot(f)}<span class="state-dot d-{folderDot(f)}"></span>{/if}<span class="ssb-gn">{f.units.length}</span>
+            </button>
+            <span class="ssb-facts">
+              <a class="ssb-act" href={'/new?folder=' + encodeURIComponent(f.id)} title="New session in this folder" aria-label="New session in {f.name}"><Icon name="plus" size={13} /></a>
+              <button class="ssb-act" title="Rename folder" aria-label="Rename folder" onclick={() => (naming = { id: f.id })}><Icon name="pencil" size={13} /></button>
+              <button class="ssb-act" title="Delete folder" aria-label="Delete folder" onclick={() => confirmDelete(f)}><Icon name="trash" size={13} /></button>
+            </span>
+          {/if}
+        </div>
+        <div class="ssb-fbody">{#each folderItems(f) as u (u.key)}{@render unit(u)}{/each}</div>
+      {/each}
       {#if byStatus}
         {#each listed as x (x.key)}
           <button class="ssb-group ssb-sec" class:collapsed={sectionCollapsed(x)} onclick={() => toggleSection(x)}>
@@ -429,7 +537,7 @@
           </button>
           {@render sectionBody(x)}
         {/each}
-        {#if !listed.length}<div class="ssb-empty">No sessions.</div>{/if}
+        {#if !listed.length && !folderList.length}<div class="ssb-empty">No sessions.</div>{/if}
       {:else}
       {#each groups as g (g.key)}
         {#if g.label}
@@ -459,13 +567,15 @@
           <Icon name="chevron-down" size={12} /> show less
         </button>
       {/if}
-      {#if !shown.length}
+      {#if !shown.length && !folderList.length}
         <div class="ssb-empty">{tab === 'archived' ? 'No archived sessions.' : 'No sessions.'}</div>
       {/if}
       {/if}
       {#if dnd.id && isGrouped(dnd.id)}
         <!-- shown only while a grouped session is being dragged: drop here to take it out -->
         <div class="ssb-detach" use:dropDetach><Icon name="unarchive" size={14} /> Drop here to detach from its group</div>
+      {:else if dnd.id && folderOf(dnd.id)}
+        <div class="ssb-detach" use:dropFolder={null}><Icon name="unarchive" size={14} /> Drop here to take out of the folder</div>
       {/if}
     </div>
     {#if byStatus && docked.length}
@@ -484,6 +594,24 @@
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="ssb-resize" onpointerdown={startResize} title="Drag to resize"></div>
+    {#if folderMenu}
+      <div class="ssb-menu ssb-folder ssb-snooze-menu" role="menu" aria-label="Move to folder" style={placeStyle(folderMenu)}>
+        {#each folderMenu.id ? ui.folders : [] as f (f.id)}
+          {@const on = folderOf(folderMenu.id) === f.id}
+          <button class="ssb-mi" class:on role="menuitem" onclick={() => pickFolder(f.id)}>
+            <span class="ssb-mi-check">{#if on}<Icon name="check" size={12} tint={false} />{/if}</span><span class="ssb-mi-txt">{f.name}</span>
+          </button>
+        {/each}
+        <button class="ssb-mi" role="menuitem" onclick={() => pickFolder(undefined)}>
+          <span class="ssb-mi-check"><Icon name="plus" size={12} tint={false} /></span><span class="ssb-mi-txt">New folder…</span>
+        </button>
+        {#if folderMenu.id && folderOf(folderMenu.id)}
+          <button class="ssb-mi" role="menuitem" onclick={() => pickFolder(null)}>
+            <span class="ssb-mi-check"><Icon name="close" size={12} tint={false} /></span><span class="ssb-mi-txt">Remove from folder</span>
+          </button>
+        {/if}
+      </div>
+    {/if}
     {#if snoozeMenu}
       <div class="ssb-menu ssb-snooze ssb-snooze-menu" role="menu" aria-label="Snooze" style={placeStyle(snoozeMenu)}>
         {#if snoozeUntil(snoozeMenu.id) > nowMs}
@@ -551,7 +679,7 @@
   {@const sch = nextSchedule(s)}
   <div class="ssb-row" class:cur={s.id === currentId} class:dim={wake || (unit ? !unitHas(unit, isActive) : !isActive(s))}
        class:child={depth > 0} class:ghead={!!unit} style:--depth={depth || null}
-       role="button" tabindex="0" onclick={() => open(s)}
+       role="button" tabindex="0" data-session={s.id} onclick={() => open(s)}
        use:dragSession={s.id} use:dropSession={s.id}
        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(s); } }}>
     <div class="ssb-line">
@@ -585,6 +713,8 @@
       <span class="ssb-acts">
         <button class="ssb-act" title="Move to group…" aria-label="Move to group"
                 onclick={(e) => { e.stopPropagation(); openModal('groupPicker', { mode: 'move', sessionId: s.id }); }}><Icon name="sessions" size={13} /></button>
+        <button class="ssb-act ssb-folder" title="Move to folder…" aria-label="Move to folder" aria-haspopup="menu"
+                onclick={(e) => openFolderMenu(e, s)}><Icon name="folder" size={13} /></button>
         <button class="ssb-act" title="Edit tags" aria-label="Edit tags"
                 onclick={(e) => { e.stopPropagation(); openModal('editTags', { sessionId: s.id }); }}><Icon name="tag" size={13} /></button>
         <button class="ssb-act" class:on={isPinned(s.id)} title={isPinned(s.id) ? 'Unpin' : 'Pin'} aria-label="Pin"
@@ -727,6 +857,15 @@
   .ssb-ghead:hover .ssb-gplus, .ssb-gplus:focus-visible { opacity: 1; }
   .ssb-gplus:hover { background: var(--accent-soft); color: var(--accent); }
   @media (hover: none) { .ssb-gplus { opacity: 1; } .ssb-group { padding-right: var(--space-34); } }
+
+  .ssb-facts { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: none; gap: var(--space-2); background: var(--bg2); }
+  .ssb-fhead:hover .ssb-facts, .ssb-fhead:focus-within .ssb-facts { display: inline-flex; }
+  .ssb-fhead:global(.drop-over) { box-shadow: inset 0 0 0 2px var(--accent); }
+  @media (hover: none) { .ssb-facts { display: inline-flex; } }
+  .ssb-fname { flex: 1; min-width: 0; background: var(--input); border: 1px solid var(--accent); border-radius: var(--radius-6); color: var(--text); font: inherit; padding: 0 var(--space-6); }
+  /* `grid-column`: the Datadog scheme lays the list out as a grid. */
+  .ssb-fbody { grid-column: 1 / -1; padding-left: var(--space-10); }
+  a.ssb-act { text-decoration: none; }
 
   .ssb-row {
     position: relative; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3);

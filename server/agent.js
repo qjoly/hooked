@@ -41,7 +41,7 @@ import { extensionPlugins, emitTurnEnd, emitInterrupt, extensionCommand } from '
 import { toolSignature, trackToolResult } from '../src/lib/loopGuard.js';
 import { buildToolCatalog } from './llmTools.js';
 import { contextFromUsage, compactDue } from '../src/lib/promptCache.js';
-import { joinGroup, setSessionMeta, isIncognitoSession } from './sessionMeta.js';
+import { joinGroup, moveToFolder, setSessionMeta, isIncognitoSession } from './sessionMeta.js';
 import { createWorktree, removeWorktree, restoreWorktree, attachWorktreeSession, autoNameBranch } from './worktrees.js';
 
 function err400(msg) { const e = new Error(msg); e.code = 400; return e; }
@@ -1108,7 +1108,7 @@ async function claudeToolCatalog(st) {
 function launchSession(opts, cb) {
   // The tools a session gets are decided at its launch: wait for the extensions still loading.
   if (extensionsBooting()) return extensionsReady().then(() => launchSession(opts, cb), () => launchSession(opts, cb));
-  const { resumeId, cwd, prompt, model, effort, worktree, permissionMode, autoApprove, parentKey, groupWith, group, incognito, ephemeral } = opts;
+  const { resumeId, cwd, prompt, model, effort, worktree, permissionMode, autoApprove, parentKey, groupWith, group, folder, incognito, ephemeral } = opts;
   let profileArg = opts.profile;
   let dir = cwd && typeof cwd === 'string' ? cwd : null;
   let id = null;
@@ -1321,6 +1321,7 @@ function launchSession(opts, cb) {
     // is still resolved in that case: incognito is inherited either way.
     const parentId = !id && (sessionIdForLaunchKey(parentKey) || (typeof groupWith === 'string' && groupWith));
     if (parentId && parentId !== finalSt.id && group !== false) { try { joinGroup(finalSt.id, parentId); } catch (_) {} }
+    else if (!id && typeof folder === 'string' && folder) { try { moveToFolder(finalSt.id, folder); } catch (_) {} }
     // Incognito: asked for by the dashboard (the mode was on at launch), or inherited from the
     // session that spawned this one — a sub-session of a demo belongs to the demo, and without
     // the flag it would simply vanish from a dashboard filtering on it.

@@ -148,6 +148,8 @@ export const getSessionMeta = () => jget('/api/session-meta');
 export const saveSessionMeta = (id, patch) => jpost('/api/session-meta', { id, ...patch });
 // Session groups: op = 'join' ({ target }) | 'leave' | 'mother' | 'rename' ({ name }).
 export const groupOp = (op, id, extra = {}) => jpost('/api/session-meta', { op, id, ...extra });
+export const getFolders = () => jget('/api/folders');
+export const folderOp = (op, extra) => jpost('/api/folders', { op, ...extra });
 // MCP servers of a project (health-checked list, scope, diagnostics) + the OAuth actions.
 // `cwd` selects the project: project- and local-scope servers are per-directory.
 // `profile`: the account of a connection profile (its own servers and connectors, plus the servers

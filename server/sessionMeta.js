@@ -3,7 +3,7 @@
  * across browsers — the data model behind the redesign's decision queue (PR #74). Previously
  * this state lived per-browser in localStorage ('hooked.ui'.archived + 'hooked.snooze').
  * Shape: { [sessionId]: { archived?: true, snoozeUntil?: epochMs, groupOf?: id, groupParent?: id,
- * groupAt?: epochMs, groupName?: string, incognito?: true, sideQuests?: { [toolUseId]: state } } }. The server always re-normalizes:
+ * groupAt?: epochMs, groupName?: string, folder?: id, incognito?: true, sideQuests?: { [toolUseId]: state } } }. The server always re-normalizes:
  * expired snoozes are pruned, empty entries dropped — the file only keeps meaningful facts, and
  * this layer is the source of truth.
  *
@@ -14,6 +14,7 @@
  * flattened on read, cycles dropped), so clients that only know `groupOf` see a flat group.
  * Groups nest without a depth limit through `groupParent`: a child's direct parent, set only when
  * it is another member of the group (absent = child of the mother).
+ * Sidebar folders (folders.js) hold whole groups: only the mother carries `folder`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -54,6 +55,7 @@ function cleanEntry(raw, now) {
     if (typeof o.groupParent === 'string' && o.groupParent) out.groupParent = o.groupParent;
   }
   if (typeof o.groupName === 'string' && o.groupName.trim()) out.groupName = o.groupName.trim().slice(0, MAX_GROUP_NAME);
+  if (typeof o.folder === 'string' && o.folder) out.folder = o.folder;
   const quests = cleanSideQuests(o.sideQuests);
   if (quests) out.sideQuests = quests;
   return Object.keys(out).length ? out : null;
@@ -240,6 +242,7 @@ function joinGroup(id, targetId) {
   e.groupParent = targetId;
   e.groupAt = now;
   delete e.groupName;
+  delete e.folder;
   return writeSessionMeta(map);
 }
 
@@ -250,6 +253,8 @@ function leaveGroup(id) {
   const map = readSessionMeta();
   const e = map[id];
   if (e && e.groupOf) {
+    const folder = map[e.groupOf]?.folder;
+    if (folder) e.folder = folder;
     carryDescendants(map, id, id, Date.now());
     delete e.groupOf; delete e.groupAt; delete e.groupParent;
     return writeSessionMeta(map);
@@ -260,6 +265,7 @@ function leaveGroup(id) {
   const h = entryOf(map, heir);
   delete h.groupOf; delete h.groupAt; delete h.groupParent;
   if (e && e.groupName) { h.groupName = e.groupName; delete e.groupName; }
+  if (e && e.folder) h.folder = e.folder;
   for (const k of kids) if (k !== heir) map[k].groupOf = heir;
   return writeSessionMeta(map);
 }
@@ -281,6 +287,7 @@ function setGroupMother(id) {
   delete e.groupOf; delete e.groupAt; delete e.groupParent;
   const o = entryOf(map, old);
   if (o.groupName) { e.groupName = o.groupName; delete o.groupName; }
+  if (o.folder) { e.folder = o.folder; delete o.folder; }
   o.groupOf = id;
   o.groupAt = first - 1;
   return writeSessionMeta(map);
@@ -297,7 +304,25 @@ function renameGroup(id, name) {
   return writeSessionMeta(map);
 }
 
+// Puts `id`'s group in a folder, or takes it out (null). A child leaves its group first.
+function moveToFolder(id, folderId) {
+  checkId(id);
+  if (readSessionMeta()[id]?.groupOf) leaveGroup(id);
+  const map = readSessionMeta();
+  const e = entryOf(map, id);
+  if (folderId) e.folder = folderId;
+  else delete e.folder;
+  return writeSessionMeta(map);
+}
+
+function clearFolder(folderId) {
+  const map = readSessionMeta();
+  for (const e of Object.values(map)) if (e.folder === folderId) delete e.folder;
+  return writeSessionMeta(map);
+}
+
 export {
   SESSION_META_FILE, readSessionMeta, writeSessionMeta, setSessionMeta, onSessionArchived, isIncognitoSession,
   groupMotherOf, groupInfo, joinGroup, leaveGroup, setGroupMother, renameGroup,
+  moveToFolder, clearFolder,
 };

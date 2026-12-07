@@ -11,10 +11,11 @@ import path from 'node:path';
 const TMP = path.join(os.tmpdir(), 'hooked-session-meta-test-' + process.pid);
 process.env.HOOKED_DATA_DIR = TMP;
 
-let readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo;
+let readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder, readFolders, createFolder, deleteFolder;
 beforeAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
-  ({ readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo } = await import('../server/sessionMeta.js'));
+  ({ readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder } = await import('../server/sessionMeta.js'));
+  ({ readFolders, createFolder, deleteFolder } = await import('../server/folders.js'));
 });
 
 const inOneHour = () => Date.now() + 3600_000;
@@ -265,5 +266,45 @@ describe('nested session groups', () => {
     expect(map.p1.groupParent).toBeUndefined();
     expect([map.p2.groupParent, map.p3.groupParent].filter(Boolean).length).toBe(1);
     expect(map.p4.groupParent).toBeUndefined();
+  });
+});
+
+describe('folders', () => {
+  const folderOf = (id) => readSessionMeta()[id]?.folder;
+  beforeAll(() => writeSessionMeta({}));
+
+  it('files a group on its mother, which hands it over with the lead', () => {
+    joinGroup('kid', 'mum');
+    moveToFolder('mum', 'f1');
+    setGroupMother('kid');
+    expect(folderOf('kid')).toBe('f1');
+    expect(folderOf('mum')).toBeUndefined();
+    leaveGroup('kid');
+    expect(folderOf('mum')).toBe('f1');
+    expect(folderOf('kid')).toBe('f1');
+  });
+
+  it('takes a child out of its group when it is filed on its own', () => {
+    writeSessionMeta({});
+    joinGroup('kid', 'mum');
+    moveToFolder('kid', 'f2');
+    expect(groupMotherOf('kid')).toBe('kid');
+    expect(folderOf('kid')).toBe('f2');
+  });
+
+  it('follows the target when a filed session joins another group', () => {
+    writeSessionMeta({});
+    moveToFolder('a', 'f1');
+    joinGroup('a', 'b');
+    expect(folderOf('a')).toBeUndefined();
+  });
+
+  it('releases the sessions of a deleted folder', () => {
+    writeSessionMeta({});
+    const id = createFolder('  Infra ').at(-1).id;
+    expect(readFolders()).toEqual([{ id, name: 'Infra' }]);
+    moveToFolder('a', id);
+    expect(deleteFolder(id)).toEqual([]);
+    expect(folderOf('a')).toBeUndefined();
   });
 });
