@@ -1289,13 +1289,13 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         .partition(|x| !s.is_archived(x));
     let by_status = s.by_status();
     let live = s.sidebar_live();
-    let gone = s.sorted(
-        archived
-            .iter()
-            .copied()
-            .filter(|x| s.passes_filters(x))
-            .collect(),
-    );
+    // Archived lists by recency alone: pins and pending decisions mean nothing there.
+    let mut gone: Vec<&Session> = archived
+        .iter()
+        .copied()
+        .filter(|x| s.passes_filters(x))
+        .collect();
+    gone.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
     let sections = if by_status {
         s.status_sections(&live, &gone)
     } else {

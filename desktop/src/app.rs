@@ -1606,13 +1606,15 @@ pub fn composer_changed(&mut self) {
         );
     }
 
+    /// A pinned session is never archived, even when its group was: the pin keeps it in view.
     pub fn is_archived(&self, s: &Session) -> bool {
-        self.meta.get(&s.id).is_some_and(|m| m.archived)
+        !self.is_pinned(&s.id)
+            && (self.meta.get(&s.id).is_some_and(|m| m.archived)
             || fmt::finished_and_cold(
                 &s.state,
                 s.last_seen_ts.as_deref().or(s.last_activity.as_deref()),
                 self.now,
-            )
+            ))
     }
 
     pub fn waiting(&self) -> Vec<&Session> {
@@ -2501,6 +2503,10 @@ pub fn composer_changed(&mut self) {
             && self.selected.as_ref().is_some_and(|x| ids.contains(x));
         // Read before archiving: the archive moves the open row out of the list.
         let order = leave_open.then(|| self.sidebar_order());
+        // A pin keeps a session out of Archived, so archiving the pinned row itself drops its pin.
+        if !archived && self.is_pinned(id) {
+            self.toggle_pin(id);
+        }
         for m in ids.iter().filter(|m| *m != id) {
             if self.meta.get(m.as_str()).is_some_and(|x| x.archived) == archived {
                 self.archive_one(m);

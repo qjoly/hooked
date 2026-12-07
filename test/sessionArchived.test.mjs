@@ -7,7 +7,7 @@
  * l'avait jamais archivée. Une session qui vient de finir doit rester là où on la cherche.
  */
 import { describe, it, expect } from 'vitest';
-import { isFinishedAndCold, COLD_MS } from '../src/lib/format.js';
+import { isFinishedAndCold, isEffectivelyArchived, COLD_MS } from '../src/lib/format.js';
 
 const NOW = Date.parse('2026-08-31T12:00:00Z');
 const at = (msAgo) => new Date(NOW - msAgo).toISOString();
@@ -41,5 +41,25 @@ describe('isFinishedAndCold', () => {
   it('handles a missing session', () => {
     expect(isFinishedAndCold(null, NOW)).toBe(false);
     expect(isFinishedAndCold(undefined, NOW)).toBe(false);
+  });
+});
+
+describe('isEffectivelyArchived', () => {
+  const cold = { state: 'ended', lastActivity: at(COLD_MS * 2) };
+  const fresh = { state: 'idle', lastActivity: at(5000) };
+
+  it('archives an explicit flag or a cold finished session', () => {
+    expect(isEffectivelyArchived(fresh, { archived: true }, NOW)).toBe(true);
+    expect(isEffectivelyArchived(cold, {}, NOW)).toBe(true);
+    expect(isEffectivelyArchived(fresh, {}, NOW)).toBe(false);
+  });
+
+  it('never archives a pinned session, even with the archived flag', () => {
+    expect(isEffectivelyArchived(cold, { pinned: true }, NOW)).toBe(false);
+    expect(isEffectivelyArchived(fresh, { archived: true, pinned: true }, NOW)).toBe(false);
+  });
+
+  it('handles a missing session', () => {
+    expect(isEffectivelyArchived(null, { archived: true }, NOW)).toBe(false);
   });
 });

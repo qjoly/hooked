@@ -117,7 +117,9 @@
     return data.sessions.filter((s) => passesAge(s, now));
   });
   const active = $derived(activePool.filter(matchesFilters).sort(byActivity));
-  const archived = $derived(archivedPool.filter(matchesFilters).sort(byActivity));
+  // Archived lists by recency alone: pins, decisions and activity mean nothing there.
+  const byRecent = (a, b) => String(b.lastActivity || '').localeCompare(String(a.lastActivity || ''));
+  const archived = $derived(archivedPool.filter(matchesFilters).sort(byRecent));
   // Counted before filtering, so picking one tag or repo doesn't hide the others; picked values
   // stay listed so they can be unpicked.
   const filterPool = $derived(byStatus ? statusPool : tab === 'archived' ? archivedPool : activePool);
