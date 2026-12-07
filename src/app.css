@@ -2128,6 +2128,9 @@ code.path { color: var(--muted); font-size: var(--t-micro); word-break: break-al
 /* One line on a wide card: chips shrink and ellipsize. A narrow one wraps instead. */
 .composer-bar > * { min-width: 0; }
 @container (max-width: 640px) { .composer-bar { flex-wrap: wrap; } }
+/* The account a session runs on is never cut short: the bar wraps instead. */
+.composer-bar:has(.ns-chip-sub) { flex-wrap: wrap; }
+.composer-bar:has(.ns-chip-sub) .composer-actions { margin-left: auto; }
 .composer-bar :is(.reply-mic, .reply-attach) { width: 34px; height: 34px; border-radius: var(--radius-pill); background: var(--bg3); }
 .composer-bar .reply-send {
   height: 34px; padding: 0 var(--space-8) 0 var(--space-16); border-radius: var(--radius-pill); font-size: var(--t-ui);

@@ -24,6 +24,12 @@ pub enum Picker {
         id: String,
         edit: TextEdit,
     },
+    /// Names a new folder (`id` none), `session` going into it, or renames one.
+    Folder {
+        id: Option<String>,
+        session: Option<String>,
+        edit: TextEdit,
+    },
     Trash {
         items: Option<Vec<serde_json::Value>>,
         busy: Option<String>,
@@ -102,6 +108,89 @@ impl Hooked {
 
     pub fn group_of(&self, id: &str) -> Option<&str> {
         self.meta.get(id).and_then(|m| m.group_of.as_deref())
+    }
+
+    /// The folder holding `id`'s group.
+    pub fn folder_of(&self, id: &str) -> Option<&str> {
+        let lead = self.group_of(id).unwrap_or(id);
+        let folder = self.meta.get(lead)?.folder.as_deref()?;
+        self.folders.iter().any(|f| f.id == folder).then_some(folder)
+    }
+
+    /// The folders above the sidebar's list, with their groups among `live`. By status, a snoozed
+    /// group stays in Snoozed. An empty folder stays listed, except while filtering, and in
+    /// incognito where its name could leak.
+    pub fn folder_units<'a>(&self, live: &[&'a Session]) -> Vec<(api::Folder, Vec<Unit<'a>>)> {
+        let filtering = self.incognito
+            || !self.tag_filter.is_empty()
+            || !self.repo_filter.is_empty()
+            || self.provider_filter.is_some();
+        self.folders
+            .iter()
+            .map(|f| {
+                let units: Vec<Unit<'a>> = self
+                    .units(live)
+                    .into_iter()
+                    .filter(|u| self.folder_of(&u.mother.id) == Some(f.id.as_str()))
+                    .filter(|u| !self.by_status() || !self.all_snoozed(u))
+                    .collect();
+                (f.clone(), units)
+            })
+            .filter(|(_, units)| !units.is_empty() || !filtering)
+            .collect()
+    }
+
+    fn all_snoozed(&self, u: &Unit) -> bool {
+        std::iter::once(u.mother)
+            .chain(u.children.iter().copied())
+            .filter(|x| !self.is_archived(x))
+            .all(|x| self.snoozed_until(&x.id).is_some())
+    }
+
+    pub fn open_folder_name(&mut self, id: Option<String>, session: Option<String>) {
+        let name = self
+            .folders
+            .iter()
+            .find(|f| Some(&f.id) == id.as_ref())
+            .map(|f| f.name.clone())
+            .unwrap_or_default();
+        let mut edit = TextEdit::new(name);
+        edit.focused = true;
+        self.popup = None;
+        self.picker = Some(Picker::Folder { id, session, edit });
+    }
+
+    pub fn save_folder(&mut self) {
+        let Some(Picker::Folder { id, session, edit }) = self.picker.take() else {
+            return;
+        };
+        let name = edit.text.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let body = match &id {
+            Some(id) => json!({ "op": "rename", "id": id, "name": name }),
+            None => json!({ "op": "create", "name": name }),
+        };
+        self.folder_op(body, session);
+    }
+
+    /// `session` goes into the folder just created.
+    pub fn folder_op(&mut self, body: serde_json::Value, session: Option<String>) {
+        self.picker = None;
+        self.spawn(
+            move || api::folder_op(body),
+            move |s, r, _| match r {
+                Ok(folders) => {
+                    if let (Some(id), Some(made)) = (session, folders.last()) {
+                        s.group_op("folder", id, json!({ "folder": made.id }));
+                    }
+                    s.folders = folders;
+                    s.refresh_sessions();
+                }
+                Err(e) => s.flash(format!("✗ Folder: {e}"), true),
+            },
+        );
     }
 
     pub fn group_members(&self, mother: &str) -> Vec<String> {
@@ -194,20 +283,30 @@ impl Hooked {
     /// open session opens the one listed below it. Snoozed rows are left out.
     pub fn sidebar_order(&self) -> Vec<String> {
         let live = self.sidebar_live();
-        let units: Vec<Unit> = if self.by_status() {
+        let mut units: Vec<Unit> = self
+            .folder_units(&live)
+            .into_iter()
+            .flat_map(|(_, units)| units)
+            .collect();
+        let loose: Vec<&Session> = live
+            .iter()
+            .copied()
+            .filter(|x| self.folder_of(&x.id).is_none())
+            .collect();
+        units.extend::<Vec<Unit>>(if self.by_status() {
             self.status_sections(&live, &[])
                 .into_iter()
                 .filter(|(x, _)| !x.docked())
                 .flat_map(|(_, units)| units)
                 .collect()
         } else if self.layout == "project" {
-            self.project_groups(&live)
+            self.project_groups(&loose)
                 .iter()
                 .flat_map(|(_, rows)| self.units(rows))
                 .collect()
         } else {
-            self.units(&live)
-        };
+            self.units(&loose)
+        });
         units
             .iter()
             .flat_map(|u| std::iter::once(u.mother).chain(u.children.iter().copied()))
@@ -418,6 +517,7 @@ impl Hooked {
                             "join" => "✓ Moved to the group",
                             "leave" => "✓ Left the group",
                             "rename" => "✓ Group renamed",
+                            "folder" => "✓ Moved",
                             _ => "✓ Done",
                         },
                         false,

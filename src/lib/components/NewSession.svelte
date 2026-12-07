@@ -253,7 +253,8 @@
   const modeOpts = $derived((optsFor === provider ? opts?.modes || [] : []).map((m) => [m.id, m.label && m.label !== m.id ? m.label : modeMeta(m.id).label]));
   // The chip shows the short name ("Normal" of "Normal — ask before command"), the menu the full one.
   const modeText = $derived(String(modeOpts.find(([v]) => v === mode)?.[1] || modeMeta(mode).label).split(/\s+[—–-]\s+/)[0]);
-  const profileLabel = $derived(hasProfiles && profileId ? profiles.find((p) => p.id === profileId)?.label || '' : '');
+  // Named whenever there is a choice of account, the main one included.
+  const profileLabel = $derived(hasProfiles && profiles.length > 1 ? profiles.find((p) => (profileId ? p.id === profileId : p.implicit))?.label || '' : '');
   const bareId = (id) => (String(id).includes('/') ? String(id).slice(String(id).indexOf('/') + 1) : id);
   const modelText = $derived.by(() => {
     const m = model ? shortModel(bareId(model)) : 'agent default';
@@ -277,6 +278,8 @@
   const worktreeSpec = $derived(worktree ? { base: wtBase.trim() || undefined, branch: wtBranch.trim() || undefined } : false);
   // `?group=<id>` (a group's « + ») : the new session joins that group.
   const groupWith = $derived(page.url.searchParams.get('group') || null);
+  // `?folder=<id>` (a sidebar folder's « + »).
+  const folder = $derived(ui.folders.find((f) => f.id === page.url.searchParams.get('folder')) || null);
   // `/new?prompt=…` fills the composer once (incident.io's "Investigate in a session"…); the
   // project and the provider are still picked here before sending.
   let prefilled = false;
@@ -466,11 +469,14 @@
     <button class="pane-back" onclick={() => goto('/')} title="Back"><Icon name="arrow-left" /></button>
     <h1 class="ns-title">New session</h1>
 
+    {#if folder}
+      <div class="ns-group"><Icon name="folder" size={14} /> Goes into the folder <b>{folder.name}</b></div>
+    {/if}
     {#if groupWith}
       <div class="ns-group"><Icon name="sessions" size={14} /> Joins the group <b>{groupName(groupWith)}</b></div>
     {/if}
 
-    <Composer bind:this={composer} newSession project={cwd} profile={hasProfiles ? profileId || 'default' : ''} {model} effort={compatible ? '' : effort} {mode} {provider} worktree={worktreeSpec} {ephemeral} {onLaunched} {groupWith} {toolbar} {below} />
+    <Composer bind:this={composer} newSession project={cwd} profile={hasProfiles ? profileId || 'default' : ''} {model} effort={compatible ? '' : effort} {mode} {provider} worktree={worktreeSpec} {ephemeral} {onLaunched} {groupWith} folder={folder?.id} {toolbar} {below} />
 
     <div class="ns-target">
       {#if projPath}<span class="mono" title={projPath}>{projPath}</span>{/if}

@@ -5,7 +5,7 @@
 import { loadExtensions } from './extensions.svelte.js';
 import { floating } from './floating.svelte.js';
 import { reloadUserTheme } from './theme.svelte.js';
-import { getSessionsFull, connectSSE, getSettings, saveSettings as apiSaveSettings, getTags, saveTags, replaceTags, suggestTags, getSessionMeta, saveSessionMeta, groupOp, kill, getAccount, getProviders } from './api.js';
+import { getSessionsFull, connectSSE, getSettings, saveSettings as apiSaveSettings, getTags, saveTags, replaceTags, suggestTags, getSessionMeta, saveSessionMeta, groupOp, getFolders, folderOp, kill, getAccount, getProviders } from './api.js';
 import { setProviderList } from './providers.js';
 import { NOTIFY_KINDS, notifyKeyFor, countsForBadge } from './notify.js';
 import { isEffectivelyArchived } from './format.js';
@@ -30,7 +30,8 @@ export const ui = $state({
   pinned: persisted.pinned ?? [],       // [sessionId] → sessions épinglées, remontées en tête de sidebar
   names: persisted.names ?? {},         // { [sessionId]: titre custom } → renommage local (comme les pins)
   tags: {},                             // { [sessionId]: [tag] } → miroir réactif du store serveur (tags.json), chargé au démarrage
-  meta: {},                             // { [sessionId]: { archived?, snoozeUntil?, groupOf?, groupAt?, groupName? } } → miroir réactif du store serveur (session-meta.json)
+  meta: {},                             // { [sessionId]: { archived?, snoozeUntil?, groupOf?, groupAt?, groupName?, folder? } } → miroir réactif du store serveur (session-meta.json)
+  folders: [],                          // [{ id, name }] → sidebar folders (folders.json)
   focus: persisted.focus ?? false,      // mode focus : discussion plein écran (header global + sidebar repliés)
   splitCompact: false,                  // (transitoire) split trop étroit → masque les menus latéraux
   toolsOpen: false,                     // (transitoire, off au chargement) déplie l'input/result de tous les outils
@@ -233,6 +234,28 @@ export const joinGroup = (id, targetId) => (id && targetId && id !== targetId ? 
 export const leaveGroup = (id) => applyGroupOp('leave', id);
 export const setGroupMother = (id) => applyGroupOp('mother', id);
 export const renameGroup = (id, name) => applyGroupOp('rename', id, { name });
+
+// ─── Sidebar folders (cf. server/folders.js) ─────────────────────────────────────────────────
+// A folder holds whole groups; a deleted folder's id may linger in the meta of another client.
+export function folderOf(id) {
+  const f = ui.meta[groupMotherOf(id)]?.folder;
+  return ui.folders.some((x) => x.id === f) ? f : null;
+}
+export const moveToFolder = (id, folder) => applyGroupOp('folder', id, { folder });
+function applyFolderOp(op, extra) {
+  return folderOp(op, extra).then((res) => {
+    if (!res.ok) return null;
+    ui.folders = res.data.folders;
+    ui.meta = res.data.meta;
+    return res.data.folders;
+  }).catch(() => null);
+}
+export const createFolder = (name) => applyFolderOp('create', { name }).then((list) => list?.at(-1)?.id ?? null);
+export const renameFolder = (id, name) => applyFolderOp('rename', { id, name });
+export const deleteFolder = (id) => applyFolderOp('delete', { id });
+export async function loadFolders() {
+  try { ui.folders = (await getFolders()).folders || []; } catch (_) {}
+}
 
 // snooze a session's decision card for N hours (Deck). Cleared by passing 0/negative hours.
 export function snoozeSession(id, hours = 1) {
@@ -645,7 +668,7 @@ export async function loadSessions() {
     data.sessions = sessions;
     // (and once more a bit later: the join lands when the launch reports its id, which can trail
     // the session's first appearance in the list).
-    if (fresh) { loadSessionMeta(); setTimeout(loadSessionMeta, 3000); }
+    if (fresh) { loadFolders(); loadSessionMeta(); setTimeout(loadSessionMeta, 3000); }
     // Deliberately the VISIBLE list: in incognito mode a desktop popup carrying the title of a
     // hidden session is exactly what the mode exists to prevent.
     checkNotifications(data.sessions);
@@ -743,6 +766,7 @@ export function startLive() {
   loadExtensions();
   loadTags();
   loadSessionMeta();
+  loadFolders();
   loadAccount();
   appVersion().then((v) => { loadedVersion = v; }); // version de référence (au chargement)
   connectSSE({

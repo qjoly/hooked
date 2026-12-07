@@ -673,6 +673,22 @@ pub struct Meta {
     pub group_at: Option<Value>,
     pub group_name: Option<String>,
     pub snooze_until: Option<f64>,
+    pub folder: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+}
+
+pub fn folders() -> Result<Vec<Folder>, String> {
+    decode(get("/api/folders")?.get("folders").cloned().unwrap_or(json!([])))
+}
+
+/// `create`, `rename` or `delete`; answers the folders left.
+pub fn folder_op(body: Value) -> Result<Vec<Folder>, String> {
+    decode(post("/api/folders", body)?["folders"].clone())
 }
 
 pub fn session_meta() -> Result<std::collections::HashMap<String, Meta>, String> {
@@ -1476,6 +1492,9 @@ pub struct Launch {
     /// Joins the group of this session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_with: Option<String>,
+    /// The sidebar folder the session goes into.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 pub fn set_side_quest(id: &str, key: &str, state: &str) -> Result<(), String> {

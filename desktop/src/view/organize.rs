@@ -3,6 +3,7 @@ use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
 use super::{Shadows, dot, modal_scrim};
 use crate::app::Hooked;
+use crate::icons;
 use crate::organize::{Picker, parse_tags};
 
 fn modal(k: &Kit, key: &str, title: &str, body: El) -> El {
@@ -246,6 +247,57 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
                         ),
                 );
             modal(k, "rename-modal", "Rename the group", body)
+        }
+        Some(Picker::Folder { id, edit, .. }) => {
+            let mut buttons = row().w_full().gap(8.0).justify_end();
+            if let Some(id) = id.clone() {
+                buttons = buttons
+                    .child(
+                        Button::new("Delete folder")
+                            .icon(&icons::TRASH)
+                            .variant(ButtonVariant::GhostMuted)
+                            .help("Its sessions are kept, outside any folder")
+                            .on_press(move |s: &mut Hooked| {
+                                s.folder_op(serde_json::json!({ "op": "delete", "id": id }), None)
+                            })
+                            .build(k)
+                            .key("fn-delete"),
+                    )
+                    .child(el().grow(1.0));
+            }
+            let buttons = buttons
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(|s: &mut Hooked| s.picker = None)
+                        .build(k)
+                        .key("fn-cancel"),
+                )
+                .child(
+                    Button::new(if id.is_some() { "Rename" } else { "Create" })
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(|s: &mut Hooked| s.save_folder())
+                        .build(k)
+                        .key("fn-save"),
+                );
+            let body = col()
+                .w_full()
+                .gap(10.0)
+                .child(
+                    TextInput::new(edit)
+                        .placeholder("Folder name")
+                        .width(None)
+                        .on_edit(|s: &mut Hooked| match s.picker.as_mut() {
+                            Some(Picker::Folder { edit, .. }) => edit,
+                            _ => unreachable!("folder name closed while editing"),
+                        })
+                        .on_submit(|s: &mut Hooked, _| s.save_folder())
+                        .build(k)
+                        .key("folder-name"),
+                )
+                .child(buttons);
+            let title = if id.is_some() { "Folder" } else { "New folder" };
+            modal(k, "folder-modal", title, body)
         }
     }
 }

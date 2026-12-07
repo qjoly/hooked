@@ -1122,6 +1122,11 @@ fn drag_ghost(s: &Hooked, k: &Kit, d: &crate::dnd::Dnd) -> El {
             format!("Group with {name}")
         }
         Some(crate::dnd::Drop::Detach(_)) => "Take out of its group".to_string(),
+        Some(crate::dnd::Drop::Folder(Some(f))) => {
+            let name = s.folders.iter().find(|x| x.id == *f).map(|x| x.name.as_str());
+            format!("Move to {}", name.unwrap_or_default())
+        }
+        Some(crate::dnd::Drop::Folder(None)) => "Take out of its folder".to_string(),
         None => "Drop on a session to group them".to_string(),
     };
     col()
@@ -1214,6 +1219,106 @@ fn section_body(
     out
 }
 
+/// A sidebar folder: its header, a drop target with its rows, and the open session when folded.
+fn folder_section(
+    s: &Hooked,
+    folder: &crate::api::Folder,
+    units: &[crate::organize::Unit<'_>],
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> El {
+    let toggle = format!("folder:{}", folder.id);
+    let folded = s.collapsed.contains(&toggle);
+    let members: Vec<&Session> = units
+        .iter()
+        .flat_map(|u| std::iter::once(u.mother).chain(u.children.iter().copied()))
+        .collect();
+    let action = |icon: &'static rune::Icon, label: &str, key: String, f: Box<dyn Fn(&mut Hooked)>| {
+        IconButton::new(icon)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label(label.to_string())
+            .help(label.to_string())
+            .on_press(move |s: &mut Hooked| f(s))
+            .build(k)
+            .key(key)
+    };
+    let (new_in, rename) = (folder.id.clone(), folder.id.clone());
+    let mut head = row()
+        .key("folder-head")
+        .w_full()
+        .h(28.0)
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .radius(k.radius.md)
+        .cursor(Cursor::Pointer)
+        .child(glyph(
+            if folded { &icons::CHEVRON_RIGHT } else { &icons::CHEVRON_DOWN },
+            12.0,
+            k.c.icon_faint,
+        ))
+        .child(glyph(&icons::FOLDER, 13.0, k.c.icon_muted))
+        .child(
+            text(folder.name.clone())
+                .font(k.ty.text_small_medium)
+                .color(k.c.text_base)
+                .truncate()
+                .shrink(),
+        )
+        .child(
+            text(units.len().to_string())
+                .font(k.ty.text_xsmall_medium)
+                .color(k.c.text_faint),
+        )
+        .child(el().grow(1.0));
+    if !members.is_empty() {
+        let face = group_face(&members);
+        head = head.child(if face.needs_you() {
+            dot(k, "waiting", 7.0)
+        } else {
+            dot(k, &face.state, 6.0)
+        });
+    }
+    let head = k
+        .interactive(
+            head.child(action(
+                &icons::PLUS,
+                "New session in this folder",
+                format!("folder-new-{}", folder.id),
+                Box::new(move |s| {
+                    s.go_new(None);
+                    s.new_folder = Some(new_in.clone());
+                }),
+            ))
+            .child(action(
+                &icons::PENCIL,
+                "Rename or delete the folder",
+                format!("folder-edit-{}", folder.id),
+                Box::new(move |s| s.open_folder_name(Some(rename.clone()), None)),
+            )),
+        )
+        .role("button")
+        .label(folder.name.clone())
+        .expanded(!folded)
+        .on_press(move |s: &mut Hooked| {
+            if !s.collapsed.remove(&toggle) {
+                s.collapsed.insert(toggle.clone());
+            }
+        });
+    let mut body = col().w_full().gap(2.0).child(head);
+    for u in units {
+        let open = std::iter::once(u.mother)
+            .chain(u.children.iter().copied())
+            .any(|x| s.selected.as_deref() == Some(x.id.as_str()));
+        if !folded || open {
+            body = body.children(unit_rows(s, u, k, layer));
+        }
+    }
+    s.drop_target(k, format!("dir:{}", folder.id), body)
+        .key(format!("folder-{}", folder.id))
+}
+
 fn section_dock(
     s: &Hooked,
     sec: Section,
@@ -1301,12 +1406,21 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
     } else {
         Vec::new()
     };
+    let folders = if by_status || !s.show_archived {
+        s.folder_units(&live)
+    } else {
+        Vec::new()
+    };
     let live_units: usize = sections
         .iter()
         .filter(|(x, _)| !x.docked())
         .map(|(_, u)| u.len())
+        .chain(folders.iter().map(|(_, u)| u.len()))
         .sum();
     let mut shown = if s.show_archived { gone } else { live };
+    if !s.show_archived {
+        shown.retain(|x| s.folder_of(&x.id).is_none());
+    }
     const WINDOW: usize = 40;
     let total = shown.len();
     if !s.older_open && total > WINDOW {
@@ -1457,6 +1571,12 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         .open(sort_open)
         .min_width(240.0)
         .on_close(|s: &mut Hooked| s.popup = None)
+        .item(
+            MenuItem::new("New folder…")
+                .icon(&icons::FOLDER)
+                .on_select(|s: &mut Hooked| s.open_folder_name(None, None)),
+        )
+        .separator()
         .group_label("Group");
     for (key, label, hint) in [
         (
@@ -1512,6 +1632,9 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         .header_padding(10.0, 6.0)
         .row_gap(2.0)
         .header(head);
+    for (folder, units) in &folders {
+        sb = sb.child(folder_section(s, folder, units, k, layer));
+    }
     if by_status {
         for (sec, units) in sections.iter().filter(|(x, _)| !x.docked()) {
             let sec = *sec;
@@ -1534,7 +1657,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 sb = sb.child(r);
             }
         }
-        if !sections.iter().any(|(x, _)| !x.docked()) {
+        if !sections.iter().any(|(x, _)| !x.docked()) && folders.is_empty() {
             sb = sb.child(
                 text("No sessions.")
                     .font(k.ty.ui)
@@ -1545,7 +1668,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         for (sec, units) in sections.iter().filter(|(x, _)| x.docked()) {
             sb = sb.footer(section_dock(s, *sec, units, k, layer));
         }
-    } else if shown.is_empty() {
+    } else if shown.is_empty() && folders.is_empty() {
         sb = sb.child(
             text(if s.show_archived {
                 "No archived sessions."
@@ -1620,7 +1743,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("ssb-older"),
         );
     }
-    if let Some(zone) = detach_zone(s, k) {
+    if let Some(zone) = detach_zone(s, k).or_else(|| unfile_zone(s, k)) {
         sb = sb.footer(zone);
     }
     let menu_anchor = row_menu(s, k, layer);
@@ -1661,8 +1784,19 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
 /// during that drag: no other spot in the sidebar takes the drop, unlike the fleet's repo headers.
 fn detach_zone(s: &Hooked, k: &Kit) -> Option<El> {
     s.group_of(&s.dnd.as_ref()?.id)?;
-    let zone = row()
-        .key("ssb-detach")
+    let zone = drop_zone(k, "ssb-detach", "Drop here to detach from its group");
+    Some(s.drop_target(k, crate::dnd::DETACH_ZONE.to_string(), zone))
+}
+
+fn unfile_zone(s: &Hooked, k: &Kit) -> Option<El> {
+    s.folder_of(&s.dnd.as_ref()?.id)?;
+    let zone = drop_zone(k, "ssb-unfile", "Drop here to take out of the folder");
+    Some(s.drop_target(k, crate::dnd::UNFILE_ZONE.to_string(), zone))
+}
+
+fn drop_zone(k: &Kit, key: &'static str, label: &'static str) -> El {
+    row()
+        .key(key)
         .w_full()
         .h(40.0)
         .gap(6.0)
@@ -1672,11 +1806,10 @@ fn detach_zone(s: &Hooked, k: &Kit) -> Option<El> {
         .border_dash(4.0, 3.0)
         .child(glyph(&icons::UNARCHIVE, 14.0, k.c.icon_muted))
         .child(
-            text("Drop here to detach from its group")
+            text(label)
                 .font(k.ty.text_small_medium)
                 .color(k.c.text_muted),
-        );
-    Some(s.drop_target(k, crate::dnd::DETACH_ZONE.to_string(), zone))
+        )
 }
 
 /// The right-click menu of a sidebar row, at the click.
@@ -1754,7 +1887,31 @@ fn row_menu(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                     .on_select(i(|s, id| s.open_rename_group(id.to_string()))),
             );
     }
+    let folder = s.folder_of(&id);
+    m = m.separator().group_label("Folder");
+    for f in &s.folders {
+        let (sid, fid) = (id.clone(), f.id.clone());
+        m = m.item(
+            MenuItem::new(f.name.clone())
+                .checked(folder == Some(f.id.as_str()))
+                .on_select(move |s: &mut Hooked| {
+                    s.row_menu = None;
+                    s.group_op("folder", sid.clone(), serde_json::json!({ "folder": fid }))
+                }),
+        );
+    }
+    m = m.item(
+        MenuItem::new("New folder…")
+            .icon(&icons::FOLDER)
+            .on_select(i(|s, id| s.open_folder_name(None, Some(id.to_string())))),
+    );
+    if folder.is_some() {
+        m = m.item(MenuItem::new("Remove from folder").on_select(i(|s, id| {
+            s.group_op("folder", id.to_string(), serde_json::json!({ "folder": null }))
+        })));
+    }
     m = m
+        .separator()
         .item(
             MenuItem::new(if incognito {
                 "Remove from incognito"

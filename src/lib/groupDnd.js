@@ -1,10 +1,10 @@
-// Drag-and-drop of sessions into and out of groups (sidebar rows, fleet cards, group tabs). Three
+// Drag-and-drop of sessions into and out of groups (sidebar rows, fleet cards, group tabs).
 // Svelte actions sharing one private MIME type: `use:dragSession={id}` on anything that represents
 // a session, `use:dropSession={targetId}` on anything a session can be dropped onto — the dragged
 // session then nests under the target, sub-sessions included — and `use:dropDetach` on a zone that takes a session OUT
-// of its group. While hovering, the target gets the `drop-over` class. `dnd.id` mirrors the drag
-// so panels can reveal their detach zone only while a grouped session is in flight.
-import { ui, joinGroup, leaveGroup, isGrouped, dnd } from './state.svelte.js';
+// of its group. `use:dropFolder={folderId}` files it in a sidebar folder (null takes it out). While
+// hovering, the target gets the `drop-over` class. `dnd.id` mirrors the drag so panels can reveal their detach zone only while a grouped session is in flight.
+import { ui, joinGroup, leaveGroup, isGrouped, folderOf, moveToFolder, dnd } from './state.svelte.js';
 
 const MIME = 'application/x-hooked-session';
 let dragging = null; // id being dragged — dataTransfer is unreadable during dragover
@@ -71,6 +71,12 @@ function dropTarget(node, ok, act) {
 export function dropSession(node, target) {
   let cur = target;
   const off = dropTarget(node, () => accepts(cur), (id) => joinGroup(id, cur));
+  return { update(next) { cur = next; }, destroy: off };
+}
+
+export function dropFolder(node, folder) {
+  let cur = folder;
+  const off = dropTarget(node, () => !!dragging && folderOf(dragging) !== cur, (id) => moveToFolder(id, cur));
   return { update(next) { cur = next; }, destroy: off };
 }
 

@@ -8,6 +8,7 @@ export * from './providers.js';
 export * from './settings.js';
 export * from './tags.js';
 export * from './sessionMeta.js';
+export * from './folders.js';
 export * from './util.js';
 export * from './git.js';
 export * from './gitOps.js';
