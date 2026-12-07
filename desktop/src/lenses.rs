@@ -167,21 +167,6 @@ pub struct McpEditor {
     pub error: Option<String>,
 }
 
-/// New-side lines rewritten by hand, in the editor opened under them in the diff.
-pub struct LineEdit {
-    /// The file of the diff and the new-side lines the editor rewrites.
-    pub range: LineRange,
-    /// The `(file, opIndex)` section it was opened on, as `draft_at`.
-    pub at: (String, String),
-    /// What those lines held when the editor opened: the server writes only while they still do.
-    pub expected: String,
-    pub edit: TextEdit,
-    /// What Tab inserts: the file's own indentation step (`indent_unit`).
-    pub indent: String,
-    pub saving: bool,
-    pub error: Option<String>,
-}
-
 pub struct LensData {
     pub review_source: ReviewSource,
     pub diff: DiffState,
@@ -243,7 +228,9 @@ pub struct LensData {
     /// comes back open at the next launch.
     pub folded: std::collections::HashSet<String>,
     pub draft: Option<(LineRange, TextEdit)>,
-    pub line_edit: Option<LineEdit>,
+    /// The file edited right in the diff, and files left with a save still to make.
+    pub in_place: Option<crate::diff_edit::InPlace>,
+    pub in_place_closing: Vec<crate::diff_edit::InPlace>,
     /// The `(file, opIndex)` section the comment being written was started on.
     pub draft_at: Option<(String, String)>,
     pub replies: HashMap<String, TextEdit>,
@@ -324,7 +311,8 @@ impl Default for LensData {
             flash: None,
             folded: Default::default(),
             draft: None,
-            line_edit: None,
+            in_place: None,
+            in_place_closing: Vec::new(),
             replies: HashMap::new(),
             editing: None,
             threads_open: false,
@@ -394,6 +382,10 @@ impl LensData {
                     && a.text(Side::Old) == b.text(Side::Old)
                     && a.text(Side::New) == b.text(Side::New)
             });
+        // A file edited in place shows what is typed: the diff waits until editing ends.
+        if !same && self.diff.editing().is_some() {
+            return false;
+        }
         if !same {
             self.diff.set_files(s.files);
             // The definition card is placed by section index, which no longer means the same.
@@ -657,75 +649,6 @@ pub struct Placed {
 impl Placed {
     pub fn label(&self) -> String {
         range_label(self.side == Side::Old, self.start.into(), self.end.into())
-    }
-}
-
-/// What Tab inserts in a file: a tab when the file indents with tabs, else its smallest space
-/// indent (one-space indents are JSDoc continuations, not a unit), else two spaces. The web's
-/// `indentUnit`.
-pub fn indent_unit<'a>(lines: impl IntoIterator<Item = &'a str>) -> String {
-    let (mut tabs, mut spaces, mut unit) = (0, 0, 0);
-    for l in lines {
-        if l.starts_with('\t') {
-            tabs += 1;
-            continue;
-        }
-        let n = l.len() - l.trim_start().len();
-        if n >= 2 && !l.trim().is_empty() {
-            spaces += 1;
-            if unit == 0 || n < unit {
-                unit = n;
-            }
-        }
-    }
-    if tabs > spaces {
-        "\t".into()
-    } else {
-        " ".repeat(if unit == 0 { 2 } else { unit })
-    }
-}
-
-/// Return in the line editor: a new line that starts at the indentation of the one it breaks.
-/// A Rune text area submits on a bare Return, as a chat composer does; code wants the break.
-pub fn break_line(edit: &mut TextEdit) {
-    let (a, _) = edit.range();
-    let from = edit.line_range(edit.line_of_byte(a)).start;
-    let indent: String = edit.text[from..a]
-        .chars()
-        .take_while(|c| matches!(c, ' ' | '\t'))
-        .collect();
-    edit.insert(&format!("\n{indent}"));
-}
-
-/// The new-side lines a selection covers. Unified mode numbers a context line on both sides, so
-/// one selected from its old number maps to its new one; a deleted line has none, and a
-/// selection ending on one cannot be edited.
-pub fn new_side_lines(f: &FileDiff, sel: LineRange) -> Option<(u32, u32)> {
-    let to_new = |at: LineRef| {
-        if at.side == Side::New {
-            return Some(at.line);
-        }
-        f.hunks
-            .iter()
-            .flat_map(|h| h.lines.iter())
-            .find(|l| l.number(Side::Old) == Some(at.line))
-            .and_then(|l| l.number(Side::New))
-    };
-    let (a, b) = (to_new(sel.start)?, to_new(sel.end)?);
-    Some((a.min(b), a.max(b)))
-}
-
-/// The server's refusal as the editor shows it.
-/// The server's 409: the lines no longer hold what the editor was opened on.
-fn is_conflict(err: &str) -> bool {
-    err.contains("changed on disk")
-}
-
-fn edit_error(err: &str) -> String {
-    if is_conflict(err) {
-        "These lines changed on disk since the diff was read. Copy your text, then cancel and edit them again.".into()
-    } else {
-        format!("Could not write the file: {err}")
     }
 }
 
@@ -2264,13 +2187,6 @@ impl Hooked {
             };
             notes.push(Annotation::new(file, end, "draft"));
         }
-        // Lines being edited follow their section the same way.
-        if let Some(e) = ld.line_edit.as_mut()
-            && let Some(file) = ld.anchors.iter().position(|a| *a == e.at)
-        {
-            e.range.file = file;
-            notes.push(Annotation::new(file, e.range.end, "line-edit"));
-        }
         if let Some(d) = ld.def.as_ref() {
             notes.push(Annotation::new(d.file, LineRef::new(d.side, d.line), "def"));
         }
@@ -2346,121 +2262,6 @@ impl Hooked {
             self.lens_data.review_source,
             ReviewSource::Tree | ReviewSource::Worktree
         )
-    }
-
-    /// Opens the editor on the lines selected in file `file` of the diff.
-    pub fn start_line_edit(&mut self, file: usize) {
-        if self
-            .lens_data
-            .line_edit
-            .as_ref()
-            .is_some_and(|e| e.edit.text != e.expected)
-        {
-            self.flash("Save or cancel the lines being edited first", true);
-            return;
-        }
-        let ld = &self.lens_data;
-        let (Some(f), Some(at)) = (ld.diff.files().get(file), ld.anchors.get(file).cloned()) else {
-            return;
-        };
-        let lines = ld
-            .diff
-            .selection()
-            .filter(|sel| sel.file == file)
-            .and_then(|sel| new_side_lines(f, sel));
-        let Some((a, b)) = lines else {
-            self.flash(
-                "Select the lines to edit first: click a line number of the new side, shift-click or drag for several",
-                true,
-            );
-            return;
-        };
-        let expected = snippet_of(f, Side::New, a, b);
-        let indent = match f.text(Side::New) {
-            Some(text) => indent_unit(side_lines(text)),
-            None => indent_unit(
-                f.hunks
-                    .iter()
-                    .flat_map(|h| h.lines.iter())
-                    .filter(|l| l.number(Side::New).is_some())
-                    .map(|l| l.text.as_str()),
-            ),
-        };
-        let mut edit = TextEdit::new(expected.clone());
-        edit.focused = true;
-        self.lens_data.line_edit = Some(LineEdit {
-            range: LineRange {
-                file,
-                start: LineRef::new(Side::New, a),
-                end: LineRef::new(Side::New, b),
-            },
-            at,
-            expected,
-            edit,
-            indent,
-            saving: false,
-            error: None,
-        });
-        self.annotate();
-    }
-
-    pub fn cancel_line_edit(&mut self) {
-        self.lens_data.line_edit = None;
-        self.annotate();
-    }
-
-    pub fn save_line_edit(&mut self) {
-        let Some(id) = self.selected.clone() else {
-            return;
-        };
-        let ld = &mut self.lens_data;
-        let Some(e) = ld.line_edit.as_mut() else {
-            return;
-        };
-        if e.saving {
-            return;
-        }
-        if e.edit.text == e.expected {
-            self.cancel_line_edit();
-            return;
-        }
-        // The section it was opened on, not whatever sits at that place in the list now.
-        if ld.anchors.get(e.range.file) != Some(&e.at) {
-            e.error = Some("This file is no longer in the diff".into());
-            return;
-        }
-        e.saving = true;
-        e.error = None;
-        let body = json!({
-            "id": id,
-            "file": e.at.0,
-            "start": e.range.start.line,
-            "end": e.range.end.line,
-            "expected": e.expected,
-            "text": e.edit.text,
-        });
-        self.spawn(
-            move || api::post("/api/session/file-edit", body),
-            |s, r, _| match r {
-                Ok(_) => {
-                    s.lens_data.line_edit = None;
-                    s.flash("✓ Saved to the file", false);
-                    // A file edited by hand is no op of the session: nothing else reads it again.
-                    s.reload_review();
-                    s.annotate();
-                }
-                Err(err) => {
-                    if let Some(e) = s.lens_data.line_edit.as_mut() {
-                        e.saving = false;
-                        e.error = Some(edit_error(&err));
-                    }
-                    // Show what the lines hold now, so editing them again starts from there.
-                    if is_conflict(&err) {
-                        s.reload_review();
-                    }
-                }
-            },
-        );
     }
 
     fn review_op(&mut self, body: Value) {
@@ -2910,17 +2711,16 @@ impl Hooked {
 
     pub fn set_review_source(&mut self, src: ReviewSource) {
         if self.lens_data.review_source != src {
+            self.close_in_place();
             let ld = &mut self.lens_data;
             ld.review_source = src;
             ld.diff_sig = None;
             ld.diff_error = None;
             ld.no_vcs = false;
             ld.tree_truncated = false;
-            // A comment being written, lines being edited and an open definition belong to the
-            // diff being left.
+            // A comment being written and an open definition belong to the diff being left.
             ld.draft = None;
             ld.draft_at = None;
-            ld.line_edit = None;
             ld.def = None;
             ld.show(Sections::default());
             ld.file_repos.clear();
@@ -3768,62 +3568,5 @@ mod prompt_tests {
         };
         assert_eq!(draft_label(&range(4, 4)), "Comment on −L4");
         assert_eq!(draft_label(&range(9, 6)), "Comment on −L6–9 · 4 lines");
-    }
-}
-
-#[cfg(test)]
-mod line_edit_tests {
-    use super::*;
-
-    fn sel(a: LineRef, b: LineRef) -> LineRange {
-        LineRange {
-            file: 0,
-            start: a,
-            end: b,
-        }
-    }
-
-    #[test]
-    fn a_selection_maps_to_the_new_side() {
-        // one · −two +2 · three · +four
-        let f = FileDiff::from_texts("a.txt", "one\ntwo\nthree\n", "one\n2\nthree\nfour\n");
-        let new = |n| LineRef::new(Side::New, n);
-        let old = |n| LineRef::new(Side::Old, n);
-        assert_eq!(new_side_lines(&f, sel(new(4), new(2))), Some((2, 4)));
-        // a context line picked by its old number, as unified mode may give it
-        assert_eq!(new_side_lines(&f, sel(old(3), new(2))), Some((2, 3)));
-        // a deleted line has no new number
-        assert_eq!(new_side_lines(&f, sel(old(2), old(2))), None);
-    }
-
-    #[test]
-    fn tab_indents_in_the_files_own_style() {
-        assert_eq!(indent_unit(["fn a() {", "    x", "        y", "}"]), "    ");
-        assert_eq!(indent_unit(["a", "\tb", "\t\tc", "  d"]), "\t");
-        // one-space indents are JSDoc continuations, not a unit
-        assert_eq!(indent_unit(["/**", " * doc", " */"]), "  ");
-    }
-
-    #[test]
-    fn return_keeps_the_indentation_of_the_line_it_breaks() {
-        let mut e = TextEdit::new("  if (a) {\n    b();".to_string());
-        e.set_caret("  if (a) {".len());
-        break_line(&mut e);
-        assert_eq!(e.text, "  if (a) {\n  \n    b();");
-        e.set_caret(e.text.len());
-        break_line(&mut e);
-        assert_eq!(e.text, "  if (a) {\n  \n    b();\n    ");
-    }
-
-    #[test]
-    fn a_conflict_reads_as_the_web_says_it() {
-        assert!(
-            edit_error("these lines changed on disk since the diff was read")
-                .starts_with("These lines changed on disk")
-        );
-        assert_eq!(
-            edit_error("binary file"),
-            "Could not write the file: binary file"
-        );
     }
 }
