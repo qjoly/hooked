@@ -88,6 +88,15 @@ describe('buildBrief / buildPrompt', () => {
     expect(prompt).toContain('Add the daily digest feature');
     expect(prompt).toContain('OPEN QUESTION');
   });
+
+  it('appends the custom instructions after the built-in rules, and nothing when empty', () => {
+    const sessions = mod.collectSessionsForDay('2026-07-22');
+    const plain = mod.buildPrompt('2026-07-22', sessions, false);
+    expect(mod.buildPrompt('2026-07-22', sessions, false, '   ')).toBe(plain);
+    const custom = mod.buildPrompt('2026-07-22', sessions, false, '  Write in French.  ');
+    expect(custom.startsWith(plain)).toBe(true);
+    expect(custom.endsWith('\nWrite in French.')).toBe(true);
+  });
 });
 
 describe('parseModelJson', () => {

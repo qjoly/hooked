@@ -20,6 +20,16 @@ const OWNERS = {
   autoTags: 'auto-tags', autoPrWatch: 'github', autoPrReviewTag: 'github', 'featureFlags.showPanels': 'panels',
 };
 
+// Sub-keys an extension added after the capture: dropped before comparing, so the fixture keeps
+// checking every key it knew, byte for byte, without being recaptured.
+const ADDED = { digest: ['instructions'] };
+const known = (k, v) => {
+  if (!ADDED[k] || !v || typeof v !== 'object') return v;
+  const out = { ...v };
+  for (const sub of ADDED[k]) delete out[sub];
+  return out;
+};
+
 let S;
 let schema;
 beforeAll(async () => {
@@ -34,13 +44,13 @@ describe('the same result as before the keys moved', () => {
   it('defaults', () => {
     fs.rmSync(S.SETTINGS_FILE, { force: true });
     const s = S.readSettings();
-    for (const [k, v] of Object.entries(BEFORE.defaults)) expect(s[k], k).toEqual(v);
+    for (const [k, v] of Object.entries(BEFORE.defaults)) expect(known(k, s[k]), k).toEqual(v);
   });
 
   it.each(BEFORE.cases.map((c, i) => [i, c]))('case %i', (_i, { input, output }) => {
     // The captured output ignored the switches; here every bundled extension is on.
     const s = S.sanitizeSettings({ ...input, extensions: {} });
-    for (const [k, v] of Object.entries(output)) expect(s[k], `${k} of ${JSON.stringify(input).slice(0, 200)}`).toEqual(v);
+    for (const [k, v] of Object.entries(output)) expect(known(k, s[k]), `${k} of ${JSON.stringify(input).slice(0, 200)}`).toEqual(v);
   });
 
   it('every moved key is declared by the extension that owns it', () => {

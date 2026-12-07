@@ -211,7 +211,11 @@ function buildBrief(date, sessions, truncated) {
   return lines.join('\n');
 }
 
-function buildPrompt(date, sessions, truncated) {
+// `instructions`: the user's own guidance (setting `digest.instructions`: language, focus, tone...).
+// It comes after the built-in rules so it can refine them, but the JSON shape stays fixed: the
+// digest is parsed from it.
+function buildPrompt(date, sessions, truncated, instructions = '') {
+  const extra = String(instructions || '').trim();
   const brief = buildBrief(date, sessions, truncated);
   return `${ctx.DIGEST_PROMPT_PREFIX} for ${date}, summarizing the work done across the Claude Code sessions below. Each session has a numeric label [N] and an id.
 
@@ -225,7 +229,10 @@ Respond with ONLY a JSON object (no markdown fence, no prose around it) of this 
   "blockers": ["anything explicitly blocked or awaiting a decision, or omit if none"]
 }
 statusKind guide: "shipped" = merged/deployed, nothing left; "in-review" = PR opened but not yet merged; "blocked" = waiting on an external decision, issue, or person; "question" = needs an answer from the user; "in-progress" = work continues, not blocked; "done" = finished with nothing outstanding.
-Keep it factual and grounded in the briefs above. Prefer specifics (file/feature/PR names) over generic phrasing. Include a perSession entry for every session id, always with both a status and a statusKind.`;
+Keep it factual and grounded in the briefs above. Prefer specifics (file/feature/PR names) over generic phrasing. Include a perSession entry for every session id, always with both a status and a statusKind.${extra ? `
+
+Additional instructions from the user (follow them, but keep the JSON shape and the statusKind values above):
+${extra}` : ''}`;
 }
 
 // The model's answer (a `claude -p` envelope reads too) → its JSON, or null.
@@ -307,7 +314,7 @@ async function generate(date) {
   const stub = process.env.HOOKED_DIGEST_STUB; // test hook: JSON string returned instead of calling the model
   const res = stub
     ? { parsed: JSON.parse(stub) }
-    : await runDigestModel(buildPrompt(date, sessions, truncated));
+    : await runDigestModel(buildPrompt(date, sessions, truncated, ctx.hookedSettings().digest?.instructions));
 
   if (res.parsed) {
     mergeLlm(sessions, res.parsed);
