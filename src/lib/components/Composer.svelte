@@ -376,7 +376,7 @@
     const full = formatAttachments(t, images.map((im) => im.path), files.map((f) => f.path));
     // A profile that is not the default has to name a model: without one the CLI would fall back to
     // its own default, a Claude name another server does not know.
-    if (newSession && profile && !model) { status = { text: '✗ no model to launch on this profile', cls: 'err' }; return; }
+    if (newSession && profile && profile !== 'default' && !model) { status = { text: '✗ no model to launch on this profile', cls: 'err' }; return; }
     busy = true;
     status = { text: newSession ? 'launching…' : 'sending…', cls: '' };
     const res = newSession

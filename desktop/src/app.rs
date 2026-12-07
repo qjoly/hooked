@@ -2938,6 +2938,8 @@ pub fn composer_changed(&mut self) {
             self.new_ephemeral && info.can("ephemeral"),
         );
         let provider = Some(self.new_provider.clone());
+        // The main account is named: left out, the service would pick the default account instead.
+        let profile = profile.or_else(|| info.is_claude().then(|| "default".to_string()));
         self.sending = true;
         self.spawn(
             move || {
