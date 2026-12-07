@@ -100,14 +100,19 @@ describe('favoriteProjects', () => {
 });
 
 describe('digest', () => {
-  it('defaults to { auto:true, hour:7, model:"" }', () => {
-    expect(readSettings().digest).toEqual({ auto: true, hour: 7, model: '' });
+  it('defaults to { auto:true, hour:7, model:"", instructions:"" }', () => {
+    expect(readSettings().digest).toEqual({ auto: true, hour: 7, model: '', instructions: '' });
   });
 
   it('persists auto/hour and a valid model alias', () => {
     const s = writeSettings({ digest: { auto: false, hour: 9, model: 'sonnet' } });
-    expect(s.digest).toEqual({ auto: false, hour: 9, model: 'sonnet' });
-    expect(readSettings().digest).toEqual({ auto: false, hour: 9, model: 'sonnet' });
+    expect(s.digest).toEqual({ auto: false, hour: 9, model: 'sonnet', instructions: '' });
+    expect(readSettings().digest).toEqual({ auto: false, hour: 9, model: 'sonnet', instructions: '' });
+  });
+
+  it('keeps custom instructions, trimmed and capped at 4000 characters', () => {
+    expect(writeSettings({ digest: { instructions: '  Write in French.\n' } }).digest.instructions).toBe('Write in French.');
+    expect(writeSettings({ digest: { instructions: 'x'.repeat(5000) } }).digest.instructions).toHaveLength(4000);
   });
 
   it('clamps an out-of-range hour and rejects an unknown model', () => {

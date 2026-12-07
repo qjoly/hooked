@@ -10,7 +10,10 @@ its status (shipped, in review, blocked…), plus highlights, blockers and the o
 - **The scheduler only runs in the service** (`ctx.service`): a bare `npm run live` never runs
   the model. It backfills yesterday at start, then fires daily at `digest.hour`. Switching the
   extension off stops it; manual generation from the page works whatever `digest.auto` says.
-- **Settings stay in `settings.json`** (`digest: { auto, hour, model }`), where the desktop and
+- **Custom instructions** (`digest.instructions`, up to 4000 characters) are appended to the prompt
+  after the built-in rules. They can change the language, focus or tone, never the JSON shape: the
+  digest is parsed from it. Empty adds nothing, so the prompt stays byte for byte the same.
+- **Settings stay in `settings.json`** (`digest: { auto, hour, model, instructions }`), where the desktop and
   Android apps edit them natively. The web edits them in this extension's settings section (shown whatever
   the providers: the digest runs on pi too).
 - **Data stays in `HOOKED_DIR/digests/<date>.json`**, as before the extension.
