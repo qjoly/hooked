@@ -771,7 +771,8 @@ fn unit_rows(s: &Hooked, u: &crate::organize::Unit<'_>, k: &Kit, layer: &mut Vec
     )];
     if !s.folded_groups.contains(&u.mother.id) {
         for c in &u.children {
-            out.push(session_row(s, c, k, 1, None, layer));
+            let depth = u.depth.get(&c.id).copied().unwrap_or(1);
+            out.push(session_row(s, c, k, depth, None, layer));
         }
     }
     out

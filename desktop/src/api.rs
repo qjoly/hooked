@@ -670,6 +670,7 @@ pub struct Meta {
     pub archived: bool,
     pub incognito: bool,
     pub group_of: Option<String>,
+    pub group_parent: Option<String>,
     pub group_at: Option<Value>,
     pub group_name: Option<String>,
     pub snooze_until: Option<f64>,

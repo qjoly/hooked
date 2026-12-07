@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use rune::TextEdit;
 use serde_json::json;
@@ -57,7 +57,10 @@ pub enum Picker {
 /// A sidebar entry: a session, and the sessions grouped under it when it leads a group.
 pub struct Unit<'a> {
     pub mother: &'a Session,
+    /// Depth-first: each child follows the member it nests under.
     pub children: Vec<&'a Session>,
+    /// Nesting level of each child, counting only the ancestors in the list.
+    pub depth: HashMap<String, u8>,
 }
 
 /// An agent's cut points are its own transcript's; forking the session at one would be wrong.
@@ -108,6 +111,31 @@ impl Hooked {
 
     pub fn group_of(&self, id: &str) -> Option<&str> {
         self.meta.get(id).and_then(|m| m.group_of.as_deref())
+    }
+
+    /// The member `id` nests under: its `groupParent`, else its mother.
+    pub fn parent_of(&self, id: &str) -> Option<&str> {
+        let m = self.meta.get(id)?;
+        m.group_parent.as_deref().or(m.group_of.as_deref())
+    }
+
+    /// Whether nesting `id` under `target` changes anything: not its parent already, and not
+    /// into its own sub-tree (the server refuses that cycle).
+    pub fn can_nest(&self, id: &str, target: &str) -> bool {
+        id != target && self.parent_of(id) != Some(target) && !self.is_under(target, id)
+    }
+
+    /// Whether `id` sits somewhere below `ancestor`.
+    pub fn is_under(&self, id: &str, ancestor: &str) -> bool {
+        let mut p = self.parent_of(id);
+        for _ in 0..self.meta.len() {
+            match p {
+                Some(x) if x == ancestor => return true,
+                Some(x) => p = self.parent_of(x),
+                None => return false,
+            }
+        }
+        false
     }
 
     /// The folder holding `id`'s group.
@@ -222,6 +250,7 @@ impl Hooked {
                 _ => out.push(Unit {
                     mother: s,
                     children: Vec::new(),
+                    depth: HashMap::new(),
                 }),
             }
         }
@@ -232,7 +261,52 @@ impl Hooked {
                 u.children.push(s);
             }
         }
+        for u in &mut out {
+            self.nest(u);
+        }
         out
+    }
+
+    /// Orders `u`'s children depth-first under the nearest ancestor present in the unit.
+    fn nest(&self, u: &mut Unit<'_>) {
+        if u.children.is_empty() {
+            return;
+        }
+        let mother = u.mother.id.as_str();
+        let present: std::collections::HashSet<&str> =
+            u.children.iter().map(|c| c.id.as_str()).collect();
+        let shown_parent = |id: &str| {
+            let mut p = self.parent_of(id);
+            for _ in 0..self.meta.len() {
+                match p {
+                    Some(x) if x == mother || present.contains(x) => return x.to_string(),
+                    Some(x) => p = self.parent_of(x),
+                    None => break,
+                }
+            }
+            mother.to_string()
+        };
+        let parents: Vec<String> = u.children.iter().map(|c| shown_parent(&c.id)).collect();
+        let mut ordered = Vec::with_capacity(u.children.len());
+        let mut depth = HashMap::new();
+        let mut stack: Vec<(usize, u8)> = Vec::new();
+        let push_kids = |stack: &mut Vec<(usize, u8)>, parent: &str, d: u8| {
+            stack.extend(
+                (0..parents.len())
+                    .rev()
+                    .filter(|&i| parents[i] == parent)
+                    .map(|i| (i, d)),
+            );
+        };
+        push_kids(&mut stack, mother, 1);
+        while let Some((i, d)) = stack.pop() {
+            let c = u.children[i];
+            depth.insert(c.id.clone(), d);
+            ordered.push(c);
+            push_kids(&mut stack, &c.id, d + 1);
+        }
+        u.children = ordered;
+        u.depth = depth;
     }
 
     /// Whether the sidebar's tag and repo filters keep `x`.
