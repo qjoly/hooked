@@ -40,6 +40,8 @@
   import { loadDraft, saveDraft } from '#lib/reviewDraft.js';
   import { threadInstructions, reviewRequestPrompt } from '#lib/reviewPrompt.js';
   import { getBinding, matchesEvent, formatKeys } from '#lib/shortcuts.js';
+  import { extensions } from '#lib/extensions.svelte.js';
+  import { reviewFilters, filterMatches } from '#lib/reviewFilters.js';
 
   let { s, id, onReview = null, canReview = true, active = false } = $props();
   // Nom de l'agent pilote de la session (labels provider-aware).
@@ -354,6 +356,28 @@
     : allChanges.filter((c) => [...fileTurns(c)].some((t) => selected.has(t)))
   );
 
+  // ── review filters ── toggles extensions add to the file rail (contributes.reviewFilter: Hide
+  // tests). A filter switched on takes its files out of `files`: the rail, J/K, the reviewed count
+  // and the totals. Threads, the batch sent and "Review with Claude" keep the whole diff (`changes`).
+  const filters = $derived(reviewFilters(extensions.list));
+  const hides = (f, file) => filterMatches(f, file, s?.project);
+  const hiding = $derived(filters.filter((f) => ui.reviewHidden[f.key]));
+  const files = $derived(hiding.length ? changes.filter((c) => !hiding.some((f) => hides(f, c.file))) : changes);
+  // A button only for the filters that have something to hide in this diff.
+  const railFilters = $derived(filters
+    .map((f) => ({ ...f, count: changes.filter((c) => hides(f, c.file)).length }))
+    .filter((f) => f.count));
+  const hiddenCount = $derived(changes.length - files.length);
+  // Switching a filter moves the open file's index: keep that file open, or land on the first one
+  // when it is the file being hidden.
+  function setHidden(key, on) {
+    const open = activeFile?.file;
+    const { [key]: _, ...rest } = ui.reviewHidden;
+    ui.reviewHidden = on ? { ...rest, [key]: true } : rest;
+    activeIdx = Math.max(0, files.findIndex((c) => c.file === open));
+  }
+  const reveal = (file) => { for (const f of hiding) if (hides(f, file)) setHidden(f.key, false); };
+
   // Diff sections for a file. VCS entries (working tree, branch) are single old→new edits of the
   // WHOLE file, keyed per scope so inline comments never collide across scopes on the same file.
   // Session sections honour the prompt filter:
@@ -397,7 +421,7 @@
   // +N/−M per file (summed across its displayed sections), and totals.
   const fileStats = $derived.by(() => {
     const m = new Map();
-    for (const c of changes) {
+    for (const c of files) {
       let adds = 0, dels = 0;
       if (!c.binary) for (const d of fileDiffs(c)) { const st = countStats(toSegments(d.oldStr, d.newStr)); adds += st.adds; dels += st.dels; }
       m.set(c.file, { adds, dels });
@@ -407,13 +431,13 @@
   const totals = $derived.by(() => {
     let adds = 0, dels = 0;
     for (const v of fileStats.values()) { adds += v.adds; dels += v.dels; }
-    return { adds, dels, files: changes.length };
+    return { adds, dels, files: files.length };
   });
 
   // active file (clamped to the visible list, which shrinks/grows with the scope and filter)
   let activeIdx = $state(0);
-  $effect(() => { changes.length; untrack(() => { if (activeIdx >= changes.length) activeIdx = Math.max(0, changes.length - 1); }); });
-  const activeFile = $derived(changes[activeIdx] || null);
+  $effect(() => { files.length; untrack(() => { if (activeIdx >= files.length) activeIdx = Math.max(0, files.length - 1); }); });
+  const activeFile = $derived(files[activeIdx] || null);
 
   // ── blame under the cursor ── which revision each side of the shown diff comes from, so
   // DiffView can ask "who wrote this line?" for the line under the pointer:
@@ -455,10 +479,10 @@
     const wasReviewed = isReviewed(activeFile.file);
     toggleReviewed(activeFile.file);
     if (wasReviewed) return;
-    const next = nextUnreviewed(changes, activeIdx, (c) => isReviewed(c.file));
+    const next = nextUnreviewed(files, activeIdx, (c) => isReviewed(c.file));
     if (next !== -1) activeIdx = next;
   }
-  const reviewedCount = $derived(changes.filter((c) => isReviewed(c.file)).length);
+  const reviewedCount = $derived(files.filter((c) => isReviewed(c.file)).length);
 
   // The pieces a file's on-screen diff is built from — same inputs as fileDiffs(), minus the
   // replay, so fingerprinting the whole rail stays cheap. Each scope keeps the shape its former
@@ -707,12 +731,13 @@
     if (!ctx) return false;
     await restoreContext(ctx);
     if (!sideBySideFits && isMarkdownName(t.file)) ui.shipRendered = false;
-    // `changes` is derived, so it already reflects the restored scope here
-    let i = changes.findIndex((c) => c.file === t.file);
+    reveal(t.file);
+    // `files` is derived, so it already reflects the restored scope here
+    let i = files.findIndex((c) => c.file === t.file);
     if (i < 0) {
       // The file left this diff (committed since, deleted, filtered out): the thread is surfaced
       // as `lost` at the head of the FIRST file — land there instead of reporting a miss.
-      if (!changes.length || !lostThreads.some((x) => x.id === t.id)) return false;
+      if (!files.length || !lostThreads.some((x) => x.id === t.id)) return false;
       activeIdx = 0;
       jumpTarget = { kind: 'thread', id: t.id, idx: 0 };
       return true;
@@ -720,9 +745,9 @@
     // Session sections are minted from the diff we currently HOLD, and a CAPPED file yields
     // different ones (one per raw op instead of the merged span). A thread anchored on the full
     // diff then matches no section — so load the full file and look again.
-    if (ctx.scope === 'session' && !isScoped(t) && !fileDiffs(changes[i]).some((d) => d.opIndex === t.opIndex)) {
+    if (ctx.scope === 'session' && !isScoped(t) && !fileDiffs(files[i]).some((d) => d.opIndex === t.opIndex)) {
       await loadFull(t.file);
-      i = changes.findIndex((c) => c.file === t.file);
+      i = files.findIndex((c) => c.file === t.file);
       if (i < 0) return false;
     }
     activeIdx = i;
@@ -880,9 +905,10 @@
   onDestroy(flushDraft);
 
   // ── landing back ── the file that was open and the scroll inside it. The file is found again
-  // by PATH once the restored scope's diff is in (its index may have moved) — one shot, then the
-  // user's own moves take over. The scroll goes back after that landing and every time the lens
-  // becomes active again: a hidden pane is `display: none`, which has no scroll position.
+  // by PATH once the restored scope's diff and the review filters are in (its index may have
+  // moved) — one shot, then the user's own moves take over. The scroll goes back after that
+  // landing and every time the lens becomes active again: a hidden pane is `display: none`, which
+  // has no scroll position.
   let pendingFile = $state(saved.file || null);
   let pendingScroll = saved.scroll || 0;
   let bodyEl = $state(null);
@@ -890,8 +916,8 @@
   function onBodyScroll() { if (active && bodyEl) bodyScroll = bodyEl.scrollTop; }
   function restoreScroll() { tick().then(() => { if (bodyEl && active) bodyEl.scrollTop = pendingScroll; }); }
   $effect(() => {
-    const list = changes, file = pendingFile;
-    if (!list.length || !file) return;
+    const list = files, file = pendingFile, filtersKnown = extensions.loaded;
+    if (!list.length || !file || !filtersKnown) return;
     untrack(() => {
       pendingFile = null;
       const i = list.findIndex((c) => c.file === file);
@@ -917,7 +943,7 @@
     if (!active || e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-    if (e.key === 'j' || e.key === 'J') { e.preventDefault(); activeIdx = Math.min(changes.length - 1, activeIdx + 1); }
+    if (e.key === 'j' || e.key === 'J') { e.preventDefault(); activeIdx = Math.min(files.length - 1, activeIdx + 1); }
     else if (e.key === 'k' || e.key === 'K') { e.preventDefault(); activeIdx = Math.max(0, activeIdx - 1); }
     else if (matchesEvent(reviewKeys, e)) {
       if (!activeFile) return;
@@ -1042,12 +1068,22 @@
     <aside class="ship-files">
       <div class="sf-head">
         <span class="sf-title">Files</span>
-        <span class="sf-rev">reviewed {reviewedCount}/{changes.length}</span>
+        <span class="sf-rev">reviewed {reviewedCount}/{files.length}</span>
       </div>
+      {#if railFilters.length}
+        <div class="sf-filters">
+          {#each railFilters as f (f.key)}
+            {@const on = !!ui.reviewHidden[f.key]}
+            <button class="sf-filter" class:on aria-pressed={on} title={f.title || f.label} onclick={() => setHidden(f.key, !on)}>
+              <Icon name="eye-off" size={11} /> {f.label} <span class="sf-filter-n">{f.count}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
       <div class="sf-list">
-        {#each changes as c, i (c.file)}
+        {#each files as c, i (c.file)}
           {@const st = fileStats.get(c.file) || { adds: 0, dels: 0 }}
-          {#if c.repo && changes[i - 1]?.repo?.root !== c.repo.root}
+          {#if c.repo && files[i - 1]?.repo?.root !== c.repo.root}
             <div class="sf-repo" title={c.repo.root}>
               <Icon name={(VCS_META[c.repo.kind] || vcsMeta).icon} size={11} />
               <span class="sf-repo-name">{c.repo.label}</span>
@@ -1064,12 +1100,15 @@
             </span>
           </button>
         {/each}
+        {#if !files.length}
+          <div class="sf-truncnote">All {changes.length} files are hidden by a filter.</div>
+        {/if}
         {#if (scope === 'tree' && vcs.truncated) || (scope === 'worktree' && wtd.truncated)}
           <div class="sf-truncnote">File limit reached — some repositories are truncated.</div>
         {/if}
       </div>
       <div class="sf-foot">
-        <div class="sf-prog"><i style="width:{changes.length ? Math.round((reviewedCount / changes.length) * 100) : 0}%"></i></div>
+        <div class="sf-prog"><i style="width:{files.length ? Math.round((reviewedCount / files.length) * 100) : 0}%"></i></div>
         <div class="sf-hint">J/K next file · {reviewKey} mark reviewed</div>
       </div>
     </aside>
@@ -1162,6 +1201,7 @@
       <div class="sp-card">
         <h4>This review</h4>
         <div class="sp-check"><span class="sp-ico"><Icon name="diff" size={14} /></span> {totals.files} file{totals.files > 1 ? 's' : ''} · <span class="sf-add">+{totals.adds}</span> <span class="sf-del">−{totals.dels}</span></div>
+        {#if hiddenCount}<div class="sp-check"><span class="sp-ico"><Icon name="eye-off" size={14} /></span> {hiddenCount} file{hiddenCount > 1 ? 's' : ''} hidden</div>{/if}
         {#if scope === 'session'}
           <div class="sp-check"><span class="sp-ico"><Icon name="converse" size={14} /></span> {filtering ? `prompt${selected.size > 1 ? 's' : ''} ${promptLabels}` : 'whole conversation'}</div>
         {:else if scope === 'tree'}
@@ -1175,7 +1215,7 @@
             <div class="sp-check"><span class="sp-ico"><Icon name="git" size={14} /></span> {selSpan ? `${selSpan.hi - selSpan.lo + 1} of ${commits.length}` : `all ${commits.length}`} commit{commits.length > 1 ? 's' : ''}</div>
           {/if}
         {/if}
-        <div class="sp-check"><span class="sp-ico" class:ok={reviewedCount === changes.length}><Icon name={reviewedCount === changes.length ? 'checkbox-done' : 'circle'} size={14} /></span> reviewed {reviewedCount}/{changes.length} files</div>
+        <div class="sp-check"><span class="sp-ico" class:ok={reviewedCount === files.length}><Icon name={reviewedCount === files.length ? 'checkbox-done' : 'circle'} size={14} /></span> reviewed {reviewedCount}/{files.length} files</div>
         {#if pending}<div class="sp-check"><span class="sp-ico"><Icon name="pencil" size={14} /></span> {pending} comment{pending > 1 ? 's' : ''} pending</div>{/if}
       </div>
 
@@ -1265,6 +1305,15 @@
   .sf-head { display: flex; align-items: baseline; gap: var(--space-8); padding: var(--space-10) var(--space-14) var(--space-7); border-bottom: 1px solid var(--border); }
   .sf-title { font: 600 10px var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
   .sf-rev { margin-left: auto; font-family: var(--mono); font-size: var(--t-micro); color: var(--muted); }
+  .sf-filters { display: flex; flex-wrap: wrap; gap: var(--space-4); padding: var(--space-6) var(--space-12); border-bottom: 1px solid var(--border); }
+  .sf-filter {
+    display: inline-flex; align-items: center; gap: var(--space-5); background: none; border: 1px solid var(--border);
+    border-radius: var(--radius-pill); color: var(--muted); font: inherit; font-size: var(--t-micro); font-weight: 700;
+    padding: var(--space-2) var(--space-8); cursor: pointer;
+  }
+  .sf-filter:hover { color: var(--text); border-color: var(--muted); }
+  .sf-filter.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-d); }
+  .sf-filter-n { font-family: var(--mono); font-weight: 400; }
   .sf-list { flex: 1 1 auto; overflow-y: auto; padding: 0; }
   .sf-item {
     display: flex; align-items: center; gap: var(--space-8); width: 100%; padding: var(--space-6) var(--space-12); border: none; border-bottom: 1px solid var(--border);

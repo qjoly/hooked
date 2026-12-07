@@ -32,6 +32,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | Flows | `extensions/flows` | full contract | Pipelines of driven sessions, walked like a CI pipeline |
 | Side quests | `extensions/side-quests` | full contract | `suggest_session`: an off-task finding offered as a session to start, above the composer (off by default) |
 | Learning | `extensions/learning` | full contract | Driven sessions review themselves into a skill library of hooked's own (off by default) |
+| Hide tests | `extensions/hide-tests` | full contract | A Hide tests button in the Review lens's file list |
 
 Everything else is the core: see "What stays in the core" below. Each extension's README holds its
 own rules and traps.
@@ -60,7 +61,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
                      page { key, order, tint, defaultNav }, desktop { view },
                      requiresCapability, toolsWhen, contributes { sessionMenu: [...],
                      settingsSection: { title, order, requiresCapability }, lens: { key, label, icon, kbd },
-                     window: {}, toolChip: [...], codeBlock: [...], tags: [...] }
+                     window: {}, toolChip: [...], codeBlock: [...], reviewFilter: [...],
+                     tags: [...] }
   README.md          rules and traps of the extension
   settings.json      the keys it adds to hooked's settings: { "<key>": { type, default, … } }
   server/index.js    export default { start(ctx), stop(), applySettings(values), available(), on: { … },
@@ -134,6 +136,12 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 - **Code block** (`contributes.codeBlock: [{ lang, label, icon, title, needsMeta, disabledTitle }]`):
   a button on a fenced block whose language matches `lang`; it opens the window with
   `{ lang, meta, code }`. `needsMeta`: a key of the info-string without which it is disabled.
+- **Review filter** (`contributes.reviewFilter: [{ id, label, title, match }]`): a toggle in the
+  file list of the Review lens that hides the changed files whose path matches `match` (a regular
+  expression, or a list of them: any one hides), tested on the path inside the session's project.
+  The button only shows when the diff on screen has such files; its state is per browser
+  (`ui.reviewHidden`, keyed `<extension>:<id>`). Hidden files leave the list, J/K and the reviewed
+  count, not the comment threads or what is sent to the session. Web only. Hide tests is one.
 - **Tool place** (`after` on a tool of `tools.cjs`: a tool name, or a list, the first offered wins):
   the tool is served right after that tool, inside the core list, instead of after it. It is how
   a tool that left the core keeps its place, and the prompt prefix its bytes (`mergeTools`,

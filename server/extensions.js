@@ -144,6 +144,12 @@ function manifestError(m, folder) {
     try { new RegExp(b.lang); if (b.needsMeta != null) new RegExp(b.needsMeta); } catch (_) { return `codeBlock ${b.label}: not a regular expression`; }
     if (!c.window) return 'codeBlock opens the window: contributes.window is missing';
   }
+  for (const f of c.reviewFilter || []) {
+    if (!f || !EXTENSION_ID.test(String(f.id || '')) || typeof f.label !== 'string') return 'a reviewFilter entry needs an id and a label';
+    const patterns = [].concat(f.match);
+    if (!patterns.length || !patterns.every((p) => typeof p === 'string')) return `reviewFilter ${f.id}: match must be a regular expression or a list of them`;
+    try { patterns.forEach((p) => new RegExp(p)); } catch (_) { return `reviewFilter ${f.id}: not a regular expression`; }
+  }
   if (c.tags != null && !(Array.isArray(c.tags) && c.tags.every((t) => typeof t === 'string' && /^[a-z0-9][a-z0-9-]{0,23}$/.test(t)))) return 'tags must be a list of tag names';
   for (const a of c.sessionMenu || []) {
     if (!a || typeof a.id !== 'string' || typeof a.label !== 'string' || typeof a.post !== 'string') return 'a sessionMenu entry needs id, label and post';
@@ -571,6 +577,7 @@ function describe(entry, settings) {
     lensModule: entry.page?.lensUrl || null,
     toolChip: m.contributes?.toolChip || [],
     codeBlock: m.contributes?.codeBlock || [],
+    reviewFilter: m.contributes?.reviewFilter || [],
     desktop: m.desktop || null,
     settings: formEntries(entry.settingsSpec),
     sessionMenu: m.contributes?.sessionMenu || [],

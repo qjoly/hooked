@@ -103,7 +103,7 @@ describe('compatibility forward (callExtensionRoute)', () => {
   });
 });
 
-describe('lens, window, tool chips, code blocks, tools, instructions, phases, tags', () => {
+describe('lens, window, tool chips, code blocks, review filters, tools, instructions, phases, tags', () => {
   beforeAll(async () => {
     place('slots-all', {
       'extension.json': {
@@ -111,6 +111,7 @@ describe('lens, window, tool chips, code blocks, tools, instructions, phases, ta
         contributes: {
           lens: { key: 'x-ray', label: 'X-ray', kbd: '7' }, window: { title: 'W' }, tags: ['x-done'],
           toolChip: [{ match: '__x_query$', label: 'View' }], codeBlock: [{ lang: '^xql$', label: 'Run', needsMeta: '^db$' }],
+          reviewFilter: [{ id: 'xrays', label: 'Hide X-rays', match: ['\\.xray$'] }],
         },
       },
       'ui/Lens.svelte': "<script>let { id, active } = $props();</script><p>{id} {active}</p>",
@@ -130,7 +131,8 @@ describe('lens, window, tool chips, code blocks, tools, instructions, phases, ta
 
   it('lists and compiles every slot', () => {
     const e = ext.listExtensions().extensions.find((x) => x.id === 'slots-all');
-    expect(e).toMatchObject({ active: true, errors: [], lens: { key: 'x-ray', kbd: '7' }, toolChip: [{ label: 'View' }], codeBlock: [{ label: 'Run' }] });
+    expect(e).toMatchObject({ active: true, errors: [], lens: { key: 'x-ray', kbd: '7' }, toolChip: [{ label: 'View' }], codeBlock: [{ label: 'Run' }],
+      reviewFilter: [{ id: 'xrays', label: 'Hide X-rays' }] });
     expect(e.lensModule).toMatch(/\/lens\.js$/);
     expect(e.windowModule).toMatch(/\/window\.js$/);
     expect(e.tools).toEqual(['x_tool']);
