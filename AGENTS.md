@@ -437,6 +437,14 @@ list or clean up the worktree.
   and the Review lens's **Worktree** scope (the default there): `merge-base(base, HEAD)` → disk,
   commits and uncommitted edits as one diff per file (`buildVcsBaseChanges`). The base is the one
   recorded at creation, else `origin/HEAD`, so a stale local `main` never leaks upstream commits in.
+- **Any session can review other worktrees in that scope.** The scope's picker attaches linked
+  worktrees to the session (`worktrees` in `session-meta.json`, ops `attach-worktree` /
+  `detach-worktree`; the route stores the worktree holding the path, never an arbitrary
+  directory), so a session that runs in the main checkout, or created a worktree itself, sees the
+  same diff. `vcs-base-diff?root=` only accepts an attached worktree, and `reviewCheckoutFor`
+  lets blame, definitions and Claude's review threads read files from it. Comments made there go
+  to the open session, with absolute paths. Their keys are `wta:<root>:<base>:<j>`; the session's
+  own worktree keeps `wtb:<base>:<j>`, which the desktop and Android apps mint too.
 
 ## What the move away from tmux removed
 

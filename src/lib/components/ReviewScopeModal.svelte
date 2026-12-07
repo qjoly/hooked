@@ -4,7 +4,11 @@
   // it is compared against, and the commits the review covers. It edits the lens's state LIVE
   // through `r.picker` — getters onto the lens's state plus its own actions — so the diff, and
   // with it the commit list, follows every pick, exactly as the former inline bars did. Done just closes.
+  // Worktree scope: the worktree under review, among the session's own and those attached to it,
+  // and every other worktree hooked knows of (the Worktrees page's list) to attach.
+  import { onMount } from 'svelte';
   import { closeModal } from '#lib/state.svelte.js';
+  import { listWorktrees } from '#lib/api.js';
   import Icon from '#lib/components/Icon.svelte';
 
   let { r } = $props(); // { picker }
@@ -16,6 +20,28 @@
   const shortRev = (rev) => String(rev || '').slice(0, 8);
   const repoLabel = (x) => x.label || x.root.split('/').pop();
   const day = (ts) => String(ts || '').slice(0, 10);
+  const dirName = (x) => x.split('/').filter(Boolean).pop() || x;
+  const inside = (x, dir) => x === dir || x.startsWith(dir + '/');
+
+  let known = $state(null); // null while the worktree list loads
+  let attachError = $state(null);
+  onMount(() => {
+    if (p.scope !== 'worktree') return;
+    listWorktrees({ pr: false }).then((r) => { known = r.worktrees || []; }).catch(() => { known = []; });
+  });
+  const rowOf = (x) => (known || []).find((w) => inside(x, w.path));
+  const wtLabel = (x) => {
+    const w = rowOf(x);
+    return w ? dirName(w.root) + ' · ' + (w.branch || shortRev(w.head)) : dirName(x);
+  };
+  const candidates = $derived((known || []).filter((w) => !p.worktrees.some((x) => inside(x.path, w.path))));
+  const shownWorktrees = $derived(candidates.filter((w) => matches(w.path + ' ' + (w.branch || ''))));
+  async function attach(x) {
+    attachError = null;
+    const r = await p.attach(x);
+    if (!r.ok) attachError = r.data?.error || 'Could not attach this worktree.';
+  }
+
   const commitHint = (c, i) =>
     p.isPicked(c.rev) ? 'Click to take it out of the review'
     : p.inSelection(i) ? 'Pulled in: the reviewed slice runs from the oldest to the newest picked commit'
@@ -25,7 +51,7 @@
 <div class="rs">
   <div class="rs-head">
     <div class="rs-title"><Icon name="git-branch" size={16} /> Review scope</div>
-    <div class="rs-sub">{p.scope === 'session' ? "Which prompts' changes are under review." : 'What the Branch scope diffs.'} Every pick applies at once; the diff behind follows.</div>
+    <div class="rs-sub">{p.scope === 'session' ? "Which prompts' changes are under review." : p.scope === 'worktree' ? 'Which worktree the Worktree scope diffs.' : 'What the Branch scope diffs.'} Every pick applies at once; the diff behind follows.</div>
   </div>
 
   {#if p.scope === 'session'}
@@ -44,6 +70,50 @@
           </li>
         {/each}
       </ul>
+    </section>
+  {:else if p.scope === 'worktree'}
+    <section class="rs-sec">
+      <h3>Worktree <span class="rs-note">under review</span></h3>
+      {#if !p.worktrees.length}
+        <p class="rs-hint">This session does not run in a git worktree, and none is attached to it yet.</p>
+      {:else}
+        <div class="rs-chips">
+          {#each p.worktrees as w (w.path)}
+            <button class="rs-chip" class:on={p.worktree?.path === w.path} onclick={() => p.pickWorktree(w.root)} title={w.path}>
+              {wtLabel(w.path)}<span class="rs-cur">{w.root === null ? 'session' : 'attached'}</span>
+            </button>
+          {/each}
+        </div>
+        {#if p.worktree && p.worktree.root !== null}
+          <p class="rs-hint rs-gap">Detaching only takes it off this session's review: the worktree stays on disk.</p>
+          <div class="rs-chips">
+            <button class="rs-chip" onclick={() => p.detach(p.worktree.root)} title={p.worktree.path}>
+              <Icon name="close" size={11} /> Detach {wtLabel(p.worktree.path)}
+            </button>
+          </div>
+        {/if}
+      {/if}
+    </section>
+
+    <section class="rs-sec">
+      <h3>Attach a worktree <span class="rs-note">kept with this session</span></h3>
+      {#if candidates.length > 8}
+        <input class="rs-q" type="search" placeholder="Filter worktrees…" bind:value={q} />
+      {/if}
+      {#if known === null}
+        <p class="rs-hint">Looking for worktrees…</p>
+      {:else if !shownWorktrees.length}
+        <p class="rs-hint">No other worktree{q ? ' matching “' + q + '”' : ''}.</p>
+      {:else}
+        <div class="rs-chips">
+          {#each shownWorktrees as w (w.path)}
+            <button class="rs-chip" onclick={() => attach(w.path)} title={w.path}>
+              <Icon name="plus" size={11} /> {wtLabel(w.path)}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if attachError}<p class="rs-hint rs-gap">{attachError}</p>{/if}
     </section>
   {:else}
   {#if p.repos.length > 1}
@@ -129,6 +199,7 @@
   .rs-sec h3 { margin: 0 0 var(--space-8); font: 700 10px var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
   .rs-note { font-weight: 600; letter-spacing: 0; text-transform: none; opacity: .8; margin-left: var(--space-6); }
   .rs-hint { margin: 0 0 var(--space-8); font-size: var(--t-meta); color: var(--muted); line-height: 1.5; }
+  .rs-gap { margin-top: var(--space-8); }
   .rs-q {
     width: 100%; box-sizing: border-box; background: var(--input); border: 1px solid var(--border); border-radius: var(--radius-9);
     padding: var(--space-7) var(--space-11); font: inherit; font-size: var(--t-ui); color: var(--text); margin-bottom: var(--space-8);

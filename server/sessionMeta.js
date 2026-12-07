@@ -3,7 +3,8 @@
  * across browsers — the data model behind the redesign's decision queue (PR #74). Previously
  * this state lived per-browser in localStorage ('hooked.ui'.archived + 'hooked.snooze').
  * Shape: { [sessionId]: { archived?: true, snoozeUntil?: epochMs, groupOf?: id, groupParent?: id,
- * groupAt?: epochMs, groupName?: string, folder?: id, incognito?: true, sideQuests?: { [toolUseId]: state } } }. The server always re-normalizes:
+ * groupAt?: epochMs, groupName?: string, folder?: id, incognito?: true, sideQuests?: { [toolUseId]: state },
+ * worktrees?: [absolute path] } }. The server always re-normalizes:
  * expired snoozes are pruned, empty entries dropped — the file only keeps meaningful facts, and
  * this layer is the source of truth.
  *
@@ -15,6 +16,10 @@
  * Groups nest without a depth limit through `groupParent`: a child's direct parent, set only when
  * it is another member of the group (absent = child of the mother).
  * Sidebar folders (folders.js) hold whole groups: only the mother carries `folder`.
+ *
+ * Attached worktrees: linked git worktrees the user attached to a session from the Review lens, to
+ * review them in its Worktree scope next to (or instead of) the one the session runs in. The route
+ * checks that a path is a linked worktree before attaching it; this layer only keeps the shape.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,6 +31,8 @@ const MAX_SNOOZE_MS = 30 * 24 * 3600_000; // 30 days
 const MAX_GROUP_NAME = 120;
 const MAX_SIDE_QUESTS = 100;
 const SIDE_QUEST_STATE = /^(dismissed|started(:[\w-]{1,100})?)$/;
+const MAX_WORKTREES = 20;
+const MAX_PATH = 4096;
 
 // { [tool call id]: 'dismissed' | 'started' | 'started:<session id>' } of the Side quests extension.
 function cleanSideQuests(raw) {
@@ -34,6 +41,13 @@ function cleanSideQuests(raw) {
     .filter(([k, v]) => k && k.length <= 200 && typeof v === 'string' && SIDE_QUEST_STATE.test(v))
     .slice(-MAX_SIDE_QUESTS);
   return out.length ? Object.fromEntries(out) : null;
+}
+
+function cleanWorktrees(raw) {
+  if (!Array.isArray(raw)) return null;
+  const paths = raw.filter((p) => typeof p === 'string' && p.length <= MAX_PATH && path.isAbsolute(p));
+  const out = [...new Set(paths)].slice(-MAX_WORKTREES);
+  return out.length ? out : null;
 }
 
 // Normalizes one session's metadata. Returns null when nothing meaningful remains
@@ -58,6 +72,8 @@ function cleanEntry(raw, now) {
   if (typeof o.folder === 'string' && o.folder) out.folder = o.folder;
   const quests = cleanSideQuests(o.sideQuests);
   if (quests) out.sideQuests = quests;
+  const worktrees = cleanWorktrees(o.worktrees);
+  if (worktrees) out.worktrees = worktrees;
   return Object.keys(out).length ? out : null;
 }
 
@@ -321,8 +337,35 @@ function clearFolder(folderId) {
   return writeSessionMeta(map);
 }
 
+// ─── Attached worktrees ───────────────────────────────────────────────────────────────────────
+
+const attachedWorktrees = (id, map = readSessionMeta()) => (map[id] && map[id].worktrees) || [];
+
+// The checkout a review of session `id` reads `file` from (blame, definitions, Claude's threads):
+// the attached worktree holding it, else the session's own project.
+function reviewCheckoutFor(id, project, file) {
+  if (typeof file !== 'string' || !path.isAbsolute(file)) return project;
+  return attachedWorktrees(id).find((w) => file === w || file.startsWith(w + path.sep)) || project;
+}
+
+function attachWorktree(id, wtPath) {
+  checkId(id);
+  const map = readSessionMeta();
+  const e = entryOf(map, id);
+  e.worktrees = [...(e.worktrees || []), wtPath];
+  return writeSessionMeta(map);
+}
+
+function detachWorktree(id, wtPath) {
+  checkId(id);
+  const map = readSessionMeta();
+  if (!map[id]) return map;
+  map[id].worktrees = attachedWorktrees(id, map).filter((p) => p !== wtPath);
+  return writeSessionMeta(map);
+}
+
 export {
   SESSION_META_FILE, readSessionMeta, writeSessionMeta, setSessionMeta, onSessionArchived, isIncognitoSession,
   groupMotherOf, groupInfo, joinGroup, leaveGroup, setGroupMother, renameGroup,
-  moveToFolder, clearFolder,
+  moveToFolder, clearFolder, attachedWorktrees, attachWorktree, detachWorktree, reviewCheckoutFor,
 };

@@ -5,7 +5,7 @@
 import { loadExtensions } from './extensions.svelte.js';
 import { floating } from './floating.svelte.js';
 import { reloadUserTheme } from './theme.svelte.js';
-import { getSessionsFull, connectSSE, getSettings, saveSettings as apiSaveSettings, getTags, saveTags, replaceTags, suggestTags, getSessionMeta, saveSessionMeta, groupOp, getFolders, folderOp, kill, getAccount, getProviders } from './api.js';
+import { getSessionsFull, connectSSE, getSettings, saveSettings as apiSaveSettings, getTags, saveTags, replaceTags, suggestTags, getSessionMeta, saveSessionMeta, sessionMetaOp, getFolders, folderOp, kill, getAccount, getProviders } from './api.js';
 import { setProviderList } from './providers.js';
 import { NOTIFY_KINDS, notifyKeyFor, countsForBadge } from './notify.js';
 import { isEffectivelyArchived } from './format.js';
@@ -225,15 +225,20 @@ export function groupName(id) {
   const custom = ui.meta[mother] && ui.meta[mother].groupName;
   return custom || sessionTitle(data.sessions.find((s) => s.id === mother) || { id: mother });
 }
-function applyGroupOp(op, id, extra) {
-  return groupOp(op, id, extra).then((res) => { if (res.ok && res.data.meta) ui.meta = res.data.meta; }).catch(() => {});
+function applyMetaOp(op, id, extra) {
+  return sessionMetaOp(op, id, extra)
+    .then((res) => { if (res.ok && res.data.meta) ui.meta = res.data.meta; return res; })
+    .catch(() => ({ ok: false, data: {} }));
 }
 // Session being dragged (cf. groupDnd.js) — lets panels reveal a « detach » drop zone.
 export const dnd = $state({ id: null });
-export const joinGroup = (id, targetId) => (id && targetId && id !== targetId ? applyGroupOp('join', id, { target: targetId }) : Promise.resolve());
-export const leaveGroup = (id) => applyGroupOp('leave', id);
-export const setGroupMother = (id) => applyGroupOp('mother', id);
-export const renameGroup = (id, name) => applyGroupOp('rename', id, { name });
+export const joinGroup = (id, targetId) => (id && targetId && id !== targetId ? applyMetaOp('join', id, { target: targetId }) : Promise.resolve());
+export const leaveGroup = (id) => applyMetaOp('leave', id);
+export const setGroupMother = (id) => applyMetaOp('mother', id);
+export const renameGroup = (id, name) => applyMetaOp('rename', id, { name });
+// Worktrees attached to a session, reviewed in its Review lens (session-meta `worktrees`).
+export const attachWorktree = (id, path) => applyMetaOp('attach-worktree', id, { path });
+export const detachWorktree = (id, path) => applyMetaOp('detach-worktree', id, { path });
 
 // ─── Sidebar folders (cf. server/folders.js) ─────────────────────────────────────────────────
 // A folder holds whole groups; a deleted folder's id may linger in the meta of another client.

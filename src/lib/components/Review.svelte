@@ -9,7 +9,8 @@
   //   • session       — Claude's edits reconstructed from the transcript (net original → final,
   //                     filterable per prompt);
   //   • worktree      — a linked git worktree vs its base: fork point → disk, commits and
-  //                     uncommitted edits together (the default in a worktree session);
+  //                     uncommitted edits together (the default in a worktree session). The
+  //                     session's own worktree, or one attached to the session from the picker;
   //   • working tree  — the uncommitted changes as git / jj sees them, every detected repo in;
   //   • branch        — the full diff of a branch vs a base (merge-base → head), narrowable to a
   //                     contiguous slice of its commits.
@@ -34,7 +35,7 @@
   import { getFileChangeFull, getVcsDiff, getVcsBaseDiff, getVcsBranches, getVcsBranchDiff, getVcsBlame, getSymbolDefs, editFileLines,
            getReviewThreads, postReviewComment, editReviewThread, deleteReviewThread,
            replyReviewThread, archiveReviewThread, markReviewSent, startClaudeReview, reply as sendToSession } from '#lib/api.js';
-  import { settings, ui, openModal } from '#lib/state.svelte.js';
+  import { settings, ui, openModal, attachWorktree, detachWorktree } from '#lib/state.svelte.js';
   import { editorFor } from '#lib/editors.js';
   import { fingerprint, isReviewed as hasReview, toggleReviewed as tickReview, nextUnreviewed,
            toMap as reviewedToMap, toEntries as reviewedToEntries } from '#lib/reviewState.js';
@@ -57,18 +58,15 @@
   const draft = loadDraft(draftKey);
   const saved = draft.view || {};
 
-  const ALL_SCOPES = [
+  const SCOPES = [
     { key: 'session', label: 'Session', icon: 'diff', title: "The agent's edits, reconstructed from the transcript" },
-    { key: 'worktree', label: 'Worktree', icon: 'git-branch', title: 'Everything this worktree changed since it forked from its base: commits and uncommitted edits' },
+    { key: 'worktree', label: 'Worktree', icon: 'git-branch', title: "Everything a git worktree changed since it forked from its base: commits and uncommitted edits. The session's own worktree, or one attached to it" },
     { key: 'tree', label: 'Working tree', icon: 'git', title: 'The uncommitted changes, as the version control system sees them' },
     { key: 'branch', label: 'Branch', icon: 'git-branch', title: 'The full diff of a branch against a base' },
   ];
-  const inWorktree = $derived(!!s?.worktreeOf);
-  const SCOPES = $derived(ALL_SCOPES.filter((sc) => sc.key !== 'worktree' || inWorktree));
   // svelte-ignore state_referenced_locally
   let scope = $state(lastScope.get(id) || saved.scope || (s?.worktreeOf ? 'worktree' : 'session'));
   $effect(() => { const sc = scope; untrack(() => lastScope.set(id, sc)); });
-  $effect(() => { if (scope === 'worktree' && !inWorktree) untrack(() => setScope('session')); });
   function setScope(k) { if (scope === k) return; scope = k; activeIdx = 0; }
 
   // ── session scope: Claude's edits ───────────────────────────────────────────────────────────
@@ -145,24 +143,59 @@
   }
 
   // ── worktree scope: fork point with the base → disk ─────────────────────────────────────────
-  let wtd = $state({ loaded: false, loading: false, error: null, vcs: null, base: null, mergeBase: null, branch: null, commits: 0, changes: [], truncated: false });
+  // Which worktree: the session's own checkout when it runs in a linked worktree (`root` null, the
+  // server diffs the session's cwd), plus the worktrees attached to the session (session-meta,
+  // shared across browsers). `wtPick` is the user's pick, kept while the attached list loads.
+  const ownWorktree = $derived(s?.worktreeOf ? s.project : null);
+  const attached = $derived(ui.meta[id]?.worktrees || []);
+  const worktrees = $derived([
+    ...(ownWorktree ? [{ root: null, path: ownWorktree }] : []),
+    ...attached.filter((p) => p !== ownWorktree).map((p) => ({ root: p, path: p })),
+  ]);
+  let wtPick = $state(saved.worktree ?? null);
+  const wtCur = $derived(worktrees.find((w) => w.root === wtPick) || worktrees[0] || null);
+  function pickWorktree(root) { if (wtPick === root) return; wtPick = root; activeIdx = 0; }
+  async function attachAndPick(p) {
+    const r = await attachWorktree(id, p);
+    if (r.ok) pickWorktree(p);
+    return r;
+  }
+  function detach(p) {
+    if (wtPick === p) wtPick = null;
+    return detachWorktree(id, p);
+  }
+
+  // `wtd` holds the diff of ONE worktree, `wtd.root`: picking another one loads it afresh, and an
+  // answer that lands after the pick moved on is dropped.
+  const NO_WTD = { root: undefined, loaded: false, loading: false, error: null, vcs: null, base: null, mergeBase: null, branch: null, commits: 0, changes: [], truncated: false };
+  let wtd = $state(NO_WTD);
   let wtdRefreshing = false;
   let wtdAgain = false; // same as vcsAgain
   async function loadWtd(force = false, quiet = false) {
-    if (quiet && wtdRefreshing) { wtdAgain = true; return; }
-    if (!id || wtd.loading || wtdRefreshing || (wtd.loaded && !force && !quiet)) return;
-    if (quiet) wtdRefreshing = true;
-    else wtd = { ...wtd, loading: true, error: null };
+    if (!id || !wtCur) return;
+    const root = wtCur.root;
+    const same = wtd.root === root;
+    if (quiet && same && wtdRefreshing) { wtdAgain = true; return; }
+    if (same && (wtd.loading || wtdRefreshing || (wtd.loaded && !force && !quiet))) return;
+    const refresh = quiet && same;
+    if (refresh) wtdRefreshing = true;
+    else wtd = same ? { ...wtd, loading: true, error: null } : { ...NO_WTD, root, loading: true };
     try {
-      const r = await getVcsBaseDiff(id);
-      wtd = { loaded: true, loading: false, error: null, vcs: r.vcs, base: r.base, mergeBase: r.mergeBase, branch: r.branch, commits: r.commits || 0, changes: r.changes || [], truncated: !!r.truncated };
+      const r = await getVcsBaseDiff(id, root);
+      if (wtCur?.root !== root) return;
+      wtd = { root, loaded: true, loading: false, error: null, vcs: r.vcs, base: r.base, mergeBase: r.mergeBase, branch: r.branch, commits: r.commits || 0, changes: r.changes || [], truncated: !!r.truncated };
     } catch (_) {
-      if (!quiet) wtd = { ...wtd, loading: false, loaded: true, error: 'Failed to load the worktree diff.' };
+      if (!refresh && wtCur?.root === root) wtd = { ...wtd, loading: false, loaded: true, error: 'Failed to load the worktree diff.' };
     } finally {
-      wtdRefreshing = false;
-      if (wtdAgain) { wtdAgain = false; loadWtd(false, true); }
+      if (refresh) {
+        wtdRefreshing = false;
+        if (wtdAgain) { wtdAgain = false; loadWtd(false, true); }
+      }
     }
   }
+  // Comment keys: `wtb:<base>` for the session's own worktree (the desktop and Android apps mint
+  // the same), `wta:<root>:<base>` for an attached one.
+  const wtKey = $derived(wtd.root ? 'wta:' + wtd.root + ':' + wtd.base : 'wtb:' + wtd.base);
 
   // ── branch scope: a branch vs a base, optionally a slice of its commits ─────────────────────
   let meta = $state({ loaded: false, loading: false, error: null, vcs: null, branches: [], def: null, repos: [] });
@@ -294,6 +327,9 @@
     get span() { return selSpan; },
     get loading() { return meta.loading || diffLoading; },
     selectRepo, pick, pickBase, toggleCommit, pickAllCommits, isPicked, inSelection,
+    get worktrees() { return worktrees; },
+    get worktree() { return wtCur; },
+    pickWorktree, attach: attachAndPick, detach,
   };
   const openScope = () => openModal('reviewScope', { picker });
 
@@ -340,8 +376,8 @@
     } else loadVcs(false);
   });
   $effect(() => {
-    const sc = scope, a = active, stale = wtdStale; // deps BEFORE guards (Svelte 5 trap)
-    if (sc !== 'worktree') return;
+    const sc = scope, a = active, stale = wtdStale, cur = wtCur; // deps BEFORE guards (Svelte 5 trap)
+    if (sc !== 'worktree' || !cur) return;
     if (a && stale) {
       untrack(() => { wtdStale = false; lastQuietAt = Date.now(); });
       loadWtd(false, true);
@@ -421,7 +457,7 @@
   function fileDiffs(c) {
     if (scope === 'branch') return (c.ops || []).map((o, j) => ({ oldStr: o.old || '', newStr: o.new || '', opIndex: 'br:' + diffKey + ':' + j, label: null, wholeFile: true }));
     if (scope === 'tree') return (c.ops || []).map((o, j) => ({ oldStr: o.old || '', newStr: o.new || '', opIndex: 'vcs:wt:' + j, label: null, wholeFile: true }));
-    if (scope === 'worktree') return (c.ops || []).map((o, j) => ({ oldStr: o.old || '', newStr: o.new || '', opIndex: 'wtb:' + wtd.base + ':' + j, label: null, wholeFile: true }));
+    if (scope === 'worktree') return (c.ops || []).map((o, j) => ({ oldStr: o.old || '', newStr: o.new || '', opIndex: wtKey + ':' + j, label: null, wholeFile: true }));
     if (!filtering) {
       const ops = c.ops || [];
       return ops.map((o, j) => {
@@ -658,7 +694,7 @@
   const keyBase = $derived(
     scope === 'branch' ? 'br:' + diffKey
     : scope === 'tree' ? 'vcs:wt'
-    : scope === 'worktree' ? 'wtb:' + wtd.base
+    : scope === 'worktree' ? wtKey
     : filtering ? 'sel:' + [...selected].sort().join(',')
     : 'full'
   );
@@ -696,7 +732,8 @@
   //   full:<j>                                — session, no prompt filter
   //   sel:<turns>[:<j>]                       — session, restricted to those prompts
   //   vcs:wt:<j>                              — the working tree
-  //   wtb:<base>:<j>                          — the worktree vs its base
+  //   wtb:<base>:<j>                          — the session's own worktree vs its base
+  //   wta:<root>:<base>:<j>                   — a worktree attached to the session vs its base
   //   br:<repo>:<base>:<branch>[:@from..to]:<j> — a branch pair, optionally a commit slice
   //   vcs:<repo>:<rev>:<j>                    — the retired per-commit view: nothing shows it
   //   <any of the above, section index `*`>   — a thread Claude opened, in any section of that scope
@@ -718,7 +755,15 @@
       return root && bs && br ? { scope: 'branch', root, base: bs, branch: br, range } : null;
     }
     if (key === 'vcs:wt' || key.startsWith('vcs:wt:')) return { scope: 'tree' };
-    if (key.startsWith('wtb:')) return inWorktree ? { scope: 'worktree' } : null;
+    if (key.startsWith('wtb:')) return ownWorktree ? { scope: 'worktree', root: null } : null;
+    if (key.startsWith('wta:')) {
+      // Parsed from the RIGHT, like br: — the worktree path may hold a colon, a base name may not.
+      const parts = key.slice(4).split(':');
+      if (!/^(\d+|\*)$/.test(parts.pop() || '')) return null;
+      parts.pop();
+      const root = parts.join(':');
+      return attached.includes(root) ? { scope: 'worktree', root } : null;
+    }
     if (key.startsWith('full:')) return { scope: 'session', turns: [] };
     const m = /^sel:([\d,]*)/.exec(key);
     if (m) return { scope: 'session', turns: m[1] ? m[1].split(',').map(Number).filter(Number.isFinite) : [] };
@@ -750,6 +795,7 @@
       return;
     }
     if (ctx.scope === 'worktree') {
+      wtPick = ctx.root;
       await loadWtd(false);
       if (scope !== 'worktree') setScope('worktree');
       return;
@@ -846,7 +892,7 @@
           ? `commits \`${shortRev(selRange.from)}\`…\`${shortRev(selRange.to)}\` of branch \`${branch}\` (based on \`${base}\`)`
           : `the full diff of branch \`${branch}\` against \`${base}\``)
     : scope === 'tree' ? 'the uncommitted changes in the working tree'
-    : scope === 'worktree' ? `everything this worktree changed since it forked from \`${wtd.base}\` (commits and uncommitted edits)`
+    : scope === 'worktree' ? `everything ${wtd.root ? `the worktree \`${wtd.root}\`` : 'this worktree'} changed since it forked from \`${wtd.base}\` (commits and uncommitted edits)`
     : filtering ? `your changes for prompt${selected.size > 1 ? 's' : ''} ${promptLabels}`
     : 'your changes');
   const anchorLabel = (c) => {
@@ -921,7 +967,7 @@
   // slice, open file, scroll), so the lens comes back exactly as it was left. The branch place
   // is only overwritten once a pair is known — before the branches are in, nulls would erase it.
   const view = $derived({
-    scope, turns: [...selected], file: activeFile ? activeFile.file : pendingFile, scroll: bodyScroll,
+    scope, turns: [...selected], file: activeFile ? activeFile.file : pendingFile, scroll: bodyScroll, worktree: wtPick,
     ...(selectedRepo && branch && base
       ? { repo: selectedRepo, branch, base, picked }
       : { repo: saved.repo || null, branch: saved.branch || null, base: saved.base || null, picked: saved.picked || [] }),
@@ -1027,12 +1073,21 @@
         <Icon name="rotate-cw" size={12} />
       </button>
     {:else if scope === 'worktree'}
-      {#if wtd.loaded && !wtd.error && wtd.vcs}
+      <span class="st-label">Worktree</span>
+      <!-- One control: which worktree is under review; the modal picks, attaches and detaches. -->
+      <button class="st-scope" onclick={openScope} title="Pick the worktree under review, or attach another one to this session">
+        <Icon name="git-branch" size={11} />
+        {#if wtCur}<span class="st-mono">{repoName(wtCur.path)}</span>{:else}Attach a worktree…{/if}
+        <Icon name="pencil" size={11} />
+      </button>
+      {#if wtCur && wtd.loaded && !wtd.error && wtd.vcs}
         <span class="st-one st-right"><span class="st-mono">{wtd.branch || 'HEAD'}</span> vs <span class="st-mono">{wtd.base}</span> · {wtd.commits} commit{wtd.commits === 1 ? '' : 's'} + uncommitted</span>
       {/if}
-      <button class="st-refresh" title="Reload the worktree diff" onclick={() => loadWtd(true)}>
-        <Icon name="rotate-cw" size={12} />
-      </button>
+      {#if wtCur}
+        <button class="st-refresh" title="Reload the worktree diff" onclick={() => loadWtd(true)}>
+          <Icon name="rotate-cw" size={12} />
+        </button>
+      {/if}
     {:else}
       <span class="st-label">Branch</span>
       {#if !meta.loaded}
@@ -1065,6 +1120,8 @@
     <div class="ship-empty">This project is not in a git or jj repository.</div>
   {:else if scope === 'tree' && !changes.length}
     <div class="ship-empty">No uncommitted changes in the working tree.</div>
+  {:else if scope === 'worktree' && !wtCur}
+    <div class="ship-empty">This session does not run in a git worktree. <button class="se-link" onclick={openScope}>Attach a worktree</button> to review it here.</div>
   {:else if scope === 'worktree' && (wtd.loading || !wtd.loaded)}
     <div class="ship-empty">Loading the worktree diff…</div>
   {:else if scope === 'worktree' && wtd.error}
@@ -1245,6 +1302,7 @@
         {:else if scope === 'tree'}
           <div class="sp-check"><span class="sp-ico"><Icon name="git-branch" size={14} /></span> {#if s?.gitBranch}<span class="sp-mono">{s.gitBranch}</span> · {/if}uncommitted</div>
         {:else if scope === 'worktree'}
+          {#if wtd.root}<div class="sp-check" title={wtd.root}><span class="sp-ico"><Icon name="folder" size={14} /></span> attached · <span class="sp-mono">{repoName(wtd.root)}</span></div>{/if}
           <div class="sp-check"><span class="sp-ico"><Icon name="git-branch" size={14} /></span> <span class="sp-mono">{wtd.branch || 'HEAD'} vs {wtd.base}</span></div>
           <div class="sp-check"><span class="sp-ico"><Icon name="git" size={14} /></span> {wtd.commits} commit{wtd.commits === 1 ? '' : 's'} + uncommitted</div>
         {:else}
@@ -1292,6 +1350,7 @@
 
 <style>
   .ship-empty { padding: var(--space-40) var(--space-24); color: var(--muted); font-size: var(--t-ui); }
+  .se-link { background: none; border: none; padding: 0; font: inherit; color: var(--accent-d); text-decoration: underline; cursor: pointer; }
   /* container-type: the queries below measure the lens's REAL width (a split pane's too), not the viewport. */
   .review-wrap { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; }
   .ship { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; }

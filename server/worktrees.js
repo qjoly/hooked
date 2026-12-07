@@ -437,6 +437,7 @@ export {
   attachSession as attachWorktreeSession,
   autoNameBranch,
   listWorktrees,
+  findLinkedWorktree,
   removeWorktree,
   restoreWorktree,
   worktreeStatus,
