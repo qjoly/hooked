@@ -6,6 +6,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import os from 'node:os';
 
+const WORK = { id: 'work', label: 'Work', kind: 'anthropic', env: {}, models: [], configDir: '/tmp/hooked-test-work' };
+const NO_DIR = { id: 'nodir', label: 'No dir', kind: 'anthropic', env: {}, models: [] };
+let settings = {};
+
 const LM = {
   id: 'lm', label: 'LM Studio', kind: 'compatible',
   env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:1234' },
@@ -18,12 +22,14 @@ vi.mock('../server/profiles.js', async (importOriginal) => {
     ...actual,
     findProfile: (id) => {
       if (!id || id === 'default') return actual.defaultProfile();
-      return id === 'lm' ? LM : null;
+      return { lm: LM, work: WORK, nodir: NO_DIR }[id] || null;
     },
   };
 });
 
-const { launchSession, setModelEffort, readLoop, clearAgentState } = await import('../server/agent.js');
+vi.mock('../server/settings.js', async (importOriginal) => ({ ...(await importOriginal()), readSettings: () => settings }));
+
+const { launchSession, setModelEffort, readLoop, clearAgentState, profileForNewSession } = await import('../server/agent.js');
 
 const launch = (opts) => new Promise((resolve) => launchSession(opts, (err, info) => resolve({ err, info })));
 const CWD = os.tmpdir();
@@ -103,5 +109,47 @@ describe('setModelEffort — model validation against the session profile', () =
     const r = await switchModelOn('gone', 'opus');
     expect(r.err.code).toBe(400);
     expect(r.err.message).toBe('profile "gone" is no longer configured');
+  });
+});
+
+describe('profileForNewSession — the account of a launch that names none', () => {
+  // Runs profileForNewSession while a parent session on `parentProfile` is live.
+  async function fromLiveParent(parentProfile) {
+    clearAgentState();
+    let result = null;
+    const st = {
+      id: null, launchKey: 'k', cwd: '/tmp/x', profileId: parentProfile,
+      input: { close() {} }, abort: { abort() {} }, watchdog: null, readyWaiters: [],
+    };
+    st.q = (async function* () {
+      yield { type: 'system', subtype: 'hook_started', session_id: SESSION };
+      result = profileForNewSession(SESSION);
+    })();
+    await readLoop(st);
+    return result;
+  }
+
+  it('takes the account set for new sessions when there is no parent', () => {
+    settings = { defaultProfile: 'work' };
+    expect(profileForNewSession(null)).toBe('work');
+  });
+
+  it('falls back to the main account when the default is unset, removed or has no account', () => {
+    for (const defaultProfile of ['', 'gone', 'nodir', 'lm']) {
+      settings = { defaultProfile };
+      expect(profileForNewSession(null)).toBe('default');
+    }
+  });
+
+  it('keeps the account of the session it is launched from, the main one included', async () => {
+    settings = { defaultProfile: 'work' };
+    expect(await fromLiveParent('default')).toBe('default');
+    settings = {};
+    expect(await fromLiveParent('work')).toBe('work');
+  });
+
+  it('does not inherit a server profile', async () => {
+    settings = { defaultProfile: 'work' };
+    expect(await fromLiveParent('lm')).toBe('work');
   });
 });

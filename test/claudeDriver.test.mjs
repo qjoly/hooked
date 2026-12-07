@@ -217,6 +217,25 @@ describe('Claude path — messages and controls', () => {
     expect(ended).toEqual([]);
   });
 
+  it('takes the model the CLI reports after a local command (a /model typed in the session)', async () => {
+    const st = session({ id: null, model: 'claude-sonnet-5-5', launchModel: 'claude-sonnet-5-5' });
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    st.q = Object.assign((async function* () {
+      yield { type: 'system', subtype: 'hook_started', session_id: ID };
+      yield { type: 'system', subtype: 'local_command_output', content: 'Set model to claude-opus-5-5', session_id: ID };
+      await gate;
+    })(), { getContextUsage: () => Promise.resolve({ model: 'claude-opus-5-5' }) });
+    const loop = agent.readLoop(st);
+    await tick();
+    await tick();
+    expect(st).toMatchObject({ model: 'claude-opus-5-5', launchModel: 'claude-opus-5-5' });
+    const records = fs.readFileSync(path.join(TMP, 'session-launch.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(records.at(-1)).toMatchObject({ session_id: ID, model: 'claude-opus-5-5' });
+    release();
+    await loop;
+  });
+
   it('has a side fork once its launch is recorded', () => {
     expect(agent.canSideFork(session())).toBe(false);
     expect(agent.canSideFork(session({ sdkLaunch: { env: {}, mcp: {} } }))).toBe(true);

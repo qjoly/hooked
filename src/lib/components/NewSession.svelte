@@ -470,7 +470,7 @@
       <div class="ns-group"><Icon name="sessions" size={14} /> Joins the group <b>{groupName(groupWith)}</b></div>
     {/if}
 
-    <Composer bind:this={composer} newSession project={cwd} profile={hasProfiles ? profileId : ''} {model} effort={compatible ? '' : effort} {mode} {provider} worktree={worktreeSpec} {ephemeral} {onLaunched} {groupWith} {toolbar} {below} />
+    <Composer bind:this={composer} newSession project={cwd} profile={hasProfiles ? profileId || 'default' : ''} {model} effort={compatible ? '' : effort} {mode} {provider} worktree={worktreeSpec} {ephemeral} {onLaunched} {groupWith} {toolbar} {below} />
 
     <div class="ns-target">
       {#if projPath}<span class="mono" title={projPath}>{projPath}</span>{/if}

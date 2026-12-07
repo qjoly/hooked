@@ -1469,7 +1469,8 @@ pub struct Launch {
     /// Provider id ("claude", "pi", or a custom one). None = the settings' default provider.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    /// The connection profile to run on; none is the main account.
+    /// The connection profile to run on ("default": the main account); none lets the service
+    /// pick the parent session's account, else the default one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     /// Joins the group of this session.

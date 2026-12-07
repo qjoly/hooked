@@ -783,6 +783,7 @@ async function readLoop(st) {
       if (msg.type === 'assistant' && (msg.message?.content || []).some((b) => b.type === 'tool_use')) st.turnToolIters++;
       trackClaudeTools(st, msg);
       const changed = applyMessage(st, msg);
+      if (msg.type === 'system' && msg.subtype === 'local_command_output') syncModelFromCli(st);
       if (ownCompact && !st.autoCompacting) settleCompact(st);
       st.lastMsgAt = Date.now();
       if (isRequestStart(msg)) st.lastRequestAt = Date.now();
@@ -914,6 +915,20 @@ function profileOfSession(id) {
   if (st && st.profileId) return st.profileId;
   const rec = sessionLaunchMap().get(id);
   return (rec && rec.profile) || null;
+}
+
+// The profile of a new Claude session launched without one (MCP start_session, a side quest, a PR
+// review): the account of the session it is launched from, else the one picked for new sessions in
+// the settings. A server profile is not inherited: such a launch names no model, and the CLI would
+// ask the server for a Claude one. A default that is gone or has no account of its own falls back to
+// the main account, as the new-session pickers do.
+function profileForNewSession(parentId) {
+  const fromParent = parentId && profileOfSession(parentId);
+  const parent = fromParent && findProfile(fromParent);
+  if (parent && parent.kind === 'anthropic') return parent.id;
+  const wanted = readSettings().defaultProfile;
+  const p = wanted && findProfile(wanted);
+  return p && p.configDir ? p.id : DEFAULT_PROFILE_ID;
 }
 
 const EPHEMERAL_NOTE = 'This is an ephemeral session. When the task is done and you are highly confident nothing is left '
@@ -1134,6 +1149,9 @@ function launchSession(opts, cb) {
   // back to the default one instead would send the transcript to a different account or server.
   const inherited = id && !profileArg ? profileOfSession(id) : null;
   if (inherited) profileArg = inherited;
+  if (!id && !profileArg && capabilitiesOf(provider).profiles) {
+    profileArg = profileForNewSession(sessionIdForLaunchKey(parentKey) || (typeof groupWith === 'string' && groupWith) || null);
+  }
   const profile = findProfile(profileArg);
   if (!profile) {
     return cb(err400(inherited
@@ -1859,6 +1877,21 @@ function setMode(id, target, cb) {
     .catch((e) => cb(new Error('set_mode failed: ' + ((e && e.message) || e))));
 }
 
+// A `/model` typed in the session is handled by the CLI itself: hooked only sees its output, and
+// would keep showing (and relaunching with) the launch model. So after any local command the CLI
+// is asked which model it now runs on. Skipped while a switch of hooked's own is in flight.
+function syncModelFromCli(st) {
+  if (!st.q || typeof st.q.getContextUsage !== 'function' || st.modelSwitch) return;
+  st.q.getContextUsage().then((ctx) => {
+    const model = ctx && ctx.model;
+    if (!model || model === st.model || st.ended) return;
+    st.model = model;
+    st.launchModel = model;
+    persistLaunch(st.id, model, (sessionLaunchMap().get(st.id) || {}).effort || null, st.profileId);
+    emitAgent(st.id, () => streamSnapshot(st), true);
+  }).catch(() => {});
+}
+
 // Change modèle et/ou effort, validés par le moteur (Claude : contre le profil de la session). The
 // driver may HOLD the switch instead (Claude, while the prompt cache is warm, cf. claudeSetConfig):
 // the caller gets `{ held: true, cacheImpact }` and confirms by calling again with `force`.
@@ -2291,7 +2324,7 @@ export {
   agentAlive, agentSession, liveSessionIds, liveSessionCwds, notifyAgent,
   agentBusy, agentActivity, agentFollowup, agentLastProse, agentMode, agentAutoApprove, agentPendingAsk,
   agentSupportedCommands, agentToolCatalog,
-  applyMessage, readLoop, waitForExit, permissionQuestion, handleToolPermission, makeInputQueue, userMessage, parseEnvBlock, loginEnv, withoutServerEnv, hookedMcpServer, sessionIdForLaunchKey,
+  applyMessage, readLoop, waitForExit, permissionQuestion, handleToolPermission, makeInputQueue, userMessage, parseEnvBlock, loginEnv, withoutServerEnv, hookedMcpServer, sessionIdForLaunchKey, profileForNewSession,
   subscribeAgent, streamSnapshot,
   resolveLaunchForSession, sessionLaunchMap, profileOfSession,
   launchSession, killSession, restartSession, moveSession, forkDriven, forkDriven as forkPi,
