@@ -898,6 +898,9 @@ pub struct Meta {
 pub struct Folder {
     pub id: String,
     pub name: String,
+    /// The project a session launched from the folder's « + » starts in.
+    #[serde(default)]
+    pub cwd: Option<String>,
 }
 
 pub fn folders() -> Result<Vec<Folder>, String> {

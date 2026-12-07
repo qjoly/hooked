@@ -327,8 +327,42 @@ impl Hooked {
         if let Some(p) = &self.new_profile {
             return p.clone();
         }
-        self.default_profile_id()
-            .filter(|d| self.profile(d).is_some_and(|p| p.has_account))
+        let has_account = |d: &String| self.profile(d).is_some_and(|p| p.has_account);
+        match self.dir_profile_id(self.new_project.text.trim()) {
+            Some(d) if d == "default" => None,
+            Some(d) if has_account(&d) => Some(d),
+            _ => self.default_profile_id().filter(has_account),
+        }
+    }
+
+    /// The account set for `dir` (Settings `dirProfiles`, `default` for the main account): the
+    /// deepest configured ancestor's, as the service resolves it for a launch that names none.
+    pub fn dir_profile_id(&self, dir: &str) -> Option<String> {
+        if dir.is_empty() {
+            return None;
+        }
+        self.setting("dirProfiles")
+            .as_object()?
+            .iter()
+            .filter(|(d, _)| {
+                dir == d.as_str() || dir.starts_with(&format!("{}/", d.trim_end_matches('/')))
+            })
+            .max_by_key(|(d, _)| d.len())
+            .and_then(|(_, p)| p.as_str().map(str::to_string))
+    }
+
+    /// Sets the account picked on the new-session screen as its project's default, or clears it
+    /// when it already is.
+    pub fn toggle_dir_profile(&mut self) {
+        let dir = self.new_project.text.trim().to_string();
+        let current = self.new_profile_now().unwrap_or_else(|| "default".into());
+        let mut map = self.setting("dirProfiles").as_object().cloned().unwrap_or_default();
+        if map.get(&dir).and_then(|v| v.as_str()) == Some(current.as_str()) {
+            map.remove(&dir);
+        } else {
+            map.insert(dir, current.into());
+        }
+        self.save_setting("dirProfiles", serde_json::Value::Object(map));
     }
 
     /// Picks where the new session goes, and resets the model, which means something else there.
