@@ -2875,21 +2875,26 @@ pub fn attachments_row(s: &Hooked, k: &Kit) -> El {
                 (None, _) => ("uploading…", k.c.text_faint),
             };
             // The uploaded image's thumbnail once it is in the media cache, else the icon.
-            let thumb = a
-                .path
-                .as_ref()
-                .and_then(|p| s.media.get(p).and_then(Option::as_ref))
-                .and_then(|img| {
-                    let [w, h] = img.size()?;
-                    let (w, h) = (w.max(1) as f32 / 2.0, h.max(1) as f32 / 2.0);
-                    let scale = (96.0 / w).min(64.0 / h).min(1.0);
-                    Some(
+            let thumb = a.path.as_ref().and_then(|p| {
+                let img = s.media.get(p).and_then(Option::as_ref)?;
+                let [w, h] = img.size()?;
+                let (w, h) = (w.max(1) as f32 / 2.0, h.max(1) as f32 / 2.0);
+                let scale = (96.0 / w).min(64.0 / h).min(1.0);
+                let path = p.clone();
+                Some(
+                    k.interactive(
                         el().size(w * scale, h * scale)
                             .pixels(img.pixels())
                             .radius(k.radius.sm)
-                            .clip_rounded(k.radius.sm),
+                            .clip_rounded(k.radius.sm)
+                            .role("link")
+                            .label(a.name.clone())
+                            .help(format!("{} · click to enlarge", a.name))
+                            .cursor(Cursor::Pointer),
                     )
-                });
+                    .on_press(move |s: &mut Hooked| s.open_image(vec![path.clone()], 0)),
+                )
+            });
             let has_thumb = thumb.is_some();
             let chip = row()
                 .key(format!("att-{id}"))

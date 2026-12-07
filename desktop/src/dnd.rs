@@ -59,14 +59,10 @@ impl Hooked {
         self.drop_rects.insert(key, r);
     }
 
-    fn lead_of(&self, id: &str) -> String {
-        self.group_of(id).unwrap_or(id).to_string()
-    }
-
     /// Whether dropping `drop` would change anything for the dragged session.
     pub fn drop_allowed(&self, id: &str, drop: &Drop) -> bool {
         match drop {
-            Drop::Session(t) => self.lead_of(t) != self.lead_of(id),
+            Drop::Session(t) => self.can_nest(id, t),
             Drop::Detach(_) => self.group_of(id).is_some(),
             Drop::Folder(f) => self.folder_of(id) != f.as_deref(),
         }
@@ -111,8 +107,7 @@ impl Hooked {
                 }
                 match dnd.over {
                     Some(Drop::Session(t)) => {
-                        let target = self.lead_of(&t);
-                        self.group_op("join", dnd.id, json!({ "target": target }));
+                        self.group_op("join", dnd.id, json!({ "target": t }));
                     }
                     Some(Drop::Detach(_)) => self.group_op("leave", dnd.id, json!({})),
                     Some(Drop::Folder(f)) => {
