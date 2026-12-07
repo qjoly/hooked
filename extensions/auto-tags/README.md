@@ -1,7 +1,7 @@
 # Auto-tags extension
 
-Tags sessions from their content: one headless Haiku call per session (`claude -p`, or `pi -p` when
-Claude Code is not installed), once, after its first turn. Suggestions are merged into the session's
+Tags sessions from their content: one utility call on a small model per session (`ctx.oneShot`:
+Haiku through `claude -p`, or the pi provider's small model), once, after its first turn. Suggestions are merged into the session's
 tags, never removing one, so a manual edit always wins.
 
 - **Two switches.** The extension (on by default) brings the feature, including the Suggest button

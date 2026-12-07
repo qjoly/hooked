@@ -107,6 +107,10 @@ pub enum Popup {
     HintEffort,
     /// The Artifacts lens's pick among the session's artifacts.
     Artifacts,
+    /// New session: the project picker, the provider / model / effort pickers, the modes.
+    NewProject,
+    NewAgent,
+    NewMode,
 }
 
 pub struct Attachment {

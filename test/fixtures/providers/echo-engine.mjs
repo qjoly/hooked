@@ -15,12 +15,15 @@ export function createEngine(api) {
     trace: (s) => journal.journalTrace(s.file),
     todos: (s) => journal.journalTodos(s.file),
     setArchived: (s, archived) => journal.journalSetArchived(s.file, archived),
+    listTrashed: (provider) => journal.journalListTrashed([provider.id]),
+    restore: (provider, id) => journal.journalRestore(provider.id, id),
     driver: {
       start(st, opts, ctx) {
         const id = opts.resumeId || 'echo-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
         st.id = id;
         st.echoJournal = journal.openJournal(st.provider, id, { engine: 'echo', cwd: st.cwd });
         st.sawMsg = true;
+        st.startedAt = Date.now();
         ctx.setLive(id, st);
         ctx.done(st);
         if (opts.prompt) this.prompt(st, opts.prompt);
@@ -41,7 +44,11 @@ export function createEngine(api) {
         return Promise.resolve({ code: 0, output: 'ran ' + command, truncated: false });
       },
       cancel: () => Promise.resolve(),
-      kill(st) { st.ended = true; },
+      // Resolves once the (pretend) process is gone, as a real driver's does.
+      kill(st) {
+        st.ended = true;
+        return new Promise((r) => setTimeout(() => { st.goneAt = Date.now(); r(); }, 50));
+      },
     },
   };
 }

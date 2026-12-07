@@ -11,7 +11,7 @@
   // The user reads the branch's changes, edits the title and the description, then opens it,
   // opens it as a draft or denies it. The desktop app shows the same request in its PR window:
   // the first answer wins.
-  let { pr, provider = 'claude' } = $props();
+  let { pr, provider = null } = $props();
 
   let title = $state('');
   let body = $state('');

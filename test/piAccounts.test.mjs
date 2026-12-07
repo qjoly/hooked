@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseKnownProviders, parseCheck, storedProviders, wantsKey, piProfiles, withCatalog } from '../server/piAccounts.js';
+import { parseKnownProviders, parseCheck, storedProviders, wantsKey, piProfiles, withCatalog, namedModelProviders } from '../server/piAccounts.js';
 
 describe('pi accounts parsing', () => {
   it('reads the provider list pi prints for an unknown one', () => {
@@ -48,5 +48,16 @@ describe('pi accounts parsing', () => {
       { id: 'work', engine: 'pi', label: 'Work', agentDir: '/tmp/work-pi' },
     ]);
     expect(list.map((p) => [p.key, p.dir === '/tmp/work-pi'])).toEqual([['pi', false], ['work', true]]);
+  });
+
+  it('shows the model providers named by a profile\'s hooked providers, before any login', () => {
+    const configs = [
+      { id: 'pi', engine: 'pi' },
+      { id: 'mistral', engine: 'pi', models: ['mistral/*', '*devstral*'] },
+      { id: 'work', engine: 'pi', agentDir: '/tmp/work-pi', modelProvider: 'openai' },
+      { id: 'vibe', engine: 'acp', models: ['zai/*'] },
+    ];
+    expect(namedModelProviders('/tmp/work-pi', configs)).toEqual(['openai']);
+    expect(namedModelProviders(piProfiles(configs)[0].dir, configs)).toEqual(['mistral']);
   });
 });

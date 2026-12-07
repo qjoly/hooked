@@ -10,12 +10,12 @@
  * output is just a path, and the agent then Reads the file to actually see it.
  *
  * That list is also the ALLOWLIST used to serve the bytes (cf. readScreenshot / /api/screenshot):
- * the server may be bound to 0.0.0.0, so a path coming from the client is never read as-is.
+ * the server may be bound to 0.0.0.0, so a path coming from the client is never read as-is. Every
+ * engine goes through the same check: its `screenshots(s)` hook, then its `toolPaths(s)`. The
+ * transcript reader below is claudeEngine's.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROJECTS_DIR, PI_SESSIONS_DIR } from './config.js';
-import { piScreenshots, piToolPaths, findPiFile } from './pi.js';
 import { findSessionAny } from './sessions.js';
 import { engineForSession } from './providers.js';
 import { readdirSafe, statSafe } from './util.js';
@@ -101,83 +101,33 @@ function buildScreenshots(sessionFile, sessionId) {
   return [...seen.values()].sort((a, b) => b.mtime - a.mtime).slice(0, MAX_SHOTS);
 }
 
-// localise le transcript principal d'une session à partir de son id (miroir de userFiles.js).
-function transcriptOf(sessionId, projectsDir) {
-  if (!/^[A-Za-z0-9._-]+$/.test(sessionId || '')) return null;
-  for (const proj of readdirSafe(projectsDir)) {
-    const cand = path.join(projectsDir, proj, sessionId + '.jsonl');
-    const st = statSafe(cand);
-    if (st && st.isFile()) return cand;
-  }
-  return null;
-}
-
-// A session of a non-Claude, non-pi engine (those keep their own branch) with the paths its tools
-// touched, or null.
-function otherEngineSession(sessionId) {
-  if (!sessionId || !/^[A-Za-z0-9._:-]+$/.test(sessionId)) return null;
-  const s = findSessionAny(sessionId);
-  if (!s || !s.file || !s.engine || s.engine === 'claude' || s.engine === 'pi') return null;
-  const eng = engineForSession(s);
-  return { session: s, paths: eng && typeof eng.toolPaths === 'function' ? eng.toolPaths(s) : [] };
-}
-
 // Serves `absPath` only when its realpath is one of `paths` (realpath'd too).
-function serveAllowed(absPath, paths, describe) {
-  let real;
-  try { real = fs.realpathSync(absPath); } catch (_) { return null; }
+function serveAllowed(real, paths) {
   const allowed = new Set();
-  for (const p of paths || []) { try { allowed.add(fs.realpathSync(p)); } catch (_) {} }
-  if (!allowed.has(real)) return null;
-  const st = statSafe(real);
-  if (!st || !st.isFile() || st.size > MAX_BYTES) return null;
-  let buffer;
-  try { buffer = fs.readFileSync(real); } catch (_) { return null; }
-  return { buffer, name: real.split('/').pop(), ...describe(real) };
-}
-
-// Sert un screenshot pour l'UI. `absPath` n'est servi que s'il figure dans la liste rebâtie depuis
-// le transcript de CETTE session (realpath → path traversal / symlink hors liste bloqués).
-function readScreenshot(sessionId, absPath, projectsDir = PROJECTS_DIR, piSessionsDir = PI_SESSIONS_DIR) {
-  if (typeof absPath !== 'string' || !absPath || !isImagePath(absPath)) return null;
-  // provider pi : allowlist depuis les chemins de fichiers des tools de la session.
-  const piFile = sessionId && /^[A-Za-z0-9._-]+$/.test(sessionId) ? findPiFile(piSessionsDir, sessionId) : null;
-  if (piFile) {
-    let real;
-    try { real = fs.realpathSync(absPath); } catch (_) { return null; }
-    const allowed = new Set();
-    for (const p of piToolPaths(piFile)) {
-      try { allowed.add(fs.realpathSync(p)); } catch (_) {}
-    }
-    for (const shot of piScreenshots(piFile)) {
-      if (shot && shot.path) { try { allowed.add(fs.realpathSync(shot.path)); } catch (_) {} }
-    }
-    if (!allowed.has(real)) return null;
-    const st = statSafe(real);
-    if (!st || !st.isFile() || st.size > MAX_BYTES) return null;
-    let buffer;
-    try { buffer = fs.readFileSync(real); } catch (_) { return null; }
-    return { buffer, contentType: CONTENT_TYPE[path.extname(real).toLowerCase()], name: real.split('/').pop() };
-  }
-  const fp = transcriptOf(sessionId, projectsDir);
-  if (!fp) {
-    // No Claude transcript: another non-Claude engine (ACP / external provider), allowlisted by
-    // the paths its tools touched.
-    const other = otherEngineSession(sessionId);
-    return other ? serveAllowed(absPath, other.paths, (real) => ({ contentType: CONTENT_TYPE[path.extname(real).toLowerCase()] })) : null;
-  }
-  let real;
-  try { real = fs.realpathSync(absPath); } catch (_) { return null; }
-  const allowed = new Set();
-  for (const shot of buildScreenshots(fp, sessionId)) {
-    try { allowed.add(fs.realpathSync(shot.path)); } catch (_) { /* disparu */ }
-  }
+  for (const p of paths || []) { try { allowed.add(fs.realpathSync(p)); } catch (_) { /* gone */ } }
   if (!allowed.has(real)) return null;
   const st = statSafe(real);
   if (!st || !st.isFile() || st.size > MAX_BYTES) return null;
   let buffer;
   try { buffer = fs.readFileSync(real); } catch (_) { return null; }
   return { buffer, contentType: CONTENT_TYPE[path.extname(real).toLowerCase()], name: real.split('/').pop() };
+}
+
+// Sert un screenshot pour l'UI. `absPath` n'est servi que s'il figure dans ce que l'engine de CETTE
+// session liste (realpath → path traversal / symlink hors liste bloqués). The tool paths are only
+// read when the screenshots miss it: Claude's are a full transcript read.
+// `projectsDir`: an explicit Claude store (tests).
+function readScreenshot(sessionId, absPath, projectsDir) {
+  if (typeof absPath !== 'string' || !absPath || !isImagePath(absPath)) return null;
+  if (!/^[A-Za-z0-9._:-]+$/.test(sessionId || '')) return null;
+  const s = findSessionAny(sessionId, projectsDir);
+  const eng = s && s.file ? engineForSession(s) : null;
+  if (!eng) return null;
+  let real;
+  try { real = fs.realpathSync(absPath); } catch (_) { return null; }
+  const shots = typeof eng.screenshots === 'function' ? (eng.screenshots(s) || []).map((x) => x && x.path) : [];
+  return serveAllowed(real, shots)
+    || (typeof eng.toolPaths === 'function' ? serveAllowed(real, eng.toolPaths(s)) : null);
 }
 
 export { buildScreenshots, readScreenshot };

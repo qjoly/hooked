@@ -1,7 +1,7 @@
 /*
  * The contributions added for the features that became extensions: a settings section
  * (`contributes.settingsSection`, ui/Settings.svelte compiled next to the page), the
- * `claudeAccount` flag, and the core's compatibility forward to an extension route.
+ * `requiresCapability` flag (`claudeAccount` as its alias), and the core's compatibility forward to an extension route.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
@@ -40,7 +40,7 @@ beforeAll(async () => {
     'api.js': "export default (ctx) => ({ '': { GET: () => ctx.json({ last: 42 }), POST: async (r) => ctx.json({ got: await ctx.readJson(r) }) } });",
   });
   place('section-only', {
-    'extension.json': { id: 'section-only', label: 'Section only', api: 1, contributes: { settingsSection: { title: 'Only' } } },
+    'extension.json': { id: 'section-only', label: 'Section only', api: 1, contributes: { settingsSection: { title: 'Only', requiresCapability: 'mcp' } } },
     'ui/Settings.svelte': '<p>only</p>',
   });
   await ext.bootExtensions({ service: false });
@@ -49,7 +49,8 @@ beforeAll(async () => {
 describe('settings section', () => {
   it('compiles ui/Settings.svelte next to the page, with their shared code in a chunk', () => {
     const e = ext.listExtensions().extensions.find((x) => x.id === 'slotted');
-    expect(e).toMatchObject({ active: true, errors: [], claudeAccount: true, settingsSection: { title: 'Slotted', order: 3 } });
+    // `claudeAccount: true` is the older spelling of requiresCapability 'account'.
+    expect(e).toMatchObject({ active: true, errors: [], requiresCapability: 'account', settingsSection: { title: 'Slotted', order: 3, requiresCapability: null } });
     expect(e.pageModule).toMatch(/^\/_ext\/slotted\/[0-9a-f]{16}\/page\.js$/);
     expect(e.settingsModule).toBe(e.pageModule.replace('page.js', 'settings.js'));
     const dir = path.dirname(extensionPageFile(e.settingsModule.slice('/_ext/'.length)));
@@ -63,7 +64,7 @@ describe('settings section', () => {
 
   it('an extension may have a settings section and no page', () => {
     const e = ext.listExtensions().extensions.find((x) => x.id === 'section-only');
-    expect(e).toMatchObject({ active: true, page: null, pageModule: null, claudeAccount: false });
+    expect(e).toMatchObject({ active: true, page: null, pageModule: null, requiresCapability: null, settingsSection: { requiresCapability: 'mcp' } });
     expect(e.settingsModule).toMatch(/\/settings\.js$/);
   });
 

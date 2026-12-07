@@ -1,9 +1,9 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import Icon from '#lib/components/Icon.svelte';
-  import { reply, interrupt, launch, getFiles, getCommands, uploadImage } from '#lib/api.js';
-  import { loadSessions, ui, settings, wakeSession, data } from '#lib/state.svelte.js';
-  import { agentName } from '#lib/format.js';
+  import { reply, interrupt, launch, getFiles, getCommands, uploadImage, uploadFile } from '#lib/api.js';
+  import { loadSessions, ui, settings, wakeSession, data, openModal } from '#lib/state.svelte.js';
+  import { agentName, formatAttachments, fmtBytes } from '#lib/format.js';
   import { refreshSchedules } from '#lib/sessionSchedules.svelte.js';
   import { createSpeechToText } from '#lib/speech.svelte.js';
   import { prepareImage } from '#lib/imageResize.js';
@@ -16,8 +16,12 @@
   // pourrait envoyer, donc elle est solidaire de la saisie et ne défile pas avec le transcript.
   // Seul le masquage remonte (`onFollowupDismiss`), parce qu'il est persisté par session.
   let { id, project = null, lastPrompt = '',
-        onSent = null, newSession = false, model = '', effort = '', mode = 'default', profile = '', provider = 'claude', worktree = false, ephemeral = false, onLaunched = null, groupWith = null,
-        followup = null, onFollowupDismiss = null, above = null } = $props();
+        onSent = null, newSession = false, model = '', effort = '', mode = 'default', profile = '', provider = null, worktree = false, ephemeral = false, onLaunched = null, groupWith = null,
+        followup = null, onFollowupDismiss = null, above = null, toolbar = null, below = null } = $props();
+  // `toolbar` (snippet): renders the composer as one card, text area on top and a bar of chips
+  // under it that also carries the mic and the send button (the New session page). `below` is
+  // rendered inside the card, under that bar (secondary fields of a chip). Without `toolbar`, the
+  // composer keeps its compact layout (text area beside the buttons).
 
   // Reprendre la suggestion pour la retoucher : on la pose dans la saisie sans envoyer, et la carte
   // s'efface — le texte est désormais dans la zone de saisie, l'y laisser en double n'apporte rien.
@@ -39,15 +43,15 @@
   // engine or with the mic denied its state is 'disabled' → no button at all.
   let speech = $state(null);
   const speechState = $derived(speech ? speech.state : 'disabled');
-  onDestroy(() => { speech?.destroy(); window.removeEventListener('paste', onPaste); });
+  onDestroy(() => { speech?.destroy(); window.removeEventListener('paste', onPaste); for (const c of aborts.values()) c.abort(); });
   function toggleSpeech() { speech?.toggle(text); }
 
   // Raccourcis affichés en permanence sous la zone de saisie (paires [touche, effet]) :
   // ils dépendent du mode d'envoi (lancement / réponse).
   const hints = $derived(
     newSession
-      ? [['Enter', 'launch'], ['⇧Enter', 'new line'], ['@', 'file'], ['/', 'command'], ['⌘V', 'image']]
-      : [['Enter', 'send'], ['⇧Enter', 'new line'], ['@', 'file'], ['/', 'command'], ['!', 'shell'], ['!!', 'interactive shell'], ['⌘V', 'image'], ['Esc×2', 'interrupt']],
+      ? [['Enter', 'launch'], ['⇧Enter', 'new line'], ['@', 'file'], ['/', 'command'], ['⌘V', 'attach']]
+      : [['Enter', 'send'], ['⇧Enter', 'new line'], ['@', 'file'], ['/', 'command'], ['!', 'shell'], ['!!', 'interactive shell'], ['⌘V', 'attach'], ['Esc×2', 'interrupt']],
   );
 
   // ----- brouillon persistant -----
@@ -84,31 +88,38 @@
   // chaque image est uploadée au serveur (chemin disque) et jointe au message à l'envoi :
   // Claude Code lit l'image via son chemin absolu, comme un drag-drop dans le TUI.
   let images = $state([]);      // { path, url (dataURL pour la miniature), name }
-  let uploading = $state(0);    // nb d'uploads en cours
+  // Other files: { key, name, size, progress, path } (path null while uploading).
+  let files = $state([]);
+  let imgUploading = $state(0);
+  const uploading = $derived(imgUploading + files.filter((f) => !f.path).length);
+  const aborts = new Map();     // key → AbortController of an upload in flight
+  let fileInput;
 
   // colle d'image : intercepte les éléments image du presse-papier, les uploade en parallèle.
   // Le handler vit sur window (cf. onMount) pour capter ⌘V même sans focus dans le textarea.
   const IMG_EXT = /\.(png|jpe?g|gif|webp)$/i;
-  function pastedImages(clipboardData) {
+  const isImage = (f) => f.type.startsWith('image/') || IMG_EXT.test(f.name || '');
+  function pastedFiles(clipboardData) {
     const items = clipboardData && clipboardData.items;
     if (!items) return [];
     const files = [];
     for (const it of items) {
       if (it.kind !== 'file') continue;
       const f = it.getAsFile();
-      if (!f) continue;
-      // Gecko colle un fichier image copié dans le Finder en « application/x-moz-file » (pas
-      // image/*) : on se rabat alors sur l'extension du nom de fichier.
-      const byName = (it.type === 'application/x-moz-file' || !it.type) && IMG_EXT.test(f.name || '');
-      if (it.type.startsWith('image/') || byName) files.push(f);
+      if (f) files.push(f);
     }
     return files;
   }
+  // Images go through the resize + upload-image path (thumbnail); anything else is uploaded raw.
+  // Gecko pastes a Finder image as « application/x-moz-file », hence the extension check in isImage.
+  function addFiles(list) {
+    for (const f of list) (isImage(f) ? addImage(f) : addFile(f));
+  }
   function onPaste(e) {
-    const files = pastedImages(e.clipboardData);
+    const files = pastedFiles(e.clipboardData);
     if (!files.length) return;          // collage de texte : on laisse le champ focalisé faire
-    e.preventDefault();                 // on gère l'image nous-mêmes (pas d'insertion de texte)
-    for (const f of files) addImage(f);
+    e.preventDefault();
+    addFiles(files);
   }
 
   // Large screenshots are downscaled / re-encoded in the browser first (see imageResize.js):
@@ -118,7 +129,7 @@
     setTimeout(() => { status = { text: '', cls: '' }; }, 5000);
   }
   async function addImage(file) {
-    uploading++;
+    imgUploading++;
     try {
       const { dataUrl } = await prepareImage(file);
       const res = await uploadImage(dataUrl).catch((err) => ({ ok: false, data: { error: err.message } }));
@@ -131,10 +142,43 @@
     } catch (err) {
       imageError(err.message || 'cannot read image');
     } finally {
-      uploading--;
+      imgUploading--;
     }
   }
-  // Drag and drop of image files onto the composer.
+  function fileError(name, msg) {
+    status = { text: '✗ ' + name + ': ' + msg, cls: 'err' };
+    setTimeout(() => { status = { text: '', cls: '' }; }, 5000);
+  }
+  let fileSeq = 0;
+  const MAX_FILE_BYTES = 50 * 1024 * 1024; // server/uploads.js UPLOAD_MAX_BYTES
+  async function addFile(file) {
+    // A dropped folder arrives as an empty, typeless File.
+    if (!file.size) return fileError(file.name || 'file', 'empty file or folder');
+    if (file.size > MAX_FILE_BYTES) return fileError(file.name, `too large (${fmtBytes(file.size)}, max ${fmtBytes(MAX_FILE_BYTES)})`);
+    const key = ++fileSeq;
+    const ctl = new AbortController();
+    aborts.set(key, ctl);
+    files = [...files, { key, name: file.name || 'file', size: file.size, progress: 0, path: null }];
+    const patch = (p) => { files = files.map((f) => (f.key === key ? { ...f, ...p } : f)); };
+    const res = await uploadFile(file, { signal: ctl.signal, onProgress: (progress) => patch({ progress }) });
+    aborts.delete(key);
+    if (res.ok) {
+      patch({ path: res.data.path, size: res.data.size });
+      queueMicrotask(() => ta && ta.focus());
+      return;
+    }
+    files = files.filter((f) => f.key !== key);
+    if (!res.data.aborted) fileError(file.name || 'file', res.data.error || (res.status === 413 ? 'file too large for the server' : 'upload failed'));
+  }
+  function removeFile(key) {
+    aborts.get(key)?.abort();
+    files = files.filter((f) => f.key !== key);
+  }
+  function onPick(e) {
+    addFiles(Array.from(e.currentTarget.files || []));
+    e.currentTarget.value = '';
+  }
+  // Drag and drop of files onto the composer.
   let dragOver = $state(false);
   const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
   function onDragOver(e) {
@@ -144,10 +188,10 @@
   }
   function onDrop(e) {
     dragOver = false;
-    const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/') || IMG_EXT.test(f.name || ''));
+    const files = Array.from(e.dataTransfer?.files || []);
     if (!files.length) return;
     e.preventDefault();
-    for (const f of files) addImage(f);
+    addFiles(files);
   }
   function removeImage(i) { images = images.filter((_, j) => j !== i); }
 
@@ -327,10 +371,9 @@
 
   async function send() {
     const t = text.trim();
-    if ((!t && !images.length) || busy || uploading) return;
-    // on préfixe les chemins des images jointes : Claude Code les lit comme un drag-drop.
-    const paths = images.map((im) => im.path).join(' ');
-    const full = paths ? (t ? paths + ' ' + t : paths) : t;
+    if ((!t && !images.length && !files.length) || busy || uploading) return;
+    // Image paths are prefixed bare (Claude Code reads them like a drag-drop); other files get a line each.
+    const full = formatAttachments(t, images.map((im) => im.path), files.map((f) => f.path));
     // A profile that is not the default has to name a model: without one the CLI would fall back to
     // its own default, a Claude name another server does not know.
     if (newSession && profile && !model) { status = { text: '✗ no model to launch on this profile', cls: 'err' }; return; }
@@ -341,8 +384,8 @@
       : await reply(id, full).catch((e) => ({ ok: false, data: { error: e.message } }));
     if (res.ok) {
       if (!newSession) wakeSession(id);
-      text = ''; images = []; autosize();
-      // Mode bash (`!commande`, cf. server/agent.js → runLocalCommand) : rien n'est parti au
+      text = ''; images = []; files = []; autosize();
+      // Mode bash (`!commande`, cf. server/agent.js → runDriverCommand) : rien n'est parti au
       // modèle, donc pas de bulle « en file d'attente » — le compte rendu de la commande arrive
       // directement dans le transcript au prochain refetch. On affiche juste le code de sortie.
       const lc = res.data.localCommand;
@@ -374,6 +417,7 @@
       setTimeout(() => { loadSessions(); ui.tick++; }, 600);
     } else {
       status = { text: '✗ ' + (res.data.error || 'failed'), cls: 'err' };
+      if (res.data.authRequired) openModal('account');
     }
     busy = false;
     queueMicrotask(() => ta && ta.focus());
@@ -399,21 +443,31 @@
     </div>
   </div>
 {/if}
-<div class="composer" class:drag-over={dragOver} role="group" ondragover={onDragOver} ondragleave={() => (dragOver = false)} ondrop={onDrop}>
-  <textarea bind:this={ta} bind:value={text} id="reply-text" rows="1" disabled={busy}
+{#snippet actions()}
+  <input class="attach-input" type="file" multiple bind:this={fileInput} onchange={onPick} tabindex="-1" aria-hidden="true" />
+  <button class="reply-attach" type="button" disabled={busy} title="Attach files (or paste / drop them)"
+          aria-label="Attach files" onclick={() => fileInput?.click()}><Icon name="paperclip" size={16} tint={false} /></button>
+  {#if speechState !== 'disabled' && speechState !== 'failed'}
+    {@const listening = speechState === 'listening'}
+    {@const downloading = speechState === 'downloading'}
+    <button class="reply-mic" class:listening class:downloading type="button" disabled={busy}
+            title={listening ? 'Stop dictation' : downloading ? 'Downloading speech model…' : speechState === 'need-download' ? 'Download speech model' : 'Dictate (speech to text)'}
+            aria-label="Dictate" onclick={toggleSpeech}><Icon name={listening ? 'square-filled' : downloading ? 'working' : 'mic'} size={16} tint={false} /></button>
+  {/if}
+  {#if toolbar}
+    <button class="reply-send" disabled={busy || uploading > 0} onclick={send} title="Launch (Enter)">{newSession ? 'Launch' : 'Send'} <kbd class="send-kbd">↵</kbd></button>
+  {:else}
+    <button class="reply-send" disabled={busy || uploading > 0} onclick={send}>{#if newSession}Launch <Icon name="external" size={14} />{:else}Send <Icon name="send" size={14} />{/if}</button>
+  {/if}
+{/snippet}
+<div class="composer" class:has-bar={!!toolbar} class:drag-over={dragOver} role="group" ondragover={onDragOver} ondragleave={() => (dragOver = false)} ondrop={onDrop}>
+  <textarea bind:this={ta} bind:value={text} id="reply-text" rows={toolbar ? 3 : 1} disabled={busy}
             placeholder={newSession ? 'Describe your task to start the session…' : `Reply to ${agentName(provider, data.providerList)}…`}
             oninput={onInput} onkeydown={onKeydown} onblur={() => setTimeout(closeAc, 150)}></textarea>
-  <div class="composer-actions">
-    {#if speechState !== 'disabled' && speechState !== 'failed'}
-      {@const listening = speechState === 'listening'}
-      {@const downloading = speechState === 'downloading'}
-      <button class="reply-mic" class:listening class:downloading type="button" disabled={busy}
-              title={listening ? 'Stop dictation' : downloading ? 'Downloading speech model…' : speechState === 'need-download' ? 'Download speech model' : 'Dictate (speech to text)'}
-              aria-label="Dictate" onclick={toggleSpeech}><Icon name={listening ? 'square-filled' : downloading ? 'working' : 'mic'} size={16} tint={false} /></button>
-    {/if}
-    <button class="reply-send" disabled={busy || uploading > 0} onclick={send}>{#if newSession}Launch <Icon name="external" size={14} />{:else}Send <Icon name="send" size={14} />{/if}</button>
-  </div>
-  {#if images.length || uploading}
+  {#if !toolbar}
+    <div class="composer-actions">{@render actions()}</div>
+  {/if}
+  {#if images.length || files.length || imgUploading}
     <div class="img-tray">
       {#each images as im, i}
         <div class="img-chip" title={im.path}>
@@ -421,8 +475,24 @@
           <button class="img-rm" title="Remove" onclick={() => removeImage(i)}>×</button>
         </div>
       {/each}
-      {#if uploading}<div class="img-up"><Icon name="paperclip" size={13} /> upload…</div>{/if}
+      {#each files as f (f.key)}
+        <div class="file-chip" class:pending={!f.path} style:--p="{Math.round(f.progress * 100)}%" title={f.path || f.name}>
+          <Icon name="file" size={13} />
+          <span class="fc-name">{f.name}</span>
+          <span class="fc-size">{f.path ? fmtBytes(f.size) : Math.round(f.progress * 100) + '%'}</span>
+          <button class="fc-rm" type="button" title={f.path ? 'Remove' : 'Cancel upload'} aria-label="Remove {f.name}" onclick={() => removeFile(f.key)}>×</button>
+        </div>
+      {/each}
+      {#if imgUploading}<div class="img-up"><Icon name="paperclip" size={13} /> upload…</div>{/if}
     </div>
+  {/if}
+  {#if toolbar}
+    <div class="composer-bar">
+      {@render toolbar()}
+      <span class="composer-bar-sp"></span>
+      <div class="composer-actions">{@render actions()}</div>
+    </div>
+    {@render below?.()}
   {/if}
   <div class="at-pop" class:hidden={!acOpen}>
     {#each acItems as it, i}
@@ -437,12 +507,12 @@
   <!-- Aide-mémoire SOUS le cadre, toujours visible (avant, ces raccourcis vivaient dans le
        placeholder → ils disparaissaient dès la première frappe). Le message de statut prend
        sa place quand il y en a un : une seule ligne, donc pas de saut de hauteur. -->
-  <div class="composer-foot">
+  <div class="composer-foot" class:bare={!!toolbar && !status.text && speechState !== 'failed'}>
     {#if speechState === 'failed'}
       <span class="reply-status warn">speech recognition unavailable on this browser</span>
     {:else if status.text}
       <span class="reply-status {status.cls}">{status.text}</span>
-    {:else}
+    {:else if !toolbar}
       {#each hints as h, i (h[0] + i)}
         <span class="hint"><kbd>{h[0]}</kbd> {h[1]}</span>
       {/each}

@@ -37,7 +37,7 @@ export const MODEL_VERSION_RE = /^claude-(opus|sonnet|haiku|fable)-\d+(-\d+)?$/;
 export const isHideableModel = (id) => typeof id === 'string' && MODEL_VERSION_RE.test(id);
 
 /*
- * Même liste noire pour le provider pi (catalogue de `pi --list-models mistral`). Deux différences
+ * Même liste noire pour le provider pi (catalogue de `pi --list-models`). Deux différences
  * avec Claude : aucune grammaire de version à respecter (`mistral-large-latest`,
  * `zai-glm-5-3-flash`, `labs-devstral-small-2512`…) et aucun alias de famille à protéger — donc
  * TOUS les ids du catalogue sont masquables. La seule garde est celle de la forme : un id vide, une

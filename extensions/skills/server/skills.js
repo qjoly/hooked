@@ -1,11 +1,11 @@
 /*
- * Skills explorer: every SKILL.md Claude Code can load, with its source (user, project, plugin).
+ * Skills explorer: every SKILL.md the agents can load, with its source (user, project, plugin).
  * Read straight from disk; the bundled skills (/simplify, /loop…) live in the binary and are not listed.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
-// The core's facade (server/ext/context.js): home, piAgentDir, engineOf. Set by api.js.
+// The core's facade (server/ext/context.js): skillRoots, hookedDir, extensionActive. Set by api.js.
 let ctx = null;
 export function useSkillsContext(c) { ctx = c; }
 
@@ -55,27 +55,6 @@ function scanRoot(root, source, extra = {}) {
   return out;
 }
 
-function readJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
-}
-
-function pluginSkills() {
-  const installed = readJson(path.join(ctx.home, '.claude', 'plugins', 'installed_plugins.json'));
-  const enabled = (readJson(path.join(ctx.home, '.claude', 'settings.json')) || {}).enabledPlugins || {};
-  const out = [];
-  for (const [key, insts] of Object.entries((installed && installed.plugins) || {})) {
-    const plugin = key.split('@')[0];
-    for (const inst of insts || []) {
-      if (!inst.installPath) continue;
-      // Plugin skills are invoked as `<plugin>:<skill>`.
-      for (const s of scanRoot(path.join(inst.installPath, 'skills'), 'plugin', { plugin, enabled: enabled[key] !== false })) {
-        out.push({ ...s, name: `${plugin}:${s.name}` });
-      }
-    }
-  }
-  return out;
-}
-
 // The Learning extension's library: a plugin hooked passes to its own sessions (extensions/learning), so it
 // is not in installed_plugins.json. Same path rule as extensions/learning/server/library.js.
 function learnedSkills() {
@@ -85,50 +64,20 @@ function learnedSkills() {
     .map((s) => ({ ...s, name: `hooked-learned:${s.name}` }));
 }
 
-// pi's skill roots (as pi's GLOBAL_SKILLS_DIR): <cwd>/.pi/skills, <cwd>/.agents/skills,
-// <pi agent dir>/skills, ~/.agents/skills.
-function piSkillRoots(cwds) {
-  const projects = [...new Set(cwds)].filter((c) => typeof c === 'string' && path.isAbsolute(c)).slice(0, 100);
-  const roots = [];
-  for (const cwd of projects) {
-    roots.push([path.join(cwd, '.pi', 'skills'), 'project', { project: cwd }]);
-    roots.push([path.join(cwd, '.agents', 'skills'), 'project', { project: cwd }]);
-  }
-  roots.push([path.join(ctx.piAgentDir, 'skills'), 'user', {}]);
-  roots.push([path.join(ctx.home, '.agents', 'skills'), 'user', {}]);
-  return roots;
-}
-
-function listPiSkills(cwds = []) {
-  const all = piSkillRoots(cwds).flatMap(([root, source, extra]) =>
-    scanRoot(root, source, { ...extra, provider: 'pi' }));
-  return [...new Map(all.reverse().map((s) => [s.id, s])).values()].reverse();
-}
-
-// `cwds`: the project directories whose `.claude/skills` should be listed too.
-// `provider`: 'claude' (the default), 'pi', or 'all' for both, each entry then carrying its
-// `provider`.
-function skillsKindOf(providerId) {
-  const e = ctx.engineOf(providerId);
-  return e ? e.skillsKind || null : null;
-}
-
+// `provider`: a provider id, 'all' (every enabled provider, each entry carrying its `provider`), or
+// none (Claude Code, the historical answer). The folders come from each engine (`ctx.skillRoots`).
+// `cwds`: the project directories whose project skills are listed too.
 export function listSkills(cwds = [], provider = undefined) {
-  // A provider id (custom pi-based provider, ACP agent…) reads the skills of its engine's flavour.
-  if (provider && provider !== 'all' && provider !== 'claude' && provider !== 'pi') {
-    const kind = skillsKindOf(provider);
-    if (kind === 'pi') return listPiSkills(cwds);
-    if (kind !== 'claude') return [];
-  }
-  if (provider === 'pi') return listPiSkills(cwds);
-  const projects = [...new Set(cwds)].filter((c) => typeof c === 'string' && path.isAbsolute(c)).slice(0, 100);
-  const claude = [
-    ...scanRoot(path.join(ctx.home, '.claude', 'skills'), 'user', { provider: 'claude' }),
-    ...projects.flatMap((cwd) => scanRoot(path.join(cwd, '.claude', 'skills'), 'project', { project: cwd, provider: 'claude' })),
-    ...pluginSkills(),
-    ...learnedSkills(),
-  ];
-  const all = provider === 'all' ? [...claude, ...listPiSkills(cwds)] : claude;
+  const { roots, plugins } = ctx.skillRoots(provider, cwds);
+  const all = roots.flatMap((r) => {
+    const extra = { provider: r.provider };
+    if (r.project) extra.project = r.project;
+    if (r.plugin) Object.assign(extra, { plugin: r.plugin, enabled: r.enabled !== false });
+    const found = scanRoot(r.root, r.source, extra);
+    // Plugin skills are invoked as `<plugin>:<skill>`.
+    return r.plugin ? found.map((s) => ({ ...s, name: `${r.plugin}:${s.name}` })) : found;
+  });
+  if (plugins) all.push(...learnedSkills());
   // A session opened in the home directory would list the user skills a second time as project ones.
   return [...new Map(all.reverse().map((s) => [s.id, s])).values()].reverse();
 }

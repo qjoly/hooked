@@ -108,6 +108,18 @@ describe('provider registry', () => {
     await call(agent.killSession, info.sessionId);
   }, 60_000);
 
+  it('restarts a driver session only once its old process is gone', async () => {
+    const info = await call(agent.launchSession, { cwd: CWD, prompt: 'hello', provider: 'parrot' });
+    const old = agent.agentSession(info.sessionId);
+    await call(agent.restartSession, info.sessionId, {});
+    const next = agent.agentSession(info.sessionId);
+    expect(next).not.toBe(old);
+    expect(old.ended).toBe(true);
+    expect(old.goneAt).toBeTruthy();
+    expect(next.startedAt).toBeGreaterThanOrEqual(old.goneAt);
+    await call(agent.killSession, info.sessionId);
+  }, 60_000);
+
   it('keeps the bash mode of the composer off the model on another engine', async () => {
     const info = await call(agent.launchSession, { cwd: CWD, prompt: 'hello', provider: 'parrot' });
     const ran = await call(agent.deliverReply, info.sessionId, '!echo toto');

@@ -12,14 +12,12 @@
  * (the transcript's cwd).
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { HOME, HOOKED_DIR } from './config.js';
 import { readSettings } from './settings.js';
 import { isValidBranchName } from './gitOps.js';
-import { runClaude } from './mcp.js';
 import { modelJson } from './claudeJson.js';
 import { ghGraphql, parseGithubRemote } from './ghClient.js';
 
@@ -203,20 +201,17 @@ Task:
 ${String(prompt || '').slice(0, 2000)}`;
 }
 
-function parseBranchSuggestion(stdout) {
-  const obj = modelJson(stdout);
+// The model's answer (a `claude -p` envelope reads too).
+function parseBranchSuggestion(text) {
+  const obj = modelJson(text);
   return obj && typeof obj.branch === 'string' ? sanitizeBranchName(obj.branch) : null;
 }
 
+// A utility call on a small model (server/oneShot.js); lazy: the registry reaches this module back.
 async function suggestBranchName(prompt, instructions) {
-  const args = [
-    '-p', buildNamePrompt(prompt, instructions),
-    '--model', 'haiku', '--output-format', 'json',
-    '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--disable-slash-commands',
-    '--settings', JSON.stringify({ disableAllHooks: true }),
-  ];
-  const { stdout } = await runClaude(args, os.tmpdir(), NAME_TIMEOUT);
-  return parseBranchSuggestion(stdout);
+  const { oneShot } = await import('./oneShot.js');
+  const r = await oneShot(buildNamePrompt(prompt, instructions), { purpose: 'branch-name', json: true, model: 'small', timeout: NAME_TIMEOUT });
+  return parseBranchSuggestion(r.text);
 }
 
 // Runs in the background while the session already works on the temporary branch. `branch -m`

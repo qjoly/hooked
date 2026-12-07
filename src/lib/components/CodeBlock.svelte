@@ -22,7 +22,7 @@
   const sessionOf = getContext('hooked.session');
   const session = $derived(sessionOf?.() || null);
   const provOf = getContext('hooked.provider');
-  const provider = $derived(provOf?.() || 'claude');
+  const provider = $derived(provOf?.() || null);
   const runnable = $derived(!!session && /^(sh|bash|shell|zsh)$/i.test(lang) && !!code.trim());
   let run = $state(''); // '' | 'busy' | 'done' | error message
 

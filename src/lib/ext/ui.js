@@ -11,7 +11,7 @@ export { jget, jpost } from '../api.js';
 export { pickFolder } from '../folderPicker.js';
 export { data, settings, updateSettings, sessionTitle } from '../state.svelte.js';
 export { extensionSettings } from '../extensions.svelte.js';
-export { providerListAll, providerEngine, effectiveProvider } from '../providers.js';
+export { providerListAll, providerEngine, effectiveProvider, providerInfo, can } from '../providers.js';
 export { knownProjects } from '../projects.js';
 export { fmtSpan, ago, tagColor, fmtCost, fmtTokens, fmtDuration, shortModel, lotColor, prLabel, issueLabel } from '../format.js';
 export { flash } from '../flash.svelte.js';

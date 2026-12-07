@@ -2065,7 +2065,8 @@ fn tool_chip(s: &Hooked, session: &str, t: &Tool, k: &Kit, key: String) -> El {
                         .color(k.c.text_muted),
                 )
                 .child(
-                    text(detail)
+                    // One line, as the web chip: a multi-line command would spill out of the 28 px row.
+                    text(detail.split_whitespace().collect::<Vec<_>>().join(" "))
                         .font(k.ty.mono)
                         .color(k.c.text_faint)
                         .truncate()

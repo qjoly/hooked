@@ -121,7 +121,7 @@ Claude Code sessions run inside the hooked process, through the Agent SDK's `que
 - **Loop guard** (`src/lib/loopGuard.js`): 4 failing tool calls in a row with the same tool and input
   interrupt the turn and set `st.stuck` (shown as a banner) until the user replies. Claude is
   tracked in `readLoop` (`trackClaudeTools`), pi through `st.onToolResult` from its
-  `tool_execution_*` events. Seen live: codestral resent one broken `codemode` script 20 times.
+  `tool_execution_*` events, ACP from `tool_call(_update)`. Seen live: codestral resent one broken `codemode` script 20 times.
 
 - **The prompt cache lives on the server, not in the process.** It is keyed on the exact bytes of
   the prefix (tools, then system, then messages) and lives for 1 h after the start of the last
@@ -168,9 +168,24 @@ A **provider** is configuration (`settings.json` → `providers`, Settings → P
 add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
 
 - **Never test a provider id.** Ask the registry: `engineForSession(s)` for the session store
-  (conversation, trace, todos…), `driverFor(st)` for the live driver (null = the built-in Claude
-  path), capabilities for what the UI may show (`can(id, cap)` in `src/lib/providers.js`). A custom
-  provider such as `mistral` runs on the `pi` engine: `s.provider === 'pi'` misses it.
+  (conversation, trace, todos…), `driverFor(st)` for the live driver, capabilities for what the UI
+  may show (`can(id, cap)` in `src/lib/providers.js`). A custom provider such as `mistral` runs on
+  the `pi` engine: `s.provider === 'pi'` misses it.
+- **Files and storage go through engine hooks**: trash (`setArchived`, `listTrashed`, `restore`, once
+  per store like the scan), Review (`fileOps`), served files and screenshots (`toolPaths`,
+  `screenshots`), background output (`backgroundJobs`). A missing hook degrades to an empty answer.
+- **So do the UI's per-engine features**: the MCP lens (`mcp` hook, its `descriptor` in the provider
+  list), the Skills page (`skillRoots`), the resume command (`resumeCommand`, sent in the session
+  detail), the pickers (`options` for every provider, hide list `hiddenModelsSetting` +
+  `hiddenModels`). A request that names no provider means Claude Code (`legacy` in the list); a new
+  session without one goes to `isDefault`. Wire values from before providers stay (`/api/pi-options`,
+  `/api/mcp` `provider: "pi"`, `hiddenPiModels`, `usage.pi`, review `author: "claude"` =
+  `AGENT_AUTHOR`): the desktop, iOS and Android apps read them.
+- **Claude is a regular engine.** Its driver's code stays in `agent.js` (`claude*` functions, next
+  to readLoop's state) and `server/engines/claude.js` exposes it; its fork is
+  `server/engines/claudeFork.js`. Every control goes through `driverFor(st)`, and a Claude card's
+  answer is turned into the SDK's result in one place (`sdkPermissionResult`).
+  `test/claudeDriver.test.mjs` pins what reaches the SDK.
 - **Built-ins keep the historical settings shape.** `providers.claude` / `providers.pi` stay bare
   mode strings (`'auto' | 'on' | 'off'`) until customised, and `/api/sessions` still sends
   `providers: { id: enabled }` (the desktop app reads `.claude` / `.pi`). New fields are additive.
@@ -178,13 +193,21 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   same agent dir) are scanned once; a session goes to the first provider whose `models` globs match
   its `provider/id`, else the catch-all. So a pi session's provider can change with its model.
 - **pi models are qualified** (`mistral/devstral-medium-latest`, from `pi --list-models`, parsed in
-  `server/piCatalog.js`). Nothing is Mistral-specific any more: the title model, context windows
-  and prices come from the provider config or pi's catalogue (pi's own `usage.cost` wins).
+  `server/piCatalog.js`). Nothing is Mistral-specific any more: the title model and context windows
+  come from the provider config or pi's catalogue. Cost comes from the agent (pi's `usage.cost`, an
+  ACP agent's), else the provider's `prices`; `server/pricing.js` only knows Claude's families, and
+  anything else stays unpriced rather than billed as Opus.
 - **ACP sessions are journaled by hooked** (`server/engines/journal.js`,
   `~/.claude/hooked/agent-sessions/<provider>/<id>.jsonl`): agents keep history in their own
-  format, so the journal is what the list, conversation, Trace, search and trash read. During
-  `session/load` the replay is not journaled again. hooked's MCP server is injected into every ACP
+  format, so the journal is what the list, conversation, Trace, search, trash, screenshots and the
+  Review lens (the diffs the agent reports) read. During
+  `session/load` the replay is not journaled again, except for a session hooked never saw (listed
+  by `session/list`): its replay becomes its journal. hooked's MCP server is injected into every ACP
   session through `session/new`'s `mcpServers`.
+- **ACP capabilities, models and efforts come from the agent** (`initialize`, a throwaway session
+  when nothing is cached: `.options.json` next to the journals). Never test an agent's name: Vibe's
+  `_meta` and `_session/*` readings live in `server/engines/acpVibe.js` and return nothing for
+  other agents.
 - **pi sessions run hooked's pi package** (`pi-package/`, `server/piHooked.js`,
   `docs/pi-package.md`): hooked's tools as native `hooked_*` tools, `AskUserQuestion` /
   `ExitPlanMode` / `TodoWrite` (the dock reads the last call, `latestPiTodos`), `Agent` (a child
@@ -193,8 +216,8 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   (a traceless `claude -p` on Haiku whose only tool is WebSearch),
   `BashBackground` / `BashOutput` / `KillShell` (the end wakes the agent; jobs die with the pi
   process and the dock reads them back, `piBackgroundJobs`), a permission gate
-  following the mode and auto-approve. The follow-up suggestion (`st.followup`) of a pi session comes
-  from a traceless `claude -p` on Haiku after each turn (`server/piFollowup.js`), since neither pi nor
+  following the mode and auto-approve. The follow-up suggestion (`st.followup`) of a pi (or ACP) session comes
+  from a utility call on a small model after each turn (`server/followup.js`), since neither pi nor
   pi-claude-bridge has Claude Code's `prompt_suggestion`. Its dialogs reach hooked as
   RPC `extension_ui_request` records titled `[hooked:<kind>] <json>` and become the same
   `pendingAsk` cards as the Claude path. It never changes the system prompt between turns (a cache
@@ -208,6 +231,15 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   enabled plugins' skills (pi's `skills` setting), Claude's user-scope MCP servers and the
   claude.ai connectors pi can reach (`~/.pi/agent/mcp.json`; a connector qualifies by its OAuth
   metadata, not by its tool list) to pi; `~/.pi/agent/pi-migrate.json` records what it added.
+- **Utility calls go through `oneShot`** (`server/oneShot.js`, `ctx.oneShot`): digest, auto-tags,
+  follow-ups and branch names send one traceless prompt to `utilityProvider`, else the first provider
+  whose engine has the `oneShot` hook (Claude Code, then pi). Never spawn `claude -p` / `pi -p` for
+  that in a feature. WebSearch in the pi package stays a `claude -p`: it needs Claude's search tool.
+- **Sign-in is an engine hook** (`accounts`, capability `accounts`): Accounts shows one section per
+  enabled provider that has it (`ProviderAccounts.svelte`, `/api/provider-accounts`), and shutdown
+  calls each engine's `accounts.shutdown()`. pi's is `server/piAccounts.js`, ACP's
+  `server/acpAccounts.js`. Claude keeps its own account section (profiles); only its shutdown goes
+  through the hook.
 - **External engines load at boot, before resume** (`hooks.server.js`), and can be reloaded from
   Settings. A module cannot take a built-in engine id. `test/fixtures/providers/echo-engine.mjs` is
   a complete minimal engine, driven end to end through `agent.js` in `test/providerRegistry.test.mjs`.
@@ -375,7 +407,7 @@ list or clean up the worktree.
 - **`--no-track` is deliberate.** A branch started from `origin/main` would otherwise track `main`,
   and with `push.default=upstream` a bare `git push` would land on `main`.
 - **Branch naming happens after the launch.** The session starts at once on a temporary
-  `hooked/<8 hex>` branch, in a folder named after the hex. A Haiku call (same headless, traceless `claude -p` as
+  `hooked/<8 hex>` branch, in a folder named after the hex. A utility call on a small model (`server/oneShot.js`, as
   the Auto-tags extension) then suggests `<type>/<slug>`, and `git branch -m` renames the branch under the
   running agent. The directory keeps its first name, since the session's cwd (and transcript
   folder) is bound to it.
@@ -419,6 +451,8 @@ SDK, there is no interactive terminal to open it in, so a server that fell back 
 authentication* could not be fixed from hooked. The workspace's MCP lens (key `4`, next to
 Converse / Review) replaces it. It is built on the non-interactive subcommands
 `claude mcp list|get|login|logout`.
+It is the `mcp` hook of the Claude engine; pi's (`server/piMcp.js`) edits its mcp.json files, and
+an engine without the hook has no lens (`mcp` capability).
 
 - **It is a session lens, not a nav page.** MCP scopes are per directory, so the lens uses the open
   session's `project`. The project picker (and the `Browse…` button) of the old `/mcp` page no

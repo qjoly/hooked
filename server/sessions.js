@@ -17,9 +17,9 @@ function scanAllSessions(projectsDir, piSessionsDir) {
   return scanProviderSessions();
 }
 
-// Resolves ONE session by id, every provider included. Rule S1 (cf. PLAN_migration_mistral.md):
-// every route / module receiving a session `id` goes through here, never through scanSessions()
-// alone — otherwise a non-Claude session is a 404 although the route only needs `s.project`.
+// Resolves ONE session by id, every provider included. Every route / module receiving a session
+// `id` goes through here, never through scanSessions() alone — otherwise a non-Claude session is a
+// 404 although the route only needs `s.project`.
 function findSessionAny(id, projectsDir, piSessionsDir) {
   if (!id) return null;
   return scanAllSessions(projectsDir, piSessionsDir).find((x) => x.id === id) || null;

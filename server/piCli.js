@@ -1,9 +1,9 @@
 /*
  * pi in headless mode: `pi -p <prompt> [--model <provider/id>]` (the equivalent of
  * `claude -p --output-format json`). stdout is the assistant's final text.
- * Used for session titles and as the fallback generator when no `claude` binary is installed
- * (digests, auto-tags…). Every call takes the PROVIDER config (binary, env, agent dir, model
- * qualification), so a custom pi-based provider runs its headless calls on its own profile.
+ * Used for session titles and as the pi engine's `oneShot` hook (server/oneShot.js: digests,
+ * auto-tags, follow-ups, branch names). Every call takes the PROVIDER config (binary, env, agent
+ * dir, model qualification), so a custom pi-based provider runs its headless calls on its own profile.
  */
 import cp from 'node:child_process';
 import os from 'node:os';
@@ -15,12 +15,12 @@ function piBin(provider = null) {
   return resolvePiBin(provider);
 }
 
-// Provider of headless calls that name none (digest / auto-tags fallback when no `claude` binary is
-// installed): the first enabled pi-engine provider, built-in `pi` first.
+// Provider of headless calls that name none (extensions on api 1 calling ctx.runPiHeadless): the
+// first enabled provider on this engine, the built-in one first.
 async function defaultPiProvider() {
   const { providerConfigs, isProviderEnabled } = await import('./providers.js');
   const list = providerConfigs().filter((p) => p.engine === 'pi');
-  return list.find((p) => p.id === 'pi' && isProviderEnabled(p.id)) || list.find((p) => isProviderEnabled(p.id)) || null;
+  return list.find((p) => p.builtin && isProviderEnabled(p.id)) || list.find((p) => isProviderEnabled(p.id)) || null;
 }
 
 // `pi -p <prompt> [--model …]` → the reply's raw text (or '' on failure).
@@ -51,7 +51,7 @@ async function runPiHeadless(prompt, { cwd = null, timeout = 120000, model = nul
     child.stderr.on('data', (d) => { err += d; });
     child.on('error', (e) => resolve({ ok: false, error: String(e && e.message || e), text: '' }));
     child.on('close', (code) => {
-      resolve({ ok: code === 0, code, error: code === 0 ? '' : err.slice(0, 500), text: piAssistantText(out) });
+      resolve({ ok: code === 0, code, error: code === 0 ? '' : err.slice(0, 500), text: piAssistantText(out), raw: out });
     });
   });
 }
@@ -92,8 +92,8 @@ const TITLE_SYSTEM = 'You name coding-assistant sessions for a dashboard. Given 
   + 'written in. No quotes, no trailing period, no emoji. Reply with the title only.';
 // Lean call: no tools, MCP, skills, templates or context files. Extensions stay on: a provider
 // login can come from a pi extension (pi-mistral-subscription…), disabling them drops it.
-const TITLE_ARGS = ['--no-tools', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-context-files',
-  '--thinking', 'off', '--system-prompt', TITLE_SYSTEM];
+const LEAN_ARGS = ['--no-tools', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-context-files'];
+const TITLE_ARGS = [...LEAN_ARGS, '--thinking', 'off', '--system-prompt', TITLE_SYSTEM];
 
 // Raw model output → a usable title, or '' when there is nothing sensible to keep.
 function cleanTitle(raw) {
@@ -109,6 +109,28 @@ function cleanTitle(raw) {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
+// A model the provider's catalogue lists (ref or bare id), else null: pi then runs its default.
+async function catalogModel(provider, model) {
+  const catalog = await piCatalogFor(provider).catch(() => []);
+  const hit = catalog.find((m) => m.ref === model || m.id === model);
+  return hit ? hit.ref : null;
+}
+
+// The pi engine's `oneShot` hook. `model`: 'small' (the title model, thinking off), a model of the
+// catalogue, or nothing (pi's default). `--no-session` keeps it traceless.
+async function piOneShot(provider, prompt, { model = null, timeout = 120_000, json = false } = {}) {
+  if (!piBinaryAvailable(provider)) return { unavailable: 'pi binary not found' };
+  const small = model === 'small';
+  const m = small ? await titleModelFor(provider) : (model ? await catalogModel(provider, model) : null);
+  if (small && !m) return { unavailable: 'no small model' };
+  const r = await runPiHeadless(prompt, {
+    cwd: os.tmpdir(), timeout, model: m, provider, extraArgs: small ? [...LEAN_ARGS, '--thinking', 'off'] : LEAN_ARGS,
+  });
+  // The last line is the answer; JSON spread over several lines needs the whole output.
+  const text = json && !objFromBraces(r.text) && r.raw ? r.raw.trim() : (r.text || '');
+  return { ok: !!r.ok, text, error: r.ok ? '' : 'pi -p failed: ' + (r.error || 'no output') };
+}
+
 async function suggestPiTitle(prompt, provider = null) {
   const text = String(prompt || '').trim().slice(0, 2000);
   if (!text) return '';
@@ -120,4 +142,4 @@ async function suggestPiTitle(prompt, provider = null) {
   return r.ok ? cleanTitle(r.text) : '';
 }
 
-export { piBin, runPiHeadless, piAssistantText, piModelJson, cleanTitle, suggestPiTitle, titleModelFor };
+export { piBin, runPiHeadless, piOneShot, piAssistantText, piModelJson, cleanTitle, suggestPiTitle, titleModelFor };

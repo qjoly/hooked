@@ -1,6 +1,6 @@
 /*
  * Automatic daily digest generation. Started by the lifecycle in the service only (ctx.service), so
- * a bare `npm run live` never spawns `claude -p`. The configuration lives in settings.json
+ * a bare `npm run live` never runs the model. The configuration lives in settings.json
  * (`digest`: auto, hour, model) and is read at each tick, so toggling `auto` or the hour takes
  * effect without a restart. On start it backfills yesterday's digest if missing (when auto is on),
  * then fires every day at the configured local hour to generate the previous day. Manual

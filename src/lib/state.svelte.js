@@ -659,6 +659,7 @@ export const settings = $state({
   statusBar: { permissionMode: true, modelEffort: true, focusBtn: true },
   defaultModel: '', defaultEffort: '', defaultMode: '',
   defaultProvider: 'claude', // cf. server/settings.js
+  utilityProvider: '', // cf. server/oneShot.js
   providers: { claude: 'auto', pi: 'auto' }, // override détection auto des providers, cf. server/providers.js
   defaultProfile: '', // cf. server/settings.js
   favoriteProjects: [],

@@ -1,20 +1,19 @@
 /*
  * Sert un fichier envoyé à l'utilisateur via l'outil SendUserFile, POUR l'afficher dans la
  * conversation web (miniature image / lien d'ouverture). Le dev server pouvant écouter sur
- * 0.0.0.0, on ne lit JAMAIS un chemin arbitraire fourni par le client : on reconstruit la liste
- * blanche des chemins depuis le transcript lui-même (les blocs SendUserFile de CETTE session /
- * de CE sous-agent) et on ne sert que ceux-là (realpath, anti path-traversal / symlink).
+ * 0.0.0.0, on ne lit JAMAIS un chemin arbitraire fourni par le client : la liste blanche vient de
+ * la session elle-même, par le hook `toolPaths(s, agentId)` de son engine (Claude : les blocs
+ * SendUserFile / show_* de CE transcript ou de CE sous-agent), et on ne sert que ceux-là
+ * (realpath, anti path-traversal / symlink).
  * Les fichiers HTML/SVG sont forcés en pièce jointe (jamais rendus inline same-origin → pas
  * d'exécution de script contre l'origine hooked).
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROJECTS_DIR, PI_SESSIONS_DIR } from './config.js';
-import { piToolPaths, findPiFile } from './pi.js';
+import { PROJECTS_DIR } from './config.js';
 import { findSessionAny } from './sessions.js';
 import { engineForSession } from './providers.js';
 import { readdirSafe, statSafe, SHOW_TOOLS } from './util.js';
-import { agentTranscriptPath } from './transcript.js';
 
 const CONTENT_TYPE = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
@@ -49,12 +48,12 @@ function sentPaths(b) {
   return [];
 }
 
-// Ensemble des chemins (realpath) réellement envoyés via SendUserFile dans ce transcript.
-// Les relatifs sont résolus contre le `cwd` de la ligne du tool_use.
-function collectAllowlist(fp) {
+// Chemins réellement envoyés via SendUserFile / show_* dans ce transcript Claude (claudeEngine's
+// toolPaths). Les relatifs sont résolus contre le `cwd` de la ligne du tool_use.
+function transcriptSentFiles(fp) {
   const set = new Set();
   let data;
-  try { data = fs.readFileSync(fp, 'utf8'); } catch (_) { return set; }
+  try { data = fs.readFileSync(fp, 'utf8'); } catch (_) { return []; }
   for (const line of data.split('\n')) {
     if (!line || (line.indexOf('SendUserFile') === -1 && line.indexOf('mcp__hooked__show_') === -1)) continue;
     let j;
@@ -67,70 +66,29 @@ function collectAllowlist(fp) {
       for (const f of sentPaths(b)) {
         if (typeof f !== 'string' || !f) continue;
         const abs = path.isAbsolute(f) ? f : (cwd ? path.resolve(cwd, f) : null);
-        if (!abs) continue;
-        try { set.add(fs.realpathSync(abs)); } catch (_) { /* fichier disparu → non servable */ }
+        if (abs) set.add(abs);
       }
     }
   }
-  return set;
+  return [...set];
 }
 
-// Lit un fichier SendUserFile pour l'UI. `agentId` non vide → transcript du sous-agent.
+// Lit un fichier SendUserFile pour l'UI. `agentId` non vide → celui d'un sous-agent.
 // Renvoie { buffer, contentType, attachment, name } ou null (introuvable / hors liste blanche).
-function readUserFile(sessionId, agentId, absPath, projectsDir = PROJECTS_DIR, piSessionsDir = PI_SESSIONS_DIR) {
+// `projectsDir`: an explicit Claude store (tests).
+function readUserFile(sessionId, agentId, absPath, projectsDir) {
   if (typeof absPath !== 'string' || !absPath) return null;
-  // provider pi : allowlist = chemins de fichiers mentionnés par les tools de la session.
-  const piFile = (agentId || sessionId) && /^[A-Za-z0-9._-]+$/.test(agentId || sessionId || '')
-    ? findPiFile(piSessionsDir, agentId || sessionId) : null;
-  if (piFile) {
-    let real;
-    try { real = fs.realpathSync(absPath); } catch (_) { return null; }
-    const allowed = new Set();
-    for (const p of piToolPaths(piFile)) {
-      try { allowed.add(fs.realpathSync(p)); } catch (_) {}
-    }
-    if (!allowed.has(real)) return null;
-    let st;
-    try { st = fs.statSync(real); } catch (_) { return null; }
-    if (!st.isFile() || st.size > MAX_BYTES) return null;
-    const ext = path.extname(real).toLowerCase();
-    const contentType = CONTENT_TYPE[ext] || 'application/octet-stream';
-    const attachment = FORCE_ATTACHMENT.has(ext) || contentType === 'application/octet-stream';
-    let buffer;
-    try { buffer = fs.readFileSync(real); } catch (_) { return null; }
-    return { buffer, contentType, attachment, name: real.split('/').pop() };
-  }
-  const fp = agentId ? agentTranscriptPath(sessionId, agentId, projectsDir) : sessionTranscriptPath(sessionId, projectsDir);
-  if (!fp) {
-    // No Claude transcript: another non-Claude engine (ACP / external provider), allowlisted by
-    // the paths its tools touched.
-    if (sessionId && !agentId && /^[A-Za-z0-9._:-]+$/.test(sessionId)) {
-      const s = findSessionAny(sessionId);
-      if (s && s.file && s.engine && s.engine !== 'claude' && s.engine !== 'pi') {
-        const eng = engineForSession(s);
-        const allowed = new Set();
-        for (const p of (eng && typeof eng.toolPaths === 'function' ? eng.toolPaths(s) : [])) {
-          try { allowed.add(fs.realpathSync(p)); } catch (_) {}
-        }
-        let real;
-        try { real = fs.realpathSync(absPath); } catch (_) { return null; }
-        if (!allowed.has(real)) return null;
-        let st;
-        try { st = fs.statSync(real); } catch (_) { return null; }
-        if (!st.isFile() || st.size > MAX_BYTES) return null;
-        const ext = path.extname(real).toLowerCase();
-        const contentType = CONTENT_TYPE[ext] || 'application/octet-stream';
-        const attachment = FORCE_ATTACHMENT.has(ext) || contentType === 'application/octet-stream';
-        let buffer;
-        try { buffer = fs.readFileSync(real); } catch (_) { return null; }
-        return { buffer, contentType, attachment, name: real.split('/').pop() };
-      }
-    }
-    return null;
+  if (!/^[A-Za-z0-9._:-]+$/.test(sessionId || '')) return null;
+  const s = findSessionAny(sessionId, projectsDir);
+  const eng = s && s.file ? engineForSession(s) : null;
+  if (!eng || typeof eng.toolPaths !== 'function') return null;
+  const allowed = new Set();
+  for (const p of eng.toolPaths(s, agentId || null) || []) {
+    try { allowed.add(fs.realpathSync(p)); } catch (_) { /* fichier disparu → non servable */ }
   }
   let real;
   try { real = fs.realpathSync(absPath); } catch (_) { return null; }
-  if (!collectAllowlist(fp).has(real)) return null; // jamais envoyé par cette session → 404
+  if (!allowed.has(real)) return null; // jamais envoyé par cette session → 404
   let st;
   try { st = fs.statSync(real); } catch (_) { return null; }
   if (!st.isFile() || st.size > MAX_BYTES) return null;
@@ -142,4 +100,4 @@ function readUserFile(sessionId, agentId, absPath, projectsDir = PROJECTS_DIR, p
   return { buffer, contentType, attachment, name: real.split('/').pop() };
 }
 
-export { readUserFile, sessionTranscriptPath };
+export { readUserFile, sessionTranscriptPath, transcriptSentFiles };

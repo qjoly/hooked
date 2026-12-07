@@ -56,10 +56,14 @@
       {:else if !catalog.session}
         <div class="lt-sub">No driven session is running. Start one to see the tools it sends.</div>
       {:else if catalog.totals}
+        {@const est = catalog.totals.estimated ? '≈' : ''}
         <div class="lt-sub">
-          {catalog.totals.count} tools · {fmtTokens(catalog.totals.tokens)} tokens in the prompt · {catalog.totals.deferred} deferred behind tool search (name only, {fmtTokens(catalog.totals.deferredTokens)} tokens if all loaded)
+          {catalog.totals.count} tools · {est}{fmtTokens(catalog.totals.tokens)} tokens in the prompt · {catalog.totals.deferred} deferred behind tool search or codemode ({est}{fmtTokens(catalog.totals.deferredTokens)} tokens if all loaded)
           {#if catalog.available === false}<br />Token counts unavailable for this session.{/if}
+          {#if catalog.totals.estimated}<br />Token counts are estimates from the size of each declaration.{/if}
         </div>
+      {:else if catalog.available === false && catalog.session.provider}
+        <div class="lt-sub">This session did not report its tools. It needs hooked's pi package, and a session started after this hooked version.</div>
       {/if}
     </div>
   </div>
@@ -86,10 +90,19 @@
           <h3>Built-in <span class="lt-count">{builtin.length}</span></h3>
           <ul>
             {#each builtin as t (t.name)}
-              <li class="lt-row">
-                <code class="lt-name">{t.name}</code>
-                {#if t.deferred}<span class="lt-badge def">deferred</span>{/if}
-                <span class="lt-tok">{fmtTokens(t.tokens)}</span>
+              <li class="lt-row col">
+                <div class="lt-line">
+                  <code class="lt-name">{t.name}</code>
+                  {#if t.deferred}<span class="lt-badge def">deferred</span>{/if}
+                  {#if t.source && t.source !== 'builtin'}<span class="lt-badge">{t.source}</span>{/if}
+                  <span class="lt-tok">{fmtTokens(t.tokens)}</span>
+                </div>
+                {#if t.description}
+                  <details>
+                    <summary>{t.description.split('\n')[0]}</summary>
+                    {#if t.description.includes('\n')}<pre>{t.description}</pre>{/if}
+                  </details>
+                {/if}
               </li>
             {/each}
           </ul>

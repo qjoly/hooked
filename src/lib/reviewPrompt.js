@@ -16,6 +16,10 @@
  *     that same endpoint, cf. src/routes/api/review/+server.js), usable with plain curl.
  */
 
+// Author of a review message written by the session's agent, whatever its engine. The value
+// predates providers and is on disk and on the wire: the Android app compares against it.
+export const AGENT_AUTHOR = 'claude';
+
 // Port the session should dial: hooked runs on the same machine as the sessions it pilots, so
 // localhost + the port serving this page. `location` is guarded for non-browser contexts (tests).
 function hookedPort() {
@@ -31,7 +35,7 @@ export function threadInstructions(sessionId) {
     `(id: "${sessionId}", thread_id above). Do NOT close the thread — closing is the reviewer's ` +
     `call, and there is no tool for it. If that MCP tool is unavailable, POST the same reply to ` +
     `the local hooked API instead: curl -sS -X POST ${api} -H 'content-type: application/json' ` +
-    `-d '{"id":"${sessionId}","action":"reply","threadId":"<thread_id>","text":"<your reply>","author":"claude"}'. ` +
+    `-d '{"id":"${sessionId}","action":"reply","threadId":"<thread_id>","text":"<your reply>","author":"${AGENT_AUTHOR}"}'. ` +
     `Keep your chat answer to a one-line summary — the details belong in the thread.`
   );
 }

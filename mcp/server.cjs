@@ -71,6 +71,8 @@ async function groupOp(body) {
 // Modèles & efforts ne sont plus énumérés ici (liste figée = obsolète) : `type: string` libre,
 // le serveur hooked valide contre les valeurs dérivées du binaire claude (cf. server/capabilities.js)
 // et renvoie une erreur si la valeur est inconnue. MODES reste une liste (concept propre à hooked).
+// Author of the agent's review replies: AGENT_AUTHOR of src/lib/reviewPrompt.js (an ES module).
+const AGENT_AUTHOR = 'claude';
 const MODES = ['default', 'auto', 'plan'];
 
 const TOOLS = [
@@ -270,7 +272,7 @@ const TOOLS = [
       required: ['id', 'thread_id', 'text'],
       additionalProperties: false,
     },
-    run: (a) => httpRequest('POST', '/api/review', { id: a.id, action: 'reply', threadId: a.thread_id, text: a.text, author: 'claude' }),
+    run: (a) => httpRequest('POST', '/api/review', { id: a.id, action: 'reply', threadId: a.thread_id, text: a.text, author: AGENT_AUTHOR }),
   },
   {
     name: 'add_review_comment',

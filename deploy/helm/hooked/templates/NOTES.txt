@@ -1,8 +1,9 @@
 hooked has no authentication of its own: anyone who reaches it can run commands through its sessions.
 Keep it behind your own access control.
 
-1. Sign in from the dashboard, top right → Accounts: Claude, and pi's providers (Mistral…).
+1. Sign in from the dashboard, top right → Accounts: Claude, pi's providers (Mistral…), ACP agents (Mistral Vibe…).
    Or: kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "hooked.fullname" . }} -- claude, then /login.
+   Other providers: kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "hooked.fullname" . }} -- node /app/scripts/provider-login.mjs <provider>
    Everything stays on the volume.
 
 2. Open it:

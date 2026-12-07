@@ -59,8 +59,8 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 <id>/
   extension.json     id (= folder), label, version, api, description, icon, default,
                      page { key, order, tint, defaultNav }, desktop { view },
-                     claudeAccount, toolsWhen, contributes { sessionMenu: [...],
-                     settingsSection: { title, order, claudeAccount }, lens: { key, label, icon, kbd },
+                     requiresCapability, toolsWhen, contributes { sessionMenu: [...],
+                     settingsSection: { title, order, requiresCapability }, lens: { key, label, icon, kbd },
                      window: {}, toolChip: [...], codeBlock: [...], reviewFilter: [...],
                      tags: [...] }
   README.md          rules and traps of the extension
@@ -102,9 +102,11 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   a pi session settled after an extension command, with no model turn).
   Session events cover sessions driven by hooked. On a non-Claude engine, `session:end` comes from a
   kill or restart by hooked, not from the agent exiting on its own.
-- **`claudeAccount: true`**: the extension is about the Claude account (Memory, the 5-hour window,
-  Remote control). Its page and settings section are hidden where no provider uses that account
-  (a pi-only install). `settingsSection.claudeAccount` hides the section only (Digest).
+- **`requiresCapability: '<capability>'`**: the extension needs a provider capability
+  (`docs/providers.md`), e.g. `'account'` for the Claude account (Memory, the 5-hour window, Remote
+  control). Its page and settings section are hidden where no enabled provider has it (a pi-only
+  install). `settingsSection.requiresCapability` hides the section only. `claudeAccount: true`, the
+  older spelling, still reads as `'account'`; `GET /api/extensions` sends `requiresCapability`.
 - **Settings section** (`contributes.settingsSection: { title, order }` + `ui/Settings.svelte`, no
   props): rendered as a card of Settings, after "Default project", by `order` (Auto-tags 5,
   Show your work 6, Remote control 10, Digest 20, 5-hour window 30, PR approval gate 40, GitHub 45,
@@ -238,27 +240,30 @@ the core's settings code names an extension.
 `ctx` (`server/ext/context.js`) and `@hooked/ext/ui` (`src/lib/ext/ui.js`) grow with the features
 that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs` pins both lists.
 
-- `ctx`: places (`hookedDir`, `home`, `projectsDir`, `piAgentDir`, `dataDir`); settings
+- `ctx`: places (`hookedDir`, `home`, `projectsDir`, `dataDir`); settings
   (`settings` (its own keys), `hookedSettings`, `writeHookedSettings` (its own keys only), `LAUNCH_PERMISSION_MODES`,
   `isValidModelArg`); sessions (`launchSession`, `killSession`, `deliverReply`,
   `interruptSession`, `agentAlive`, `agentBusy`, `agentPendingAsk`, `agentLastProse`,
   `liveSessionCwds`, `liveSessionIds`, `agentSession` (`{ engine, cwd, sideFork }` or null; `sideFork`: the engine can fork it), `sideFork` (Claude and pi),
   `extensionActive`, `sessionIdForLaunchKey`, `findSessionAny`, `scanAllSessions`,
   `sessionTranscriptPath`, `agentTranscriptPath`, `buildConversation`, `engineOf`,
-  `engineForSession`); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,
+  `engineForSession`, `sessionCapabilities(s)` (its provider's capabilities), `skillRoots(provider, cwds)` (the skill folders each engine reads)); tags and groups (`readTags`, `setTags`, `reservedTags`, `readSessionMeta`,
   `setSessionMeta`, `renameGroup`); worktrees and git (`createWorktree`, `attachWorktreeSession`,
   `autoNameBranch`, `readWorktreeRegistry`, `removeWorktree`, `isInsidePath`, `findGitConfig`,
   `worktreeOf`, `sweepStaleTmpPacks`); GitHub through the core's request policy (`ghRest`,
-  `ghGraphql`, `parseItemUrl`, `ghViewMany`, `headChecks`); headless runs (`resolveClaudeBin`,
-  `loginEnv`, `runClaude`, `runPiHeadless`, `resultEnvelope`, `modelJson`, `objFromBraces`); usage
+  `ghGraphql`, `parseItemUrl`, `ghViewMany`, `headChecks`); utility calls (`oneShot(prompt, { purpose,
+  json, model, timeout })` → `{ ok, text, error, provider, json? }`, on whichever provider can run it,
+  leaving no session; `model: 'small'` for a cheap one) and the parsers of a model's JSON
+  (`resultEnvelope`, `modelJson`, `objFromBraces`); kept for api 1 extensions, not for new code:
+  `resolveClaudeBin`, `loginEnv`, `runClaude`, `runPiHeadless`, `piAgentDir`; usage
   (`currentUtilization`, `accountLimit`, `buildStats`, `DIGEST_PROMPT_PREFIX`); HTTP and events
   (`json`, `ok`, `fail`, `err400`, `readJson`, `toPromise`, `broadcast`, `openWindow`); `log`.
 - `@hooked/ext/ui`: `jget`, `jpost`, `pickFolder`, `goto`, `page`; `data` (filtered), `sessionTitle`, `settings`,
   `updateSettings`, `extensionSettings`, `liveTick()` (read it in an effect to refetch on live
-  events); `providerListAll`, `providerEngine`, `effectiveProvider`, `knownProjects`; `fmtSpan`,
+  events); `providerListAll`, `providerInfo`, `can`, `providerEngine`, `effectiveProvider`, `knownProjects`; `fmtSpan`,
   `ago`, `tagColor`, `fmtCost`, `fmtTokens`, `fmtDuration`, `shortModel`, `lotColor`, `prLabel`,
   `issueLabel`, `themeType`; `flash`, `copyText`; the components `Icon`, `ModelEffort`, `Markdown`,
-  `BarChart`, `FloatingWindow`, `GhDetail`.
+  `BarChart`, `FloatingWindow`, `GhDetail` (`ModelEffort` takes a `provider`: its options and hide list).
 - An extension page inherits the dashboard's global stylesheet (`src/app.css`, colour schemes
   included): Stats' classes live there.
 

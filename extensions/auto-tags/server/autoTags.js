@@ -1,11 +1,10 @@
 /*
- * Auto-tag sessions from their content: one headless Haiku call per session, once, after its first
- * turn. Suggestions are merged into tags.json (never removing a tag), so manual edits always win.
+ * Auto-tag sessions from their content: one utility call on a small model per session, once, after
+ * its first turn. Suggestions are merged into tags.json (never removing a tag), so manual edits always win.
  * The loop follows the `autoTags` setting; a manual suggestion (Edit tags → Suggest) goes through the
  * `suggestTags` hook of the lifecycle (the core's POST /api/tags { suggest }).
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 // The core's facade (server/ext/context.js), handed over by the lifecycle.
@@ -62,9 +61,10 @@ Session:
 - latest reply: ${clip(s.lastReply, 500)}`;
 }
 
-function parseSuggestion(stdout) {
+// The model's answer (a `claude -p` envelope reads too).
+function parseSuggestion(text) {
   const reserved = notVocabulary();
-  const obj = ctx.modelJson(stdout);
+  const obj = ctx.modelJson(text);
   const raw = obj && Array.isArray(obj.tags) ? obj.tags : [];
   const out = raw
     .filter((t) => typeof t === 'string')
@@ -73,27 +73,11 @@ function parseSuggestion(stdout) {
   return [...new Set(out)].slice(0, MAX_SUGGESTED);
 }
 
-// The call must leave no trace: no transcript (it would show up as a session), no hooks (it would
-// show up in events.jsonl), no tools, and a neutral cwd so no project CLAUDE.md gets loaded.
+// A utility call on a small model (ctx.oneShot): traceless whichever provider runs it.
 async function suggestTags(s, tagMap = ctx.readTags()) {
-  const args = [
-    '-p', buildPrompt(s, vocabulary(tagMap)),
-    '--model', 'haiku', '--output-format', 'json',
-    '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--disable-slash-commands',
-    '--settings', JSON.stringify({ disableAllHooks: true }),
-  ];
-  if (!ctx.resolveClaudeBin()) {
-    // No claude binary: `pi -p --output json` (same output contract).
-    const reserved = notVocabulary();
-    const r = await ctx.runPiHeadless(buildPrompt(s, vocabulary(tagMap)), { cwd: os.tmpdir(), timeout: CALL_TIMEOUT_MS });
-    const obj = ctx.objFromBraces(r.text);
-    const raw = obj && Array.isArray(obj.tags) ? obj.tags : [];
-    const tags = raw.filter((t) => typeof t === 'string').map((t) => t.trim().replace(/^#+/, '').trim().toLowerCase().replace(/\s+/g, '-').slice(0, 24)).filter((t) => t && !reserved.has(t));
-    return [...new Set(tags)].slice(0, MAX_SUGGESTED);
-  }
-  const { ok, stdout, out } = await ctx.runClaude(args, os.tmpdir(), CALL_TIMEOUT_MS);
-  const tags = parseSuggestion(stdout);
-  if (!tags.length && !ok) throw new Error('claude -p failed: ' + out.slice(0, 300));
+  const r = await ctx.oneShot(buildPrompt(s, vocabulary(tagMap)), { purpose: 'auto-tags', json: true, model: 'small', timeout: CALL_TIMEOUT_MS });
+  const tags = parseSuggestion(r.text);
+  if (!tags.length && !r.ok) throw new Error('utility call failed: ' + String(r.error || '').slice(0, 300));
   return tags;
 }
 

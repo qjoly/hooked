@@ -1,4 +1,5 @@
-// pi's model-provider logins (server/piAccounts.js). GET lists them (`?fresh=1` re-checks);
+// pi's model-provider logins (server/piAccounts.js), kept for the desktop and mobile apps: the
+// dashboard uses /api/provider-accounts. GET lists them (`?fresh=1` re-checks);
 // POST { action: 'login', profile, provider, apiKey? } | 'login-status' | 'login-input' |
 // 'login-cancel' ({ id, text? }) | 'logout' ({ profile, provider }).
 import { json } from '@sveltejs/kit';

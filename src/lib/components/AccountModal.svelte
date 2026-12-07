@@ -1,11 +1,11 @@
 <script>
   import { copyText } from '#lib/clipboard.js';
   import { onDestroy, onMount } from 'svelte';
-  import { account, loadAccount, settings, updateSettings, loadSettings } from '#lib/state.svelte.js';
+  import { account, loadAccount, settings, updateSettings, loadSettings, data } from '#lib/state.svelte.js';
   import { accountAction, getAccount, getProfiles, getUsage, profilesAction } from '#lib/api.js';
   import { initials } from '#lib/format.js';
   import Icon from './Icon.svelte';
-  import PiAccounts from './PiAccounts.svelte';
+  import ProviderAccounts from './ProviderAccounts.svelte';
 
   // One list of accounts, the main one first. A card is keyed by `key`: '' for the main account (the
   // Claude Code login of this machine), else the id of the profile that has an account of its own.
@@ -35,6 +35,11 @@
   // The account new sessions start on: a profile's, or the main one ('') when none is set or the one
   // set no longer has an account.
   const defaultKey = $derived(settings.defaultProfile && accounts.some((a) => a.key === settings.defaultProfile) ? settings.defaultProfile : '');
+
+  // One sign-in section per enabled provider with an `accounts` hook; providers sharing logins once.
+  const signIns = $derived((data.providerList || [])
+    .filter((p) => p.enabled && p.accountsScope)
+    .filter((p, i, all) => all.findIndex((x) => x.accountsScope === p.accountsScope) === i));
 
   const cards = $derived([
     { key: '', label: account.displayName || account.email || 'Main account', info: account, usage: mainUsage, main: true },
@@ -305,7 +310,7 @@
   </div>
   <p class="hint">Each account signs in on its own, and runs the sessions you start on it: pick it in <b>New session</b>, or make it the default from its menu.</p>
 
-  <PiAccounts />
+  {#each signIns as p (p.id)}<ProviderAccounts provider={p.id} label={p.label} />{/each}
 
   <h2 class="section">Servers</h2>
   <div class="list">

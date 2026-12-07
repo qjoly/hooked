@@ -63,6 +63,9 @@ const DEFAULTS = {
   systemPromptAppend: '',
   // Provider used by launches that name none (macOS Quick Action, PR review…): any provider id.
   defaultProvider: 'claude',
+  // Provider of utility calls (digest, auto-tags, follow-ups, branch names; server/oneShot.js).
+  // '' = the first one able to, Claude Code before pi.
+  utilityProvider: '',
   // Providers (cf. server/providerConfig.js, docs/providers.md). Keyed by id; a bare string is the
   // enabled mode — 'auto' = detect the agent, 'on' = forced active, 'off' = hidden and not
   // launchable — and an object customises the provider (label, badge, colour, command, args, env,
@@ -95,7 +98,7 @@ const DEFAULTS = {
   // vieilles générations. [] = tout afficher. Purement cosmétique : un modèle masqué reste valide
   // au lancement, et le modèle courant d'une session reste toujours affiché.
   hiddenModels: [...DEFAULT_HIDDEN_MODELS],
-  // Same, for the pi provider's catalogue (`pi --list-models mistral`). Empty by default: pi's list
+  // Same, for the pi provider's catalogue (`pi --list-models`). Empty by default: pi's list
   // is short and versioned by the catalog itself, there is no legacy generation to retire.
   hiddenPiModels: [...DEFAULT_HIDDEN_PI_MODELS],
   // Auto-compact (cf. server/agent.js → shouldAutoCompact): /compact a driven session left waiting
@@ -153,6 +156,7 @@ function sanitizeCore(raw) {
   // kept when they name an engine. defaultProvider: any configured id, else 'claude'.
   const providers = sanitizeProviders(o.providers);
   const defaultProvider = typeof o.defaultProvider === 'string' && providers[o.defaultProvider] ? o.defaultProvider : 'claude';
+  const utilityProvider = typeof o.utilityProvider === 'string' && providers[o.utilityProvider] ? o.utilityProvider : '';
   // defaultProfile : id de profil (même charset que profiles.json) ou '' (le compte principal).
   const defaultProfile = typeof o.defaultProfile === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(o.defaultProfile) ? o.defaultProfile : '';
   // favoriteProjects : chemins absolus, dédupés, bornés. L'existence du dossier n'est PAS vérifiée ici.
@@ -211,6 +215,7 @@ function sanitizeCore(raw) {
     quickLaunchProject,
     systemPromptAppend,
     defaultProvider,
+    utilityProvider,
     providers,
     defaultProfile,
     favoriteProjects: favProjects,

@@ -13,6 +13,7 @@
  *   [hooked:plan]       {plan}              → plan card,       answered {action, feedback?}
  *   select / confirm of any other extension → a one-question card (best effort)
  *   setStatus "hooked-ratelimit"            → STATUS_DIR snapshot (5h / 7d gauges)
+ *   setStatus "hooked-tools"                → tool catalog, answer to /hooked-tools (st.piToolWaiters)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -140,6 +141,14 @@ function handleUiRequest(st, rec, send) {
       return true;
     }
     case 'setStatus': {
+      if (rec.statusKey === 'hooked-tools' && rec.statusText) {
+        let report = null;
+        try { report = JSON.parse(rec.statusText); } catch (_) { /* malformed: ignored */ }
+        const waiters = st.piToolWaiters || [];
+        st.piToolWaiters = [];
+        for (const w of waiters) w(report);
+        return false;
+      }
       if (rec.statusKey === 'hooked-ratelimit' && rec.statusText && st.id) {
         try {
           const rl = JSON.parse(rec.statusText);

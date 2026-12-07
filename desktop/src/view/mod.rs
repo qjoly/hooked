@@ -6,7 +6,7 @@ mod ghdetail;
 mod incidents;
 pub(crate) mod ghrun;
 mod lenses;
-mod new_session;
+pub mod new_session;
 mod organize;
 mod pages;
 mod palette;

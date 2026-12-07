@@ -6,7 +6,7 @@
   "description": "What Claude remembers: the persistent memories of every project, grouped and searchable.",
   "icon": "memory",
   "default": true,
-  "claudeAccount": true,
+  "requiresCapability": "account",
   "page": {
     "key": "memory",
     "order": 40,

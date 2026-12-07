@@ -1,5 +1,5 @@
 <script>
-  import { usesClaudeAccount } from '#lib/providers.js';
+  import { anyProviderCan } from '#lib/providers.js';
   import { navTabsWith, pageAvailable } from '#lib/nav.js';
   import { extensions, extensionTabs } from '#lib/extensions.svelte.js';
   import { copyText } from '#lib/clipboard.js';
@@ -32,10 +32,11 @@
     { id: 'nav:deck', label: 'Go to Deck', section: 'Navigation', icon: 'deck', action: () => goto('/') },
     { id: 'nav:sessions', label: 'Go to Sessions', section: 'Navigation', icon: 'sessions', action: () => goto('/sessions') },
     { id: 'nav:new', label: 'New session', section: 'Navigation', icon: 'plus', action: () => goto('/new') },
-    // One per page of the navigation, extensions included (src/lib/nav.js). A page about the Claude
-    // account (extension.json `claudeAccount`, e.g. Memory) is left out when nothing uses it.
+    // One per page of the navigation, extensions included (src/lib/nav.js). A page that needs a
+    // capability (extension.json `requiresCapability`, e.g. Memory: 'account') is left out when no
+    // enabled provider has it.
     ...navTabsWith(extensionTabs())
-      .filter((t) => t.key !== 'sessions' && (!t.claudeAccount || usesClaudeAccount(data.providers, data.providerList)))
+      .filter((t) => t.key !== 'sessions' && anyProviderCan(data.providers, t.requiresCapability, data.providerList))
       .map((t) => ({ id: 'nav:' + t.key, label: 'Go to ' + t.label, section: 'Navigation', icon: t.icon, action: () => goto(t.href) })),
     { id: 'nav:settings', label: 'Go to Settings', section: 'Navigation', icon: 'settings', action: () => goto('/settings') },
   ]);
