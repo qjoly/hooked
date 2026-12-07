@@ -844,9 +844,24 @@ fn unit_rows(s: &Hooked, u: &crate::organize::Unit<'_>, k: &Kit, layer: &mut Vec
         layer,
     )];
     if !s.folded_groups.contains(&u.mother.id) {
-        for c in &u.children {
-            let depth = u.depth.get(&c.id).copied().unwrap_or(1);
-            out.push(session_row(s, c, k, depth, None, layer));
+        let depth_of = |x: &Session| u.depth.get(&x.id).copied().unwrap_or(1);
+        // Children come depth-first, so a member's subtree is the run of deeper rows after it.
+        let mut folded_at: Option<u8> = None;
+        for (i, c) in u.children.iter().enumerate() {
+            let depth = depth_of(c);
+            if folded_at.is_some_and(|d| depth > d) {
+                continue;
+            }
+            folded_at = None;
+            // A member heading others folds them like a group head.
+            let subtree: Vec<&Session> = std::iter::once(*c)
+                .chain(u.children[i + 1..].iter().copied().take_while(|x| depth_of(x) > depth))
+                .collect();
+            let heads = subtree.len() > 1;
+            out.push(session_row(s, c, k, depth, heads.then_some(subtree.as_slice()), layer));
+            if heads && s.folded_groups.contains(&c.id) {
+                folded_at = Some(depth);
+            }
         }
     }
     out
