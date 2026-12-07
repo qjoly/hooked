@@ -72,6 +72,18 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+# rune-kit edits a diff in place on a fork of Rune (branch `diff-edit`), one commit on top of
+# the one Cargo.lock pins for the patched crates below. Drop this table once Rune has the change.
+[patch."https://github.com/anomalyco/rune"]
+rune = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
+rune-kit = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
+rune-notify = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
+rune-luau = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
+rune-perf = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
+procwatch = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
+rune-knobs = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
+rune-register = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
+
 # Rune builds these crates from its own patched copies, and Cargo does not inherit a dependency's
 # `[patch]`. Copy the `[patch.crates-io]` table of Rune's root Cargo.toml, at the commit Cargo.lock
 # pins; same git source as above, so the patches follow that commit.
