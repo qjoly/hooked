@@ -295,7 +295,14 @@
     if (queued.length) {
       const norm = (t) => (t || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       const userTexts = new Set((d.messages || []).filter((m) => m.role === 'user').map((m) => norm(m.text)));
-      queued = queued.filter((q) => !userTexts.has(norm(q.text)));
+      // A bare `/compact` is never echoed as a user bubble (server/conversation.js hides it), so
+      // text matching can't resolve it: the compaction line that follows it does.
+      const compactTimes = (d.messages || []).filter((m) => m.kind === 'compact').map((m) => Date.parse(m.ts));
+      queued = queued.filter((q) => {
+        if (userTexts.has(norm(q.text))) return false;
+        if (norm(q.text) === '/compact') return !compactTimes.some((t) => t >= Date.parse(q.ts) - 5000);
+        return true;
+      });
     }
     // deep-link #msg-<ts> (omnibar « Citations ») : la cible peut être hors fenêtre → tout rendre
     // une fois pour que scrollToHashMsg la trouve.
