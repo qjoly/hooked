@@ -35,6 +35,14 @@ fn agent_controls(s: &Hooked, k: &Kit) -> El {
     let on_server = s.is_server(profile.as_deref());
     let profile_line = (!is_pi && s.profiles.len() > 1).then(|| {
         let picked = profile.clone();
+        let dir = s.new_project.text.trim();
+        let dir_default = (!dir.is_empty() && !on_server).then(|| {
+            let on =
+                s.setting("dirProfiles")[dir].as_str() == Some(picked.as_deref().unwrap_or("default"));
+            chip(k, "nprof-dir".into(), format!("Default for {}", base_name(dir)), on, |s| {
+                s.toggle_dir_profile()
+            })
+        });
         line(
             "ACCOUNT",
             chips(
@@ -52,6 +60,7 @@ fn agent_controls(s: &Hooked, k: &Kit) -> El {
                             s.pick_new_profile(id.clone())
                         })
                     })
+                    .chain(dir_default)
                     .collect(),
             ),
         )
@@ -861,6 +870,21 @@ fn composer_bar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         folder.on = true;
         folder.help = "Click to launch outside any folder".into();
         chips.push(folder.build(k, |s| s.new_folder = None));
+        if !project.is_empty() {
+            let is_default = f.cwd.as_deref() == Some(project.as_str());
+            let verb = if is_default { "Starts" } else { "Start" };
+            let mut start = BarChip::new(
+                "new-chip-folder-cwd",
+                format!("{verb} in {} by default", base_name(&project)),
+            );
+            start.on = is_default;
+            start.help = "What the folder's « + » preselects".into();
+            let id = f.id.clone();
+            let cwd = if is_default { String::new() } else { project.clone() };
+            chips.push(start.build(k, move |s| {
+                s.folder_op(serde_json::json!({ "op": "cwd", "id": id, "cwd": cwd }), None)
+            }));
+        }
     }
     if !mode_choices(s).is_empty() {
         let mut mode = BarChip::new("new-chip-mode", mode_summary(s));

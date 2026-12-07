@@ -1362,6 +1362,7 @@ fn folder_section(
                 .key(key)
         };
     let (new_in, rename) = (folder.id.clone(), folder.id.clone());
+    let start_in = folder.cwd.clone();
     let mut head = row()
         .key("folder-head")
         .w_full()
@@ -1409,7 +1410,7 @@ fn folder_section(
                 "New session in this folder",
                 format!("folder-new-{}", folder.id),
                 Box::new(move |s| {
-                    s.go_new(None);
+                    s.go_new(start_in.clone());
                     s.new_folder = Some(new_in.clone());
                 }),
             ))
