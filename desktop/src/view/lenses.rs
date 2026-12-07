@@ -772,6 +772,28 @@ fn file_actions(s: &Hooked, k: &Kit, i: usize) -> El {
                 .build(k),
         );
     }
+    let binary = s.lens_data.diff.files().get(i).is_some_and(|f| f.binary);
+    // A truncated diff holds part of the file: edit it once it is loaded whole.
+    if s.can_edit_lines() && !binary && s.truncated_at(i).is_none() {
+        r = r.child(if s.lens_data.diff.editing() == Some(i) {
+            Button::new("Done")
+                .variant(ButtonVariant::Contrast)
+                .control_size(ControlSize::Small)
+                .help("Stop editing: what is left is saved, and the diff is read again (Escape)")
+                .on_press(|s: &mut Hooked| s.close_in_place())
+                .build(k)
+                .key(format!("in-place-done-{i}"))
+        } else {
+            Button::new("Edit")
+                .icon(&icons::PENCIL)
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .help("Edit this file right in its diff: click a line and type, it saves as you go")
+                .on_press(move |s: &mut Hooked| s.start_in_place(i))
+                .build(k)
+                .key(format!("in-place-edit-{i}"))
+        });
+    }
     if let Some(path) = s.truncated_at(i) {
         let loading = s.lens_data.full.contains_key(&path);
         r = r.child(
@@ -1375,6 +1397,7 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
                     let k = k.clone();
                     move |s: &Hooked, i| file_actions(s, &k, i)
                 })
+                .on_edit(|s: &mut Hooked, file, ev, tx| s.on_diff_edit(file, ev, tx))
                 .build(s, k),
             );
         // A narrow lens keeps its room for the diff: the rail shrinks, and gives way entirely

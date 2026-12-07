@@ -10,6 +10,7 @@ mod extensions;
 mod extview;
 mod flows;
 mod defs;
+mod diff_edit;
 mod dnd;
 mod echo;
 mod export;
@@ -218,6 +219,7 @@ fn poll(s: &mut Hooked, clock: f64, tx: &mut Tx) -> bool {
         s.flash = None;
         changed = true;
     }
+    s.poll_in_place(now);
     changed |= s.ensure_lens();
     s.poll_artifacts();
     s.sync_webview();

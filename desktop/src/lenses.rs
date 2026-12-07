@@ -228,6 +228,9 @@ pub struct LensData {
     /// comes back open at the next launch.
     pub folded: std::collections::HashSet<String>,
     pub draft: Option<(LineRange, TextEdit)>,
+    /// The file edited right in the diff, and files left with a save still to make.
+    pub in_place: Option<crate::diff_edit::InPlace>,
+    pub in_place_closing: Vec<crate::diff_edit::InPlace>,
     /// The `(file, opIndex)` section the comment being written was started on.
     pub draft_at: Option<(String, String)>,
     pub replies: HashMap<String, TextEdit>,
@@ -308,6 +311,8 @@ impl Default for LensData {
             flash: None,
             folded: Default::default(),
             draft: None,
+            in_place: None,
+            in_place_closing: Vec::new(),
             replies: HashMap::new(),
             editing: None,
             threads_open: false,
@@ -377,6 +382,10 @@ impl LensData {
                     && a.text(Side::Old) == b.text(Side::Old)
                     && a.text(Side::New) == b.text(Side::New)
             });
+        // A file edited in place shows what is typed: the diff waits until editing ends.
+        if !same && self.diff.editing().is_some() {
+            return false;
+        }
         if !same {
             self.diff.set_files(s.files);
             // The definition card is placed by section index, which no longer means the same.
@@ -2246,6 +2255,15 @@ impl Hooked {
         self.review_op(json!({ "id": id, "action": "comment", "thread": thread }));
     }
 
+    /// Whether the diff's new side is the file on disk, the only one a hand edit may write to:
+    /// the Claude scope replays the transcript and the Branch scope shows a commit.
+    pub fn can_edit_lines(&self) -> bool {
+        matches!(
+            self.lens_data.review_source,
+            ReviewSource::Tree | ReviewSource::Worktree
+        )
+    }
+
     fn review_op(&mut self, body: Value) {
         self.annotate();
         self.spawn(
@@ -2693,6 +2711,7 @@ impl Hooked {
 
     pub fn set_review_source(&mut self, src: ReviewSource) {
         if self.lens_data.review_source != src {
+            self.close_in_place();
             let ld = &mut self.lens_data;
             ld.review_source = src;
             ld.diff_sig = None;

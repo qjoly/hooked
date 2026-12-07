@@ -20,6 +20,7 @@ export * from './fork.js';
 export * from './changes.js';
 export * from './vcsDiff.js';
 export * from './vcsBlame.js';
+export * from './fileEdit.js';
 export * from './reviewThreads.js';
 export * from './subagents.js';
 export * from './workflows.js';

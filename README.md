@@ -65,6 +65,8 @@ waiting for you, working, background, paused, ended.
   thread, and threads follow the code when it moves (or get marked outdated).
 - Mark files as reviewed (`V`), jump to a symbol's definition with `⌘`-click, see who wrote the
   line under the cursor.
+- Fix a line yourself: in the working tree and worktree scopes, the pencil by a line (drag it over
+  several) rewrites them right in the diff, and `⌘S` saves them to the file.
 - A **MCP** lens next to it lists the project's MCP servers, their health, and lets you log in to
   the ones that need authentication.
 

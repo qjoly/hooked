@@ -4,6 +4,7 @@
   // with GitHub-style inline comments. Input is a single (oldStr → newStr) pair; the caller (Ship)
   // passes the NET original→final content so transient add-then-delete never shows.
   import { toSegments, unifiedRows, splitRows, besideBands, langFromName, EXPAND_STEP } from '#lib/difflines.js';
+  import { indentUnit } from '#lib/lineEdit.js';
   import { highlight } from '#lib/highlight.js';
   import { ago, agentName } from '#lib/format.js';
   import { reanchor } from '#lib/reviewAnchor.js';
@@ -70,6 +71,10 @@
     aside = null,
     asideItems = null,
     provider = null,         // nom de l'agent affiché sur les threads de review
+    // ({ start, end, expected, text }) => Promise<{ ok, error? }> — writes new-side lines
+    // rewritten by hand. Only for a section whose new side IS the file on disk, with the file's
+    // own line numbers; null keeps the diff read-only.
+    onEditLines = null,
   } = $props();
   const agent = $derived(agentName(provider));
 
@@ -120,15 +125,17 @@
   // the same side; releasing opens the comment editor for the whole range. A plain click (press +
   // release on one line) comments a single line.
   let draft = $state(null); // committed-open editor: { side, start, end, text }
-  let drag = $state(null);  // active drag: { side, anchor, focus }
-  function startDrag(side, lineNo, e) {
-    if (!commentable || lineNo == null) return;
+  // active drag: { side, anchor, focus, purpose } — the pencil drags out lines to EDIT with the
+  // same gesture, `purpose: 'edit'`
+  let drag = $state(null);
+  function startDrag(side, lineNo, e, purpose = 'comment') {
+    if (lineNo == null || !(purpose === 'edit' ? onEditLines : commentable)) return;
     // With the modifier held the click means "go to definition", not "comment". Bail BEFORE
     // arming `drag`: the window-level pointerup below would otherwise open a comment editor
     // on release, and the preventDefault would eat the click.
     if (e && modHeld(e)) return;
     if (e) e.preventDefault(); // no text selection while dragging
-    drag = { side, anchor: lineNo, focus: lineNo };
+    drag = { side, anchor: lineNo, focus: lineNo, purpose };
   }
   function overLine(side, lineNo) {
     if (!drag || drag.side !== side || lineNo == null || drag.focus === lineNo) return;
@@ -137,8 +144,10 @@
   function endDrag() {
     if (!drag) return;
     const side = drag.side, start = Math.min(drag.anchor, drag.focus), end = Math.max(drag.anchor, drag.focus);
+    const purpose = drag.purpose;
     drag = null;
-    draft = { side, start, end, text: '' };
+    if (purpose === 'edit') openLineEdit(start, end);
+    else draft = { side, start, end, text: '' };
   }
   // Focus the editor as it opens. The `autofocus` ATTRIBUTE could not be trusted here: a document
   // honours it only for the first autofocus element it ever processes, so every editor opened after
@@ -165,6 +174,75 @@
     if (draft && draft.side === side) return lineNo >= draft.start && lineNo <= draft.end;
     return false;
   };
+
+  // ── hand edits ── the pencil opens an editor IN PLACE of new-side lines [start, end]: the rows
+  // they cover give way to it. `expected` is what those lines held when it opened — the server
+  // writes only while the file still has them, so an edit never lands on code that moved.
+  let lineEdit = $state(null); // { start, end, expected, text, saving, error }
+  const stripCR = (l) => (l.endsWith('\r') ? l.slice(0, -1) : l);
+  const pristine = (e) => e.text === e.expected.split('\n').map(stripCR).join('\n');
+  function openLineEdit(start, end) {
+    if (lineEdit && !pristine(lineEdit)) { lineEdit.error = 'Save or cancel these lines first.'; return; }
+    const expected = newLines.slice(start - 1, end).join('\n');
+    lineEdit = { start, end, expected, text: expected.split('\n').map(stripCR).join('\n'), saving: false, error: null };
+  }
+  async function saveLineEdit() {
+    const e = lineEdit;
+    if (!e || e.saving || !onEditLines) return;
+    if (pristine(e)) { lineEdit = null; return; }
+    e.saving = true;
+    e.error = null;
+    const r = await onEditLines({ start: e.start, end: e.end, expected: e.expected, text: e.text });
+    if (lineEdit !== e) return;
+    if (r?.ok) lineEdit = null;
+    else { e.saving = false; e.error = r?.error || 'Could not write the file.'; }
+  }
+  // execCommand keeps the browser's own undo stack (⌘Z); setRangeText is the fallback where it is gone.
+  function insertText(ta, s) {
+    if (document.execCommand?.('insertText', false, s)) return;
+    ta.setRangeText(s, ta.selectionStart, ta.selectionEnd, 'end');
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function lineEditKey(ev) {
+    const mod = ev.metaKey || ev.ctrlKey;
+    if (ev.key === 'Escape') { ev.preventDefault(); lineEdit = null; return; }
+    if (mod && (ev.key === 's' || ev.key === 'Enter')) { ev.preventDefault(); saveLineEdit(); return; }
+    if (mod || ev.altKey || ev.shiftKey || ev.isComposing) return;
+    const ta = ev.currentTarget;
+    if (ev.key === 'Tab') { ev.preventDefault(); insertText(ta, indentUnit(newLines)); }
+    else if (ev.key === 'Enter') {
+      // a new line starts at the indentation of the one it breaks
+      ev.preventDefault();
+      const from = ta.value.lastIndexOf('\n', ta.selectionStart - 1) + 1;
+      insertText(ta, '\n' + ta.value.slice(from, ta.selectionStart).match(/^[ \t]*/)[0]);
+    }
+  }
+  function focusAtEnd(node) {
+    const id = requestAnimationFrame(() => { node.focus(); node.setSelectionRange(node.value.length, node.value.length); });
+    return { destroy: () => cancelAnimationFrame(id) };
+  }
+  // The rows the editor stands in for: from the first row showing one of its lines to the last,
+  // with whatever lies between (deleted lines, a folded gap). Split mode keeps the old-side
+  // lines among them beside it. Null while none of its lines is on screen.
+  const editCover = $derived.by(() => {
+    const e = lineEdit;
+    if (!e) return null;
+    let from = -1, to = -1;
+    rows.forEach((r, i) => {
+      const n = mode === 'split' ? r.right?.no : r.newNo;
+      if (n != null && n >= e.start && n <= e.end) { if (from < 0) from = i; to = i; }
+    });
+    if (from < 0) return null;
+    const covered = rows.slice(from, to + 1);
+    return {
+      first: covered[0],
+      hidden: new Set(covered.slice(1)),
+      old: mode === 'split' ? covered.filter((r) => r.left).map((r) => ({ ...r.left, del: r.kind === 'change' })) : [],
+    };
+  });
+  // The textarea types over a highlighted copy of its own text: '&nbsp;' (hl of an empty line)
+  // gives a trailing empty line its height, as the textarea does.
+  const editHighlight = $derived(lineEdit ? lineEdit.text.split('\n').map(hl).join('\n') : '');
 
   // ── re-anchoring ── the code may have moved since a thread was created (typically: Claude's
   // fix, addressing the very comment, shifts the commented lines). Each thread's anchor is
@@ -519,7 +597,7 @@
      usually a bare text node (highlight.js wraps only keywords, literals and calls), so there
      is nothing per-symbol to bind to. The keyboard path is the `goto-definition` binding on
      the current selection, handled by the lens. -->
-<div class="dv {mode}" bind:this={root} class:commentable class:dv-dragging={!!drag}
+<div class="dv {mode}" bind:this={root} class:commentable class:editable={!!onEditLines} class:dv-dragging={!!drag}
      class:dv-mod={peek.mod && !!onSymbol}
      onpointerleave={() => { hover = null; clearSym(); }}
      onpointermove={onSymMove} onpointerdown={onSymDown} onclick={onSymClick}
@@ -530,6 +608,12 @@
          tabindex="0" title="Drag to resize the two sides · double-click to reset"
          onpointerdown={startSplitDrag} ondblclick={() => (ui.diffRatio = RATIO.def)}
          onkeydown={nudgeSplit}></div>
+  {/if}
+  {#if lineEdit && !editCover}
+    <div class="dv-outdated">
+      <div class="dv-outdated-head"><Icon name="warning" size={12} /> The lines being edited are no longer on screen</div>
+      {@render lineEditor()}
+    </div>
   {/if}
   {#if outdatedThreads.length}
     <div class="dv-outdated">
@@ -560,8 +644,13 @@
   {/if}
 </div>
 
-<!-- svelte-ignore a11y_no_static_element_interactions — the hover only feeds blame and the comment drag, as on the root -->
 {#snippet row(r)}
+  {#if editCover?.first === r}{@render editRow()}
+  {:else if !editCover?.hidden.has(r)}{@render plainRow(r)}{/if}
+{/snippet}
+
+<!-- svelte-ignore a11y_no_static_element_interactions — the hover only feeds blame and the comment drag, as on the root -->
+{#snippet plainRow(r)}
   {#if r.kind === 'gap'}
     <div class="dv-gap">
       <span class="dv-gap-btns">
@@ -586,9 +675,14 @@
       <span class="dv-no">{r.oldNo ?? ''}</span>
       <span class="dv-no">{r.newNo ?? ''}</span>
       <span class="dv-sign">{r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ''}</span>
-      {#if commentable}
-        <button class="dv-plus" title="Comment — click a line or drag over several"
-                onpointerdown={(e) => startDrag(side, lineNo, e)}>+</button>
+      {#if commentable || onEditLines}
+        <span class="dv-acts">
+          {#if commentable}
+            <button class="dv-plus" title="Comment — click a line or drag over several"
+                    onpointerdown={(e) => startDrag(side, lineNo, e)}>+</button>
+          {/if}
+          {#if onEditLines && side === 'new'}{@render pen(lineNo)}{/if}
+        </span>
       {/if}
       <span class="dv-line">
         <code class="dv-code">{@html hl(r.text)}</code>
@@ -614,6 +708,7 @@
             data-side={r.right ? 'new' : null} data-line={r.right ? r.right.no : null}
             onpointerenter={() => { if (r.right) { overLine('new', r.right.no); setHover('new', r.right.no); } }}>
         {#if commentable && r.right}<button class="dv-plus" title="Comment — click a line or drag over several" onpointerdown={(e) => startDrag('new', r.right.no, e)}>+</button>{/if}
+        {#if onEditLines && r.right}{@render pen(r.right.no)}{/if}
         <code class="dv-code">{@html r.right ? hl(r.right.text) : ''}</code>
         {#if r.right && blameOn('new', r.right.no)}{@render blameTag(blameOn('new', r.right.no))}{/if}
       </span>
@@ -626,6 +721,49 @@
       <div class="dv-def">{@render definition()}</div>
     {/if}
   {/if}
+{/snippet}
+
+{#snippet pen(lineNo)}
+  <button class="dv-plus dv-pen" title="Edit — click a line or drag over several, then save to write the file"
+          onpointerdown={(e) => startDrag('new', lineNo, e, 'edit')}><Icon name="pencil" size={10} /></button>
+{/snippet}
+
+{#snippet editRow()}
+  {#if mode === 'split'}
+    <div class="dv-row s dv-edit">
+      <span class="dv-no"></span>
+      <span class="dv-cell dv-edit-old">
+        {#each editCover.old as l (l.no)}<code class="dv-code" class:del={l.del}>{@html hl(l.text)}</code>{/each}
+      </span>
+      <span class="dv-no">{lineEdit.start}</span>
+      <span class="dv-cell">{@render lineEditor()}</span>
+    </div>
+  {:else}
+    <div class="dv-row u dv-edit">
+      <span class="dv-no"></span>
+      <span class="dv-no">{lineEdit.start}</span>
+      <span class="dv-sign"></span>
+      {#if commentable || onEditLines}<span></span>{/if}
+      {@render lineEditor()}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet lineEditor()}
+  <div class="dv-ed">
+    <div class="dv-ed-area">
+      <pre class="dv-ed-hl" aria-hidden="true">{@html editHighlight}</pre>
+      <textarea class="dv-ed-input" bind:value={lineEdit.text} spellcheck="false" autocomplete="off"
+                aria-label="Lines {lineEdit.start} to {lineEdit.end}" readonly={lineEdit.saving}
+                use:focusAtEnd onkeydown={lineEditKey}></textarea>
+    </div>
+    {#if lineEdit.error}<div class="dv-ed-err"><Icon name="warning" size={12} /> {lineEdit.error}</div>{/if}
+    <div class="dv-ed-bar">
+      <span class="dv-ed-hint">⌘/Ctrl+S saves to disk · Esc cancels</span>
+      <button class="dv-btn" onclick={() => (lineEdit = null)}>Cancel</button>
+      <button class="dv-btn primary" disabled={lineEdit.saving} onclick={saveLineEdit}>{lineEdit.saving ? 'Saving…' : 'Save'}</button>
+    </div>
+  </div>
 {/snippet}
 
 {#snippet blameTag(b)}
@@ -745,7 +883,8 @@
   .dv-band-aside { min-width: 0; background: var(--panel); border-left: 1px solid var(--border); }
   .dv-row { display: grid; align-items: stretch; }
   .dv.unified .dv-row { grid-template-columns: 46px 46px 16px 1fr; }
-  .dv.unified.commentable .dv-row { grid-template-columns: 46px 46px 16px 18px 1fr; }
+  .dv.unified.commentable .dv-row, .dv.unified.editable .dv-row { grid-template-columns: 46px 46px 16px 18px 1fr; }
+  .dv.unified.commentable.editable .dv-row { grid-template-columns: 46px 46px 16px 36px 1fr; }
   .dv.split .dv-row { grid-template-columns: 46px minmax(0, var(--dv-l, 1fr)) 46px minmax(0, var(--dv-r, 1fr)); }
 
   /* draggable old|new divider — sits on the boundary between the left cell and the right
@@ -794,6 +933,28 @@
     font-size: var(--t-meta); line-height: 1; cursor: pointer; padding: 0; opacity: 0; transition: opacity .1s;
   }
   .dv.unified .dv-plus { align-self: center; margin: 0; }
+  .dv-acts { display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
+  .dv-pen { display: inline-flex; align-items: center; justify-content: center; background: var(--info); }
+
+  /* hand edit: the textarea types over a highlighted copy of its own text, in the same box with
+     the same wrapping, so the lines keep their colours while they are rewritten */
+  .dv-row.dv-edit { background: rgba(var(--accent-rgb), .08); box-shadow: inset 2px 0 0 var(--accent); }
+  .dv-edit-old { flex-direction: column; }
+  .dv-edit-old .dv-code { flex: 0 0 auto; }
+  .dv-edit-old .dv-code.del { background: rgba(var(--danger-rgb), .12); }
+  .dv-ed { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+  .dv-ed-area { display: grid; box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .35); border-radius: var(--radius-4); }
+  .dv-ed-area:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
+  .dv-ed-hl, .dv-ed-input {
+    grid-area: 1 / 1; margin: 0; border: 0; padding: 0 var(--space-10) 0 var(--space-4); min-width: 0;
+    font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2;
+  }
+  .dv-ed-hl { pointer-events: none; color: var(--code-fg); }
+  .dv-ed-input { resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: var(--code-fg); outline: none; }
+  .dv-ed-input::selection { background: rgba(var(--accent-rgb), .35); }
+  .dv-ed-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); padding: var(--space-4) var(--space-10) var(--space-6); font-family: var(--font); }
+  .dv-ed-hint { margin-right: auto; color: var(--muted); font-size: var(--t-micro); }
+  .dv-ed-err { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-10) 0; color: var(--danger); font-family: var(--font); font-size: var(--t-meta); }
   .dv-row:hover .dv-plus, .dv-cell:hover .dv-plus { opacity: 1; }
 
   /* draft range highlight while dragging / composing a multi-line comment */

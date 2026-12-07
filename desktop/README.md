@@ -142,7 +142,10 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   written on), blame for the clicked line in every scope, rendered Markdown with added and removed blocks tinted (a
   resizable column: a click on a block selects its lines in the diff, a click on a line number
   scrolls to its block),
-  and the full diff of a truncated change.
+  the full diff of a truncated change, and hand edits in the working tree and worktree scopes:
+  Edit in the file header puts a caret in the diff, a click moves it to any new line, and what
+  is typed is written to the file a moment later (refused when the lines changed on disk
+  meanwhile). Done or Esc stops editing.
 - **Outside the window**: a menu bar item with the waiting count and sessions; closing the window
   keeps the app running; ⌘⇧H (Ctrl+Shift+H on Windows; `HOOKED_QUICK_SHORTCUT` overrides it) opens a quick-reply panel on
   the sessions waiting on you; system notifications when one starts waiting (bundled app only).

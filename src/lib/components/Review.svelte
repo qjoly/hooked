@@ -30,7 +30,8 @@
   import { toSegments, countStats, applyOp, langFromName } from '#lib/difflines.js';
   import { mdBlockDiff } from '#lib/mdDiff.js';
   import { fmtCost, agentName } from '#lib/format.js';
-  import { getFileChangeFull, getVcsDiff, getVcsBaseDiff, getVcsBranches, getVcsBranchDiff, getVcsBlame, getSymbolDefs,
+  import { replaceLines } from '#lib/lineEdit.js';
+  import { getFileChangeFull, getVcsDiff, getVcsBaseDiff, getVcsBranches, getVcsBranchDiff, getVcsBlame, getSymbolDefs, editFileLines,
            getReviewThreads, postReviewComment, editReviewThread, deleteReviewThread,
            replyReviewThread, archiveReviewThread, markReviewSent, startClaudeReview, reply as sendToSession } from '#lib/api.js';
   import { settings, ui, openModal } from '#lib/state.svelte.js';
@@ -118,7 +119,9 @@
   const repoName = (p) => (p || '').split('/').filter(Boolean).pop() || p;
   let vcs = $state({ loaded: false, loading: false, error: null, kind: null, workChanges: [], repos: [], truncated: false });
   let vcsRefreshing = false; // quiet reload in flight — plain var, nothing renders it
+  let vcsAgain = false;      // a quiet reload asked while one was in flight: it left too early
   async function loadVcs(force = false, quiet = false) {
+    if (quiet && vcsRefreshing) { vcsAgain = true; return; }
     if (!id || vcs.loading || vcsRefreshing || (vcs.loaded && !force && !quiet)) return;
     // A QUIET reload keeps the current diff on screen (no loading flash) and, on failure, keeps the
     // last good one: nobody asked for it, an error card would be worse than staleness.
@@ -137,13 +140,16 @@
       if (!quiet) vcs = { ...vcs, loading: false, loaded: true, error: 'Failed to load the working-tree diff.' };
     } finally {
       vcsRefreshing = false;
+      if (vcsAgain) { vcsAgain = false; loadVcs(false, true); }
     }
   }
 
   // ── worktree scope: fork point with the base → disk ─────────────────────────────────────────
   let wtd = $state({ loaded: false, loading: false, error: null, vcs: null, base: null, mergeBase: null, branch: null, commits: 0, changes: [], truncated: false });
   let wtdRefreshing = false;
+  let wtdAgain = false; // same as vcsAgain
   async function loadWtd(force = false, quiet = false) {
+    if (quiet && wtdRefreshing) { wtdAgain = true; return; }
     if (!id || wtd.loading || wtdRefreshing || (wtd.loaded && !force && !quiet)) return;
     if (quiet) wtdRefreshing = true;
     else wtd = { ...wtd, loading: true, error: null };
@@ -154,6 +160,7 @@
       if (!quiet) wtd = { ...wtd, loading: false, loaded: true, error: 'Failed to load the worktree diff.' };
     } finally {
       wtdRefreshing = false;
+      if (wtdAgain) { wtdAgain = false; loadWtd(false, true); }
     }
   }
 
@@ -355,6 +362,33 @@
     : !filtering ? allChanges
     : allChanges.filter((c) => [...fileTurns(c)].some((t) => selected.has(t)))
   );
+
+  // ── hand edits ── the diff's new side is the file on disk in these two scopes only: the
+  // session scope replays the transcript, the branch scope shows a commit. The edited lines show
+  // at once, then the diff is read again — a file edited by hand is no op of the agent, nothing
+  // else would refresh it.
+  const editable = $derived(scope === 'tree' || scope === 'worktree');
+  async function editLines(file, section, edit) {
+    const r = await editFileLines(id, file, edit);
+    if (!r.ok) {
+      if (r.status !== 409) return { ok: false, error: r.data?.error || 'Could not write the file.' };
+      reloadEditable();
+      return { ok: false, error: 'These lines changed on disk since the diff was read. Copy your text, then cancel and edit them again.' };
+    }
+    const applied = r.data.moved ? null : replaceLines(section.newStr, edit).content;
+    if (applied != null) {
+      const patch = (list) => list.map((c) => (c.file !== file ? c
+        : { ...c, ops: (c.ops || []).map((o) => ((o.new || '') === section.newStr ? { ...o, new: applied } : o)) }));
+      if (scope === 'tree') vcs = { ...vcs, workChanges: patch(vcs.workChanges) };
+      else wtd = { ...wtd, changes: patch(wtd.changes) };
+    }
+    reloadEditable();
+    return { ok: true };
+  }
+  function reloadEditable() {
+    if (scope === 'tree') loadVcs(false, true);
+    else if (scope === 'worktree') loadWtd(false, true);
+  }
 
   // ── review filters ── toggles extensions add to the file rail (contributes.reviewFilter: Hide
   // tests). A filter switched on takes its files out of `files`: the rail, J/K, the reviewed count
@@ -1162,7 +1196,10 @@
               <DefPeek {id} target={def} onClose={() => (def = null)} />
             {/snippet}
             {#snippet mdBlock(b)}<MdDiffBlock block={b} level />{/snippet}
-            {#each fileDiffs(activeFile) as d, di (d.opIndex)}
+            <!-- Keyed by file too: the VCS scopes give every file the same section key, and a
+                 DiffView's own state (lines being edited, a comment draft) must not follow J/K
+                 to the next file — an edit saved there would land in the wrong file. -->
+            {#each fileDiffs(activeFile) as d, di (activeFile.file + '\0' + d.opIndex)}
               {#if d.label}<div class="sd-oplabel">{d.label}</div>{/if}
               {#if renderedAlone}
                 {@const n = commentsForSection(di, d.opIndex).length}
@@ -1177,6 +1214,7 @@
                           aside={mdBlock} asideItems={rendered ? mdBlockDiff(d.oldStr, d.newStr) : null}
                           blame={blameFor}
                           wholeFile={!!d.wholeFile}
+                          onEditLines={editable && d.wholeFile ? (edit) => editLines(activeFile.file, d, edit) : null}
                           onSymbol={(p) => gotoDefinition(activeFile.file, d.opIndex, p)}
                           markAt={def && def.opIndex === d.opIndex ? { side: def.atSide, line: def.atLine, start: def.atStart, end: def.atEnd } : null}
                           definitionAt={def && def.opIndex === d.opIndex ? { side: def.atSide, line: def.atLine } : null}
