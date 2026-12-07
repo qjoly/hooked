@@ -512,6 +512,20 @@ The trap that shapes everything:
   (`<task-notification>`, with the same three redundant carriers as `server/background.js`) both
   live in the main transcript.
 
+## Hand edits in the Review lens (`server/fileEdit.js`, `src/lib/lineEdit.js`)
+
+`POST /api/session/file-edit` is the only route of hooked that writes into a project: lines a
+reviewer rewrote in a diff (web: the pencil in `DiffView`; desktop: Edit in the file header).
+
+- **Only where the new side is the disk**: the Working tree and Worktree scopes. The Session scope
+  replays the transcript and the Branch scope shows a commit; neither is editable.
+- **Never write blind.** The request carries the lines it replaces (`expected`); `replaceLines`
+  writes only while they are still there, follows them if the code above moved (as `reanchor`
+  does for threads), and answers 409 otherwise. That check is also what keeps a truncated diff
+  (`FILE_MAX`) from cutting the file's tail.
+- The file must already exist inside one of the session's detected repos, resolved by realpath
+  (`repoOf`), so a symlink cannot lead out. Keep it that way: hooked may listen on the LAN.
+
 ## Theme tokens (`src/app.css`, `docs/theming.md`)
 
 - **No literal radius or spacing in a component.** Use `var(--radius-N)` / `var(--space-N)` (named

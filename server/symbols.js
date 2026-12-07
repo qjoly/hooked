@@ -231,7 +231,7 @@ export function partition(symbol, candidates, ctx = {}) {
 // cette partie-là. Les `root` de detectRepos viennent de `git rev-parse --show-toplevel`, qui
 // renvoie des chemins DÉJÀ résolus : realpather la requête aligne donc les deux mondes (sous
 // macOS /var → /private/var, cf. test/vcsDiff.test.mjs).
-async function repoOf(cwd, absPath) {
+export async function repoOf(cwd, absPath) {
   if (!cwd || typeof absPath !== 'string' || !path.isAbsolute(absPath)) return null;
   let real;
   try { real = fs.realpathSync(path.resolve(absPath)); } catch (_) { return null; }

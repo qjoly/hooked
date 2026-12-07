@@ -772,6 +772,19 @@ fn file_actions(s: &Hooked, k: &Kit, i: usize) -> El {
                 .build(k),
         );
     }
+    let binary = s.lens_data.diff.files().get(i).is_some_and(|f| f.binary);
+    if s.can_edit_lines() && !binary {
+        r = r.child(
+            Button::new("Edit")
+                .icon(&icons::PENCIL)
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .help("Rewrite the lines selected on the new side, and save them to the file")
+                .on_press(move |s: &mut Hooked| s.start_line_edit(i))
+                .build(k)
+                .key(format!("line-edit-open-{i}")),
+        );
+    }
     if let Some(path) = s.truncated_at(i) {
         let loading = s.lens_data.full.contains_key(&path);
         r = r.child(
@@ -788,6 +801,107 @@ fn file_actions(s: &Hooked, k: &Kit, i: usize) -> El {
         );
     }
     r.child(reviewed_toggle(s, k, i))
+}
+
+/// The editor of new-side lines rewritten by hand, under the last of them. The diff above keeps
+/// showing them as they are on disk until the save reads it again.
+fn line_edit_card(s: &Hooked, k: &Kit, shell: El) -> El {
+    let Some(e) = s.lens_data.line_edit.as_ref() else {
+        return el();
+    };
+    let (a, b) = (e.range.start.line, e.range.end.line);
+    let label = if a == b {
+        format!("Edit +L{a} · saved to the file")
+    } else {
+        format!("Edit +L{a}–{b} · saved to the file")
+    };
+    let rows = e.edit.text.lines().count().clamp(1, 30);
+    // Code is edited in the diff's monospace face, so indentation lines up with the rows above.
+    let mut mono_kit = k.clone();
+    mono_kit.ty.ui = rune::TextStyle {
+        family: k.ty.mono.family,
+        ..k.ty.ui
+    };
+    let mut card = shell
+        .child(
+            text(label)
+                .font(k.ty.text_xsmall_medium)
+                .color(k.c.text_muted),
+        )
+        .child(
+            TextArea::new(&e.edit)
+                .width(None)
+                .auto_grow(rows, 30)
+                .wrap_anywhere()
+                .disabled(e.saving)
+                .on_edit(|s: &mut Hooked| {
+                    &mut s.lens_data.line_edit.as_mut().expect("line edit").edit
+                })
+                .on_key(|s: &mut Hooked, ev: &rune::KeyEvent, _| match ev.key {
+                    rune::Key::Enter if ev.mods.cmd => {
+                        s.save_line_edit();
+                        true
+                    }
+                    rune::Key::Command('s') => {
+                        s.save_line_edit();
+                        true
+                    }
+                    rune::Key::Escape => {
+                        s.cancel_line_edit();
+                        true
+                    }
+                    // Return breaks the line (a bare text area would submit) and Tab indents
+                    // (it would move the focus), as in a code editor.
+                    rune::Key::Enter | rune::Key::Tab if ev.mods == rune::Mods::default() => {
+                        if let Some(e) = s.lens_data.line_edit.as_mut() {
+                            if ev.key == rune::Key::Enter {
+                                crate::lenses::break_line(&mut e.edit);
+                            } else {
+                                e.edit.insert(&e.indent.clone());
+                            }
+                        }
+                        true
+                    }
+                    _ => false,
+                })
+                .build(&mono_kit)
+                .key("line-edit-field"),
+        );
+    if let Some(err) = e.error.as_deref() {
+        card = card.child(
+            text(err.to_string())
+                .font(k.ty.text_xsmall_medium)
+                .color(k.c.danger.fg),
+        );
+    }
+    card.child(
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(crate::fmt::keys("⌘S saves to disk · Esc cancels"))
+                    .font(k.ty.text_xsmall_medium)
+                    .color(k.c.text_muted),
+            )
+            .child(el().grow(1.0))
+            .child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut Hooked| s.cancel_line_edit())
+                    .build(k)
+                    .key("line-edit-cancel"),
+            )
+            .child(
+                Button::new(if e.saving { "Saving…" } else { "Save" })
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .disabled(e.saving)
+                    .on_press(|s: &mut Hooked| s.save_line_edit())
+                    .build(k)
+                    .key("line-edit-save"),
+            ),
+    )
 }
 
 fn reviewed_toggle(s: &Hooked, k: &Kit, i: usize) -> El {
@@ -2121,6 +2235,9 @@ fn annotation(s: &Hooked, a: &Annotation, k: &Kit) -> El {
             .fill(k.c.surface_raised)
             .border(1.0, k.c.border_base)
     };
+    if a.id == "line-edit" {
+        return line_edit_card(s, k, shell("line-edit".into()));
+    }
     if a.id == "draft" {
         let Some((range, edit)) = s.lens_data.draft.as_ref() else {
             return el();

@@ -50,6 +50,9 @@ export const getVcsBranchDiff = (id, branch, base = null, root = null, range = n
 export const getVcsBlame = (id, file, rev = '') =>
   jget(`/api/session/vcs-blame?id=${encodeURIComponent(id)}&file=${encodeURIComponent(file)}`
     + (rev ? '&rev=' + encodeURIComponent(rev) : ''));
+// Lines of a working-tree file rewritten by hand in a diff: { start, end, expected, text }.
+// → { ok, status, data: { start, moved } | { error } }; status 409 when those lines changed on disk.
+export const editFileLines = (id, file, edit) => jpost('/api/session/file-edit', { id, file, ...edit });
 // Déclaration(s) probables d'un symbole, cherchées dans le dépôt du projet (git grep +
 // partition heuristique) — le « go to definition » de la review. `file` = le fichier d'où part
 // le clic (localité + imports), `rev` = '' pour l'arbre de travail.
