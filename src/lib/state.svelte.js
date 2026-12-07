@@ -356,8 +356,8 @@ export function splitWithMostRecent(currentId) {
   if (pickCandidate()) splitRight();
 }
 
-// renomme une session (titre custom local, persisté comme les pins). Vide/blanc → on retire
-// la surcharge et on retombe sur le titre auto (1er prompt / ai-title du transcript).
+// Local title override, persisted like pins. Empty/blank removes it and falls back to the
+// transcript's title (/rename, else ai-title, else first prompt).
 export function renameSession(id, name) {
   const next = { ...ui.names };
   if (name && name.trim()) next[id] = name.trim().slice(0, 120);

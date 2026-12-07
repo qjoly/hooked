@@ -107,6 +107,21 @@ describe('parseTranscript', () => {
     expect(Object.keys(s.byDay).sort()).toEqual(['2026-06-10', '2026-06-11']);
     expect(s.subagentCost).toBeGreaterThan(0);
   });
+  it('the last /rename title wins over ai-title', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-custom-title-'));
+    try {
+      const fp = path.join(dir, 'sess-alpha.jsonl');
+      const rename = (customTitle) => JSON.stringify({ type: 'custom-title', customTitle, sessionId: 'sess-alpha' });
+      fs.writeFileSync(fp, fs.readFileSync(FILES.alpha, 'utf8') + [
+        rename('First name'),
+        rename('INC-7536 eu1-worker-9 not ready'),
+        JSON.stringify({ type: 'ai-title', aiTitle: 'Later ai title', sessionId: 'sess-alpha' }),
+      ].join('\n') + '\n');
+      expect(lib.parseTranscript(fp, 'sess-alpha').title).toBe('INC-7536 eu1-worker-9 not ready');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('buildConversation', () => {
