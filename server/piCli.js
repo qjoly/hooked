@@ -116,12 +116,21 @@ async function catalogModel(provider, model) {
   return hit ? hit.ref : null;
 }
 
+// The model of a pi utility call: a model of the catalogue, else the provider's `defaultModel`, else
+// none (pi's own default). Without the fallback, a provider that shares pi's agent dir with another
+// one (claude-bridge next to mistral) ran on the other one's default model.
+async function oneShotModel(provider, model) {
+  const named = model ? await catalogModel(provider, model) : null;
+  if (named) return named;
+  return provider && provider.defaultModel ? qualifyModel(provider.defaultModel, provider) : null;
+}
+
 // The pi engine's `oneShot` hook. `model`: 'small' (the title model, thinking off), a model of the
-// catalogue, or nothing (pi's default). `--no-session` keeps it traceless.
+// catalogue, or nothing (the provider's default). `--no-session` keeps it traceless.
 async function piOneShot(provider, prompt, { model = null, timeout = 120_000, json = false } = {}) {
   if (!piBinaryAvailable(provider)) return { unavailable: 'pi binary not found' };
   const small = model === 'small';
-  const m = small ? await titleModelFor(provider) : (model ? await catalogModel(provider, model) : null);
+  const m = small ? await titleModelFor(provider) : await oneShotModel(provider, model);
   if (small && !m) return { unavailable: 'no small model' };
   const r = await runPiHeadless(prompt, {
     cwd: os.tmpdir(), timeout, model: m, provider, extraArgs: small ? [...LEAN_ARGS, '--thinking', 'off'] : LEAN_ARGS,
@@ -142,4 +151,4 @@ async function suggestPiTitle(prompt, provider = null) {
   return r.ok ? cleanTitle(r.text) : '';
 }
 
-export { piBin, runPiHeadless, piOneShot, piAssistantText, piModelJson, cleanTitle, suggestPiTitle, titleModelFor };
+export { piBin, runPiHeadless, piOneShot, oneShotModel, piAssistantText, piModelJson, cleanTitle, suggestPiTitle, titleModelFor };

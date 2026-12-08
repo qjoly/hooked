@@ -452,6 +452,10 @@ pub struct ProviderInfo {
     pub mcp_kind: Option<String>,
     pub hidden_models: Option<Vec<String>>,
     pub capabilities: std::collections::HashMap<String, bool>,
+    /// The settings switch: "auto", "on" or "off" (hidden). None from an older server.
+    pub mode: Option<String>,
+    /// Its engine can run hooked's utility calls (digest, auto-tags…; server/oneShot.js).
+    pub one_shot: bool,
 }
 
 // Capabilities of the built-in engines, used before the server's list arrives (or with an
@@ -2081,7 +2085,8 @@ mod tests {
             "providers": { "claude": false, "pi": true, "gemini": true },
             "providerList": [
                 { "id": "claude", "engine": "claude", "label": "Claude", "short": "cc" },
-                { "id": "pi", "engine": "pi", "label": "Pi", "short": "pi", "capabilities": { "plan": false, "fork": true } },
+                { "id": "pi", "engine": "pi", "label": "Pi", "short": "pi", "capabilities": { "plan": false, "fork": true },
+                  "mode": "on", "oneShot": true },
                 { "id": "gemini", "engine": "acp", "label": "Gemini", "short": "gm", "color": "#4285f4",
                   "mcpKind": null, "capabilities": { "permissions": true, "modes": true } }
             ]
@@ -2097,6 +2102,9 @@ mod tests {
         assert!(g.can("permissions") && !g.can("plan"));
         assert!(ps.info("claude").can("plan")); // Claude Code has every capability
         assert!(!ps.info("pi").can("plan"));
+        // who can run utility calls (the digest's provider picker)
+        assert!(ps.info("pi").one_shot && !g.one_shot);
+        assert_eq!((ps.info("pi").mode.as_deref(), g.mode.as_deref()), (Some("on"), None));
         // a provider the server never described still gets a usable descriptor
         let unknown = ps.info("my-agent");
         assert_eq!((unknown.label.as_str(), unknown.short.as_str()), ("My Agent", "my"));

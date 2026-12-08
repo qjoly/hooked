@@ -114,10 +114,12 @@ The server sanitises every field. A custom entry without a valid engine is dropp
 
 The digest, auto-tags, follow-up suggestions and worktree branch names each send one prompt and
 read one answer, leaving no session behind (`server/oneShot.js`, `ctx.oneShot` for extensions). They
-run on `utilityProvider` (Settings → Providers → Utility model) when set, else on the first provider
+run on the caller's `provider` when it names one (the digest's `digest.provider`), else on
+`utilityProvider` (Settings → Providers → Utility model) when set, else on the first provider
 not switched off whose engine has a `oneShot` hook, in settings order: Claude Code (a traceless
 `claude -p`, Haiku for `'small'`) when installed, else pi (`pi -p --no-session`, the provider's
-`titleModel` for `'small'`). ACP agents have none: a call would open and bill a whole agent session.
+`titleModel` for `'small'`, else the model asked for when the catalogue has it, else the provider's
+`defaultModel`). ACP agents have none: a call would open and bill a whole agent session.
 
 ### Several providers on one engine
 

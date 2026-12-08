@@ -248,6 +248,103 @@ fn stepper(
         .child(b(&icons::PLUS, "More", Box::new(plus)))
 }
 
+/// The providers that can write the digest: those able to run a utility call (server/oneShot.js),
+/// not hidden, plus the current choice so it stays on screen.
+fn digest_providers(s: &Hooked, current: &str) -> Vec<crate::api::ProviderInfo> {
+    s.providers
+        .list
+        .iter()
+        .filter(|p| p.one_shot && (p.mode.as_deref() != Some("off") || p.id == current))
+        .cloned()
+        .collect()
+}
+
+/// The provider that runs the digest: its own choice, else the utility provider, else the first
+/// that can (the server's order).
+fn digest_provider(s: &Hooked, current: &str, list: &[crate::api::ProviderInfo]) -> Option<String> {
+    let utility = s.setting("utilityProvider").as_str().unwrap_or("");
+    [current, utility]
+        .into_iter()
+        .find(|id| !id.is_empty())
+        .map(str::to_string)
+        .or_else(|| list.iter().find(|p| p.mode.as_deref() != Some("off")).map(|p| p.id.clone()))
+}
+
+/// The models of `provider` as (id, label): Claude Code's list, or the provider's catalogue.
+fn digest_models(s: &Hooked, provider: &str) -> Vec<(String, String)> {
+    if s.providers.info(provider).is_claude() {
+        return s.visible_models();
+    }
+    s.visible_provider_models(provider)
+        .iter()
+        .map(|m| {
+            let alias = m["alias"].as_str().or(m["name"].as_str()).unwrap_or("").to_string();
+            let label = fmt::model_choice_label(m["label"].as_str(), &alias);
+            (alias, label)
+        })
+        .collect()
+}
+
+/// Digest → Provider and Model. A new provider clears the model: the old one is another
+/// provider's id.
+fn digest_model_lines(s: &Hooked, k: &Kit, dg: &Value) -> Vec<El> {
+    let current = dg["provider"].as_str().unwrap_or("").to_string();
+    let model = dg["model"].as_str().unwrap_or("").to_string();
+    let list = digest_providers(s, &current);
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let effective = digest_provider(s, &current, &list);
+    let pick = |id: String| {
+        move |s: &mut Hooked| {
+            let mut obj = s.setting("digest").clone();
+            if !obj.is_object() {
+                obj = json!({});
+            }
+            obj["provider"] = json!(id);
+            obj["model"] = json!("");
+            s.save_setting("digest", obj);
+        }
+    };
+    let utility_hint = match (&effective, current.is_empty()) {
+        (Some(id), true) => format!("Utility = the one set in Providers, now {}.", s.providers.info(id).label),
+        _ => "Utility = the one set in Providers.".to_string(),
+    };
+    let providers = chips(
+        std::iter::once(chip(k, "dg-prov-utility".into(), "Utility".into(), current.is_empty(), pick(String::new())))
+            .chain(list.iter().map(|p| {
+                let label = if p.mode.as_deref() == Some("off") { format!("{} (hidden)", p.label) } else { p.label.clone() };
+                chip(k, format!("dg-prov-{}", p.id), label, current == p.id, pick(p.id.clone()))
+            }))
+            .collect(),
+    );
+    let mut models = effective.as_deref().map(|id| digest_models(s, id)).unwrap_or_default();
+    // The saved model stays shown, even when the list is not loaded or no longer holds it.
+    if !model.is_empty() && !models.iter().any(|(id, _)| *id == model) {
+        models.insert(0, (model.clone(), model.clone()));
+    }
+    let model_chips = chips(
+        std::iter::once(chip(k, "dg-model-default".into(), "Provider default".into(), model.is_empty(), |s| {
+            s.save_nested("digest", "model", json!(""))
+        }))
+        .chain(models.into_iter().map(|(id, label)| {
+            let on = model == id;
+            let label = if label.is_empty() { id.clone() } else { label };
+            chip(k, format!("dg-model-{id}"), label, on, move |s| s.save_nested("digest", "model", json!(id)))
+        }))
+        .collect(),
+    );
+    vec![
+        block(
+            k,
+            "Digest provider",
+            &format!("Who writes the digest. {utility_hint} If it cannot run the call, the next one that can takes over."),
+            providers,
+        ),
+        block(k, "Digest model", "A cheaper model keeps the daily cost low on busy days.", model_chips),
+    ]
+}
+
 fn flag(v: &Value, key: &str) -> bool {
     v[key].as_bool().unwrap_or(false)
 }
@@ -1183,6 +1280,9 @@ fn service_card(s: &Hooked, k: &Kit, v: &Value) -> El {
                     ),
                 ),
             ]
+            .into_iter()
+            .chain(digest_model_lines(s, k, dg))
+            .collect()
         } else {
             Vec::new()
         })

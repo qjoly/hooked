@@ -81,6 +81,16 @@ describe('oneShot', () => {
     expect(settings.readSettings().utilityProvider).toBe('');
   });
 
+  it('runs on the caller\'s provider before utilityProvider, and falls back when it cannot', async () => {
+    write({ ...base, a: { engine: 'fake-a' }, b: { engine: 'fake-b' }, 'a-down': { engine: 'fake-a' } }, { utilityProvider: 'b' });
+    expect((await mod.oneShot('x', { provider: 'a' })).provider).toBe('a');
+    expect((await mod.oneShot('x', { provider: '' })).provider).toBe('b');
+    expect((await mod.oneShot('x', { provider: 'gone' })).provider).toBe('a');
+    calls.length = 0;
+    expect((await mod.oneShot('x', { provider: 'a-down' })).provider).toBe('a');
+    expect(calls.map((c) => c.provider)).toEqual(['a-down', 'a']);
+  });
+
   it('says why when nobody can', async () => {
     write({ ...base, 'a-down': { engine: 'fake-a' } }, { utilityProvider: '' });
     expect(await mod.oneShot('x', { json: true })).toEqual({
@@ -92,6 +102,24 @@ describe('oneShot', () => {
     expect(typeof reg.getEngine('claude').oneShot).toBe('function');
     expect(typeof reg.getEngine('pi').oneShot).toBe('function');
     expect(reg.getEngine('acp').oneShot).toBeUndefined();
+  });
+});
+
+describe('the pi backend', () => {
+  // A fake `pi` whose catalogue holds one model of the `cb` provider.
+  const bin = path.join(TMP, 'fake-pi');
+  fs.writeFileSync(bin, '#!/bin/sh\necho "provider model context max-out thinking images"\necho "cb haiku-x 200K 64K yes no"\n', { mode: 0o755 });
+  const cb = { id: 'cb', engine: 'pi', command: bin, defaultModel: 'cb/opus-x' };
+
+  it('takes a model of the catalogue, else the provider\'s default model', async () => {
+    const { oneShotModel } = await import('../server/piCli.js');
+    expect(await oneShotModel(cb, 'cb/haiku-x')).toBe('cb/haiku-x');
+    expect(await oneShotModel(cb, 'haiku-x')).toBe('cb/haiku-x');
+    // Not in the catalogue (a Claude alias), or none: the provider's default, not pi's.
+    expect(await oneShotModel(cb, 'sonnet')).toBe('cb/opus-x');
+    expect(await oneShotModel(cb, null)).toBe('cb/opus-x');
+    expect(await oneShotModel({ ...cb, defaultModel: 'opus-x', modelProvider: 'cb' }, null)).toBe('cb/opus-x');
+    expect(await oneShotModel({ ...cb, defaultModel: null }, null)).toBe(null);
   });
 });
 

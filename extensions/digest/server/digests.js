@@ -238,11 +238,11 @@ ${extra}` : ''}`;
 // The model's answer (a `claude -p` envelope reads too) → its JSON, or null.
 const parseModelJson = (text) => ctx.modelJson(text);
 
-// The digest's model: a utility call (ctx.oneShot) on `digest.model` when its backend takes it, else
-// its default. Returns the model's parsed JSON, or { error }.
+// The digest's model: a utility call (ctx.oneShot) on `digest.provider` (else the utility provider),
+// with `digest.model` when that provider has it, else its default. Returns the parsed JSON, or { error }.
 async function runDigestModel(prompt) {
-  const model = ctx.hookedSettings().digest?.model || null;
-  const r = await ctx.oneShot(prompt, { purpose: 'digest', json: true, model, timeout: GEN_TIMEOUT_MS });
+  const { provider = '', model = '' } = ctx.hookedSettings().digest || {};
+  const r = await ctx.oneShot(prompt, { purpose: 'digest', json: true, model: model || null, provider, timeout: GEN_TIMEOUT_MS });
   const parsed = parseModelJson(r.text);
   if (parsed) return { parsed };
   return { error: r.error || 'the model produced no parseable output' };
