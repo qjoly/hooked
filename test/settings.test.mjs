@@ -100,14 +100,20 @@ describe('favoriteProjects', () => {
 });
 
 describe('digest', () => {
-  it('defaults to { auto:true, hour:7, model:"", instructions:"" }', () => {
-    expect(readSettings().digest).toEqual({ auto: true, hour: 7, model: '', instructions: '' });
+  it('defaults to { auto:true, hour:7, provider:"", model:"", instructions:"" }', () => {
+    expect(readSettings().digest).toEqual({ auto: true, hour: 7, provider: '', model: '', instructions: '' });
   });
 
   it('persists auto/hour and a valid model alias', () => {
     const s = writeSettings({ digest: { auto: false, hour: 9, model: 'sonnet' } });
-    expect(s.digest).toEqual({ auto: false, hour: 9, model: 'sonnet', instructions: '' });
-    expect(readSettings().digest).toEqual({ auto: false, hour: 9, model: 'sonnet', instructions: '' });
+    expect(s.digest).toEqual({ auto: false, hour: 9, provider: '', model: 'sonnet', instructions: '' });
+    expect(readSettings().digest).toEqual({ auto: false, hour: 9, provider: '', model: 'sonnet', instructions: '' });
+  });
+
+  it('persists a provider and one of its models (a pi provider/id)', () => {
+    const s = writeSettings({ digest: { provider: 'claude-bridge', model: 'claude-bridge/claude-haiku-4-5' } });
+    expect(s.digest).toMatchObject({ provider: 'claude-bridge', model: 'claude-bridge/claude-haiku-4-5' });
+    expect(writeSettings({ digest: { provider: 'Bad Id!', model: '' } }).digest.provider).toBe('');
   });
 
   it('keeps custom instructions, trimmed and capped at 4000 characters', () => {
@@ -115,8 +121,8 @@ describe('digest', () => {
     expect(writeSettings({ digest: { instructions: 'x'.repeat(5000) } }).digest.instructions).toHaveLength(4000);
   });
 
-  it('clamps an out-of-range hour and rejects an unknown model', () => {
-    const s = writeSettings({ digest: { auto: true, hour: 99, model: 'bogus' } });
+  it('clamps an out-of-range hour and rejects a malformed model', () => {
+    const s = writeSettings({ digest: { auto: true, hour: 99, model: 'bad model; rm -rf' } });
     expect(s.digest.hour).toBe(7);
     expect(s.digest.model).toBe('');
   });

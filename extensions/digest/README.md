@@ -6,14 +6,17 @@ its status (shipped, in review, blocked…), plus highlights, blockers and the o
 - **Deterministic first, model second.** Sessions, prompts, tools, PR and issue links and pending
   questions come from the transcripts; a utility call (`ctx.oneShot`: a traceless `claude -p`, or
   pi's headless mode) only writes the prose. A model failure leaves a usable `partial` digest.
-  `digest.model` applies when the utility provider takes it (Claude's aliases), else its default.
+  `digest.provider` picks the provider that runs it (empty: the utility provider, Settings →
+  Providers). `digest.model` applies when that provider has it (Claude's aliases, a pi provider's
+  `provider/id`), else the provider's default. The settings section lists the chosen provider's
+  models and clears the model when the provider changes.
 - **The scheduler only runs in the service** (`ctx.service`): a bare `npm run live` never runs
   the model. It backfills yesterday at start, then fires daily at `digest.hour`. Switching the
   extension off stops it; manual generation from the page works whatever `digest.auto` says.
 - **Custom instructions** (`digest.instructions`, up to 4000 characters) are appended to the prompt
   after the built-in rules. They can change the language, focus or tone, never the JSON shape: the
   digest is parsed from it. Empty adds nothing, so the prompt stays byte for byte the same.
-- **Settings stay in `settings.json`** (`digest: { auto, hour, model, instructions }`), where the desktop and
+- **Settings stay in `settings.json`** (`digest: { auto, hour, provider, model, instructions }`), where the desktop and
   Android apps edit them natively. The web edits them in this extension's settings section (shown whatever
   the providers: the digest runs on pi too).
 - **Data stays in `HOOKED_DIR/digests/<date>.json`**, as before the extension.

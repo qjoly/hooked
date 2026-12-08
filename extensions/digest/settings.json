@@ -4,7 +4,8 @@
     "properties": {
       "auto": { "type": "bool", "default": true },
       "hour": { "type": "integer", "min": 0, "max": 23, "default": 7 },
-      "model": { "type": "string", "format": "model", "allowEmpty": true, "default": "" },
+      "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$", "patternHint": "must be a provider id", "allowEmpty": true, "default": "" },
+      "model": { "type": "string", "pattern": "^[A-Za-z0-9._:/@+-]{1,160}$", "patternHint": "must be a model id", "allowEmpty": true, "default": "" },
       "instructions": { "type": "string", "trim": true, "allowEmpty": true, "maxLength": 4000, "default": "" }
     }
   }

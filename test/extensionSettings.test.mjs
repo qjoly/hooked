@@ -22,7 +22,7 @@ const OWNERS = {
 
 // Sub-keys an extension added after the capture: dropped before comparing, so the fixture keeps
 // checking every key it knew, byte for byte, without being recaptured.
-const ADDED = { digest: ['instructions'] };
+const ADDED = { digest: ['instructions', 'provider'] };
 const known = (k, v) => {
   if (!ADDED[k] || !v || typeof v !== 'object') return v;
   const out = { ...v };
