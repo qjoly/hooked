@@ -264,6 +264,8 @@ pub struct LensData {
     pub delete_armed: Option<String>,
 
     pub mcp_cwd: Option<String>,
+    /// The hub machine the session runs on: its servers are read there, and never edited from here.
+    pub mcp_node: Option<String>,
     pub mcp_provider: Option<String>,
     /// The account of the open session's connection profile: its own MCP servers and connectors.
     pub mcp_profile: Option<String>,
@@ -351,6 +353,7 @@ impl Default for LensData {
             sending_review: false,
             delete_armed: None,
             mcp_cwd: None,
+            mcp_node: None,
             mcp_provider: None,
             mcp_profile: None,
             mcp: Vec::new(),
@@ -2306,11 +2309,18 @@ impl Hooked {
                     .as_deref()
                     .and_then(|id| self.profile_of(id))
                     .map(|p| p.id);
+                let node = self
+                    .selected
+                    .as_deref()
+                    .and_then(|id| self.session(id))
+                    .and_then(|x| x.node.clone());
                 if (self.lens_data.mcp_cwd.as_deref() != Some(cwd.as_str())
-                    || self.lens_data.mcp_profile != profile)
+                    || self.lens_data.mcp_profile != profile
+                    || self.lens_data.mcp_node != node)
                     && !self.lens_data.mcp_loading
                 {
                     self.lens_data.mcp_cwd = Some(cwd.clone());
+                    self.lens_data.mcp_node = node;
                     self.lens_data.mcp_provider = provider;
                     self.lens_data.mcp_profile = profile;
                     self.lens_data.mcp.clear();
@@ -2380,22 +2390,38 @@ impl Hooked {
         };
         let provider = self.lens_data.mcp_provider.clone();
         let profile = self.lens_data.mcp_profile.clone();
+        let node = self.lens_data.mcp_node.clone();
         self.lens_data.mcp_loading = true;
         self.spawn(
             move || {
                 let quick = if cached_first {
-                    api::mcp_list(&cwd, true, provider.as_deref(), profile.as_deref()).ok()
+                    api::mcp_list(
+                        &cwd,
+                        true,
+                        provider.as_deref(),
+                        profile.as_deref(),
+                        node.as_deref(),
+                    )
+                    .ok()
                 } else {
                     None
                 };
-                (quick, cwd, provider, profile)
+                (quick, cwd, provider, profile, node)
             },
-            |s, (quick, cwd, provider, profile), _| {
+            |s, (quick, cwd, provider, profile, node), _| {
                 if let Some(list) = quick.filter(|l| !l.is_empty()) {
                     s.lens_data.mcp = list;
                 }
                 s.spawn(
-                    move || api::mcp_list(&cwd, false, provider.as_deref(), profile.as_deref()),
+                    move || {
+                        api::mcp_list(
+                            &cwd,
+                            false,
+                            provider.as_deref(),
+                            profile.as_deref(),
+                            node.as_deref(),
+                        )
+                    },
                     |s, r, _| {
                         s.lens_data.mcp_loading = false;
                         match r {
@@ -3141,11 +3167,12 @@ impl Hooked {
         let cwd = self.lens_data.mcp_cwd.clone().unwrap_or_default();
         let provider = self.lens_data.mcp_provider.clone();
         let profile = self.lens_data.mcp_profile.clone();
+        let node = self.lens_data.mcp_node.clone();
         self.spawn(
             {
                 let name = name.clone();
                 move || {
-                    api::mcp_action(json!({
+                    api::mcp_read_on(node.as_deref(), json!({
                         "action": "get", "cwd": cwd, "name": name,
                         "provider": provider.as_deref().unwrap_or("claude"),
                         "profile": profile,
@@ -3163,7 +3190,10 @@ impl Hooked {
                             .map(|o| {
                                 serde_json::to_string_pretty(&Value::Object(
                                     o.iter()
-                                        .filter(|(k, _)| !["ok", "target", "scopeLabel", "authable"].contains(&k.as_str()))
+                                        .filter(|(k, _)| {
+                                            !["ok", "target", "scopeLabel", "authable"]
+                                                .contains(&k.as_str())
+                                        })
                                         .map(|(k, v)| (k.clone(), v.clone()))
                                         .collect(),
                                 ))
@@ -3193,7 +3223,11 @@ impl Hooked {
                 let (json, scope) = match srv {
                     Some(x) => (
                         serde_json::to_string_pretty(&x.pi_config_json()).unwrap_or_default(),
-                        if x.scope.as_deref() == Some("user") { 1 } else { 0 },
+                        if x.scope.as_deref() == Some("user") {
+                            1
+                        } else {
+                            0
+                        },
                     ),
                     None => (String::new(), 0),
                 };
@@ -3319,7 +3353,11 @@ impl Hooked {
             },
             move |s, r, _| {
                 s.lens_data.mcp_notice = Some(match r {
-                    Ok(v) if v["ok"] == true => format!("Removed {} ({}).", v["name"], v["file"].as_str().unwrap_or("mcp.json")),
+                    Ok(v) if v["ok"] == true => format!(
+                        "Removed {} ({}).",
+                        v["name"],
+                        v["file"].as_str().unwrap_or("mcp.json")
+                    ),
                     Ok(v) => v["error"].as_str().unwrap_or("Remove failed").to_string(),
                     Err(e) => format!("Remove failed: {e}"),
                 });
@@ -3345,12 +3383,18 @@ impl Hooked {
                     Ok(v) if v["ok"] == true => {
                         let n = v["migrated"].as_array().map(|a| a.len()).unwrap_or(0);
                         if n > 0 {
-                            format!("Migrated {n} server(s) to {}.", v["file"].as_str().unwrap_or("mcp.json"))
+                            format!(
+                                "Migrated {n} server(s) to {}.",
+                                v["file"].as_str().unwrap_or("mcp.json")
+                            )
                         } else {
                             "Nothing to migrate.".to_string()
                         }
                     }
-                    Ok(v) => v["error"].as_str().unwrap_or("Migration failed").to_string(),
+                    Ok(v) => v["error"]
+                        .as_str()
+                        .unwrap_or("Migration failed")
+                        .to_string(),
                     Err(e) => format!("Migration failed: {e}"),
                 });
                 s.load_mcp(false);
@@ -3384,7 +3428,11 @@ impl Hooked {
             },
             move |s, r, _| {
                 s.lens_data.mcp_notice = Some(match r {
-                    Ok(v) if v["ok"] == true => format!("{} {}.", v["name"], if disable { "disabled" } else { "enabled" }),
+                    Ok(v) if v["ok"] == true => format!(
+                        "{} {}.",
+                        v["name"],
+                        if disable { "disabled" } else { "enabled" }
+                    ),
                     Ok(v) => v["error"].as_str().unwrap_or("Toggle failed").to_string(),
                     Err(e) => format!("Toggle failed: {e}"),
                 });

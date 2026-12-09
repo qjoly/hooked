@@ -160,7 +160,11 @@ pub mod native {
                     let h = halo_ring.max(halo_dot) * fade * 0.7;
                     let out = a + h * (1.0 - a);
                     let mix = |white: f32, dark: f32| {
-                        if out <= 0.0 { 0.0 } else { (white * a + dark * h * (1.0 - a)) / out }
+                        if out <= 0.0 {
+                            0.0
+                        } else {
+                            (white * a + dark * h * (1.0 - a)) / out
+                        }
                     };
                     rgba[i..i + 4].copy_from_slice(&[
                         mix(255.0, 30.0) as u8,
@@ -191,8 +195,12 @@ pub mod native {
     /// Where Windows put the icon, or nothing when it did not (`Shell_NotifyIconGetRect`).
     fn placed(tray: &TrayIcon) -> Option<(f64, f64, u32, u32)> {
         let r = tray.rect()?;
-        (r.size.width > 0 && r.size.height > 0)
-            .then_some((r.position.x, r.position.y, r.size.width, r.size.height))
+        (r.size.width > 0 && r.size.height > 0).then_some((
+            r.position.x,
+            r.position.y,
+            r.size.width,
+            r.size.height,
+        ))
     }
 
     /// Whether the shell shows the tray icon: the app lives on in the tray only if it can be reached
@@ -206,7 +214,9 @@ pub mod native {
         use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
         static SINCE: AtomicI64 = AtomicI64::new(0);
         static DONE: AtomicBool = AtomicBool::new(false);
-        let Some((tray, _)) = s.tray.as_ref() else { return };
+        let Some((tray, _)) = s.tray.as_ref() else {
+            return;
+        };
         if DONE.load(Ordering::Relaxed) {
             return;
         }
@@ -219,7 +229,9 @@ pub mod native {
         DONE.store(true, Ordering::Relaxed);
         super::trace(&match placed(tray) {
             Some((x, y, w, h)) => format!("tray icon placed at ({x:.0}, {y:.0}) size {w}x{h}"),
-            None => "tray icon has no place in the notification area (the shell did not show it)".into(),
+            None => {
+                "tray icon has no place in the notification area (the shell did not show it)".into()
+            }
         });
     }
 
@@ -246,7 +258,12 @@ pub mod native {
         }
         let _ = m.append(&PredefinedMenuItem::separator());
         let _ = m.append(&MenuItem::with_id("open", "Open hooked", true, None));
-        let _ = m.append(&MenuItem::with_id("quick", &crate::fmt::keys("Quick reply (⌘⇧H)"), true, None));
+        let _ = m.append(&MenuItem::with_id(
+            "quick",
+            &crate::fmt::keys("Quick reply (⌘⇧H)"),
+            true,
+            None,
+        ));
         let _ = m.append(&MenuItem::with_id("new", "New session…", true, None));
         let _ = m.append(&PredefinedMenuItem::separator());
         let _ = m.append(&MenuItem::with_id("quit", "Quit", true, None));

@@ -349,10 +349,14 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
     let mut decide_col = col().key("deck-decide").w_full().gap(26.0);
     if !s.connected {
         decide_col = decide_col.child(
-            text(format!(
-                "hooked is not answering on {}. Start it, or point this app at the right address in Settings → This app → Server.",
-                crate::api::base_label()
-            ))
+            text(if crate::server::auth_failed() {
+                format!("{}.", crate::server::AUTH_REQUIRED)
+            } else {
+                format!(
+                    "hooked is not answering on {}. Start it, or point this app at the right address in Settings → This app → Server.",
+                    crate::api::base_label()
+                )
+            })
             .font(k.ty.body)
             .color(k.c.danger.fg),
         );

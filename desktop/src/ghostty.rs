@@ -602,10 +602,7 @@ impl Vt {
         if snapshot.cursor_visible().unwrap_or(false)
             && let Ok(Some(at)) = snapshot.cursor_viewport()
         {
-            let shape = match snapshot
-                .cursor_visual_style()
-                .unwrap_or(CursorStyle::Block)
-            {
+            let shape = match snapshot.cursor_visual_style().unwrap_or(CursorStyle::Block) {
                 CursorStyle::Bar => CursorShape::Bar,
                 CursorStyle::Underline => CursorShape::Underline,
                 CursorStyle::BlockHollow => CursorShape::Hollow,
@@ -1619,7 +1616,11 @@ mod no_vt {
         pub fn mouse_tracking(&self) -> bool {
             match self.never {}
         }
-        pub fn encode_key(&mut self, _ev: &KeyEvent, _physical: Option<PhysicalKeyCode>) -> Option<Vec<u8>> {
+        pub fn encode_key(
+            &mut self,
+            _ev: &KeyEvent,
+            _physical: Option<PhysicalKeyCode>,
+        ) -> Option<Vec<u8>> {
             match self.never {}
         }
         pub fn encode_key_action(
@@ -1651,4 +1652,3 @@ mod no_vt {
 
 #[cfg(target_arch = "wasm32")]
 pub use no_vt::{Vt, key, mouse};
-

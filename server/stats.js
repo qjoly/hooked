@@ -18,6 +18,7 @@ import { scopedLimit, accountLimit, currentUtilization, usageFreshness, accountO
 import { buildFileChanges } from './changes.js';
 import { todoSummary } from './todos.js';
 import { jobStatus, jobLabel } from './background.js';
+import { subagentStatus } from './subagents.js';
 import { readSessionMeta, groupInfo } from './sessionMeta.js';
 import { DIGEST_PROMPT_PREFIX } from './config.js';
 import { withSharedRows } from './transcriptCache.js';
@@ -522,6 +523,10 @@ function buildSessionDetail(id) {
     })
     .slice(0, 30);
   const runningCount = bgJobs.filter((j) => j.status === 'running').length;
+  // Statut de chaque sous-agent : un agent pas encore fini tourne tant que la session vit (driven,
+  // ou un tour en cours vu par les hooks pour une session ouverte à la main).
+  const agentsAlive = alive || refined === 'working' || runningCount > 0;
+  const subagentsOut = subagents.map((a) => (a.status ? a : { ...a, status: subagentStatus(a, agentsAlive) }));
   const state = withBackgroundState(refined, alive, runningCount, busy);
   return {
     ...s, pendingQuestion, pendingPlan, pendingPr, pendingLeadIn, changeTurns,
@@ -557,7 +562,7 @@ function buildSessionDetail(id) {
     context: (status && status.context) ? status.context : call('context', null),
     cache: sessionCache(s, alive ? agentCacheInfo(id) : null, profile),   // prompt-cache clock (warm/cold, cold-resume size)
     fastMode: status ? status.fastMode : false,
-    events: ev, messages, subSessions, changes, subagents, workflows, screenshots,
+    events: ev, messages, subSessions, changes, subagents: subagentsOut, workflows, screenshots,
     todos: todos ? todos.todos : [], todoTs: todos ? todos.ts : null,
   };
 }

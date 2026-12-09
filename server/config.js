@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { DEFAULT_EFFORT } from '../src/lib/models.js';
 
 const HOME = os.homedir();
 const PROJECTS_DIR = process.env.HOOKED_PROJECTS_DIR || path.join(HOME, '.claude', 'projects');
@@ -98,7 +99,7 @@ function readClaudeDefaults() {
     model: isValidModelArg(normalized) ? normalized : 'opus',
     // effort : valeur libre de la config utilisateur (validée par charset, pas contre une liste
     // figée) ; le vrai contrôle contre les efforts dispos se fait au lancement (cf. isValidEffort).
-    effort: (typeof effort === 'string' && /^[a-z]+$/.test(effort)) ? effort : 'high',
+    effort: (typeof effort === 'string' && /^[a-z]+$/.test(effort)) ? effort : DEFAULT_EFFORT,
     mode: LAUNCH_PERMISSION_MODES.includes(mode) ? mode : 'default',
   };
 }

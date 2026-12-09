@@ -224,7 +224,7 @@ describe('ctx.openWindow', () => {
     const { addClient } = await import('../src/lib/server/live.js');
     const { buildContext } = await import('../server/ext/context.js');
     const seen = [];
-    const drop = addClient({ enqueue: (b) => seen.push(new TextDecoder().decode(b)) });
+    const drop = addClient({ send: (b) => { seen.push(new TextDecoder().decode(b)); return true; } });
     try {
       buildContext({ id: 'grafana', service: false, settings: () => ({}) }).openWindow({ spec: { query: 'up' } }, { session: 's1' });
     } finally { drop(); }

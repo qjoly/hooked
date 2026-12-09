@@ -26,7 +26,10 @@ pub fn set_enabled(on: bool) {
 }
 
 pub fn path() -> PathBuf {
-    rune::dirs::AppDirs::new(crate::theme::PREFS_ID).map_or_else(|| PathBuf::from("prwin.log"), |d| d.data().join("prwin.log"))
+    rune::dirs::AppDirs::new(crate::theme::PREFS_ID).map_or_else(
+        || PathBuf::from("prwin.log"),
+        |d| d.data().join("prwin.log"),
+    )
 }
 
 /// One line, when the log is on. Takes a closure so a log that is off costs no formatting.

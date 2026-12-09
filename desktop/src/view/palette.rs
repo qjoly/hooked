@@ -52,9 +52,13 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
     ];
     // The provider filter only makes sense with several providers enabled.
     if s.providers.both() {
-        out.push(cmd(nav, &icons::FILTER, "Filter by provider (cycles all / each provider)", "⌥3", |s, _| {
-            s.cycle_provider_filter()
-        }));
+        out.push(cmd(
+            nav,
+            &icons::FILTER,
+            "Filter by provider (cycles all / each provider)",
+            "⌥3",
+            |s, _| s.cycle_provider_filter(),
+        ));
     }
     out.extend([
         cmd(nav, &icons::PLUS, "New session", "⌘N", |s, _| {
@@ -83,30 +87,62 @@ pub fn commands(s: &Hooked) -> Vec<Cmd> {
             "⌘⇧T",
             |s, _| s.cycle_theme(),
         ),
-        cmd("Appearance", &icons::CIRCLE, "Color scheme: Coffee", "", |s, _| {
-            s.set_scheme(ColorScheme::Coffee)
-        }),
-        cmd("Appearance", &icons::CIRCLE, "Color scheme: Indigo", "", |s, _| {
-            s.set_scheme(ColorScheme::Indigo)
-        }),
-        cmd("Appearance", &icons::CIRCLE, "Color scheme: Legacy", "", |s, _| {
-            s.set_scheme(ColorScheme::Legacy)
-        }),
-        cmd("Appearance", &icons::CIRCLE, "Color scheme: Datadog", "", |s, _| {
-            s.set_scheme(ColorScheme::Datadog)
-        }),
-        cmd("Appearance", &icons::CIRCLE, "Color scheme: Gruvbox", "", |s, _| {
-            s.set_scheme(ColorScheme::Gruvbox)
-        }),
-        cmd("Appearance", &icons::CIRCLE, "Color scheme: Claude", "", |s, _| {
-            s.set_scheme(ColorScheme::Claude)
-        }),
-        cmd("Appearance", &icons::CIRCLE, "Corners: Rounded", "", |s, _| {
-            s.set_corners(Corners::Round)
-        }),
-        cmd("Appearance", &icons::CIRCLE, "Corners: Square", "", |s, _| {
-            s.set_corners(Corners::Sharp)
-        }),
+        cmd(
+            "Appearance",
+            &icons::CIRCLE,
+            "Color scheme: Coffee",
+            "",
+            |s, _| s.set_scheme(ColorScheme::Coffee),
+        ),
+        cmd(
+            "Appearance",
+            &icons::CIRCLE,
+            "Color scheme: Indigo",
+            "",
+            |s, _| s.set_scheme(ColorScheme::Indigo),
+        ),
+        cmd(
+            "Appearance",
+            &icons::CIRCLE,
+            "Color scheme: Legacy",
+            "",
+            |s, _| s.set_scheme(ColorScheme::Legacy),
+        ),
+        cmd(
+            "Appearance",
+            &icons::CIRCLE,
+            "Color scheme: Datadog",
+            "",
+            |s, _| s.set_scheme(ColorScheme::Datadog),
+        ),
+        cmd(
+            "Appearance",
+            &icons::CIRCLE,
+            "Color scheme: Gruvbox",
+            "",
+            |s, _| s.set_scheme(ColorScheme::Gruvbox),
+        ),
+        cmd(
+            "Appearance",
+            &icons::CIRCLE,
+            "Color scheme: Claude",
+            "",
+            |s, _| s.set_scheme(ColorScheme::Claude),
+        ),
+        cmd(
+            "Appearance",
+            &icons::CIRCLE,
+            "Corners: Rounded",
+            "",
+            |s, _| s.set_corners(Corners::Round),
+        ),
+        cmd(
+            "Appearance",
+            &icons::CIRCLE,
+            "Corners: Square",
+            "",
+            |s, _| s.set_corners(Corners::Sharp),
+        ),
     ]);
     // The extensions' pages, from the service's list: a page switched off has no entry.
     for ((_, _, label, icon, page), _) in crate::extensions::nav_entries(&s.ext.list) {
@@ -463,7 +499,9 @@ fn live_keys(s: &Hooked, hint: &str) -> String {
     };
     match s.shortcuts.get(id).and_then(|r| r.shortcut()) {
         // Rune spells the modifiers out off macOS (`Ctrl`, `Shift`): they need a plus between them.
-        Some(sc) => sc.keycaps().join(if cfg!(target_os = "macos") { "" } else { "+" }),
+        Some(sc) => sc
+            .keycaps()
+            .join(if cfg!(target_os = "macos") { "" } else { "+" }),
         None => String::new(),
     }
 }

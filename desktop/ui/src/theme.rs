@@ -177,8 +177,14 @@ static LOOK: AtomicU8 = AtomicU8::new(0);
 
 /// The scheme and corners every free function here paints with; each app sets it from its prefs.
 pub fn set_look(scheme: ColorScheme, corners: Corners) {
-    let i = ColorScheme::ALL.iter().position(|c| *c == scheme).unwrap_or(0) as u8;
-    LOOK.store(i | (u8::from(corners == Corners::Sharp) << 7), Ordering::Relaxed);
+    let i = ColorScheme::ALL
+        .iter()
+        .position(|c| *c == scheme)
+        .unwrap_or(0) as u8;
+    LOOK.store(
+        i | (u8::from(corners == Corners::Sharp) << 7),
+        Ordering::Relaxed,
+    );
 }
 
 pub fn current() -> ColorScheme {
@@ -494,7 +500,11 @@ pub fn scheme_of(cs: ColorScheme, dark: bool) -> Scheme {
         muted: hex(r.muted),
         accent: hex(r.accent),
         accent_fg: hex(r.accent_fg),
-        working: if cs == ColorScheme::Datadog { success.0 } else { info.0 },
+        working: if cs == ColorScheme::Datadog {
+            success.0
+        } else {
+            info.0
+        },
         info,
         warn: trio(r.warn),
         danger: trio(r.danger),

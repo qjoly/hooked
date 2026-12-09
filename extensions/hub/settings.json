@@ -1,0 +1,9 @@
+{
+  "featureFlags.cheWorkspaces": {
+    "type": "bool",
+    "strict": true,
+    "default": false,
+    "label": "Eclipse Che workspaces",
+    "hint": "Sessions in fresh DevWorkspaces that join this hub as machines (needs a Kubernetes API: see the extension's CHE.md)."
+  }
+}

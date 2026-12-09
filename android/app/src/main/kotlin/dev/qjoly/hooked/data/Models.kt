@@ -77,8 +77,14 @@ data class Session(
     val group: SessionGroup?,
     val todo: TodoSummary?,
     val cache: CacheInfo?,
+    /** The hub machine the session runs on (multi-machine hub), null for the service's own. */
+    val node: String? = null,
+    val nodeLabel: String? = null,
 ) {
     val motherId get() = group?.mother ?: id
+
+    /** The machine badge of a hub machine's session, null for a local one. */
+    val machineLabel: String? get() = node?.let { nodeLabel ?: it }
     val displayTitle get() = title ?: lastPrompt ?: projectName ?: "Untitled session"
     val needsYou get() = state == SessionState.ATTENTION || state == SessionState.WAITING || hasQuestion || hasPlan
 
@@ -121,6 +127,8 @@ data class Session(
                     val at = cache["lastRequestAt"].millis ?: return@let null
                     CacheInfo(at, if (cache["ttl"].str == "5m") 5 * 60_000L else 60 * 60_000L)
                 },
+                node = j["node"].text,
+                nodeLabel = j["nodeLabel"].text,
             )
         }
     }

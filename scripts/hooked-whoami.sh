@@ -9,6 +9,7 @@
 #
 #   HOOKED_PORT      port du serveur hooked (défaut 4123)
 #   HOOKED_MCP_URL   URL de base (prioritaire sur HOOKED_PORT)
+#   HOOKED_TOKEN     bearer token, needed once hooked's auth is on
 #
 # Options : --raw (JSON brut, sans jq) ; --id (imprime seulement le session_id).
 set -euo pipefail
@@ -24,7 +25,10 @@ fi
 
 if [ "${1:-}" = "--id" ]; then printf '%s\n' "$sid"; exit 0; fi
 
-resp="$(curl -fsS "${base}/api/session?id=$(printf %s "$sid" | jq -sRr @uri)")" || {
+auth=()
+if [ -n "${HOOKED_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer ${HOOKED_TOKEN}"); fi
+
+resp="$(curl -fsS ${auth[@]+"${auth[@]}"} "${base}/api/session?id=$(printf %s "$sid" | jq -sRr @uri)")" || {
   echo "hooked-whoami: impossible de joindre hooked sur ${base} (le serveur tourne-t-il ?)." >&2
   exit 1
 }

@@ -768,7 +768,11 @@ fn detail(s: &Hooked, k: &Kit, id: &str) -> El {
                     .radius(k.radius.sm)
                     .cursor(Cursor::Pointer)
                     .help(format!("Copy {reference}, to paste it as a merge target"))
-                    .child(text(reference.clone()).font(k.ty.mono).color(k.c.text_muted))
+                    .child(
+                        text(reference.clone())
+                            .font(k.ty.mono)
+                            .color(k.c.text_muted),
+                    )
                     .child(glyph(&icons::COPY, 11.0, k.c.icon_faint)),
             )
             .on_press_tx(move |s: &mut Hooked, tx| {
@@ -1422,11 +1426,25 @@ fn merge_target_card(s: &Hooked, k: &Kit, f: &MergeForm) -> El {
             if let Some(l) = i.lead() {
                 about.push(format!("lead {}", l.user));
             }
-            about.push(format!("reported {} ago", fmt::ago_short(Some(&i.reported_at), s.now)));
+            about.push(format!(
+                "reported {} ago",
+                fmt::ago_short(Some(&i.reported_at), s.now)
+            ));
             let blocked = mergeable(i).err();
             let mut c = card
-                .fill(if blocked.is_some() { k.c.danger.bg } else { k.c.info.bg })
-                .border(1.0, if blocked.is_some() { k.c.danger.border } else { k.c.info.border })
+                .fill(if blocked.is_some() {
+                    k.c.danger.bg
+                } else {
+                    k.c.info.bg
+                })
+                .border(
+                    1.0,
+                    if blocked.is_some() {
+                        k.c.danger.border
+                    } else {
+                        k.c.info.border
+                    },
+                )
                 .child(note(k, "Target", k.c.text_faint))
                 .child(
                     text(format!("{} · {}", i.reference, i.name))
@@ -1436,7 +1454,11 @@ fn merge_target_card(s: &Hooked, k: &Kit, f: &MergeForm) -> El {
                 )
                 .child(note(k, about.join(" · "), k.c.text_muted));
             if let Some(why) = blocked {
-                c = c.child(note(k, format!("✗ It cannot take a merge: {why}."), k.c.danger.fg));
+                c = c.child(note(
+                    k,
+                    format!("✗ It cannot take a merge: {why}."),
+                    k.c.danger.fg,
+                ));
             }
             c
         }

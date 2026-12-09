@@ -305,12 +305,22 @@ const loadToolDefs = (file, helpers) => createRequire(path.join(checkoutDir(), '
 const STUB_HELPERS = { httpRequest: async () => ({ ok: false }), resultFrom: (r) => r };
 const coreToolNames = () => createRequire(path.join(checkoutDir(), 'package.json'))('./mcp/server.cjs').coreToolNames();
 
+// An extension's tool names as its tools.cjs declares them now. A factory may declare different
+// tools as the settings change (the hub and node extensions declare theirs only while their switch
+// is on): the names read when the extension loaded can be stale by the time another one reloads.
+function currentToolNames(entry) {
+  if (!entry.srcDir || !fs.existsSync(path.join(entry.srcDir, 'tools.cjs'))) return entry.tools;
+  try { entry.tools = loadToolDefs(path.join(entry.srcDir, 'tools.cjs'), STUB_HELPERS).map((t) => t.name); } catch (_) { /* keep the last names */ }
+  return entry.tools;
+}
+
 // An extension tool named like a core tool or another extension's would shadow it in every session.
 function toolClash(entry) {
   const core = coreToolNames();
+  const others = [...REG.loaded.values()].filter((e) => e.id !== entry.id).map((e) => ({ id: e.id, tools: currentToolNames(e) }));
   for (const name of entry.tools) {
     if (core.has(name)) return `tool "${name}" is already provided by hooked`;
-    const other = [...REG.loaded.values()].find((e) => e.id !== entry.id && e.tools.includes(name));
+    const other = others.find((e) => e.tools.includes(name));
     if (other) return `tool "${name}" is already provided by ${other.id}`;
   }
   return null;
@@ -668,18 +678,33 @@ function extensionLabel(id) {
 
 const jsonError = (status, error, extra = {}) => Response.json({ ok: false, error, ...extra }, { status });
 
+// The route of an api.js map for `rest`: an exact key first, then the longest prefix key ending in
+// `/*` (`'tunnel/*'` serves `tunnel/abc/chunk`), whose handler gets `{ path }`, the part after the
+// prefix (`abc/chunk`). A path with a `..` or `.` segment never matches a prefix route.
+function matchRoute(routes, rest) {
+  if (Object.hasOwn(routes, rest)) return { route: routes[rest], params: {} };
+  if (rest.split('/').some((seg) => seg === '..' || seg === '.')) return null;
+  let best = null;
+  for (const key of Object.keys(routes)) {
+    if (!key.endsWith('/*')) continue;
+    const prefix = key.slice(0, -1);
+    if (rest.startsWith(prefix) && rest.length > prefix.length && (!best || prefix.length > best.prefix.length)) best = { prefix, key };
+  }
+  return best ? { route: routes[best.key], params: { path: rest.slice(best.prefix.length) } } : null;
+}
+
 // /api/<id>/<rest>: null when no extension has that id (the caller answers its usual 404).
 async function dispatchExtensionRoute(id, rest, request) {
   if (!REG.loaded.has(id) && extensionsBooting()) await extensionsReady().catch(() => {});
   const entry = REG.loaded.get(id);
   if (!entry) return null;
   if (!enabled(entry)) return jsonError(404, `the ${entry.manifest.label} extension is off (Settings → Extensions)`, { code: 'extension_off' });
-  const route = entry.routes[rest || ''];
-  if (!route) return jsonError(404, 'not found');
-  const handler = route[request.method];
+  const found = matchRoute(entry.routes, rest || '');
+  if (!found) return jsonError(404, 'not found');
+  const handler = found.route[request.method];
   if (typeof handler !== 'function') return jsonError(405, 'method not allowed');
   try {
-    return await handler(request, entry.ctx);
+    return await handler(request, entry.ctx, found.params);
   } catch (e) {
     console.error(`[hooked] extension ${id}: ${request.method} /api/${id}/${rest}: ${e?.stack || e}`);
     return jsonError(500, e?.message || String(e));
@@ -744,6 +769,7 @@ function extensionToolsOn(id, settings = readSettings()) {
 }
 
 export {
+  matchRoute,
   bootExtensions, extensionsBooting, extensionsReady, extensionsAfterResume, reloadExtension, applyExtensionSettings, listExtensions, extensionEnabled,
   enabledExtensionIds, extensionAvailability, extensionToolFiles, sessionToolFiles, sessionInstructions, reservedTags, suggestSessionTags, extensionLabel, dispatchExtensionRoute, callExtensionRoute, extensionOffResponse,
   getExtensionSettings, saveExtensionSettings, extensionToolsOn, setExtensionsNotifier, emitExtensionEvent,

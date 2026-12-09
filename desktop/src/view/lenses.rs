@@ -1699,7 +1699,9 @@ fn mcp_row(s: &Hooked, x: &McpServer, k: &Kit) -> El {
             .build(k)
             .key(format!("mcp-det-{}", x.name)),
     );
-    if is_pi {
+    // A session of another machine: its servers are shown, never changed from here.
+    let can_edit = s.lens_data.mcp_node.is_none();
+    if is_pi && can_edit {
         let armed = s.lens_data.mcp_delete_armed.as_deref() == Some(x.name.as_str());
         let disabled = x.enabled == Some(false) || x.state == "disabled";
         actions = actions
@@ -1734,7 +1736,11 @@ fn mcp_row(s: &Hooked, x: &McpServer, k: &Kit) -> El {
         } else {
             actions = actions.child(
                 Button::new(if armed { "Delete?" } else { "Remove" })
-                    .variant(if armed { ButtonVariant::Danger } else { ButtonVariant::GhostFaint })
+                    .variant(if armed {
+                        ButtonVariant::Danger
+                    } else {
+                        ButtonVariant::GhostFaint
+                    })
                     .control_size(ControlSize::Small)
                     .help("Remove this server (click twice)")
                     .on_press(move |s: &mut Hooked| s.mcp_remove_server(n6.clone()))
@@ -1743,7 +1749,7 @@ fn mcp_row(s: &Hooked, x: &McpServer, k: &Kit) -> El {
             );
         }
     }
-    if oauth {
+    if oauth && can_edit {
         actions = actions
             .child(
                 Button::new("Re-authenticate")
@@ -1841,7 +1847,12 @@ fn mcp_editor(s: &Hooked, k: &Kit) -> Option<El> {
     c = c.child(
         row()
             .w_full()
-            .child(text(title).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
+            .child(
+                text(title)
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base)
+                    .grow(1.0),
+            )
             .child(
                 Button::new("Close")
                     .variant(ButtonVariant::GhostMuted)
@@ -1858,7 +1869,9 @@ fn mcp_editor(s: &Hooked, k: &Kit) -> Option<El> {
                 TextInput::new(&ed.name)
                     .placeholder("server-name")
                     .width(Some(220.0))
-                    .on_edit(|s: &mut Hooked| &mut s.lens_data.mcp_editor.as_mut().expect("editor").name)
+                    .on_edit(|s: &mut Hooked| {
+                        &mut s.lens_data.mcp_editor.as_mut().expect("editor").name
+                    })
                     .build(k)
                     .key("mcp-editor-name"),
             )
@@ -1899,7 +1912,11 @@ fn mcp_editor(s: &Hooked, k: &Kit) -> Option<El> {
             .key("mcp-editor-json"),
     );
     if let Some(e) = &ed.error {
-        c = c.child(text(e.clone()).font(k.ty.text_xsmall).color(k.c.danger.icon));
+        c = c.child(
+            text(e.clone())
+                .font(k.ty.text_xsmall)
+                .color(k.c.danger.icon),
+        );
     }
     c = c.child(
         row()
@@ -2048,7 +2065,17 @@ pub fn mcp(s: &Hooked, d: &Detail, k: &Kit) -> El {
             .child(Spinner::new().build(k));
     }
     let is_pi = ld.mcp_provider.as_deref() == Some("pi");
-    if is_pi {
+    if let Some(node) = ld.mcp_node.as_deref() {
+        let name = crate::hub::nodes()
+            .into_iter()
+            .find(|n| n.id == node)
+            .map_or(node.to_string(), |n| n.label);
+        top = top.child(
+            text(format!("{name} · read-only"))
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_faint),
+        );
+    } else if is_pi {
         top = top.child(
             Button::new("Add server")
                 .icon(&icons::PLUS)
@@ -2337,7 +2364,9 @@ fn annotation(s: &Hooked, a: &Annotation, k: &Kit) -> El {
             )
             .child(
                 TextArea::new(edit)
-                    .placeholder(crate::fmt::keys("Leave a comment… (⌘Enter saves, Esc cancels)"))
+                    .placeholder(crate::fmt::keys(
+                        "Leave a comment… (⌘Enter saves, Esc cancels)",
+                    ))
                     .width(None)
                     .auto_grow(2, 10)
                     .on_edit(|s: &mut Hooked| &mut s.lens_data.draft.as_mut().expect("draft").1)
@@ -2625,9 +2654,13 @@ fn annotation(s: &Hooked, a: &Annotation, k: &Kit) -> El {
                 .w_full()
                 .gap(2.0)
                 .child(
-                    text(if claude { agent.clone() } else { "You".to_string() })
-                        .font(k.ty.text_xsmall_medium)
-                        .color(k.c.text_faint),
+                    text(if claude {
+                        agent.clone()
+                    } else {
+                        "You".to_string()
+                    })
+                    .font(k.ty.text_xsmall_medium)
+                    .color(k.c.text_faint),
                 )
                 .child(super::md(m["text"].as_str().unwrap_or("").to_string()).build(k)),
         );

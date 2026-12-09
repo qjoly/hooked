@@ -29,16 +29,27 @@ pub enum Event {
     Busy(usize),
     /// `rollback`: an `Undone` follows. False when the run failed before changing anything: the run
     /// is over, with nothing to undo.
-    Failed { step: Step, error: String, log: String, rollback: bool },
+    Failed {
+        step: Step,
+        error: String,
+        log: String,
+        rollback: bool,
+    },
     /// Ok: the checkout and the service are as they were. Err: what is left to fix by hand.
     Undone(Result<(), String>, String),
     /// The service runs the branch; only the desktop app was not updated.
-    AppFailed { error: String, log: String },
+    AppFailed {
+        error: String,
+        log: String,
+    },
     /// The run is over: the service runs the branch, and the desktop app step, if any, has ended.
     Switched,
     /// The extension flow waits for `Control::confirm` or `Control::cancel`. `id`: the extension, known
     /// once fetched; `text` names the source.
-    Confirm { id: String, text: String },
+    Confirm {
+        id: String,
+        text: String,
+    },
     /// Declined at the confirmation: what was staged is gone, nothing else was touched.
     Cancelled,
     /// Worth telling, not a failure (a rejected extension after a switch, a skipped reload).
@@ -56,7 +67,12 @@ pub fn switch(repo: &Path, branch: &str, app: bool, ctl: &Control, report: &dyn 
     let start = match read_start(repo) {
         Ok(s) => s,
         Err(error) => {
-            return report(Event::Failed { step: Step::Fetch, error, log: String::new(), rollback: false });
+            return report(Event::Failed {
+                step: Step::Fetch,
+                error,
+                log: String::new(),
+                rollback: false,
+            });
         }
     };
     let mut changes = Changes::default();
@@ -82,7 +98,12 @@ pub fn switch(repo: &Path, branch: &str, app: bool, ctl: &Control, report: &dyn 
         if let Err(error) = r {
             // A failed fetch, or a checkout refused on local changes, has changed nothing.
             let rollback = !flow::undo_plan(changes).is_empty();
-            report(Event::Failed { step, error, log, rollback });
+            report(Event::Failed {
+                step,
+                error,
+                log,
+                rollback,
+            });
             if rollback {
                 let (result, undo_log) = undo(repo, &start, changes);
                 report(Event::Undone(result, undo_log));
@@ -118,7 +139,12 @@ fn read_start(repo: &Path) -> Result<Start, String> {
     })
 }
 
-fn checkout(repo: &Path, branch: &str, changes: &mut Changes, log: &mut String) -> Result<(), String> {
+fn checkout(
+    repo: &Path,
+    branch: &str,
+    changes: &mut Changes,
+    log: &mut String,
+) -> Result<(), String> {
     let dirty = sys::query(repo, &["status", "--porcelain", "--untracked-files=no"])?;
     if !dirty.trim().is_empty() {
         let files: Vec<&str> = dirty.lines().take(5).collect();
@@ -131,8 +157,14 @@ fn checkout(repo: &Path, branch: &str, changes: &mut Changes, log: &mut String) 
     changes.checkout = true;
     let local = format!("refs/heads/{branch}");
     let remote = format!("origin/{branch}");
-    let here = sys::query(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
-    if here.trim() != branch && flow::checked_out(&sys::query(repo, &["worktree", "list", "--porcelain"])?, branch) {
+    let here =
+        sys::query(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
+    if here.trim() != branch
+        && flow::checked_out(
+            &sys::query(repo, &["worktree", "list", "--porcelain"])?,
+            branch,
+        )
+    {
         // Held by a worktree: the service runs the pushed tip, detached. Sharing the branch
         // (`--ignore-other-worktrees`) would let the fast-forward move the HEAD of that worktree
         // under its files.
@@ -150,13 +182,31 @@ fn checkout(repo: &Path, branch: &str, changes: &mut Changes, log: &mut String) 
 fn deps_due(repo: &Path, log: &mut String) -> bool {
     // Exit 1 means "install due". Any other failure also lands on `npm ci`, whose error says more
     // than a guess here would.
-    sys::run(log, repo, &["bash", "-s", "--", "--check"], &[], Some(NPM_DEPS)).is_err()
+    sys::run(
+        log,
+        repo,
+        &["bash", "-s", "--", "--check"],
+        &[],
+        Some(NPM_DEPS),
+    )
+    .is_err()
 }
 
-fn build(repo: &Path, install_deps: bool, changes: &mut Changes, log: &mut String) -> Result<(), String> {
+fn build(
+    repo: &Path,
+    install_deps: bool,
+    changes: &mut Changes,
+    log: &mut String,
+) -> Result<(), String> {
     if install_deps {
         changes.deps = true;
-        sys::run(log, repo, &["mise", "x", "--", "bash", "-s"], &[], Some(NPM_DEPS))?;
+        sys::run(
+            log,
+            repo,
+            &["mise", "x", "--", "bash", "-s"],
+            &[],
+            Some(NPM_DEPS),
+        )?;
     }
     let next = repo.join("build-next");
     changes.build_next = true;
@@ -165,7 +215,13 @@ fn build(repo: &Path, install_deps: bool, changes: &mut Changes, log: &mut Strin
     let config = fs::read_to_string(repo.join("vite.config.js")).unwrap_or_default();
     match flow::build_out(&config) {
         BuildOut::Env => {
-            sys::run(log, repo, &["mise", "x", "--", "npm", "run", "build"], &env, None)?;
+            sys::run(
+                log,
+                repo,
+                &["mise", "x", "--", "npm", "run", "build"],
+                &env,
+                None,
+            )?;
         }
         BuildOut::WrappedConfig => {
             // Written after the install, which empties node_modules. Living there, it resolves
@@ -180,7 +236,17 @@ fn build(repo: &Path, install_deps: bool, changes: &mut Changes, log: &mut Strin
             sys::run(
                 log,
                 repo,
-                &["mise", "x", "--", "node_modules/.bin/vite", "build", "--config", &wrapper, "--configLoader", "native"],
+                &[
+                    "mise",
+                    "x",
+                    "--",
+                    "node_modules/.bin/vite",
+                    "build",
+                    "--config",
+                    &wrapper,
+                    "--configLoader",
+                    "native",
+                ],
                 &env,
                 None,
             )?;
@@ -216,7 +282,11 @@ fn wait_turns(ctl: &Control, report: &dyn Fn(Event)) -> Result<(), String> {
 }
 
 fn swap(repo: &Path, changes: &mut Changes, log: &mut String) -> Result<(), String> {
-    let (build, prev, next) = (repo.join("build"), repo.join("build-prev"), repo.join("build-next"));
+    let (build, prev, next) = (
+        repo.join("build"),
+        repo.join("build-prev"),
+        repo.join("build-next"),
+    );
     remove_dir(&prev)?;
     if build.exists() {
         changes.old_build_moved = true;
@@ -231,7 +301,10 @@ fn verify() -> Result<(), String> {
     if sys::wait_reachable(Duration::from_secs(60)) {
         Ok(())
     } else {
-        Err(format!("hooked did not answer on {} within 60 s", sys::base_url()))
+        Err(format!(
+            "hooked did not answer on {} within 60 s",
+            sys::base_url()
+        ))
     }
 }
 
@@ -253,31 +326,50 @@ fn update_app(repo: &Path, log: &mut String) -> Result<(), String> {
         return Err("this branch has no Rune desktop app".into());
     }
     // `mise x` in desktop/ brings the branch's own toolchain (desktop/mise.toml: Rust, Zig).
-    sys::run(log, &desktop, &["mise", "x", "--", "bash", "-s"], &[], Some(INSTALL_APP))
-        .map(drop)
-        // The output's last line (cargo's error, the script's own message) says more than the
-        // exit status; mise's generic trailer after a failed install is skipped.
-        .map_err(|e| {
-            log.lines()
-                .rev()
-                .find(|l| !l.trim().is_empty() && !l.starts_with("mise ERROR Version") && !l.starts_with("mise ERROR Run with"))
-                .map_or(e, str::to_string)
-        })
+    sys::run(
+        log,
+        &desktop,
+        &["mise", "x", "--", "bash", "-s"],
+        &[],
+        Some(INSTALL_APP),
+    )
+    .map(drop)
+    // The output's last line (cargo's error, the script's own message) says more than the
+    // exit status; mise's generic trailer after a failed install is skipped.
+    .map_err(|e| {
+        log.lines()
+            .rev()
+            .find(|l| {
+                !l.trim().is_empty()
+                    && !l.starts_with("mise ERROR Version")
+                    && !l.starts_with("mise ERROR Run with")
+            })
+            .map_or(e, str::to_string)
+    })
 }
 
 fn undo(repo: &Path, start: &Start, changes: Changes) -> (Result<(), String>, String) {
     let mut log = String::new();
     let mut failed = Vec::new();
-    let (build, prev, next) = (repo.join("build"), repo.join("build-prev"), repo.join("build-next"));
+    let (build, prev, next) = (
+        repo.join("build"),
+        repo.join("build-prev"),
+        repo.join("build-next"),
+    );
     for step in flow::undo_plan(changes) {
         let r = match step {
             Undo::RemoveBuildNext => remove_dir(&next),
             Undo::DiscardNewBuild => remove_dir(&build),
             Undo::RestorePrevBuild => rename(&mut log, &prev, &build),
             Undo::RestoreCheckout => restore_checkout(repo, start, &mut log),
-            Undo::ReinstallDeps => {
-                sys::run(&mut log, repo, &["mise", "x", "--", "bash", "-s"], &[], Some(NPM_DEPS)).map(drop)
-            }
+            Undo::ReinstallDeps => sys::run(
+                &mut log,
+                repo,
+                &["mise", "x", "--", "bash", "-s"],
+                &[],
+                Some(NPM_DEPS),
+            )
+            .map(drop),
             Undo::RestartService => sys::restart_service(&mut log, repo).and_then(|()| {
                 if sys::wait_reachable(Duration::from_secs(60)) {
                     Ok(())
@@ -291,7 +383,11 @@ fn undo(repo: &Path, start: &Start, changes: Changes) -> (Result<(), String>, St
             failed.push(format!("{step:?}: {e}"));
         }
     }
-    let result = if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) };
+    let result = if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("\n"))
+    };
     (result, log)
 }
 
@@ -310,7 +406,9 @@ fn restore_checkout(repo: &Path, start: &Start, log: &mut String) -> Result<(), 
 
 fn remove_dir(dir: &Path) -> Result<(), String> {
     match fs::remove_dir_all(dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", dir.display())),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {e}", dir.display()))
+        }
         _ => Ok(()),
     }
 }
@@ -323,7 +421,10 @@ fn rename(log: &mut String, from: &Path, to: &Path) -> Result<(), String> {
 pub enum ExtChange {
     /// Install, or update when `<id>` is already there. `id`: the id an update targets;
     /// without it, the id comes from the manifest.
-    Install { source: Source, id: Option<String> },
+    Install {
+        source: Source,
+        id: Option<String>,
+    },
     Uninstall(String),
 }
 
@@ -355,7 +456,17 @@ pub fn apply_extension(
         ExtChange::Install { id, .. } => id.clone().unwrap_or_default(),
         ExtChange::Uninstall(id) => id.clone(),
     };
-    let r = extension_steps(repo, root, change, app, ctl, svc, &mut id, &mut changes, report);
+    let r = extension_steps(
+        repo,
+        root,
+        change,
+        app,
+        ctl,
+        svc,
+        &mut id,
+        &mut changes,
+        report,
+    );
     match r {
         Ok(ExtOutcome::Done) => report(Event::Switched),
         Ok(ExtOutcome::Cancelled) => {
@@ -366,7 +477,12 @@ pub fn apply_extension(
             // Same rule as `switch`: a failure before any change (a refused manifest, a failed
             // fetch that dropped what it staged) has nothing to undo, and says so.
             let rollback = !flow::ext_undo_plan(changes).is_empty();
-            report(Event::Failed { step, error, log, rollback });
+            report(Event::Failed {
+                step,
+                error,
+                log,
+                rollback,
+            });
             if rollback {
                 let (result, undo_log) = undo_extension(root, &id, changes, svc);
                 report(Event::Undone(result, undo_log));
@@ -405,7 +521,10 @@ fn extension_steps(
     let previous = |id: &str| extensions::read_json(&live(id).join(ORIGIN));
     let mut rust_after = false;
     let confirmation = match change {
-        ExtChange::Install { source, id: expected } => {
+        ExtChange::Install {
+            source,
+            id: expected,
+        } => {
             let mut staged = None;
             step(Step::Fetch, &mut |log| {
                 let api = listing
@@ -413,7 +532,15 @@ fn extension_steps(
                     .and_then(|v| v["api"].as_u64())
                     .or_else(|| extensions::api_from_checkout(repo))
                     .ok_or("cannot tell which extension api hooked offers")?;
-                staged = Some(fetch(repo, root, source, expected.as_deref(), api, changes, log)?);
+                staged = Some(fetch(
+                    repo,
+                    root,
+                    source,
+                    expected.as_deref(),
+                    api,
+                    changes,
+                    log,
+                )?);
                 Ok(())
             })?;
             let staged = staged.expect("set by a successful fetch");
@@ -424,7 +551,10 @@ fn extension_steps(
                 source.repo, staged.commit
             );
             if let Some(old) = previous(id) {
-                msg.push_str(&format!("\nReplaces {id} at {}.", old["commit"].as_str().unwrap_or("an unknown commit")));
+                msg.push_str(&format!(
+                    "\nReplaces {id} at {}.",
+                    old["commit"].as_str().unwrap_or("an unknown commit")
+                ));
             } else if live(id).exists() {
                 msg.push_str(&format!("\nReplaces the {id} folder already there (no recorded source): it is deleted once the new version runs."));
             }
@@ -432,21 +562,32 @@ fn extension_steps(
         }
         ExtChange::Uninstall(_) => {
             let source = previous(id).map_or("unknown".into(), |o| {
-                format!("{}@{}", o["repo"].as_str().unwrap_or("?"), o["commit"].as_str().unwrap_or("?"))
+                format!(
+                    "{}@{}",
+                    o["repo"].as_str().unwrap_or("?"),
+                    o["commit"].as_str().unwrap_or("?")
+                )
             });
             format!("Uninstall {id}? Its data and settings files are kept. Source: {source}")
         }
     };
-    report(Event::Confirm { id: id.clone(), text: confirmation });
+    report(Event::Confirm {
+        id: id.clone(),
+        text: confirmation,
+    });
     if !wait_confirm(ctl) {
         return Ok(ExtOutcome::Cancelled);
     }
     let id = id.as_str();
     let rust_before = rust_page(&live(id));
-    step(Step::Place, &mut |log| place(root, id, uninstall, changes, log))?;
+    step(Step::Place, &mut |log| {
+        place(root, id, uninstall, changes, log)
+    })?;
     step(Step::Reload, &mut |log| {
         if listing.is_none() {
-            report(Event::Note(format!("hooked is unreachable: it loads {id} at its next start.")));
+            report(Event::Note(format!(
+                "hooked is unreachable: it loads {id} at its next start."
+            )));
             return Ok(());
         }
         changes.reloaded = true;
@@ -454,13 +595,18 @@ fn extension_steps(
         svc.reload(id).map(drop)
     })?;
     step(Step::Verify, &mut |_| match &listing {
-        Some(_) => svc.listing().and_then(|v| flow::verify_listing(&v, id, !uninstall)),
+        Some(_) => svc
+            .listing()
+            .and_then(|v| flow::verify_listing(&v, id, !uninstall)),
         None => verify_on_disk(&live(id), id, !uninstall),
     })?;
     // Past Verify nothing is undone: the previous folder is only a backup now.
     let prev = root.join(format!("{id}.prev"));
     if let Err(e) = remove_dir(&prev) {
-        report(Event::Note(format!("Could not remove {}: {e}", prev.display())));
+        report(Event::Note(format!(
+            "Could not remove {}: {e}",
+            prev.display()
+        )));
     }
     if app && (rust_before || rust_after) {
         report(Event::Start(Step::UpdateApp));
@@ -507,34 +653,72 @@ fn fetch(
     log: &mut String,
 ) -> Result<Staged, String> {
     // The path is joined to the clone: it must stay inside it.
-    if !Path::new(&source.path).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
-        return Err(format!("the path \"{}\" leaves the repository", source.path));
+    if !Path::new(&source.path)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(format!(
+            "the path \"{}\" leaves the repository",
+            source.path
+        ));
     }
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let clone = std::env::temp_dir().join(format!("hooked-ext-fetch-{}-{nanos}", std::process::id()));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let clone =
+        std::env::temp_dir().join(format!("hooked-ext-fetch-{}-{nanos}", std::process::id()));
     let mut staged_dir = None;
     let r = (|| {
         let target = clone.to_string_lossy();
         let branch = format!("--branch={}", source.r#ref);
-        sys::git(log, &std::env::temp_dir(), &["clone", "--depth", "1", &branch, "--", &source.repo, &target])?;
-        let commit = sys::git(log, &clone, &["rev-parse", "HEAD"])?.trim().to_string();
+        sys::git(
+            log,
+            &std::env::temp_dir(),
+            &[
+                "clone",
+                "--depth",
+                "1",
+                &branch,
+                "--",
+                &source.repo,
+                &target,
+            ],
+        )?;
+        let commit = sys::git(log, &clone, &["rev-parse", "HEAD"])?
+            .trim()
+            .to_string();
         // A symlinked path would copy a folder from elsewhere on this machine as `repo@commit`.
-        let dir = fs::canonicalize(clone.join(&source.path)).map_err(|e| format!("{}: {e}", source.path))?;
+        let dir = fs::canonicalize(clone.join(&source.path))
+            .map_err(|e| format!("{}: {e}", source.path))?;
         if !dir.starts_with(fs::canonicalize(&clone).map_err(|e| e.to_string())?) {
-            return Err(format!("the path \"{}\" leaves the repository", source.path));
+            return Err(format!(
+                "the path \"{}\" leaves the repository",
+                source.path
+            ));
         }
-        let manifest = extensions::read_json(&dir.join("extension.json"))
-            .ok_or_else(|| format!("no readable extension.json in {}@{}:{}", source.repo, source.r#ref, source.path))?;
-        let id = flow::check_manifest(&manifest, expected, api, |id| repo.join("extensions").join(id).is_dir())?;
+        let manifest = extensions::read_json(&dir.join("extension.json")).ok_or_else(|| {
+            format!(
+                "no readable extension.json in {}@{}:{}",
+                source.repo, source.r#ref, source.path
+            )
+        })?;
+        let id = flow::check_manifest(&manifest, expected, api, |id| {
+            repo.join("extensions").join(id).is_dir()
+        })?;
         let next = root.join(format!("{id}.next"));
         remove_dir(&next)?;
         changes.staged = true;
         staged_dir = Some(next.clone());
         copy_dir(&dir, &next)?;
         let origin = source.origin_json(&commit, crate::now());
-        fs::write(next.join(ORIGIN), origin.to_string()).map_err(|e| format!("{}: {e}", next.join(ORIGIN).display()))?;
+        fs::write(next.join(ORIGIN), origin.to_string())
+            .map_err(|e| format!("{}: {e}", next.join(ORIGIN).display()))?;
         log.push_str(&format!("staged {} at {commit}\n", next.display()));
-        Ok(Staged { id, commit, rust: manifest["desktop"]["rust"] == true })
+        Ok(Staged {
+            id,
+            commit,
+            rust: manifest["desktop"]["rust"] == true,
+        })
     })();
     let _ = fs::remove_dir_all(&clone);
     // The undo only learns the id from a successful fetch: a half-copied `<id>.next` is ours to drop.
@@ -569,10 +753,19 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// `<id>` → `<id>.prev`, then `<id>.next` → `<id>` (an uninstall stops after the first move).
-fn place(root: &Path, id: &str, uninstall: bool, changes: &mut ExtChanges, log: &mut String) -> Result<(), String> {
+fn place(
+    root: &Path,
+    id: &str,
+    uninstall: bool,
+    changes: &mut ExtChanges,
+    log: &mut String,
+) -> Result<(), String> {
     let (live, prev, next) = ext_dirs(root, id);
     if prev.exists() && !live.exists() {
-        return Err(format!("{} holds the previous version of {id} and {id} is missing: move it back to {id} or delete it", prev.display()));
+        return Err(format!(
+            "{} holds the previous version of {id} and {id} is missing: move it back to {id} or delete it",
+            prev.display()
+        ));
     }
     remove_dir(&prev)?;
     if live.exists() {
@@ -600,10 +793,19 @@ fn verify_on_disk(live: &Path, id: &str, present: bool) -> Result<(), String> {
 }
 
 fn ext_dirs(root: &Path, id: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
-    (root.join(id), root.join(format!("{id}.prev")), root.join(format!("{id}.next")))
+    (
+        root.join(id),
+        root.join(format!("{id}.prev")),
+        root.join(format!("{id}.next")),
+    )
 }
 
-fn undo_extension(root: &Path, id: &str, changes: ExtChanges, svc: &dyn Service) -> (Result<(), String>, String) {
+fn undo_extension(
+    root: &Path,
+    id: &str,
+    changes: ExtChanges,
+    svc: &dyn Service,
+) -> (Result<(), String>, String) {
     let mut log = String::new();
     let mut failed = Vec::new();
     let (live, prev, next) = ext_dirs(root, id);
@@ -619,7 +821,11 @@ fn undo_extension(root: &Path, id: &str, changes: ExtChanges, svc: &dyn Service)
             failed.push(format!("{step:?}: {e}"));
         }
     }
-    let result = if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) };
+    let result = if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("\n"))
+    };
     (result, log)
 }
 
@@ -633,11 +839,20 @@ pub struct Listing {
 pub fn list(repo: &Path) -> Result<Listing, String> {
     let stale = sys::query(repo, &["fetch", "--prune", "origin"]).err();
     let format = format!("--format={}", branches::REF_FORMAT);
-    let all: Vec<Branch> = branches::parse_refs(&sys::query(repo, &["for-each-ref", &format, "refs/remotes/origin"])?);
+    let all: Vec<Branch> = branches::parse_refs(&sys::query(
+        repo,
+        &["for-each-ref", &format, "refs/remotes/origin"],
+    )?);
     let main = format!("origin/{}", branches::MAIN);
     let unmerged: Vec<String> = sys::query(
         repo,
-        &["for-each-ref", "--no-merged", &main, "--format=%(refname:lstrip=3)", "refs/remotes/origin"],
+        &[
+            "for-each-ref",
+            "--no-merged",
+            &main,
+            "--format=%(refname:lstrip=3)",
+            "refs/remotes/origin",
+        ],
     )?
     .lines()
     .map(str::to_string)
@@ -653,7 +868,10 @@ pub fn list(repo: &Path) -> Result<Listing, String> {
     let behind = |commit: &str, tip: &str| {
         sys::query(repo, &["merge-base", "--is-ancestor", commit, tip]).is_ok()
     };
-    Ok(Listing { rows: branches::rows(all, &unmerged, &running, behind), stale })
+    Ok(Listing {
+        rows: branches::rows(all, &unmerged, &running, behind),
+        stale,
+    })
 }
 
 #[cfg(test)]
@@ -676,7 +894,13 @@ mod tests {
 
     impl FakeService {
         fn new(root: &Path) -> Self {
-            FakeService { root: root.into(), up: true, api: 1, reload_fails: false, reloads: RefCell::default() }
+            FakeService {
+                root: root.into(),
+                up: true,
+                api: 1,
+                reload_fails: false,
+                reloads: RefCell::default(),
+            }
         }
     }
 
@@ -699,7 +923,11 @@ mod tests {
 
         fn reload(&self, id: &str) -> Result<Value, String> {
             self.reloads.borrow_mut().push(id.into());
-            if self.reload_fails { Err("http status: 400".into()) } else { self.listing() }
+            if self.reload_fails {
+                Err("http status: 400".into())
+            } else {
+                self.listing()
+            }
         }
     }
 
@@ -712,10 +940,15 @@ mod tests {
 
     impl Bed {
         fn new(name: &str) -> Self {
-            let tmp = std::env::temp_dir().join(format!("launcher-flow-{name}-{}", std::process::id()));
+            let tmp =
+                std::env::temp_dir().join(format!("launcher-flow-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&tmp);
             fs::create_dir_all(&tmp).unwrap();
-            Bed { root: tmp.join("installed"), tmp, checkout: Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
+            Bed {
+                root: tmp.join("installed"),
+                tmp,
+                checkout: Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            }
         }
 
         /// A git repo holding the `hello` fixture, its manifest patched with `extra`.
@@ -731,11 +964,24 @@ mod tests {
             for args in [
                 &["init", "--quiet", "-b", "main"][..],
                 &["add", "."],
-                &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "hello"],
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    "hello",
+                ],
             ] {
                 sys::git(&mut log, &dir, args).unwrap();
             }
-            Source { repo: dir.to_string_lossy().into(), r#ref: "main".into(), path: ".".into() }
+            Source {
+                repo: dir.to_string_lossy().into(),
+                r#ref: "main".into(),
+                path: ".".into(),
+            }
         }
 
         fn run(&self, change: &ExtChange, svc: &FakeService, answer: Option<bool>) -> Vec<String> {
@@ -746,37 +992,68 @@ mod tests {
                 None => {}
             }
             let events = RefCell::new(Vec::new());
-            apply_extension(&self.checkout, &self.root, change, false, &ctl, svc, &|ev| {
-                events.borrow_mut().push(match ev {
-                    Event::Failed { step, error, rollback, .. } => {
-                        format!("failed {step:?}: {error}{}", if rollback { " (rolling back)" } else { "" })
-                    }
-                    Event::Undone(r, _) => format!("undone {}", r.is_ok()),
-                    Event::Done(step) => format!("done {step:?}"),
-                    Event::Confirm { .. } => "confirm".into(),
-                    Event::Cancelled => "cancelled".into(),
-                    Event::Note(n) => format!("note {n}"),
-                    Event::Switched => "finished".into(),
-                    _ => String::new(),
-                });
-            });
-            events.into_inner().into_iter().filter(|e| !e.is_empty()).collect()
+            apply_extension(
+                &self.checkout,
+                &self.root,
+                change,
+                false,
+                &ctl,
+                svc,
+                &|ev| {
+                    events.borrow_mut().push(match ev {
+                        Event::Failed {
+                            step,
+                            error,
+                            rollback,
+                            ..
+                        } => {
+                            format!(
+                                "failed {step:?}: {error}{}",
+                                if rollback { " (rolling back)" } else { "" }
+                            )
+                        }
+                        Event::Undone(r, _) => format!("undone {}", r.is_ok()),
+                        Event::Done(step) => format!("done {step:?}"),
+                        Event::Confirm { .. } => "confirm".into(),
+                        Event::Cancelled => "cancelled".into(),
+                        Event::Note(n) => format!("note {n}"),
+                        Event::Switched => "finished".into(),
+                        _ => String::new(),
+                    });
+                },
+            );
+            events
+                .into_inner()
+                .into_iter()
+                .filter(|e| !e.is_empty())
+                .collect()
         }
 
         fn folders(&self) -> Vec<String> {
             let mut names: Vec<String> = fs::read_dir(&self.root)
-                .map(|d| d.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect())
+                .map(|d| {
+                    d.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                        .collect()
+                })
                 .unwrap_or_default();
             names.sort();
             names
         }
 
         fn installed_version(&self) -> Option<String> {
-            extensions::read_json(&self.root.join("hello/extension.json")).and_then(|m| m["version"].as_str().map(str::to_string))
+            extensions::read_json(&self.root.join("hello/extension.json"))
+                .and_then(|m| m["version"].as_str().map(str::to_string))
         }
 
         fn install(&self, source: &Source, svc: &FakeService) -> Vec<String> {
-            self.run(&ExtChange::Install { source: source.clone(), id: Some("hello".into()) }, svc, Some(true))
+            self.run(
+                &ExtChange::Install {
+                    source: source.clone(),
+                    id: Some("hello".into()),
+                },
+                svc,
+                Some(true),
+            )
         }
     }
 
@@ -792,10 +1069,27 @@ mod tests {
         let source = bed.repo("v1", json!({}));
         let svc = FakeService::new(&bed.root);
         let events = bed.install(&source, &svc);
-        assert_eq!(events, ["done Fetch", "confirm", "done Place", "done Reload", "done Verify", "finished"]);
+        assert_eq!(
+            events,
+            [
+                "done Fetch",
+                "confirm",
+                "done Place",
+                "done Reload",
+                "done Verify",
+                "finished"
+            ]
+        );
         assert_eq!(bed.folders(), ["hello"]);
         let origin = extensions::read_json(&bed.root.join("hello").join(ORIGIN)).unwrap();
-        assert_eq!((origin["repo"].as_str(), origin["ref"].as_str(), origin["path"].as_str()), (Some(source.repo.as_str()), Some("main"), Some(".")));
+        assert_eq!(
+            (
+                origin["repo"].as_str(),
+                origin["ref"].as_str(),
+                origin["path"].as_str()
+            ),
+            (Some(source.repo.as_str()), Some("main"), Some("."))
+        );
         assert_eq!(origin["commit"].as_str().map(str::len), Some(40));
         assert!(!bed.root.join("hello/.git").exists());
         assert_eq!(*svc.reloads.borrow(), ["hello"]);
@@ -824,12 +1118,23 @@ mod tests {
         let failed = RefCell::new(None);
         let svc = FakeService::new(&bed.root);
         let change = ExtChange::Install { source, id: None };
-        apply_extension(&bed.tmp.join("checkout"), &bed.root, &change, false, &ctl, &svc, &|ev| {
-            if let Event::Failed { error, .. } = ev {
-                *failed.borrow_mut() = Some(error);
-            }
-        });
-        assert_eq!(failed.into_inner().as_deref(), Some("hooked already ships an extension \"hello\""));
+        apply_extension(
+            &bed.tmp.join("checkout"),
+            &bed.root,
+            &change,
+            false,
+            &ctl,
+            &svc,
+            &|ev| {
+                if let Event::Failed { error, .. } = ev {
+                    *failed.borrow_mut() = Some(error);
+                }
+            },
+        );
+        assert_eq!(
+            failed.into_inner().as_deref(),
+            Some("hooked already ships an extension \"hello\"")
+        );
         assert!(bed.folders().is_empty());
     }
 
@@ -849,8 +1154,14 @@ mod tests {
         let bed = Bed::new("verify");
         let svc = FakeService::new(&bed.root);
         bed.install(&bed.repo("v1", json!({})), &svc);
-        let events = bed.install(&bed.repo("v2", json!({ "version": "2.0.0", "broken": true })), &svc);
-        assert_eq!(&events[events.len() - 2..], ["failed Verify: start: boom (rolling back)", "undone true"]);
+        let events = bed.install(
+            &bed.repo("v2", json!({ "version": "2.0.0", "broken": true })),
+            &svc,
+        );
+        assert_eq!(
+            &events[events.len() - 2..],
+            ["failed Verify: start: boom (rolling back)", "undone true"]
+        );
         assert_eq!(bed.folders(), ["hello"]);
         assert_eq!(bed.installed_version().as_deref(), Some("1.0.0"));
         assert_eq!(*svc.reloads.borrow(), ["hello", "hello", "hello"]);
@@ -864,7 +1175,13 @@ mod tests {
         svc.reload_fails = true;
         let events = bed.install(&bed.repo("v2", json!({ "version": "2.0.0" })), &svc);
         // The rollback's own reload fails too here, and says so.
-        assert_eq!(&events[events.len() - 2..], ["failed Reload: http status: 400 (rolling back)", "undone false"]);
+        assert_eq!(
+            &events[events.len() - 2..],
+            [
+                "failed Reload: http status: 400 (rolling back)",
+                "undone false"
+            ]
+        );
         assert_eq!(bed.folders(), ["hello"]);
         assert_eq!(bed.installed_version().as_deref(), Some("1.0.0"));
     }
@@ -878,7 +1195,11 @@ mod tests {
         // still staged.
         fs::rename(bed.root.join("hello"), bed.root.join("hello.prev")).unwrap();
         fs::create_dir_all(bed.root.join("hello.next")).unwrap();
-        let changes = ExtChanges { staged: true, old_moved: true, ..ExtChanges::default() };
+        let changes = ExtChanges {
+            staged: true,
+            old_moved: true,
+            ..ExtChanges::default()
+        };
         let (result, _) = undo_extension(&bed.root, "hello", changes, &svc);
         assert_eq!(result, Ok(()));
         assert_eq!(bed.folders(), ["hello"]);
@@ -891,7 +1212,16 @@ mod tests {
         let svc = FakeService::new(&bed.root);
         bed.install(&bed.repo("v1", json!({})), &svc);
         let events = bed.run(&ExtChange::Uninstall("hello".into()), &svc, Some(true));
-        assert_eq!(events, ["confirm", "done Place", "done Reload", "done Verify", "finished"]);
+        assert_eq!(
+            events,
+            [
+                "confirm",
+                "done Place",
+                "done Reload",
+                "done Verify",
+                "finished"
+            ]
+        );
         assert!(bed.folders().is_empty());
     }
 
@@ -903,7 +1233,15 @@ mod tests {
         let events = bed.install(&bed.repo("v1", json!({})), &svc);
         assert_eq!(
             events,
-            ["done Fetch", "confirm", "done Place", "note hooked is unreachable: it loads hello at its next start.", "done Reload", "done Verify", "finished"]
+            [
+                "done Fetch",
+                "confirm",
+                "done Place",
+                "note hooked is unreachable: it loads hello at its next start.",
+                "done Reload",
+                "done Verify",
+                "finished"
+            ]
         );
         assert_eq!(bed.folders(), ["hello"]);
         assert!(svc.reloads.borrow().is_empty());
@@ -915,13 +1253,30 @@ mod tests {
         let mut source = bed.repo("v1", json!({}));
         source.path = "../v1".into();
         let events = bed.install(&source, &FakeService::new(&bed.root));
-        assert_eq!(events, ["failed Fetch: the path \"../v1\" leaves the repository"]);
+        assert_eq!(
+            events,
+            ["failed Fetch: the path \"../v1\" leaves the repository"]
+        );
     }
 
     fn commit_all(dir: &Path) {
         let mut log = String::new();
         sys::git(&mut log, dir, &["add", "."]).unwrap();
-        sys::git(&mut log, dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "more"]).unwrap();
+        sys::git(
+            &mut log,
+            dir,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "--quiet",
+                "-m",
+                "more",
+            ],
+        )
+        .unwrap();
     }
 
     #[test]
@@ -933,7 +1288,10 @@ mod tests {
         commit_all(Path::new(&source.repo));
         source.path = "ext".into();
         let events = bed.install(&source, &FakeService::new(&bed.root));
-        assert_eq!(events, ["failed Fetch: the path \"ext\" leaves the repository"]);
+        assert_eq!(
+            events,
+            ["failed Fetch: the path \"ext\" leaves the repository"]
+        );
     }
 
     #[test]
@@ -943,7 +1301,10 @@ mod tests {
         std::os::unix::fs::symlink("/etc/hosts", Path::new(&source.repo).join("hosts")).unwrap();
         commit_all(Path::new(&source.repo));
         let events = bed.install(&source, &FakeService::new(&bed.root));
-        assert!(events[0].starts_with("failed Fetch: ") && events[0].ends_with("hosts is a symlink"), "{events:?}");
+        assert!(
+            events[0].starts_with("failed Fetch: ") && events[0].ends_with("hosts is a symlink"),
+            "{events:?}"
+        );
         // What it staged is already gone: no rollback to announce.
         assert_eq!(events.len(), 1, "{events:?}");
         assert!(bed.folders().is_empty(), "{:?}", bed.folders());
@@ -954,8 +1315,17 @@ mod tests {
         let bed = Bed::new("prev-only");
         fs::create_dir_all(bed.root.join("hello.prev")).unwrap();
         fs::create_dir_all(bed.root.join("hello.next")).unwrap();
-        let r = place(&bed.root, "hello", false, &mut ExtChanges::default(), &mut String::new());
-        assert!(r.unwrap_err().contains("holds the previous version of hello"));
+        let r = place(
+            &bed.root,
+            "hello",
+            false,
+            &mut ExtChanges::default(),
+            &mut String::new(),
+        );
+        assert!(
+            r.unwrap_err()
+                .contains("holds the previous version of hello")
+        );
         assert!(bed.root.join("hello.prev").is_dir());
     }
 }
@@ -971,8 +1341,14 @@ mod live {
     #[ignore = "needs a test hooked service (HOOKED_URL, HOOKED_EXTENSIONS_DIR)"]
     fn installs_updates_and_uninstalls_hello_in_a_running_service() {
         let url = sys::base_url();
-        assert!(!url.contains(":4123"), "never against the real service: {url}");
-        let root = PathBuf::from(std::env::var("HOOKED_EXTENSIONS_DIR").expect("the test service's HOOKED_EXTENSIONS_DIR"));
+        assert!(
+            !url.contains(":4123"),
+            "never against the real service: {url}"
+        );
+        let root = PathBuf::from(
+            std::env::var("HOOKED_EXTENSIONS_DIR")
+                .expect("the test service's HOOKED_EXTENSIONS_DIR"),
+        );
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let repo = std::env::temp_dir().join(format!("launcher-live-hello-{}", std::process::id()));
         let _ = fs::remove_dir_all(&repo);
@@ -980,35 +1356,83 @@ mod live {
         let mut log = String::new();
         let commit = |log: &mut String, msg: &str| {
             sys::git(log, &repo, &["add", "."]).unwrap();
-            sys::git(log, &repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", msg]).unwrap();
+            sys::git(
+                log,
+                &repo,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    msg,
+                ],
+            )
+            .unwrap();
         };
         sys::git(&mut log, &repo, &["init", "--quiet", "-b", "main"]).unwrap();
         commit(&mut log, "hello v1");
-        let source = Source { repo: format!("file://{}", repo.display()), r#ref: "main".into(), path: ".".into() };
+        let source = Source {
+            repo: format!("file://{}", repo.display()),
+            r#ref: "main".into(),
+            path: ".".into(),
+        };
         let run = |change: &ExtChange| {
             let ctl = Control::default();
             ctl.confirm.store(true, Ordering::Relaxed);
             let outcome = std::cell::RefCell::new(None);
-            apply_extension(&checkout, &root, change, false, &ctl, &extensions::Http, &|ev| match ev {
-                Event::Failed { step, error, log, .. } => *outcome.borrow_mut() = Some(Err(format!("{step:?}: {error}\n{log}"))),
-                Event::Switched => *outcome.borrow_mut() = Some(Ok(())),
-                _ => {}
-            });
+            apply_extension(
+                &checkout,
+                &root,
+                change,
+                false,
+                &ctl,
+                &extensions::Http,
+                &|ev| match ev {
+                    Event::Failed {
+                        step, error, log, ..
+                    } => *outcome.borrow_mut() = Some(Err(format!("{step:?}: {error}\n{log}"))),
+                    Event::Switched => *outcome.borrow_mut() = Some(Ok(())),
+                    _ => {}
+                },
+            );
             outcome.into_inner().expect("the flow ended")
         };
-        let hello = |v: &serde_json::Value| v["extensions"].as_array().unwrap().iter().find(|e| e["id"] == "hello").cloned();
+        let hello = |v: &serde_json::Value| {
+            v["extensions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["id"] == "hello")
+                .cloned()
+        };
 
-        run(&ExtChange::Install { source: source.clone(), id: Some("hello".into()) }).unwrap();
+        run(&ExtChange::Install {
+            source: source.clone(),
+            id: Some("hello".into()),
+        })
+        .unwrap();
         let listed = hello(&extensions::Http.listing().unwrap()).expect("hello is loaded");
         assert_eq!(listed["source"], "installed");
         assert_eq!(listed["origin"]["commit"].as_str().map(str::len), Some(40));
 
         let manifest = repo.join("extension.json");
-        let text = fs::read_to_string(&manifest).unwrap().replace("\"1.0.0\"", "\"1.1.0\"");
+        let text = fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("\"1.0.0\"", "\"1.1.0\"");
         fs::write(&manifest, text).unwrap();
         commit(&mut log, "hello v1.1");
-        run(&ExtChange::Install { source, id: Some("hello".into()) }).unwrap();
-        assert_eq!(hello(&extensions::Http.listing().unwrap()).unwrap()["version"], "1.1.0");
+        run(&ExtChange::Install {
+            source,
+            id: Some("hello".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            hello(&extensions::Http.listing().unwrap()).unwrap()["version"],
+            "1.1.0"
+        );
 
         run(&ExtChange::Uninstall("hello".into())).unwrap();
         assert!(hello(&extensions::Http.listing().unwrap()).is_none());

@@ -63,6 +63,7 @@ class WatchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        TokenStore.ensureLoaded(this)
         Notify.channels(this)
     }
 

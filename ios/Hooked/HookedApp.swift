@@ -44,6 +44,11 @@ struct RootView: View {
         .id(scheme)
         .tint(Theme.accent)
         .preferredColorScheme(Appearance(rawValue: appearance)?.scheme)
+        .alert("hooked", isPresented: Binding(get: { app.notice != nil }, set: { if !$0 { app.notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(app.notice ?? "")
+        }
         .onChange(of: scenePhase) { _, phase in
             // Streams die in the background anyway; reopen and refetch on return. The update check
             // only runs while the app is in the foreground, so it stops and resumes the same way.

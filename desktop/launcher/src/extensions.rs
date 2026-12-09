@@ -39,7 +39,11 @@ impl Ext {
         };
         let mut parts = vec![place];
         parts.extend(self.version.clone());
-        parts.extend(self.commit.as_ref().map(|c| c.chars().take(7).collect::<String>()));
+        parts.extend(
+            self.commit
+                .as_ref()
+                .map(|c| c.chars().take(7).collect::<String>()),
+        );
         parts.join(" · ")
     }
 }
@@ -90,7 +94,12 @@ pub fn iso_utc(secs: i64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
 
 /// The service as the extension flow sees it, so the flow can be tested without one.
@@ -111,7 +120,11 @@ impl Service for Http {
 
     fn reload(&self, id: &str) -> Result<Value, String> {
         // A reload compiles the extension's page: longer than a listing.
-        sys::post_json("/api/extensions/reload", &json!({ "id": id }), Duration::from_secs(60))
+        sys::post_json(
+            "/api/extensions/reload",
+            &json!({ "id": id }),
+            Duration::from_secs(60),
+        )
     }
 }
 
@@ -123,7 +136,13 @@ pub fn api_from_checkout(repo: &Path) -> Option<u64> {
 
 fn api_in_source(src: &str) -> Option<u64> {
     let rest = src.split("const EXTENSION_API").nth(1)?;
-    rest.trim_start().strip_prefix('=')?.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    rest.trim_start()
+        .strip_prefix('=')?
+        .trim_start()
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
 }
 
 fn str_of(v: &Value, k: &str) -> String {
@@ -147,7 +166,12 @@ pub fn from_service(v: &Value) -> Vec<Ext> {
             from: Source::of_origin(&e["origin"]),
             enabled: e["enabled"].as_bool().unwrap_or(false),
             active: e["active"].as_bool().unwrap_or(false),
-            errors: e["errors"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+            errors: e["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect(),
         })
         .collect();
     for r in v["rejected"].as_array().into_iter().flatten() {
@@ -166,7 +190,10 @@ pub fn from_service(v: &Value) -> Vec<Ext> {
 /// The same rule as the service (`extensionOn`): `extensions`, then the older `modules`, then the
 /// manifest's `default`.
 pub fn enabled_in(settings: &Value, id: &str, default: bool) -> bool {
-    settings["extensions"][id].as_bool().or_else(|| settings["modules"][id].as_bool()).unwrap_or(default)
+    settings["extensions"][id]
+        .as_bool()
+        .or_else(|| settings["modules"][id].as_bool())
+        .unwrap_or(default)
 }
 
 /// Every extension folder of the two roots, bundled first; an installed folder that repeats a
@@ -174,14 +201,24 @@ pub fn enabled_in(settings: &Value, id: &str, default: bool) -> bool {
 pub fn from_disk(roots: &[(PathBuf, &str)], settings: &Value) -> Vec<Ext> {
     let mut out: Vec<Ext> = Vec::new();
     for (root, source) in roots {
-        let Ok(dir) = std::fs::read_dir(root) else { continue };
-        let mut names: Vec<String> = dir.filter_map(|d| d.ok()?.file_name().into_string().ok()).collect();
+        let Ok(dir) = std::fs::read_dir(root) else {
+            continue;
+        };
+        let mut names: Vec<String> = dir
+            .filter_map(|d| d.ok()?.file_name().into_string().ok())
+            .collect();
         names.sort();
         for name in names {
-            if name.starts_with('.') || name.ends_with(".next") || name.ends_with(".prev") || out.iter().any(|e| e.id == name) {
+            if name.starts_with('.')
+                || name.ends_with(".next")
+                || name.ends_with(".prev")
+                || out.iter().any(|e| e.id == name)
+            {
                 continue;
             }
-            let Some(m) = read_json(&root.join(&name).join("extension.json")) else { continue };
+            let Some(m) = read_json(&root.join(&name).join("extension.json")) else {
+                continue;
+            };
             let origin = read_json(&root.join(&name).join(ORIGIN));
             out.push(Ext {
                 id: name.clone(),
@@ -189,7 +226,9 @@ pub fn from_disk(roots: &[(PathBuf, &str)], settings: &Value) -> Vec<Ext> {
                 description: str_of(&m, "description"),
                 source: source.to_string(),
                 version: m["version"].as_str().map(str::to_string),
-                commit: origin.as_ref().and_then(|o| o["commit"].as_str().map(str::to_string)),
+                commit: origin
+                    .as_ref()
+                    .and_then(|o| o["commit"].as_str().map(str::to_string)),
                 from: origin.as_ref().and_then(Source::of_origin),
                 enabled: enabled_in(settings, &name, m["default"].as_bool() != Some(false)),
                 active: false,
@@ -208,31 +247,49 @@ pub fn read_json(path: &Path) -> Option<Value> {
 pub fn data_dir() -> PathBuf {
     std::env::var_os("HOOKED_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude/hooked"))
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude/hooked")
+        })
 }
 
 /// Where the launcher installs extensions; the service reads the same variable.
 pub fn installed_root() -> PathBuf {
-    std::env::var_os("HOOKED_EXTENSIONS_DIR").map(PathBuf::from).unwrap_or_else(|| data_dir().join("extensions"))
+    std::env::var_os("HOOKED_EXTENSIONS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir().join("extensions"))
 }
 
 fn roots(repo: &Path) -> Vec<(PathBuf, &'static str)> {
-    vec![(repo.join("extensions"), "bundled"), (installed_root(), "installed")]
+    vec![
+        (repo.join("extensions"), "bundled"),
+        (installed_root(), "installed"),
+    ]
 }
 
 pub fn list(repo: &Path) -> Listing {
     match Http.listing() {
-        Ok(v) => Listing { exts: from_service(&v), live: true },
+        Ok(v) => Listing {
+            exts: from_service(&v),
+            live: true,
+        },
         Err(_) => {
             let settings = read_json(&data_dir().join("settings.json")).unwrap_or(Value::Null);
-            Listing { exts: from_disk(&roots(repo), &settings), live: false }
+            Listing {
+                exts: from_disk(&roots(repo), &settings),
+                live: false,
+            }
         }
     }
 }
 
 /// Switches one extension in the running service, which applies it at once (no restart).
 pub fn set_enabled(id: &str, enabled: bool) -> Result<Vec<Ext>, String> {
-    sys::post_json("/api/extensions", &json!({ "id": id, "enabled": enabled }), TIMEOUT).map(|v| from_service(&v))
+    sys::post_json(
+        "/api/extensions",
+        &json!({ "id": id, "enabled": enabled }),
+        TIMEOUT,
+    )
+    .map(|v| from_service(&v))
 }
 
 #[cfg(test)]
@@ -260,7 +317,10 @@ mod tests {
         assert_eq!(exts[2].errors, vec!["rejected: api 2, hooked offers 1"]);
         assert!(!exts[2].enabled);
         // A rejected install can still be updated from where it came.
-        assert_eq!(exts[2].from.as_ref().map(|f| f.repo.as_str()), Some("https://x/bad.git"));
+        assert_eq!(
+            exts[2].from.as_ref().map(|f| f.repo.as_str()),
+            Some("https://x/bad.git")
+        );
     }
 
     #[test]
@@ -273,17 +333,50 @@ mod tests {
             std::fs::write(dir.join("extension.json"), manifest.to_string()).unwrap();
             dir
         };
-        place("bundled", "cron", json!({ "id": "cron", "label": "Cron", "version": "1.0.0" }));
-        place("installed", "cron", json!({ "id": "cron", "label": "Shadowed" }));
-        let hello = place("installed", "hello", json!({ "id": "hello", "label": "Hello", "default": false }));
-        std::fs::write(hello.join(".origin.json"), json!({ "commit": "abcdef1234" }).to_string()).unwrap();
-        place("installed", "hello.next", json!({ "id": "hello", "label": "Staged" }));
-        place("installed", ".catalog", json!({ "id": "catalog", "label": "Hidden" }));
+        place(
+            "bundled",
+            "cron",
+            json!({ "id": "cron", "label": "Cron", "version": "1.0.0" }),
+        );
+        place(
+            "installed",
+            "cron",
+            json!({ "id": "cron", "label": "Shadowed" }),
+        );
+        let hello = place(
+            "installed",
+            "hello",
+            json!({ "id": "hello", "label": "Hello", "default": false }),
+        );
+        std::fs::write(
+            hello.join(".origin.json"),
+            json!({ "commit": "abcdef1234" }).to_string(),
+        )
+        .unwrap();
+        place(
+            "installed",
+            "hello.next",
+            json!({ "id": "hello", "label": "Staged" }),
+        );
+        place(
+            "installed",
+            ".catalog",
+            json!({ "id": "catalog", "label": "Hidden" }),
+        );
 
-        let roots = [(tmp.join("bundled"), "bundled"), (tmp.join("installed"), "installed")];
+        let roots = [
+            (tmp.join("bundled"), "bundled"),
+            (tmp.join("installed"), "installed"),
+        ];
         let exts = from_disk(&roots, &json!({ "modules": { "cron": false } }));
-        let summary: Vec<(&str, &str, bool)> = exts.iter().map(|e| (e.id.as_str(), e.label.as_str(), e.enabled)).collect();
-        assert_eq!(summary, vec![("cron", "Cron", false), ("hello", "Hello", false)]);
+        let summary: Vec<(&str, &str, bool)> = exts
+            .iter()
+            .map(|e| (e.id.as_str(), e.label.as_str(), e.enabled))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("cron", "Cron", false), ("hello", "Hello", false)]
+        );
         assert_eq!(exts[1].origin(), "installed · abcdef1");
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -295,13 +388,20 @@ mod tests {
             "origin": { "repo": "https://example.com/x.git", "ref": "main", "path": "hello", "commit": "0123456789" }
         }]});
         let e = &from_service(&v)[0];
-        assert_eq!(e.origin(), "https://example.com/x.git@main · 1.0.0 · 0123456");
+        assert_eq!(
+            e.origin(),
+            "https://example.com/x.git@main · 1.0.0 · 0123456"
+        );
         assert_eq!(e.from.as_ref().map(|f| f.path.as_str()), Some("hello"));
     }
 
     #[test]
     fn writes_the_origin_the_service_reads() {
-        let src = Source { repo: "/tmp/repo".into(), r#ref: "main".into(), path: ".".into() };
+        let src = Source {
+            repo: "/tmp/repo".into(),
+            r#ref: "main".into(),
+            path: ".".into(),
+        };
         let o = src.origin_json("abc123", 1_795_773_845);
         assert_eq!(
             o,
@@ -319,7 +419,10 @@ mod tests {
 
     #[test]
     fn reads_the_contract_version_from_the_checkout() {
-        assert_eq!(api_in_source("/** x */\nconst EXTENSION_API = 1;\nexport { EXTENSION_API };"), Some(1));
+        assert_eq!(
+            api_in_source("/** x */\nconst EXTENSION_API = 1;\nexport { EXTENSION_API };"),
+            Some(1)
+        );
         assert_eq!(api_in_source("const EXTENSION_API=12;"), Some(12));
         assert_eq!(api_in_source("export { EXTENSION_API };"), None);
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -330,8 +433,16 @@ mod tests {
     fn the_switch_follows_the_service_rule() {
         assert!(enabled_in(&json!({}), "cron", true));
         assert!(!enabled_in(&json!({}), "cron", false));
-        assert!(!enabled_in(&json!({ "modules": { "cron": false } }), "cron", true));
-        assert!(enabled_in(&json!({ "extensions": { "cron": true }, "modules": { "cron": false } }), "cron", false));
+        assert!(!enabled_in(
+            &json!({ "modules": { "cron": false } }),
+            "cron",
+            true
+        ));
+        assert!(enabled_in(
+            &json!({ "extensions": { "cron": true }, "modules": { "cron": false } }),
+            "cron",
+            false
+        ));
     }
 }
 

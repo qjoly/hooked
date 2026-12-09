@@ -49,7 +49,11 @@ pub fn view(s: &Hooked, w: &PanelWin, k: &Kit, cx: &Cx<Hooked>) -> El {
                 .control_size(ControlSize::Small)
                 .on_press(|s: &mut Hooked| {
                     if let Some(w) = s.panel_win.as_mut() {
-                        w.status = w.script.reload(w.script.sources()).err().map(|e| (e.message, true));
+                        w.status = w
+                            .script
+                            .reload(w.script.sources())
+                            .err()
+                            .map(|e| (e.message, true));
                     }
                 })
                 .build(k),
@@ -187,5 +191,9 @@ fn minimized(w: &PanelWin, k: &Kit) -> El {
             .truncate()
             .min_w(0.0),
     );
-    el().key("panel-win-layer").absolute(0.0, 0.0).w_full().h_full().child(pill)
+    el().key("panel-win-layer")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .child(pill)
 }

@@ -146,9 +146,12 @@ impl Hooked {
     /// The model of a session for its pickers and its fork (see [`model_key`]).
     pub fn model_of(&self, x: &crate::api::Session) -> String {
         let profile = x.profile.as_ref().filter(|_| x.remote.is_none());
-        let server = profile
-            .filter(|p| p.compatible())
-            .map(|p| self.models_for(Some(&p.id)).into_iter().map(|(id, _)| id).collect::<Vec<_>>());
+        let server = profile.filter(|p| p.compatible()).map(|p| {
+            self.models_for(Some(&p.id))
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        });
         model_key(
             x.model.as_deref().unwrap_or(""),
             x.launch_model.as_deref(),
@@ -254,21 +257,35 @@ impl Hooked {
     /// The models a picker offers for `profile` (`None`: the main account): the server's for a
     /// compatible profile, Claude's own otherwise.
     pub fn models_for(&self, profile: Option<&str>) -> Vec<(String, String)> {
-        let Some(p) = profile.and_then(|id| self.profile(id)).filter(|p| p.compatible()) else {
+        let Some(p) = profile
+            .and_then(|id| self.profile(id))
+            .filter(|p| p.compatible())
+        else {
             return self.visible_models();
         };
         if !p.models.is_empty() {
-            return p.models.iter().map(|m| (m.id.clone(), m.label.clone())).collect();
+            return p
+                .models
+                .iter()
+                .map(|m| (m.id.clone(), m.label.clone()))
+                .collect();
         }
         self.profile_live
             .get(&p.id)
-            .map(|(models, _)| models.iter().map(|m| (m.id.clone(), m.label.clone())).collect())
+            .map(|(models, _)| {
+                models
+                    .iter()
+                    .map(|m| (m.id.clone(), m.label.clone()))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
     /// Why a compatible profile's model list is empty, when its server was asked and said.
     pub fn models_note(&self, profile: Option<&str>) -> Option<String> {
-        let p = self.profile(profile?).filter(|p| p.compatible() && p.models.is_empty())?;
+        let p = self
+            .profile(profile?)
+            .filter(|p| p.compatible() && p.models.is_empty())?;
         self.profile_live.get(&p.id).and_then(|(_, e)| e.clone())
     }
 
@@ -348,7 +365,10 @@ impl Hooked {
             return;
         }
         let models = self.models_for(profile.as_deref());
-        if self.new_model.is_none() || !models.iter().any(|(id, _)| Some(id) == self.new_model.as_ref())
+        if self.new_model.is_none()
+            || !models
+                .iter()
+                .any(|(id, _)| Some(id) == self.new_model.as_ref())
         {
             self.new_model = models.first().map(|(id, _)| id.clone());
         }
@@ -383,12 +403,18 @@ impl Hooked {
     /// accounts, and a remote instance has its own).
     pub fn can_move(&self, session: &str) -> bool {
         self.session(session).is_some_and(|x| {
-            x.remote.is_none() && self.providers.info(x.provider.as_deref().unwrap_or("claude")).is_claude()
+            x.remote.is_none()
+                && self
+                    .providers
+                    .info(x.provider.as_deref().unwrap_or("claude"))
+                    .is_claude()
         })
     }
 
     pub fn open_move(&mut self) {
-        let Some(d) = self.detail.as_ref() else { return };
+        let Some(d) = self.detail.as_ref() else {
+            return;
+        };
         let x = &d.session;
         let (from, from_kind) = match &x.profile {
             Some(p) => (p.id.clone(), p.kind.clone()),
@@ -428,8 +454,12 @@ impl Hooked {
             .filter(|m| !m.is_empty())
             .unwrap_or("opus")
             .to_string();
-        let first = self.models_for(Some(target)).first().map(|(id, _)| id.clone());
-        let from_server = matches!(&self.picker, Some(crate::organize::Picker::Move(w)) if w.from_server());
+        let first = self
+            .models_for(Some(target))
+            .first()
+            .map(|(id, _)| id.clone());
+        let from_server =
+            matches!(&self.picker, Some(crate::organize::Picker::Move(w)) if w.from_server());
         if let Some(crate::organize::Picker::Move(w)) = self.picker.as_mut() {
             w.target = Some(target.to_string());
             w.error = None;
@@ -446,8 +476,12 @@ impl Hooked {
     }
 
     pub fn move_go(&mut self) {
-        let Some(crate::organize::Picker::Move(w)) = self.picker.as_ref() else { return };
-        let Some(target) = w.target.clone() else { return };
+        let Some(crate::organize::Picker::Move(w)) = self.picker.as_ref() else {
+            return;
+        };
+        let Some(target) = w.target.clone() else {
+            return;
+        };
         let needs = self.move_needs_model(w);
         let to_server = self.is_server(Some(&target));
         let (id, model, effort) = (w.id.clone(), w.model.clone(), w.effort.clone());
@@ -536,21 +570,44 @@ mod tests {
     fn a_moved_session_shows_the_model_it_was_resumed_with() {
         let qwen = ["qwen/qwen3-coder-30b".to_string()];
         // Just moved from a server to a Claude account: the transcript still says qwen.
-        assert_eq!(model_key("qwen/qwen3-coder-30b", Some("sonnet"), None), "sonnet");
+        assert_eq!(
+            model_key("qwen/qwen3-coder-30b", Some("sonnet"), None),
+            "sonnet"
+        );
         // After its first turn there it says Claude, which is kept as it is.
-        assert_eq!(model_key("claude-sonnet-5-5", Some("sonnet"), None), "claude-sonnet-5-5");
+        assert_eq!(
+            model_key("claude-sonnet-5-5", Some("sonnet"), None),
+            "claude-sonnet-5-5"
+        );
         // The other way: a Claude transcript on a server.
         assert_eq!(
-            model_key("claude-sonnet-5-5", Some("qwen/qwen3-coder-30b"), Some(&qwen)),
+            model_key(
+                "claude-sonnet-5-5",
+                Some("qwen/qwen3-coder-30b"),
+                Some(&qwen)
+            ),
             "qwen/qwen3-coder-30b"
         );
-        assert_eq!(model_key("qwen/qwen3-coder-30b", Some("qwen/qwen3-coder-30b"), Some(&qwen)), "qwen/qwen3-coder-30b");
+        assert_eq!(
+            model_key(
+                "qwen/qwen3-coder-30b",
+                Some("qwen/qwen3-coder-30b"),
+                Some(&qwen)
+            ),
+            "qwen/qwen3-coder-30b"
+        );
         // A server that lists no models: what is not a Claude model is its own.
         assert_eq!(model_key("qwen/x", Some("qwen/y"), Some(&[])), "qwen/x");
-        assert_eq!(model_key("claude-opus-4-8", Some("qwen/y"), Some(&[])), "qwen/y");
+        assert_eq!(
+            model_key("claude-opus-4-8", Some("qwen/y"), Some(&[])),
+            "qwen/y"
+        );
         // Nothing launched yet: the transcript's.
         assert_eq!(model_key("claude-opus-4-8", None, None), "claude-opus-4-8");
-        assert_eq!(model_key("claude-opus-4-8", Some(""), None), "claude-opus-4-8");
+        assert_eq!(
+            model_key("claude-opus-4-8", Some(""), None),
+            "claude-opus-4-8"
+        );
     }
 
     #[test]

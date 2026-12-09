@@ -19,16 +19,18 @@ fn short_url(url: &str) -> &str {
 }
 
 fn name(a: &ArtifactLink) -> String {
-    a.title.clone().unwrap_or_else(|| short_url(&a.url).to_string())
+    a.title
+        .clone()
+        .unwrap_or_else(|| short_url(&a.url).to_string())
 }
 
 pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(current) = s.selected_artifact() else {
-        return col()
-            .key("artifacts")
-            .w_full()
-            .h_full()
-            .child(empty(k, "artifacts-empty", "No artifact in this session yet."));
+        return col().key("artifacts").w_full().h_full().child(empty(
+            k,
+            "artifacts-empty",
+            "No artifact in this session yet.",
+        ));
     };
     let zone = s.artifacts.zone.as_ref();
     let top = match zone {
@@ -72,7 +74,9 @@ fn page_bar(s: &Hooked, current: &ArtifactLink, k: &Kit, layer: &mut Vec<El>) ->
                     .icon(&icons::PENCIL)
                     .variant(ButtonVariant::Outline)
                     .control_size(ControlSize::Small)
-                    .help("Freeze the page, drag over a zone and send it to Claude with your comment")
+                    .help(
+                        "Freeze the page, drag over a zone and send it to Claude with your comment",
+                    )
                     .on_press(|s: &mut Hooked| s.comment_zone())
                     .build(k),
             )
@@ -89,7 +93,13 @@ fn page_bar(s: &Hooked, current: &ArtifactLink, k: &Kit, layer: &mut Vec<El>) ->
 }
 
 /// The pick among the session's artifacts, newest first.
-fn picker(s: &Hooked, list: &[ArtifactLink], current: &ArtifactLink, k: &Kit, layer: &mut Vec<El>) -> El {
+fn picker(
+    s: &Hooked,
+    list: &[ArtifactLink],
+    current: &ArtifactLink,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> El {
     let open = s.popup == Some(Popup::Artifacts);
     let trigger = Button::new(format!("{}  ·  {} artifacts", name(current), list.len()))
         .variant(ButtonVariant::Ghost)
@@ -146,9 +156,11 @@ fn page_placeholder(current: &ArtifactLink, k: &Kit) -> El {
 fn zone_bar(z: &Zone, k: &Kit) -> El {
     let b = bar(k, "zone-bar").child(glyph(&icons::PENCIL, 14.0, k.c.icon_muted));
     if z.shot.is_none() {
-        return b
-            .child(Spinner::new().build(k))
-            .child(text("Freezing the page…").font(k.ty.ui_medium).color(k.c.text_muted));
+        return b.child(Spinner::new().build(k)).child(
+            text("Freezing the page…")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_muted),
+        );
     }
     let placeholder = if z.rect.is_none() {
         "Drag over the page to pick a zone, then say what to change"
@@ -174,7 +186,11 @@ fn zone_bar(z: &Zone, k: &Kit) -> El {
     b.child(input)
         .child(
             Button::new("Send")
-                .variant(if z.sending { ButtonVariant::Loading } else { ButtonVariant::Submit })
+                .variant(if z.sending {
+                    ButtonVariant::Loading
+                } else {
+                    ButtonVariant::Submit
+                })
                 .control_size(ControlSize::Small)
                 .disabled(z.rect.is_none() || z.sending)
                 .help("Send the zone and your comment to Claude")

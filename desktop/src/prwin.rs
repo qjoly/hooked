@@ -81,12 +81,22 @@ pub struct PrWin {
 
 impl PrWin {
     fn new(me: AppHandle<PrWin>) -> PrWin {
-        PrWin { me: Some(me), items: Vec::new(), sel: 0, tab: Tab::Description, scratch: TextEdit::new("") }
+        PrWin {
+            me: Some(me),
+            items: Vec::new(),
+            sel: 0,
+            tab: Tab::Description,
+            scratch: TextEdit::new(""),
+        }
     }
 
     /// The queued request ids, for the log.
     fn ids(&self) -> String {
-        self.items.iter().map(|it| it.id()).collect::<Vec<_>>().join(", ")
+        self.items
+            .iter()
+            .map(|it| it.id())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     fn cur(&mut self) -> Option<&mut Item> {
@@ -113,11 +123,27 @@ impl PrWin {
     fn add(&mut self, a: Value) {
         let id = a["id"].as_str().unwrap_or("").to_string();
         if id.is_empty() || self.items.iter().any(|it| it.id() == id) {
-            log(|| format!("add {id:?}: skipped ({})", if id.is_empty() { "no id" } else { "already queued" }));
+            log(|| {
+                format!(
+                    "add {id:?}: skipped ({})",
+                    if id.is_empty() {
+                        "no id"
+                    } else {
+                        "already queued"
+                    }
+                )
+            });
             return;
         }
         self.items.push(Item::new(a));
-        log(|| format!("add {id}: queue {} [{}], sel {}", self.items.len(), self.ids(), self.sel));
+        log(|| {
+            format!(
+                "add {id}: queue {} [{}], sel {}",
+                self.items.len(),
+                self.ids(),
+                self.sel
+            )
+        });
         if self.items.len() == 1 {
             self.sel = 0;
             self.tab = Tab::Description;
@@ -135,7 +161,14 @@ impl PrWin {
         if i < self.sel || self.sel >= self.items.len() {
             self.sel = self.sel.saturating_sub(1);
         }
-        log(|| format!("remove {id}: queue {} [{}], sel {}", self.items.len(), self.ids(), self.sel));
+        log(|| {
+            format!(
+                "remove {id}: queue {} [{}], sel {}",
+                self.items.len(),
+                self.ids(),
+                self.sel
+            )
+        });
         if self.items.is_empty() {
             if let Some(me) = self.me.as_ref() {
                 log(|| "queue empty: AppHandle::close()".into());
@@ -148,9 +181,17 @@ impl PrWin {
 
     /// Replaces the queue with the server's list, keeping the edits of requests still pending.
     fn sync(&mut self, list: Vec<Value>) {
-        let ids: Vec<String> = list.iter().filter_map(|a| a["id"].as_str().map(String::from)).collect();
+        let ids: Vec<String> = list
+            .iter()
+            .filter_map(|a| a["id"].as_str().map(String::from))
+            .collect();
         log(|| format!("sync: server [{}], window [{}]", ids.join(", "), self.ids()));
-        let gone: Vec<String> = self.items.iter().map(|it| it.id().to_string()).filter(|id| !ids.contains(id)).collect();
+        let gone: Vec<String> = self
+            .items
+            .iter()
+            .map(|it| it.id().to_string())
+            .filter(|id| !ids.contains(id))
+            .collect();
         for id in gone {
             self.remove(&id);
         }
@@ -161,17 +202,31 @@ impl PrWin {
 
     fn ensure_diff(&mut self) {
         let Some(me) = self.me.clone() else { return };
-        let Some(it) = self.items.get_mut(self.sel) else { return };
+        let Some(it) = self.items.get_mut(self.sel) else {
+            return;
+        };
         if !matches!(it.diff, Diff::None) {
             return;
         }
         it.diff = Diff::Loading;
         let id = it.id().to_string();
+        // The session routes the request to its machine (a hub, a remote instance): the approval
+        // id alone names none, and the wait lives where the session runs.
+        let session = match it.field("session") {
+            "" => String::new(),
+            sid => format!("&session={}", urlencoding(sid)),
+        };
         crate::app::spawn_named("hooked-pr-diff", move || {
             log(|| format!("diff {id}: GET"));
-            let r = api::get(&format!("/api/pr-approval/changes?id={}", urlencoding(&id)));
+            let r = api::get(&format!(
+                "/api/pr-approval/changes?id={}{session}",
+                urlencoding(&id)
+            ));
             log(|| match &r {
-                Ok(v) => format!("diff {id}: {} file(s)", v["changes"].as_array().map_or(0, |c| c.len())),
+                Ok(v) => format!(
+                    "diff {id}: {} file(s)",
+                    v["changes"].as_array().map_or(0, |c| c.len())
+                ),
                 Err(e) => format!("diff {id}: failed: {e}"),
             });
             me.update(move |s: &mut PrWin, _| {
@@ -202,13 +257,22 @@ impl PrWin {
         };
         if it.busy || (decision != "denied" && it.title.text.trim().is_empty()) {
             let (id, busy) = (it.id().to_string(), it.busy);
-            log(|| format!("decide {decision} {id}: ignored ({})", if busy { "an answer is in flight" } else { "empty title" }));
+            log(|| {
+                format!(
+                    "decide {decision} {id}: ignored ({})",
+                    if busy {
+                        "an answer is in flight"
+                    } else {
+                        "empty title"
+                    }
+                )
+            });
             return;
         }
         it.busy = true;
         it.err.clear();
         let id = it.id().to_string();
-        let body = json!({
+        let mut body = json!({
             "op": "answer",
             "id": id,
             "decision": decision,
@@ -216,6 +280,9 @@ impl PrWin {
             "body": it.body.text,
             "note": it.note.text.trim(),
         });
+        if !it.field("session").is_empty() {
+            body["session"] = json!(it.field("session"));
+        }
         log(|| format!("decide {decision} {id}: POST"));
         crate::app::spawn_named("hooked-pr-answer", move || {
             let r = api::post_any("/api/pr-approval", body);
@@ -227,7 +294,10 @@ impl PrWin {
                 Ok(v) if v["ok"] == true => s.remove(&id),
                 Ok(v) if v["error"].is_string() => {
                     // Already answered elsewhere: the request is gone.
-                    if v["error"].as_str().is_some_and(|e| e.starts_with("no pending")) {
+                    if v["error"]
+                        .as_str()
+                        .is_some_and(|e| e.starts_with("no pending"))
+                    {
                         s.remove(&id);
                     } else if let Some(it) = s.items.iter_mut().find(|it| it.id() == id) {
                         it.busy = false;
@@ -237,7 +307,9 @@ impl PrWin {
                 Ok(_) | Err(_) => {
                     if let Some(it) = s.items.iter_mut().find(|it| it.id() == id) {
                         it.busy = false;
-                        it.err = r.err().unwrap_or_else(|| "unexpected answer from hooked".into());
+                        it.err = r
+                            .err()
+                            .unwrap_or_else(|| "unexpected answer from hooked".into());
                     }
                 }
             });
@@ -248,21 +320,38 @@ impl PrWin {
 fn urlencoding(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
 }
 
 fn mono(style: TextStyle) -> TextStyle {
-    TextStyle { family: Family::SystemMono, ..style }
+    TextStyle {
+        family: Family::SystemMono,
+        ..style
+    }
 }
 
 fn meta_line(k: &Kit, label: &str, value: &str) -> El {
     row()
         .gap(8.0)
-        .child(text(label.to_owned()).font(k.ty.small_medium).color(k.c.text_faint).w(64.0))
-        .child(text(value.to_owned()).font(mono(k.ty.small)).color(k.c.text_muted).truncate().grow(1.0).shrink())
+        .child(
+            text(label.to_owned())
+                .font(k.ty.small_medium)
+                .color(k.c.text_faint)
+                .w(64.0),
+        )
+        .child(
+            text(value.to_owned())
+                .font(mono(k.ty.small))
+                .color(k.c.text_muted)
+                .truncate()
+                .grow(1.0)
+                .shrink(),
+        )
 }
 
 fn header(s: &PrWin, k: &Kit, lights: f32) -> El {
@@ -274,12 +363,33 @@ fn header(s: &PrWin, k: &Kit, lights: f32) -> El {
         .pl((lights - PAD + 14.0).max(0.0))
         .center_y()
         .gap(8.0)
-        .child(text(TITLE).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0));
+        .child(
+            text(TITLE)
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .grow(1.0),
+        );
     if s.items.len() > 1 {
         bar = bar
-            .child(Button::new("‹").variant(ButtonVariant::Ghost).help("Previous (⌘[)").on_press(|s: &mut PrWin| s.step(-1)).build(k))
-            .child(text(format!("{} of {}", s.sel + 1, s.items.len())).font(k.ty.small).color(k.c.text_muted))
-            .child(Button::new("›").variant(ButtonVariant::Ghost).help("Next (⌘])").on_press(|s: &mut PrWin| s.step(1)).build(k));
+            .child(
+                Button::new("‹")
+                    .variant(ButtonVariant::Ghost)
+                    .help("Previous (⌘[)")
+                    .on_press(|s: &mut PrWin| s.step(-1))
+                    .build(k),
+            )
+            .child(
+                text(format!("{} of {}", s.sel + 1, s.items.len()))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted),
+            )
+            .child(
+                Button::new("›")
+                    .variant(ButtonVariant::Ghost)
+                    .help("Next (⌘])")
+                    .on_press(|s: &mut PrWin| s.step(1))
+                    .build(k),
+            );
     }
     bar
 }
@@ -296,13 +406,31 @@ fn card(it: &Item, k: &Kit) -> El {
         .radius(k.radius.md)
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_muted)
-        .child(text(match it.field("repo") { "" => "?".to_string(), r => r.to_string() }).font(mono(k.ty.ui_medium)).color(k.c.text_base))
-        .child(meta_line(k, "branch", &format!("{}  →  {base}", it.field("head"))));
+        .child(
+            text(match it.field("repo") {
+                "" => "?".to_string(),
+                r => r.to_string(),
+            })
+            .font(mono(k.ty.ui_medium))
+            .color(k.c.text_base),
+        )
+        .child(meta_line(
+            k,
+            "branch",
+            &format!("{}  →  {base}", it.field("head")),
+        ));
     if !it.field("workdir").is_empty() {
         c = c.child(meta_line(k, "checkout", it.field("workdir")));
     }
     if !it.field("context").is_empty() {
-        c = c.child(text(it.field("context").to_owned()).wrap().w_full().font(k.ty.small).color(k.c.text_base).pt(4.0));
+        c = c.child(
+            text(it.field("context").to_owned())
+                .wrap()
+                .w_full()
+                .font(k.ty.small)
+                .color(k.c.text_base)
+                .pt(4.0),
+        );
     }
     c
 }
@@ -310,13 +438,24 @@ fn card(it: &Item, k: &Kit) -> El {
 fn tab_button(k: &Kit, label: String, on: bool, tab: Tab) -> El {
     k.interactive(
         row()
-            .key(format!("tab-{}", if tab == Tab::Description { "desc" } else { "changes" }))
+            .key(format!(
+                "tab-{}",
+                if tab == Tab::Description {
+                    "desc"
+                } else {
+                    "changes"
+                }
+            ))
             .px(10.0)
             .py(5.0)
             .radius(k.radius.sm)
             .cursor(Cursor::Pointer)
             .fill(if on { k.c.layer_02 } else { Color::TRANSPARENT })
-            .child(text(label).font(k.ty.small_medium).color(if on { k.c.text_base } else { k.c.text_muted })),
+            .child(text(label).font(k.ty.small_medium).color(if on {
+                k.c.text_base
+            } else {
+                k.c.text_muted
+            })),
     )
     .on_press(move |s: &mut PrWin| {
         s.tab = tab;
@@ -358,21 +497,38 @@ fn description(it: &Item, k: &Kit) -> El {
         .gap(6.0)
         .child(text("Title").font(k.ty.small_medium).color(k.c.text_faint))
         .child(title)
-        .child(text("Description").font(k.ty.small_medium).color(k.c.text_faint).pt(6.0))
+        .child(
+            text("Description")
+                .font(k.ty.small_medium)
+                .color(k.c.text_faint)
+                .pt(6.0),
+        )
         .child(body)
 }
 
 fn changes(it: &Item, k: &Kit) -> El {
     let v = match &it.diff {
-        Diff::None | Diff::Loading => return text("Loading the changes…").font(k.ty.small).color(k.c.text_faint),
-        Diff::Failed(e) => return text(format!("Could not read the changes: {e}")).wrap().font(k.ty.small).color(k.c.text_faint),
+        Diff::None | Diff::Loading => {
+            return text("Loading the changes…")
+                .font(k.ty.small)
+                .color(k.c.text_faint);
+        }
+        Diff::Failed(e) => {
+            return text(format!("Could not read the changes: {e}"))
+                .wrap()
+                .font(k.ty.small)
+                .color(k.c.text_faint);
+        }
         Diff::Ready(v) => v,
     };
     let files = v["changes"].as_array().cloned().unwrap_or_default();
     if files.is_empty() {
         return text(format!(
             "No change found between {} and {}. Is the branch in this checkout?",
-            match it.field("base") { "" => "the base", b => b },
+            match it.field("base") {
+                "" => "the base",
+                b => b,
+            },
             it.field("head")
         ))
         .wrap()
@@ -384,7 +540,10 @@ fn changes(it: &Item, k: &Kit) -> El {
     for (i, f) in files.iter().enumerate() {
         let open = it.file == Some(i);
         let file = f["file"].as_str().unwrap_or("");
-        let shown = file.strip_prefix(&format!("{root}/")).unwrap_or(f["name"].as_str().unwrap_or(file)).to_string();
+        let shown = file
+            .strip_prefix(&format!("{root}/"))
+            .unwrap_or(f["name"].as_str().unwrap_or(file))
+            .to_string();
         let badge = f["badge"].as_str().unwrap_or("").to_string();
         list = list.child(
             k.interactive(
@@ -396,10 +555,30 @@ fn changes(it: &Item, k: &Kit) -> El {
                     .gap(8.0)
                     .radius(k.radius.sm)
                     .cursor(Cursor::Pointer)
-                    .fill(if open { k.c.layer_02 } else { Color::TRANSPARENT })
-                    .child(text(if open { "▾" } else { "▸" }).font(k.ty.small).color(k.c.text_faint).w(10.0))
-                    .child(text(badge).font(mono(k.ty.text_xsmall)).color(k.c.text_faint))
-                    .child(text(shown).font(mono(k.ty.small)).color(k.c.text_base).truncate().grow(1.0).shrink()),
+                    .fill(if open {
+                        k.c.layer_02
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .child(
+                        text(if open { "▾" } else { "▸" })
+                            .font(k.ty.small)
+                            .color(k.c.text_faint)
+                            .w(10.0),
+                    )
+                    .child(
+                        text(badge)
+                            .font(mono(k.ty.text_xsmall))
+                            .color(k.c.text_faint),
+                    )
+                    .child(
+                        text(shown)
+                            .font(mono(k.ty.small))
+                            .color(k.c.text_base)
+                            .truncate()
+                            .grow(1.0)
+                            .shrink(),
+                    ),
             )
             .on_press(move |s: &mut PrWin| {
                 if let Some(it) = s.cur() {
@@ -411,7 +590,11 @@ fn changes(it: &Item, k: &Kit) -> El {
             list = list.child(if f["binary"] == true {
                 text("Binary file").font(k.ty.small).color(k.c.text_faint)
             } else {
-                col().key(format!("diff-{i}")).w_full().py(4.0).child(crate::view::session::inline_diff(k, f, false))
+                col()
+                    .key(format!("diff-{i}"))
+                    .w_full()
+                    .py(4.0)
+                    .child(crate::view::session::inline_diff(k, f, false))
             });
         }
     }
@@ -422,8 +605,18 @@ fn detail(s: &PrWin, it: &Item, k: &Kit) -> El {
     let tabs = row()
         .key("tabs")
         .gap(4.0)
-        .child(tab_button(k, "Description".into(), s.tab == Tab::Description, Tab::Description))
-        .child(tab_button(k, changes_label(it), s.tab == Tab::Changes, Tab::Changes));
+        .child(tab_button(
+            k,
+            "Description".into(),
+            s.tab == Tab::Description,
+            Tab::Description,
+        ))
+        .child(tab_button(
+            k,
+            changes_label(it),
+            s.tab == Tab::Changes,
+            Tab::Changes,
+        ));
     let content = match s.tab {
         Tab::Description => description(it, k),
         Tab::Changes => changes(it, k),
@@ -440,14 +633,39 @@ fn detail(s: &PrWin, it: &Item, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(Button::new("Deny").variant(ButtonVariant::Danger).on_press(|s: &mut PrWin| s.decide("denied")).build(k).key("deny"))
+        .child(
+            Button::new("Deny")
+                .variant(ButtonVariant::Danger)
+                .on_press(|s: &mut PrWin| s.decide("denied"))
+                .build(k)
+                .key("deny"),
+        )
         .child(el().grow(1.0));
     if !it.err.is_empty() {
-        actions = actions.child(text(it.err.clone()).font(k.ty.small).color(k.c.danger.fg).truncate().shrink());
+        actions = actions.child(
+            text(it.err.clone())
+                .font(k.ty.small)
+                .color(k.c.danger.fg)
+                .truncate()
+                .shrink(),
+        );
     }
     actions = actions
-        .child(Button::new("Draft").shortcut("⌘D").on_press(|s: &mut PrWin| s.decide("draft")).build(k).key("draft"))
-        .child(Button::new("Open PR").variant(ButtonVariant::Submit).shortcut("⌘↩").on_press(|s: &mut PrWin| s.decide("open")).build(k).key("open"));
+        .child(
+            Button::new("Draft")
+                .shortcut("⌘D")
+                .on_press(|s: &mut PrWin| s.decide("draft"))
+                .build(k)
+                .key("draft"),
+        )
+        .child(
+            Button::new("Open PR")
+                .variant(ButtonVariant::Submit)
+                .shortcut("⌘↩")
+                .on_press(|s: &mut PrWin| s.decide("open"))
+                .build(k)
+                .key("open"),
+        );
     col()
         .w_full()
         .grow(1.0)
@@ -461,7 +679,9 @@ fn detail(s: &PrWin, it: &Item, k: &Kit) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
                 .child(content),
         )
         .child(note)
@@ -484,7 +704,11 @@ fn view(s: &PrWin, cx: &mut Cx<PrWin>) -> El {
     let k = crate::theme::kit(cx.system_dark());
     let content = match s.items.get(s.sel) {
         Some(it) => detail(s, it, &k),
-        None => col().w_full().grow(1.0).center().child(text("No pull request waiting").font(k.ty.ui).color(k.c.text_muted)),
+        None => col().w_full().grow(1.0).center().child(
+            text("No pull request waiting")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        ),
     };
     let base = col()
         .key("prwin-root")
@@ -516,13 +740,20 @@ fn on_key(s: &mut PrWin, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 pub fn on_event(v: &Value) {
     let Some(h) = PRWIN.get() else { return };
     let a = v["prApproval"].clone();
-    let Some(id) = a["id"].as_str().map(String::from) else { return };
+    let Some(id) = a["id"].as_str().map(String::from) else {
+        return;
+    };
     if a["closed"] == true {
         log(|| format!("event closed {id}"));
         h.update(move |s: &mut PrWin, _| s.remove(&id));
         return;
     }
-    log(|| format!("event opened {id} (session {}): AppHandle::open() + focus()", a["session"].as_str().unwrap_or("-")));
+    log(|| {
+        format!(
+            "event opened {id} (session {}): AppHandle::open() + focus()",
+            a["session"].as_str().unwrap_or("-")
+        )
+    });
     let title = a["title"].as_str().unwrap_or("").to_string();
     let session = a["session"].as_str().map(String::from);
     h.update(move |s: &mut PrWin, _| s.add(a));
@@ -560,10 +791,22 @@ pub fn app() -> rune::App<PrWin> {
     };
     let app = rune::App::new(spec)
         .windowless()
-        .on_close(|s: &mut PrWin, _| log(|| format!("on_close: the window closed, queue [{}]", s.ids())))
-        .on_focus(|s: &mut PrWin, focused, _| log(|| format!("on_focus {focused}, queue [{}]", s.ids())))
-        .chrome(Chrome { traffic_lights: Some((PAD, PAD + (HEADER_H - Chrome::TRAFFIC_LIGHT) / 2.0)), ..Chrome::DEFAULT })
-        .window_options(WindowOptions { always_on_top: true, visible: false, min_size: Some(MIN), ..Default::default() });
+        .on_close(|s: &mut PrWin, _| {
+            log(|| format!("on_close: the window closed, queue [{}]", s.ids()))
+        })
+        .on_focus(|s: &mut PrWin, focused, _| {
+            log(|| format!("on_focus {focused}, queue [{}]", s.ids()))
+        })
+        .chrome(Chrome {
+            traffic_lights: Some((PAD, PAD + (HEADER_H - Chrome::TRAFFIC_LIGHT) / 2.0)),
+            ..Chrome::DEFAULT
+        })
+        .window_options(WindowOptions {
+            always_on_top: true,
+            visible: false,
+            min_size: Some(MIN),
+            ..Default::default()
+        });
     let me = app.handle();
     let _ = PRWIN.set(me.clone());
     app.init(move || PrWin::new(me))

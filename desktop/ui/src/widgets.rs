@@ -46,7 +46,11 @@ pub fn connection_dot(k: &Kit, connected: bool, help: &str) -> El {
     el().key("tb-live")
         .size(8.0, 8.0)
         .radius(4.0)
-        .fill(if connected { k.c.success.icon } else { k.c.danger.icon })
+        .fill(if connected {
+            k.c.success.icon
+        } else {
+            k.c.danger.icon
+        })
         .help(help.to_string())
 }
 

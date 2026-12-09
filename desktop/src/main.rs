@@ -1,26 +1,28 @@
 // Debug builds keep the console, for their logs.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod access;
 mod account;
 mod api;
 mod app;
 mod artifacts;
 mod chat_place;
 mod coderun;
-mod extensions;
-mod extview;
-mod flows;
 mod defs;
 mod diff_edit;
 mod dnd;
 mod echo;
 mod export;
+mod extensions;
+mod extview;
 mod fleet;
+mod flows;
 mod fmt;
 mod ghdetail;
-mod ghwatch;
 mod ghostty;
 mod ghrun;
+mod ghwatch;
+mod hub;
 mod incidents;
 mod incmcp;
 mod knobs;
@@ -33,8 +35,8 @@ mod pages;
 #[cfg_attr(target_arch = "wasm32", path = "panel_web.rs")]
 mod panel;
 mod perf;
-mod profiles;
 mod prlog;
+mod profiles;
 mod prwin;
 mod querywin;
 mod quick;
@@ -42,12 +44,13 @@ mod quote;
 mod remote;
 mod review_filter;
 mod sections;
+mod server;
 mod shortcuts;
 mod single;
 mod systheme;
 mod terminal;
-mod update;
 mod tray;
+mod update;
 mod view;
 #[cfg(target_arch = "wasm32")]
 mod web;

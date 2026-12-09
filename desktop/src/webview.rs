@@ -35,7 +35,9 @@ mod mac {
     use objc2::runtime::AnyObject;
     use objc2::{MainThreadMarker, msg_send};
     use objc2_app_kit::{NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSImage};
-    use objc2_foundation::{NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
+    use objc2_foundation::{
+        NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest,
+    };
     use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
 
     struct Native {
@@ -124,7 +126,8 @@ mod mac {
             };
             if n.frame != frame {
                 let [x, y, w, h] = frame.map(f64::from);
-                n.view.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)));
+                n.view
+                    .setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)));
                 n.frame = frame;
             }
             if n.url.as_deref() != Some(url) {

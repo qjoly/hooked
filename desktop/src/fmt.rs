@@ -16,7 +16,9 @@ pub const BUILD_DATE: &str = env!("HOOKED_BUILD_DATE");
 /// `Mon 3 Dec 09:00`, in local time.
 pub fn stamp(ms: i64) -> String {
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let tm = local_tm(ms.div_euclid(1000));
     format!(
         "{} {} {} {:02}:{:02}",
@@ -213,7 +215,9 @@ pub fn short_model(m: &str) -> String {
 pub fn model_choice_label(label: Option<&str>, alias: &str) -> String {
     match label.filter(|l| !l.is_empty()) {
         None => alias.to_string(),
-        Some(l) if l == alias || alias.strip_suffix(l).is_some_and(|p| p.ends_with('/')) => l.to_string(),
+        Some(l) if l == alias || alias.strip_suffix(l).is_some_and(|p| p.ends_with('/')) => {
+            l.to_string()
+        }
         Some(l) => format!("{l} · {alias}"),
     }
 }
@@ -444,10 +448,16 @@ mod tests {
 
     #[test]
     fn keys_spell_the_modifiers_out_elsewhere() {
-        assert_eq!(keys_on("Quick reply (⌘⇧H)", false), "Quick reply (Ctrl+Shift+H)");
+        assert_eq!(
+            keys_on("Quick reply (⌘⇧H)", false),
+            "Quick reply (Ctrl+Shift+H)"
+        );
         assert_eq!(keys_on("⌥1", false), "Alt+1");
         assert_eq!(keys_on("⌘↵", false), "Ctrl+Enter");
-        assert_eq!(keys_on("(⌘Enter saves, Esc cancels)", false), "(Ctrl+Enter saves, Esc cancels)");
+        assert_eq!(
+            keys_on("(⌘Enter saves, Esc cancels)", false),
+            "(Ctrl+Enter saves, Esc cancels)"
+        );
         assert_eq!(keys_on("Settings (⌘,)", false), "Settings (Ctrl+,)");
         assert_eq!(keys_on("↑↓ switches", false), "↑↓ switches");
     }
@@ -466,9 +476,15 @@ mod tests {
 
     #[test]
     fn model_choice_label_drops_a_redundant_alias() {
-        assert_eq!(model_choice_label(Some("devstral-latest"), "mistral/devstral-latest"), "devstral-latest");
+        assert_eq!(
+            model_choice_label(Some("devstral-latest"), "mistral/devstral-latest"),
+            "devstral-latest"
+        );
         assert_eq!(model_choice_label(Some("smart"), "smart"), "smart");
-        assert_eq!(model_choice_label(Some("Mistral Large"), "mistral/mistral-large-latest"), "Mistral Large · mistral/mistral-large-latest");
+        assert_eq!(
+            model_choice_label(Some("Mistral Large"), "mistral/mistral-large-latest"),
+            "Mistral Large · mistral/mistral-large-latest"
+        );
         assert_eq!(model_choice_label(None, "x/y"), "x/y");
         assert_eq!(model_choice_label(Some("y"), "x/zy"), "y · x/zy");
     }

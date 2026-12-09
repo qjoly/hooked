@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -114,6 +115,7 @@ import dev.qjoly.hooked.ui.kit.Variant
 import dev.qjoly.hooked.ui.kit.k
 import dev.qjoly.hooked.ui.kit.rememberKit
 import kotlinx.serialization.json.JsonElement
+import dev.qjoly.hooked.Auth
 import dev.qjoly.hooked.ServerConfig
 import dev.qjoly.hooked.data.Gauge
 import dev.qjoly.hooked.data.PermissionMode
@@ -121,16 +123,27 @@ import dev.qjoly.hooked.data.SessionState
 import dev.qjoly.hooked.state.AppModel
 import kotlinx.coroutines.launch
 
-/** Host, port and HTTPS, tested before they are saved. */
+/** Host, port, HTTPS and the device token, tested before they are saved; or a pairing link. */
 @Composable
 internal fun ServerForm(app: AppModel, onSaved: () -> Unit = {}) {
     val saved = app.config
     var host by rememberSaveable { mutableStateOf(saved?.host.orEmpty()) }
     var port by rememberSaveable { mutableStateOf((saved?.port ?: ServerConfig.DEFAULT_PORT).toString()) }
     var https by rememberSaveable { mutableStateOf(saved?.https ?: false) }
+    var token by remember { mutableStateOf(Auth.token.orEmpty()) }
+    var link by rememberSaveable { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    fun attempt(block: suspend () -> String?) {
+        testing = true
+        error = null
+        scope.launch {
+            error = block()
+            testing = false
+            if (error == null) onSaved()
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(
             host, { host = it }, label = { Text("Host") }, placeholder = { Text("192.168.1.20 or my-mac.tailnet.ts.net") },
@@ -144,23 +157,37 @@ internal fun ServerForm(app: AppModel, onSaved: () -> Unit = {}) {
             Text("HTTPS", color = hooked.ink)
             Switch(https, { https = it })
         }
+        // Only for a hooked with access control on: from its Settings → Access.
+        OutlinedTextField(
+            token, { token = it.trim() }, label = { Text("Device token (optional)") }, placeholder = { Text("hkd_…") },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth(),
+        )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
                 {
                     val cfg = ServerConfig(ServerConfig.cleanHost(host), port.toIntOrNull()?.takeIf { it in 1..65535 } ?: ServerConfig.DEFAULT_PORT, https)
-                    testing = true
-                    error = null
-                    scope.launch {
-                        error = app.pair(cfg)
-                        testing = false
-                        if (error == null) onSaved()
-                    }
+                    attempt { app.pair(cfg, token) }
                 },
                 enabled = host.isNotBlank() && !testing,
             ) { Text("Test & save") }
             if (testing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
         }
-        (error ?: app.message)?.let { Text(it, color = decisionStyle().ink, fontSize = 13.sp) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                link, { link = it }, label = { Text("Pairing link") }, placeholder = { Text("hooked://connect?host=…&code=…") },
+                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                {
+                    val parsed = ServerConfig.parseLink(link)
+                    if (parsed == null) error = "Expected a link such as hooked://connect?host=…&port=4123&code=…"
+                    else attempt { app.pairLink(parsed).also { if (it == null) link = "" } }
+                },
+                enabled = link.isNotBlank() && !testing,
+            ) { Text("Use link") }
+        }
+        (error ?: app.authError ?: app.message)?.let { Text(it, color = decisionStyle().ink, fontSize = 13.sp) }
     }
 }
 
@@ -176,7 +203,8 @@ internal fun ConnectScreen(app: AppModel) {
                 HorizontalDivider(color = hooked.line)
                 Text(
                     "hooked has to listen on the network (HOST=0.0.0.0), or be reachable through WireGuard or Tailscale. " +
-                        "A pairing link fills this in: hooked://connect?host=…&port=4123",
+                        "A pairing link fills this in: hooked://connect?host=…&port=4123, with &code=… (a one-time code from that " +
+                        "hooked's Settings → Access) or &token=… when it has access control on.",
                     fontSize = 13.sp, color = hooked.muted,
                 )
             }

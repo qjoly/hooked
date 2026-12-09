@@ -11,6 +11,8 @@
  *
  *   HOOKED_MCP_URL  → URL de base de l'API (défaut http://localhost:<HOOKED_PORT|4123>)
  *   HOOKED_PORT     → port de hooked (défaut 4123), utilisé si HOOKED_MCP_URL absent
+ *   HOOKED_TOKEN    → bearer token sent with every request (cf. mcp/http.cjs), needed once
+ *                     hooked's auth is on
  */
 'use strict';
 

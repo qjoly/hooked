@@ -115,3 +115,8 @@ export function isQuotaExhausted(bucket) {
 export function defaultModelForQuota(model, fableBucket) {
   return isFableModel(model) && isQuotaExhausted(fableBucket) ? QUOTA_FALLBACK_MODEL : model;
 }
+
+// The effort a Claude launch falls back to when nothing chose one (no hooked default, no
+// `effortLevel` in ~/.claude/settings.json, no session record): the same level the CLI picks on its
+// own for Opus, so a session launched from hooked runs like one opened in a terminal.
+export const DEFAULT_EFFORT = 'medium';

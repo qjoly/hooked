@@ -44,7 +44,9 @@ pub fn to_data(v: &Value) -> Data {
     match v {
         Value::Null => Data::Nil,
         Value::Bool(b) => Data::Bool(*b),
-        Value::Number(n) => n.as_i64().map_or_else(|| Data::Number(n.as_f64().unwrap_or(0.0)), Data::Integer),
+        Value::Number(n) => n
+            .as_i64()
+            .map_or_else(|| Data::Number(n.as_f64().unwrap_or(0.0)), Data::Integer),
         Value::String(s) => Data::String(s.clone()),
         Value::Array(a) => Data::List(a.iter().map(to_data).collect()),
         Value::Object(m) => Data::Map(m.iter().map(|(k, v)| (k.clone(), to_data(v))).collect()),
@@ -52,7 +54,9 @@ pub fn to_data(v: &Value) -> Data {
 }
 
 fn parse_actions(d: &Data) -> Vec<Action> {
-    let Data::List(items) = d else { return Vec::new() };
+    let Data::List(items) = d else {
+        return Vec::new();
+    };
     items
         .iter()
         .filter_map(|a| {
@@ -86,7 +90,10 @@ pub fn panel_from_dir(dir: &str) -> Value {
     for e in std::fs::read_dir(path).into_iter().flatten().flatten() {
         let p = e.path();
         if p.extension().is_some_and(|x| x == "luau")
-            && let (Some(name), Ok(src)) = (p.file_name().and_then(|n| n.to_str()), std::fs::read_to_string(&p))
+            && let (Some(name), Ok(src)) = (
+                p.file_name().and_then(|n| n.to_str()),
+                std::fs::read_to_string(&p),
+            )
         {
             files.insert(name.to_string(), json!(src));
         }
@@ -155,7 +162,8 @@ impl PanelWin {
                 lua.set_named_registry_value(MODULE_KEY, &m)?;
                 host.register_module("@hooked", m)
             });
-        let script = Script::with_options(&format!("panel-{id}"), sources(&panel["files"]), options);
+        let script =
+            Script::with_options(&format!("panel-{id}"), sources(&panel["files"]), options);
         PanelWin {
             title: panel["title"].as_str().unwrap_or(&id).to_string(),
             session: panel["session"].as_str().map(str::to_string),
@@ -176,7 +184,8 @@ impl PanelWin {
     }
 
     pub fn same(&self, panel: &Value) -> bool {
-        panel["id"].as_str() == Some(&self.id) && panel["session"].as_str() == self.session.as_deref()
+        panel["id"].as_str() == Some(&self.id)
+            && panel["session"].as_str() == self.session.as_deref()
     }
 
     /// A later show_panel call for this panel: new source reloads the VM (keeping
@@ -236,7 +245,11 @@ impl PanelWin {
         let list = self
             .script
             .module()
-            .and_then(|m| m.raw_get::<Option<rune_luau::mlua::Function>>("actions").ok().flatten())
+            .and_then(|m| {
+                m.raw_get::<Option<rune_luau::mlua::Function>>("actions")
+                    .ok()
+                    .flatten()
+            })
             .and_then(|f| self.script.eval_fn::<Data>(&f, ()).ok())
             .map(|d| parse_actions(&d))
             .unwrap_or_default();
@@ -326,9 +339,10 @@ impl Hooked {
             move || api::post_any("/api/panel", body),
             |s, r, _| {
                 let status = match r {
-                    Ok(v) if v.get("error").is_some() => {
-                        (format!("Not sent: {}", v["error"].as_str().unwrap_or("")), true)
-                    }
+                    Ok(v) if v.get("error").is_some() => (
+                        format!("Not sent: {}", v["error"].as_str().unwrap_or("")),
+                        true,
+                    ),
                     Ok(_) => ("Sent to the session".to_string(), false),
                     Err(e) => (format!("Not sent: {e}"), true),
                 };
@@ -377,13 +391,25 @@ mod tests {
             true,
         );
         assert!(w.script.error().is_none(), "{:?}", w.script.error());
-        assert_eq!(w.actions()[0], Action { label: "Pick".into(), send: json!({"picked": 1}) });
+        assert_eq!(
+            w.actions()[0],
+            Action {
+                label: "Pick".into(),
+                send: json!({"picked": 1})
+            }
+        );
         w.update(&json!({"id": "t", "rev": 2, "sourceRev": 1, "state": {"n": 7}}));
         w.script.poll(1.0, &mut Tx::default());
         assert_eq!(w.script.query("count", []).unwrap(), Data::Integer(7));
         let actions = w.actions();
         assert_eq!(actions[0].send, json!({"picked": 7}));
-        assert_eq!(actions[1], Action { label: "Skip".into(), send: Value::Null });
+        assert_eq!(
+            actions[1],
+            Action {
+                label: "Skip".into(),
+                send: Value::Null
+            }
+        );
         assert_eq!(actions.len(), MAX_ACTIONS);
     }
 
@@ -391,14 +417,20 @@ mod tests {
     fn a_script_cannot_send_by_itself() {
         let src = r#"return { render = function() return nil end, probe = function() return type(require("@hooked").send) end }"#;
         let w = PanelWin::new(&json!({"id": "t", "files": {"init.luau": src}}), true);
-        assert_eq!(w.script.query("probe", []).unwrap(), Data::String("nil".into()));
+        assert_eq!(
+            w.script.query("probe", []).unwrap(),
+            Data::String("nil".into())
+        );
         assert!(w.actions().is_empty());
     }
 
     #[test]
     fn script_errors_are_reported_once_per_version() {
         let broken = "return { render = function( end }";
-        let mut w = PanelWin::new(&json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": broken}}), true);
+        let mut w = PanelWin::new(
+            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": broken}}),
+            true,
+        );
         assert!(w.take_problem().is_some());
         assert!(w.take_problem().is_none());
 
@@ -413,18 +445,28 @@ mod tests {
         w.update(&json!({"id": "t", "rev": 3, "sourceRev": 2, "state": {"n": 1}}));
         assert!(w.take_problem().is_none());
 
-        let mut w = PanelWin::new(&json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": fixed}}), true);
+        let mut w = PanelWin::new(
+            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": fixed}}),
+            true,
+        );
         w.update(&json!({"id": "t", "rev": 2, "sourceRev": 2, "files": {"init.luau": broken}}));
         let first = w.take_problem().unwrap();
         w.update(&json!({"id": "t", "rev": 3, "sourceRev": 3, "files": {"init.luau": broken}}));
-        assert_eq!(w.take_problem(), Some(first), "the same mistake twice is reported twice");
+        assert_eq!(
+            w.take_problem(),
+            Some(first),
+            "the same mistake twice is reported twice"
+        );
         assert!(w.take_problem().is_none());
     }
 
     #[test]
     fn a_minimized_panel_flags_updates_until_expanded() {
         let src = "return { render = function() return nil end }";
-        let mut w = PanelWin::new(&json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": src}}), true);
+        let mut w = PanelWin::new(
+            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": src}}),
+            true,
+        );
         w.update(&json!({"id": "t", "rev": 2, "sourceRev": 1, "state": 1}));
         assert!(!w.unseen);
         w.set_minimized(true);
