@@ -157,9 +157,13 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   posts `{ sessionId }` to `/api/<id>/<post>`; the answer may carry `flash`, `error` or `open`
   (`{ session }` or `{ page, rest }`).
 - **Desktop page** (`desktop.view`): `GET /api/<id>/<view>?path=` returns a view tree that the app
-  renders natively (`desktop/src/extview.rs`). Nodes: `column` (`refresh`), `row`, `section`,
-  `text`, `badge`, `empty`, `list`, `form` (fields `text`, `textarea`, `number`, `bool`, `select`,
-  optional `preview` route), `button`. Actions: `{ post, body, confirm }`, `{ view }`,
+  renders natively (`desktop/src/extview.rs`). Nodes: `column` (`refresh`; `wide` on the root lifts
+  the page's 1000 pt width cap), `row`, `section`, `text`, `badge`, `empty`, `list`, `board`
+  (`columns: [{ key, label, tone }]`, `lanes: [{ key, title, subtitle, badges, action, cards }]`,
+  each card `{ key, column, title, subtitle, text, badges, actions }`: a kanban of equal columns,
+  each listing the lanes that have a card in it, under the lane's title; the title runs `action`
+  when clicked), `form` (fields `text`, `textarea`,
+  `number`, `bool`, `select`, optional `preview` route), `button`. Actions: `{ post, body, confirm }`, `{ view }`,
   `{ open: { session } }`, `{ open: { url } }`. A `post` answers `{ flash, error, errors, view }`
   (`view`: the path to show next). An unknown node renders as a notice.
 
