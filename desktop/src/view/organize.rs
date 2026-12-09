@@ -210,8 +210,11 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
         Some(Picker::Account(a)) => account(s, k, a),
         Some(Picker::Move(w)) => move_modal(s, k, w),
         Some(Picker::Agent {
-            title, messages, ..
-        }) => agent(s, k, title, messages.as_deref()),
+            title,
+            messages,
+            rev,
+            ..
+        }) => agent(s, k, title, messages.as_deref(), rev.is_some()),
         Some(Picker::Fork {
             model,
             effort,
@@ -613,7 +616,14 @@ fn fork(
     modal(k, "fork-modal", "Fork from this message", body)
 }
 
-fn agent(s: &Hooked, k: &Kit, title: &str, messages: Option<&[crate::api::Message]>) -> El {
+/// An agent's own transcript. `live`: the agent runs, the trace follows it and sticks to its end.
+fn agent(
+    s: &Hooked,
+    k: &Kit,
+    title: &str,
+    messages: Option<&[crate::api::Message]>,
+    live: bool,
+) -> El {
     let session = s.selected.clone().unwrap_or_default();
     let mut list = col().w_full().gap(12.0).padding(16.0);
     match messages {
@@ -626,7 +636,11 @@ fn agent(s: &Hooked, k: &Kit, title: &str, messages: Option<&[crate::api::Messag
         }
         Some([]) => {
             list = list.child(
-                text("This agent left no transcript.")
+                text(if live {
+                    "No internal steps yet."
+                } else {
+                    "This agent left no transcript."
+                })
                     .font(k.ty.body)
                     .color(k.c.text_faint),
             )
@@ -661,6 +675,11 @@ fn agent(s: &Hooked, k: &Kit, title: &str, messages: Option<&[crate::api::Messag
                         .grow(1.0)
                         .min_w(0.0),
                 )
+                .children(live.then(|| {
+                    text("LIVE")
+                        .font(k.ty.text_xsmall_medium)
+                        .color(super::state_color(k, "working"))
+                }))
                 .child(
                     Button::new("Close")
                         .variant(ButtonVariant::GhostMuted)
@@ -673,9 +692,7 @@ fn agent(s: &Hooked, k: &Kit, title: &str, messages: Option<&[crate::api::Messag
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
+                .scroll(rune::ScrollSpec { stick_bottom: live })
                 .child(list),
         );
     modal_scrim(k, "agent-modal", 60.0, panel, |s: &mut Hooked| {

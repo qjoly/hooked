@@ -260,17 +260,66 @@ fn workflows(s: &Hooked, d: &Detail, k: &Kit) -> El {
     c
 }
 
+/// The dot of a subagent's status (`status` from the service: running, done, failed, stopped).
+/// An older service sends none: the plain mark then.
+fn agent_state(a: &Value) -> Option<&'static str> {
+    Some(match str_of(a, "status") {
+        "running" => "working",
+        "done" => "ended",
+        "failed" => "attention",
+        "stopped" => "waiting",
+        _ => return None,
+    })
+}
+
+/// What a running agent is doing, on one line: its last tool call, else its last sentence.
+fn agent_activity(a: &Value) -> String {
+    let p = &a["progress"];
+    match p["lastTool"]["name"].as_str() {
+        Some(name) => match p["lastTool"]["detail"].as_str().filter(|d| !d.is_empty()) {
+            Some(d) => format!("{name} · {d}"),
+            None => name.to_string(),
+        },
+        None => p["lastText"].as_str().unwrap_or("").to_string(),
+    }
+}
+
+/// Running agents first, then the order they were launched in.
+fn sorted_agents(list: &[Value]) -> Vec<&Value> {
+    let mut v: Vec<&Value> = list.iter().collect();
+    v.sort_by_key(|a| str_of(a, "status") != "running");
+    v
+}
+
 fn agents(s: &Hooked, d: &Detail, k: &Kit) -> El {
     let cost: f64 = d.subagents.iter().map(|a| num_of(a, "cost")).sum();
+    let running = d
+        .subagents
+        .iter()
+        .filter(|a| str_of(a, "status") == "running")
+        .count();
+    let count = if running > 0 {
+        format!("{running} running")
+    } else {
+        d.subagents.len().to_string()
+    };
     let (mut c, open) = card(
         s,
         k,
         "dock-agents",
         &icons::BOT,
         "Agents",
-        format!("{} · {}", d.subagents.len(), fmt::cost(Some(cost))),
+        if cost > 0.0 {
+            format!("{count} · {}", fmt::cost(Some(cost)))
+        } else {
+            count
+        },
     );
-    for a in d.subagents.iter().take(if open { 100 } else { 3 }) {
+    let now_ms = fmt::now_ms();
+    for a in sorted_agents(&d.subagents)
+        .into_iter()
+        .take(if open { 100 } else { 3 })
+    {
         let id = str_of(a, "id").to_string();
         let kind = Some(str_of(a, "type"))
             .filter(|t| !t.is_empty())
@@ -279,18 +328,68 @@ fn agents(s: &Hooked, d: &Detail, k: &Kit) -> El {
             "" => kind.to_string(),
             dsc => format!("{kind} · {dsc}"),
         };
+        let live = str_of(a, "status") == "running";
+        let activity = if live {
+            agent_activity(a)
+        } else {
+            String::new()
+        };
+        let mark = |k: &Kit| match agent_state(a) {
+            Some(st) => row().w(12.0).center().child(dot(k, st, 7.0)),
+            None => row().child(glyph(&icons::BOT, 12.0, k.c.icon_faint)),
+        };
         if !open {
-            c = c.child(item(k, &icons::BOT, k.c.icon_faint, label, false));
+            let line = if activity.is_empty() {
+                label
+            } else {
+                format!("{label} — {activity}")
+            };
+            c = c.child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .center_y()
+                    .child(mark(k))
+                    .child(
+                        text(line)
+                            .font(k.ty.text_small)
+                            .color(if live { k.c.text_base } else { k.c.text_muted })
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            );
             continue;
         }
         let expanded = s.dock_agent.as_deref() == Some(id.as_str());
-        let meta = format!(
-            "{} · {} tokens · {:.0}s · {}",
-            fmt::short_model(str_of(a, "model")),
-            num_of(a, "totalTokens") as u64,
-            num_of(a, "durationMs") / 1000.0,
-            fmt::cost(Some(num_of(a, "cost")))
-        );
+        let model = fmt::short_model(str_of(a, "model"));
+        let meta = if live {
+            let n = a["progress"]["toolUses"].as_u64().unwrap_or(0);
+            let mut parts = vec![model, format!("{n} tool{}", if n == 1 { "" } else { "s" })];
+            if let Some(at) = a["progress"]["updatedAt"].as_str() {
+                parts.push(fmt::ago_short(Some(at), now_ms));
+            }
+            parts.retain(|p| !p.is_empty());
+            parts.join(" · ")
+        } else {
+            let mut parts = vec![model];
+            if a["totalTokens"].is_number() {
+                parts.push(format!("{} tokens", num_of(a, "totalTokens") as u64));
+            }
+            if a["durationMs"].is_number() {
+                parts.push(format!("{:.0}s", num_of(a, "durationMs") / 1000.0));
+            }
+            if a["cost"].is_number() {
+                parts.push(fmt::cost(Some(num_of(a, "cost"))));
+            }
+            parts.retain(|p| !p.is_empty());
+            parts.join(" · ")
+        };
+        let meta = if a["background"].as_bool() == Some(true) {
+            format!("bg · {meta}")
+        } else {
+            meta
+        };
         let toggle = id.clone();
         let mut b = col()
             .key(format!("agent-{id}"))
@@ -307,12 +406,27 @@ fn agents(s: &Hooked, d: &Detail, k: &Kit) -> El {
                         .gap(2.0)
                         .cursor(Cursor::Pointer)
                         .child(
-                            text(label.clone())
-                                .font(k.ty.text_small_medium)
-                                .color(k.c.text_base)
-                                .wrap(),
+                            row()
+                                .w_full()
+                                .gap(6.0)
+                                .center_y()
+                                .child(mark(k))
+                                .child(
+                                    text(label.clone())
+                                        .font(k.ty.text_small_medium)
+                                        .color(k.c.text_base)
+                                        .wrap()
+                                        .grow(1.0)
+                                        .min_w(0.0),
+                                ),
                         )
-                        .child(text(meta).font(k.ty.text_xsmall).color(k.c.text_faint)),
+                        .child(text(meta).font(k.ty.text_xsmall).color(k.c.text_faint))
+                        .children((!activity.is_empty()).then(|| {
+                            text(activity.clone())
+                                .font(k.ty.mono)
+                                .color(k.c.text_muted)
+                                .truncate()
+                        })),
                 )
                 .on_press(move |s: &mut Hooked| {
                     s.dock_agent = if s.dock_agent.as_deref() == Some(toggle.as_str()) {
@@ -332,7 +446,12 @@ fn agents(s: &Hooked, d: &Detail, k: &Kit) -> El {
                         .wrap(),
                 )
                 .child(section_title(k, "REPORT"))
-                .child(super::md(str_of(a, "result").to_string()).build(k));
+                .child(match str_of(a, "result") {
+                    "" if live => text("Still working…")
+                        .font(k.ty.text_small)
+                        .color(k.c.text_faint),
+                    r => super::md(r.to_string()).build(k),
+                });
             if let Some(agent) = a["agentId"].as_str().map(str::to_string) {
                 let title = label.clone();
                 b = b.child(
@@ -340,7 +459,11 @@ fn agents(s: &Hooked, d: &Detail, k: &Kit) -> El {
                         .icon(&icons::CONVERSE)
                         .variant(ButtonVariant::Outline)
                         .control_size(ControlSize::Small)
-                        .help("Everything this agent did, message by message")
+                        .help(if live {
+                            "What this agent is doing, followed live"
+                        } else {
+                            "Everything this agent did, message by message"
+                        })
                         .on_press(move |s: &mut Hooked| s.open_agent(agent.clone(), title.clone()))
                         .build(k),
                 );
@@ -1075,4 +1198,28 @@ fn gh_full(s: &Hooked, d: &Detail, k: &Kit, open: &str, actions: El) -> El {
             ))
             .child(actions),
     )
+}
+
+#[cfg(test)]
+mod agent_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_running_agent_says_what_it_does_and_comes_first() {
+        let list = vec![
+            json!({"id": "a", "status": "done"}),
+            json!({"id": "b", "status": "running", "progress": {"lastTool": {"name": "Bash", "detail": "npm test"}}}),
+            json!({"id": "c", "status": "running", "progress": {"lastText": "Reading the code"}}),
+            json!({"id": "d"}),
+        ];
+        let ids: Vec<&str> = sorted_agents(&list).iter().map(|a| str_of(a, "id")).collect();
+        assert_eq!(ids, ["b", "c", "a", "d"]);
+        assert_eq!(agent_activity(&list[1]), "Bash · npm test");
+        assert_eq!(agent_activity(&list[2]), "Reading the code");
+        assert_eq!(agent_activity(&list[0]), "");
+        assert_eq!(agent_state(&list[0]), Some("ended"));
+        assert_eq!(agent_state(&list[3]), None);
+        assert_eq!(agent_state(&json!({"status": "stopped"})), Some("waiting"));
+    }
 }

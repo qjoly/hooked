@@ -1061,6 +1061,8 @@ impl Hooked {
             s.picker = Some(crate::organize::Picker::Agent {
                 title: "Agent transcript".into(),
                 messages: Some(messages),
+                agent,
+                rev: None,
             });
         }
         if let Some(i) = args.iter().position(|a| a == "--image") {
@@ -2062,6 +2064,7 @@ impl Hooked {
         }
         self.want_media(&d, false);
         self.detail = Some(d);
+        self.follow_agent();
         if had_question != now_question {
             self.reset_question();
         }
