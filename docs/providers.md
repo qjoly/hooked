@@ -301,6 +301,7 @@ feature (an empty list, a hidden control).
 | `validateModel(m, { profile })`, `validateEffort(e, { profile })` | `null`, or an error message (`profile`: the session's connection profile) |
 | `storeKey(provider)` | providers sharing a key are scanned once and attributed by model |
 | `scan(provider)` | session summaries (shape of `blankSummary` in `server/transcript.js`) |
+| `find(provider, id)` | optional: the summary `scan` would list for `id`, or null, without scanning the whole store (`findSessionAny`, the lookup of every `/api/session/*` route). It must be exact and never cache what a change in the store would invalidate; without it, or when it throws, the store is scanned |
 | `modelRef(s)` | the `provider/id` a session is attributed by |
 | `conversation(s)`, `messageText(s, uuid, agentId)` | messages in the dashboard shape; the full text of one (of a sub-agent's when `agentId` is given) |
 | `trace(s)`, `toolDetail(s, id)` | Trace lens |
