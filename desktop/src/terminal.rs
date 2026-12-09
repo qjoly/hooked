@@ -17,6 +17,26 @@ use rune::AppHandle;
 pub const COLS: u16 = 120;
 pub const ROWS: u16 = 28;
 
+/// The hub machine each shell runs on (`node`), by terminal id: a terminal id names no session, so
+/// its stream, input, resize and kill go to that machine through `/n/<node>` (`hub::on_machine`).
+/// A shell of this machine has no entry.
+static TERM_NODE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn note_machine(id: &str, node: Option<&str>) {
+    let mut m = TERM_NODE.lock().unwrap_or_else(|e| e.into_inner());
+    match node {
+        Some(n) => m.insert(id.to_string(), n.to_string()),
+        None => m.remove(id),
+    };
+}
+
+/// `path` on the machine terminal `id` runs on.
+fn on_machine(id: &str, path: &str) -> String {
+    let m = TERM_NODE.lock().unwrap_or_else(|e| e.into_inner());
+    crate::hub::on_machine(m.get(id).map(String::as_str), path)
+}
+
 pub struct Term {
     pub id: String,
     pub vt: Vt,
@@ -130,7 +150,7 @@ fn follow(id: String, alive: Arc<AtomicBool>, h: Option<AppHandle<Hooked>>, repl
         return;
     };
     crate::app::spawn_named("hooked-term-stream", move || {
-        let path = format!("/api/terminal/stream?id={}", urlencode(&id));
+        let path = on_machine(&id, &format!("/api/terminal/stream?id={}", urlencode(&id)));
         let mut first_connection = true;
         while alive.load(Ordering::SeqCst) {
             // Whether the next frame is a replay: the programs that asked questions in it are long
@@ -225,7 +245,10 @@ fn post_input(id: String, bytes: &[u8]) {
     BLINK_RESET.with(|c| c.set(crate::fmt::now_ms()));
     let data = String::from_utf8_lossy(bytes).into_owned();
     crate::app::spawn_named("hooked-term-input", move || {
-        let _ = api::post("/api/terminal/input", json!({ "id": id, "data": data }));
+        let _ = api::post(
+            &on_machine(&id, "/api/terminal/input"),
+            json!({ "id": id, "data": data }),
+        );
     });
 }
 
@@ -344,14 +367,20 @@ impl Hooked {
         let Some(sid) = self.selected.clone() else {
             return;
         };
+        let node = self.session(&sid).and_then(|x| x.node.clone());
         self.spawn(
             move || api::get(&format!("/api/terminal?sessionId={}", urlencode(&sid))),
-            |s, r, _| {
+            move |s, r, _| {
                 let (size, cell) = (s.term.size.unwrap_or((COLS, ROWS)), s.term_cell());
                 let list: Vec<Value> = r
                     .ok()
                     .and_then(|v| v["terminals"].as_array().cloned())
                     .unwrap_or_default();
+                for t in &list {
+                    if let Some(id) = t["id"].as_str() {
+                        note_machine(id, node.as_deref());
+                    }
+                }
                 s.term.terms = list
                     .iter()
                     .filter(|t| t["inline"].as_bool() != Some(true))
@@ -380,6 +409,7 @@ impl Hooked {
         let (Some(cwd), id) = (d.session.project.clone(), d.session.id.clone()) else {
             return;
         };
+        let node = d.session.node.clone();
         if self.term.busy {
             return;
         }
@@ -402,7 +432,11 @@ impl Hooked {
             },
             move |s, r, _| {
                 s.term.busy = false;
-                match r.map(|v| v["id"].as_str().map(str::to_string)) {
+                let r = r.map(|v| v["id"].as_str().map(str::to_string));
+                if let Ok(Some(id)) = &r {
+                    note_machine(id, node.as_deref());
+                }
+                match r {
                     Ok(Some(id)) => match attach(s.handle.clone(), id, false, size, cell, false) {
                         Some(t) => {
                             s.term.terms.push(t);
@@ -481,7 +515,7 @@ impl Hooked {
         let id = t.id.clone();
         drop(t);
         self.spawn(
-            move || api::post("/api/terminal/kill", json!({ "id": id })),
+            move || api::post(&on_machine(&id, "/api/terminal/kill"), json!({ "id": id })),
             |_, _, _| {},
         );
     }
@@ -515,7 +549,7 @@ impl Hooked {
             self.spawn(
                 move || {
                     api::post(
-                        "/api/terminal/resize",
+                        &on_machine(&id, "/api/terminal/resize"),
                         json!({ "id": id, "cols": cols, "rows": rows }),
                     )
                 },
@@ -1067,6 +1101,7 @@ impl Hooked {
         }
         self.ptys.checking = true;
         let sid = key.0;
+        let node = self.session(&sid).and_then(|x| x.node.clone());
         self.spawn(
             move || api::get(&format!("/api/terminal?sessionId={}", urlencode(&sid))),
             move |s, r, _| {
@@ -1076,6 +1111,11 @@ impl Hooked {
                     return;
                 };
                 let list = v["terminals"].as_array().cloned().unwrap_or_default();
+                for t in &list {
+                    if let Some(id) = t["id"].as_str() {
+                        note_machine(id, node.as_deref());
+                    }
+                }
                 let cell = s.term_cell();
                 for id in wanted {
                     let live = list.iter().any(|t| {
@@ -1291,7 +1331,7 @@ impl Hooked {
         self.spawn(
             move || {
                 api::post(
-                    "/api/terminal/resize",
+                    &on_machine(&id, "/api/terminal/resize"),
                     json!({ "id": id, "cols": cols, "rows": PTY_ROWS }),
                 )
             },
@@ -1303,7 +1343,7 @@ impl Hooked {
         self.ptys.terms.retain(|t| t.id != id);
         self.ptys.dead.insert(id.clone());
         self.spawn(
-            move || api::post("/api/terminal/kill", json!({ "id": id })),
+            move || api::post(&on_machine(&id, "/api/terminal/kill"), json!({ "id": id })),
             |_, _, _| {},
         );
     }
@@ -1311,6 +1351,17 @@ impl Hooked {
 
 #[cfg(test)]
 mod pty_tests {
+
+    #[test]
+    fn a_shell_of_another_machine_is_reached_through_it() {
+        note_machine("t-remote", Some("mini"));
+        note_machine("t-local", None);
+        assert_eq!(on_machine("t-remote", "/api/terminal/input"), "/n/mini/api/terminal/input");
+        assert_eq!(on_machine("t-local", "/api/terminal/input"), "/api/terminal/input");
+        note_machine("t-remote", None);
+        assert_eq!(on_machine("t-remote", "/api/terminal/kill"), "/api/terminal/kill");
+    }
+
     use super::*;
 
     #[test]
