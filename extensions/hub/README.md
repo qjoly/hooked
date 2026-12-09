@@ -205,7 +205,7 @@ see `guardDecision` in `server/auth.js`. The one exception is the cross-node gra
 - adapter-node's `BODY_SIZE_LIMIT` (21 MB with `npm start`) caps one streamed response POST: an SSE
   stream relayed for a very long time ends there, and the hub's consumer reconnects it.
 
-## Aggregation, routing and the web UI
+## Aggregation, routing and the app
 
 - `server/aggregate.js`: one session source per node of `nodes.js` (`listNodes`, `transportFor`,
   `onNodesChange`). Its `/api/sessions` is cached (fetched on connect, after each tick of its
@@ -235,15 +235,19 @@ see `guardDecision` in `server/auth.js`. The one exception is the cross-node gra
   always; writes once `multiMachineDrive` is on, never `open-editor` / `open-ghostty` /
   `pick-folder` (they open something on that machine). `auth/*`, `hub/*` and `node/*` are refused,
   except `GET node/info`. Guarded like `/api`.
-- Web UI: remote sessions wear a machine badge (sidebar, Deck, session header). With
-  `multiMachineDrive` off they hide their write controls (`src/lib/remote.js`: `canDrive`); with it
-  on they are driven like local ones, except "Open in editor / Ghostty" (hidden). Calls that name no
-  session take the machine through `apiBase(node)` (`src/lib/api.js`), handed down from the session
-  view by `src/lib/machineContext.js` (terminals, images). The New session page shows a machine
-  selector (Local + online machines) once the hub has a machine; another machine's projects come
-  from its sessions in the merged list, its pickers from `/n/<node>/api/…`, and the launch is
-  `POST /n/<node>/api/launch` (the machine needs `allow.launch`). The top bar shows a machines
-  indicator once a node is declared.
+- The app (desktop, and the web dashboard, its wasm build): remote sessions wear a machine badge
+  (sidebar, Deck, session header; `desktop/src/hub.rs`). With `multiMachineDrive` off their write
+  controls answer "read-only"; with it on they are driven like local ones, except "Open in editor /
+  Ghostty". Calls that name no session take the machine through `/n/<node>` (`hub::on_machine`):
+  the New session view's machine picker (Local + online machines, once the hub has one; another
+  machine's projects come from its sessions in the merged list, its pickers from
+  `/n/<node>/api/…`, the launch is `POST /n/<node>/api/launch`, which needs `allow.launch`), and the
+  MCP lens of a remote session (read-only).
+- The Machines page is a declarative view (`desktop.view`, `lib/view.js`, the `view` route of
+  `api.js`): machines with their state and session count, Add a machine (a one-time code and its
+  `mise run hub-join` command, kept in memory until closed, cancelled, used or expired, and shown
+  to the owner alone), pending codes, revoke, the cross-node grant and the journal (driving on), and
+  the Workspaces tab with Che on. Every control is the owner's; anyone else sees the list.
 
 ## Agent tools across machines (V2, `multiMachineDrive`)
 

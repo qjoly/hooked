@@ -200,6 +200,11 @@ pub fn icon_named(name: &str) -> &'static Icon {
         "memory" | "brain" => &icons::BRAIN,
         "git-branch" => &icons::GIT_BRANCH,
         "trash" => &icons::TRASH,
+        "monitor" | "machine" => &icons::MONITOR,
+        "copy" => &icons::COPY,
+        "settings" | "gear" => &icons::GEAR,
+        "refresh" => &icons::REFRESH,
+        "lock" => &icons::LOCK,
         _ => &icons::PLUG,
     }
 }

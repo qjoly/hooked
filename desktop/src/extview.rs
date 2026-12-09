@@ -41,6 +41,8 @@ pub enum Action {
     View(String),
     OpenSession(String),
     OpenUrl(String),
+    /// `{ copy: text }`: puts the text on the clipboard (a pairing command, a code).
+    Copy(String),
     Invalid,
 }
 
@@ -57,6 +59,9 @@ impl Action {
         }
         if let Some(path) = owned("view") {
             return Action::View(path);
+        }
+        if let Some(text) = owned("copy") {
+            return Action::Copy(text);
         }
         match (a["open"]["session"].as_str(), a["open"]["url"].as_str()) {
             (Some(id), _) => Action::OpenSession(id.to_string()),
@@ -331,6 +336,10 @@ impl Hooked {
             Action::View(path) => self.ext_open(id, &path),
             Action::OpenSession(sid) => self.open_session(&sid),
             Action::OpenUrl(url) => crate::app::open_link(self, &url, tx),
+            Action::Copy(text) => {
+                tx.copy(&text);
+                self.flash("Copied", false);
+            }
             Action::Invalid => self.flash("✗ This action needs a newer hooked desktop app", true),
             Action::Post { ref confirm, .. } if confirm.is_some() && !confirmed => {
                 let msg = confirm.clone().unwrap_or_default();
@@ -863,6 +872,10 @@ mod tests {
         assert_eq!(
             Action::from(&tree["children"][3]["children"][2]["action"]),
             Action::OpenUrl("https://example.com".into())
+        );
+        assert_eq!(
+            Action::from(&json!({ "copy": "mise run hub-join" })),
+            Action::Copy("mise run hub-join".into())
         );
         assert!(parse_view(json!({ "children": [] })).is_err());
     }

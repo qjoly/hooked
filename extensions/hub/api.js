@@ -11,6 +11,8 @@
  *   journal               GET the last cross-machine calls (owner, multiMachineDrive)
  *   che/workspaces        GET, POST a workspace, DELETE ?id= (featureFlags.cheWorkspaces)
  *   che/config            GET, POST the Che configuration (owner)
+ *   view                  the Machines page as a declarative view for the app (lib/view.js):
+ *                         GET ?path=, POST { op, id, form } from its buttons
  */
 import { listNodes } from './server/hub.js';
 import { tunnelRoutes, addNode, revokeNode, validNodeId, transportFor, crossNodeGranted, setCrossNode } from './server/nodes.js';
@@ -19,8 +21,18 @@ import { recordCall, listJournal } from './server/journal.js';
 import { createCode, listCodes, cancelCode, enroll } from './server/enroll.js';
 import { controller, effectiveConfig } from './server/che/index.js';
 import { saveConfig } from './server/che/config.js';
+import { machinesView, addView, journalView, workspacesView, newWorkspaceView, cheConfigView, CHE_NUMBER_KEYS } from './lib/view.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
+// Codes the owner just created, kept so the page can show them until closed (the registry only keeps
+// their hash): the browser used to hold them, the app's view is rebuilt from the server on every
+// refresh. Dropped once closed, cancelled, used or expired; never shown to anyone but the owner.
+const FRESH = (globalThis[Symbol.for('hooked.hub.freshCodes')] ??= new Map());
+// The aggregator's per-machine session counts (server/index.js pins it there).
+const sessionCounts = () => {
+  const snap = globalThis[Symbol.for('hooked.hub.lifecycle')]?.aggregator?.snapshot?.() || {};
+  return Object.fromEntries(Object.entries(snap).map(([id, e]) => [id, e.count || 0]));
+};
 const nodeBearer = (request) => /^Bearer\s+hkn_/i.test(request.headers.get('authorization') || '');
 
 export default (ctx) => {
@@ -78,7 +90,98 @@ export default (ctx) => {
     },
   };
 
+  // ─── the declarative view (lib/view.js) ───────────────────────────────────────────────────
+  function freshCodes() {
+    const pending = new Set(listCodes().map((c) => c.id));
+    for (const [id, f] of FRESH) if (!pending.has(id) || Date.parse(f.expiresAt) <= Date.now()) FRESH.delete(id);
+    return [...FRESH.values()];
+  }
+
+  function view(request, path) {
+    const owner = ctx.isOwner(request);
+    const [page, sub] = String(path || '').split('/');
+    if (page === 'workspaces' && cheOn()) {
+      const { problem, ...cfg } = effectiveConfig();
+      const config = { ...cfg, problem };
+      if (sub === 'new' && !problem) return newWorkspaceView(config);
+      if (sub === 'config' && owner) return cheConfigView(effectiveConfig());
+      return workspacesView({ workspaces: controller().list(), config, canConfigure: owner });
+    }
+    if (page === 'add' && owner) return addView();
+    if (page === 'journal' && owner && drive()) return journalView(listJournal(100));
+    const nodes = listNodes();
+    return machinesView({
+      nodes: drive() ? nodes.map((n) => ({ ...n, crossNode: crossNodeGranted(n.id) })) : nodes,
+      counts: sessionCounts(),
+      owner,
+      codes: owner ? listCodes() : [],
+      fresh: owner ? freshCodes() : [],
+      drive: drive(),
+      che: cheOn(),
+      journalCount: owner && drive() ? listJournal(100).length : null,
+    });
+  }
+
+  async function viewAction(request, { op, id, on, form } = {}) {
+    const owner = ctx.isOwner(request);
+    const ownerOnly = ['create-code', 'cancel-code', 'dismiss', 'revoke', 'cross-node', 'che-config'];
+    if (ownerOnly.includes(op) && !owner) return { error: 'Managing machines needs the signed-in owner (or, with auth off, a request from this machine)' };
+    const f = form || {};
+    switch (op) {
+      case 'create-code': {
+        try {
+          const c = createCode({ label: f.label });
+          FRESH.set(c.id, { id: c.id, code: c.code, label: c.label, expiresAt: c.expiresAt, hubUrl: ctx.publicOrigin(request) });
+          return { view: '' };
+        } catch (e) {
+          return { error: e.message || String(e) };
+        }
+      }
+      case 'dismiss': FRESH.delete(id); return { view: '' };
+      case 'cancel-code': FRESH.delete(id); cancelCode(id); return { flash: 'Code cancelled' };
+      case 'revoke': return revokeNode(id) ? { flash: 'Machine revoked' } : { error: 'no such machine' };
+      case 'cross-node': {
+        if (!drive()) return { error: 'remote driving is off (Settings → Feature flags → multiMachineDrive)' };
+        return setCrossNode(id, on === true) ? { flash: on ? 'Cross-node granted' : 'Cross-node withdrawn' } : { error: 'no such tunnel machine' };
+      }
+      case 'ws-create': {
+        if (!cheOn()) return { error: 'Che workspaces are off' };
+        const errors = {};
+        if (!String(f.repo || '').trim()) errors.repo = 'A repository is needed';
+        if (!String(f.prompt || '').trim()) errors.prompt = 'A prompt is needed';
+        if (Object.keys(errors).length) return { errors };
+        const r = await controller().create({ repo: f.repo, branch: f.branch, devfile: f.devfile, prompt: f.prompt, mode: f.mode || undefined });
+        return r.error ? { error: r.error } : { flash: 'Workspace created', view: 'workspaces' };
+      }
+      case 'ws-delete': {
+        if (!cheOn()) return { error: 'Che workspaces are off' };
+        return (await controller().remove(id)) ? { flash: 'Workspace deleted' } : { error: 'no such workspace' };
+      }
+      case 'che-config': {
+        if (!cheOn()) return { error: 'Che workspaces are off' };
+        const pinned = new Set(effectiveConfig().pinned || []);
+        const patch = {};
+        for (const [k, v] of Object.entries(f)) {
+          if (pinned.has(k)) continue;
+          const t = typeof v === 'string' ? v.trim() : v;
+          patch[k] = CHE_NUMBER_KEYS.includes(k) && t !== '' && t != null ? Number(t) : t;
+        }
+        const r = saveConfig(patch);
+        if (r.error) return { error: r.error };
+        controller().tick().catch(() => {});
+        return { flash: 'Saved', view: 'workspaces' };
+      }
+      default: return { error: `unknown action ${op}` };
+    }
+  }
+
   return {
+    view: {
+      GET: (request) => json(view(request, new URL(request.url).searchParams.get('path')), { headers: NO_STORE }),
+      async POST(request) {
+        return json(await viewAction(request, (await readJson(request)) || {}), { headers: NO_STORE });
+      },
+    },
     nodes: { GET: nodesGET, DELETE: nodesDELETE },
     'nodes/cross-node': {
       async POST(request) {
