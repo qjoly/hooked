@@ -1,15 +1,13 @@
 /*
  * Run on a command Claude proposed: the output is shown while the command runs, not only once it
  * has exited. The server hands each chunk to `onOutput` (server/agent.js → runDriverCommand),
- * /api/run-command streams it as NDJSON, and the code block renders the accumulated log as a
- * terminal would (src/lib/format.js → liveLogText).
+ * and /api/run-command streams it as NDJSON.
  *
  * The run itself goes through a registry entry built by hand, as in phantomSession.test.mjs, and a
  * pre-resolved login environment, so no Claude session and no login shell are started.
  */
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import os from 'node:os';
-import { liveLogText } from '../src/lib/format.js';
 
 globalThis[Symbol.for('hooked.agent.loginEnv')] = Promise.resolve({ PATH: process.env.PATH });
 
@@ -111,29 +109,5 @@ describe('POST /api/run-command', () => {
   it('requires a command', async () => {
     session();
     expect((await post({ id: ID, command: '  ' })).status).toBe(400);
-  });
-});
-
-describe('liveLogText', () => {
-  it('leaves plain output untouched', () => {
-    expect(liveLogText('line 1\nline 2\n')).toBe('line 1\nline 2\n');
-  });
-
-  it('treats CRLF as a plain line break', () => {
-    expect(liveLogText('a\r\nb\r\n')).toBe('a\nb\n');
-  });
-
-  it('keeps only the last repaint of a progress line', () => {
-    expect(liveLogText('start\n 10%\r 50%\r100%\ndone\n')).toBe('start\n100%\ndone\n');
-  });
-
-  it('keeps a line whose carriage return has nothing after it yet', () => {
-    // Tools that write `text\r` then repaint: a flush often ends right on the `\r`, and blanking the
-    // line until the next chunk would make it flicker.
-    expect(liveLogText('downloading 40%\r')).toBe('downloading 40%');
-  });
-
-  it('accepts an empty log', () => {
-    expect(liveLogText('')).toBe('');
   });
 });

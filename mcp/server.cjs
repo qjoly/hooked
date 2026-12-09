@@ -24,8 +24,8 @@ const SERVER_INFO = { name: 'hooked', version: '2.0.0' };
 
 // The CLI adds these to the system prompt of every session that loads this server, so every session
 // hooked drives (hookedMcpServer in server/agent.js), whatever the user's `systemPromptAppend`, which
-// goes through `systemPrompt.append` and only when it is set. The language must match
-// CodeBlock.svelte's `runnable`.
+// goes through `systemPrompt.append` and only when it is set. The language must be the one the
+// apps give a Run button to.
 const INSTRUCTIONS =
   'This session is shown in hooked, a web dashboard. There, a fenced code block labelled `bash` gets a ' +
   "Run button: one click runs the whole block in the session's working directory and sends you its " +

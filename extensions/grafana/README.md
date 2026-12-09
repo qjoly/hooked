@@ -1,12 +1,12 @@
 # Grafana views extension
 
 Prometheus / Mimir (PromQL) and Loki (LogQL) queries drawn live in a floating window of the
-dashboard, refreshed on a timer. Three ways in:
+apps, refreshed on a timer. Three ways in:
 
 - **`show_query`** (agent tool): the session asks hooked to open a view. The tool posts to
-  `/api/grafana/show`, which opens the window on every dashboard (`ctx.openWindow`) and sends the
-  native apps their `showQuery` event. Served at its historical place, after `show_audio` /
-  `get_digest` (`after`), so the prompt prefix of sessions does not move.
+  `/api/grafana/show`, which sends the apps the `showQuery` event (and `extensionWindow`, through
+  `ctx.openWindow`). Served at its historical place, after `show_audio` / `get_digest` (`after`), so
+  the prompt prefix of sessions does not move.
 - **View on a tool chip** (`contributes.toolChip`): a `…__grafana_query_prometheus|loki` call (or a
   `show_query` call) of a session, once it has a result. The window first shows the result the
   session got (read back through its engine's `toolCall`, `/api/grafana/result`), then hooked can re-run it.
@@ -22,7 +22,8 @@ Rules and traps:
 - **A refresh re-runs the query with a range of the same length ending now**, so the view slides.
 - **A large result lives in `<session>/tool-results/`**, in two formats depending on the CLI version
   (raw text, or the content blocks as JSON).
-- **Incognito**: a window opened from the server names its session; a dashboard in incognito skips
-  it unless that session is on screen.
-- The desktop and Android apps keep their native windows (`desktop/src/querywin.rs`, hidden when the
-  extension is off) and still read `/api/query-result`, a core forward to `/api/grafana/result`.
+- **Incognito**: a window opened from the server names its session, so a client in incognito can
+  skip it unless that session is on screen.
+- The window and its View buttons are native code of the desktop and Android apps
+  (`desktop/src/querywin.rs`, hidden when the extension is off); `toolChip` and `codeBlock` only
+  declare them. The apps still read `/api/query-result`, a core forward to `/api/grafana/result`.

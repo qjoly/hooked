@@ -1,7 +1,7 @@
 import { promisify } from 'node:util';
 import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
-import { readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startAutoCompactScheduler, applyGitSyncSetting, loadExternalEngines, bootExtensions, extensionsAfterResume, setExtensionsNotifier, startSessionSchedules } from '#lib/server/core.js';
+import { readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startAutoCompactScheduler, applyGitSyncSetting, loadExternalEngines, bootExtensions, extensionsAfterResume, setExtensionsNotifier, startSessionSchedules, webAppResponse } from '#lib/server/core.js';
 import { broadcastEvent } from '#lib/server/live.js';
 import { authMode, authenticate, rememberRequest, guardPath, routedPath, guardDecision, exposureWarning, accessControlOn, isAccessControlPath } from '#server/auth.js';
 import { hasSessionSources, ownerOf, sourceRequest, listSessionSources, localIdsKnown, mergeRemoteSessions, onSourceTick } from '#server/sessionSources.js';
@@ -98,7 +98,6 @@ async function guard(event, path) {
     mode,
     method: event.request.method,
     pathname: guardPath(path),
-    search: event.url.search,
     principal,
     origin: h.get('origin'),
     referer: h.get('referer'),
@@ -106,7 +105,6 @@ async function guard(event, path) {
     forwardedHost: h.get('x-forwarded-host'),
   });
   if (d.allow) return null;
-  if (d.redirect) return new Response(null, { status: 303, headers: { Location: d.redirect } });
   // X-Hooked-Auth tells the dashboard to go to the login page (src/lib/api.js).
   return new Response(JSON.stringify({ ok: false, error: d.error, auth: mode }), {
     status: d.status,
@@ -153,16 +151,20 @@ export async function handle({ event, resolve }) {
   // a percent-encoded `/%61pi/…` must be guarded as the /api/… it reaches.
   const path = routedPath(event.url.pathname);
   if (path === null) return new Response('Bad Request', { status: 400 });
-  // Access control off (feature flag, server/auth.js): its page and API do not exist. Settings are
-  // only read for those paths, so other requests pay nothing.
-  if (isAccessControlPath(path) && !accessControlOn()) {
-    if (!path.startsWith('/api/')) return new Response(null, { status: 303, headers: { Location: '/' } });
+  // A hub's per-machine API (`/n/<node>/api/…`) is routed by SvelteKit like /api/*.
+  const api = guardPath(path).startsWith('/api/');
+  // Access control off (feature flag, server/auth.js): its API does not exist. Settings are only
+  // read for those paths, so other requests pay nothing.
+  if (api && isAccessControlPath(path) && !accessControlOn()) {
     return new Response(JSON.stringify({ ok: false, error: 'access control is off (Settings → Feature flags)' }), {
       status: 404, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
     });
   }
   const denied = await guard(event, path);
   if (denied) return denied;
+  // Every page is the web app (server/webApp.js); SvelteKit only routes the API. The app is public
+  // code: it signs in on its own when the API answers 401 with X-Hooked-Auth.
+  if (!api) return (await webAppResponse(event.request, event.url.pathname)) ?? resolve(event);
   // Before the first routing decision, learn this hooked's own session ids once: a local session must
   // never be routed to a machine announcing the same id (server/sessionSources.js).
   if (hasSessionSources() && !localIdsKnown()) {

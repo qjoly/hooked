@@ -122,7 +122,7 @@ describe('authenticate with proxy auth', () => {
     expect(await auth.authenticate(ev({}), 'login')).toBeNull();
     expect(await auth.authenticate(ev({ 'x-auth-request-access-token': jwt(good(), { key: other.privateKey }) }), 'login')).toBeNull();
     expect(await auth.authenticate(ev({ 'x-auth-request-access-token': 'forged' }), 'login')).toBeNull();
-    expect(auth.guardDecision({ mode: 'login', pathname: '/', principal: null })).toMatchObject({ status: 303, redirect: '/login' });
+    expect(auth.guardDecision({ mode: 'login', pathname: '/api/sessions', principal: null })).toMatchObject({ status: 401 });
   });
 
   it('is ignored in tokens mode, and a bearer token still wins', async () => {

@@ -193,9 +193,9 @@ describe('guardDecision', () => {
     expect(g({ mode: 'tokens', pathname: '/settings' })).toEqual({ allow: true });
   });
 
-  it('login: pages redirect to /login with next, API answers 401', () => {
-    expect(g({ mode: 'login', pathname: '/' })).toEqual({ allow: false, status: 303, redirect: '/login' });
-    expect(g({ mode: 'login', pathname: '/session/abc', search: '?x=1' })).toEqual({ allow: false, status: 303, redirect: '/login?next=' + encodeURIComponent('/session/abc?x=1') });
+  it('login: pages are the public web app, API answers 401', () => {
+    expect(g({ mode: 'login', pathname: '/' })).toEqual({ allow: true });
+    expect(g({ mode: 'login', pathname: '/session/abc', search: '?x=1' })).toEqual({ allow: true });
     expect(g({ mode: 'login', pathname: '/api/sessions' })).toMatchObject({ allow: false, status: 401 });
     expect(g({ mode: 'login', pathname: '/settings', principal: user })).toEqual({ allow: true });
   });

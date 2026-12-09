@@ -1,4 +1,4 @@
-//! The web's mini fleet wheel (`FleetWheel.svelte`, `mini`; the favicon draws the same): the hook
+//! The mini fleet wheel: the hook
 //! on a cup, ringed by one arc per state family sized by how many sessions sit in it. Dashes are in
 //! real lengths, not `pathLength`, which the SVG rasterizer ignores.
 

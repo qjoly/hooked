@@ -1,20 +1,20 @@
 # hooked desktop
 
 The dashboard as a native app, built with [Rune](https://github.com/anomalyco/rune), a GPU-rendered
-Rust UI framework, with no webview and no Svelte build behind it. It ships its own UI and talks to
-the hooked service on `localhost:4123` through the same HTTP API and event streams the web
-dashboard, the iOS app and the Android app use. Settings → This app → Server changes the address
-and holds a device token (`hkd_…`, from that hooked's Settings → Access) for a hooked with access
-control on; every request and event stream then carries `Authorization: Bearer <token>`, and a 401
-marked `X-Hooked-Auth` reads "this hooked requires a token". A pairing link
-(`hooked://connect?host=…&port=…&https=1&token=…`) typed there, or "Paste link" from the
-clipboard, sets both. A link can carry a one-time pairing code instead of the token
+Rust UI framework, with no webview behind it. It ships its own UI and talks to the hooked service
+on `localhost:4123` through the same HTTP API and event streams the iOS app and the Android app use.
+Compiled to wasm, it is also the web dashboard (see *In the browser*). Settings → This app → Server
+changes the address and holds a device token (`hkd_…`, from that hooked's Settings → Access) for a
+hooked with access control on; every request and event stream then carries
+`Authorization: Bearer <token>`, and a 401 marked `X-Hooked-Auth` reads "this hooked requires a
+token". A pairing link (`hooked://connect?host=…&port=…&https=1&token=…`) typed there, or "Paste
+link" from the clipboard, sets both. A link can carry a one-time pairing code instead of the token
 (`hooked://connect?host=…&port=…&code=ABCD-EFGH`, from that hooked's Settings → Access, single use,
 15 minutes): the app trades it at `POST /api/auth/pair` for a device token named after this machine
 and stores that token as if it had been typed. An unknown, expired or used code, too many attempts
 (429) or a hooked too old to know codes (404: update it, or paste a token) each say so, and the
-server setting is left as it was. `HOOKED_URL` overrides the address. The token is kept in the app's prefs file, chmod 0600 on unix, not in the keychain yet
-(`src/server.rs`).
+server setting is left as it was. `HOOKED_URL` overrides the address. The token is kept in the
+app's prefs file, chmod 0600 on unix, not in the keychain yet (`src/server.rs`).
 
 ```sh
 mise run desktop-dev   # run from source with live editing
@@ -27,6 +27,15 @@ mise run desktop-windows   # cross-compile a Windows .exe, from macOS or Linux
 lags behind the checkout, so the new app never starts against a back end that lacks its endpoints.
 That restart cuts the turn of every driven session, the one running the task included.
 
+## In the browser
+
+`scripts/web` (`mise run build-web` from the repository root) compiles the app to wasm into
+`target/web`, and the hooked service serves that folder at `/`, on the API's own origin
+(`server/webApp.js`). `mise run build`, and so `mise run deploy`, builds it too. The service reads
+it from disk, so a rebuild shows on the next page load, with no restart. The script installs the
+wasm target and the `wasm-bindgen` CLI of `Cargo.lock`'s version when they are missing. The
+terminal, Luau panels, the tray, extra windows and remote instances are native only.
+
 The launcher (`launcher/`) runs the same recipe (`scripts/install-app`) after it switches the
 service to a branch: it rebuilds and reinstalls the app from that branch, and reopens it only if it
 was running.
@@ -34,8 +43,8 @@ was running.
 When a session asks to open a pull request (the `request_pr_approval` tool, with the `prGate`
 setting on), the app opens the pull request approval window (`src/prwin.rs`). The window stays on
 top and queues the requests of every session. It shows the changes of the branch and lets you edit
-the title and the description. The web dashboard shows the same request as a card, and the first
-answer wins.
+the title and the description. Every app connected to the service gets the same request, and the
+first answer wins.
 
 Ghostty's terminal core (`libghostty-vt`) is built from source with Zig; the mise tasks pull Zig
 0.17.1 along with Rust.
@@ -56,8 +65,7 @@ folder and cost the app its preferences and its local-network permission.
 
 ## What is there
 
-The layout follows the web dashboard; the look is the web's colour schemes as rune-kit themes
-(`ui/src/theme.rs`): Coffee (the default), Indigo, Legacy, Datadog, Gruvbox and Claude, each in light
+The look is a set of colour schemes as rune-kit themes (`ui/src/theme.rs`): Coffee (the default), Indigo, Legacy, Datadog, Gruvbox and Claude, each in light
 and dark, with rounded or square corners, picked in Settings or the palette.
 
 The theme, the icons, the knobs and the pieces of the window both native apps draw (top bar,
@@ -90,9 +98,10 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
     session) with the follow-up suggestion.
   - **Review (3)**: Claude's edits, the worktree since it forked from its base, the working tree or
     a branch as a diff, unified or split (unified in a narrow pane), compact or with its context,
-    reloaded on demand, j/k between hunks and [ / ] between files; + on a line opens a comment
+    reloaded on demand, the extensions' review filters (Hide tests takes the test files out), j/k
+    between hunks and [ / ] between files; + on a line opens a comment
     thread, the pending ones go to Claude in one message and a reply in a thread goes to it at
-    once. Threads are shared with the web lens, follow their code when it moves and say when it is
+    once. Threads are shared with the other apps, follow their code when it moves and say when it is
     gone. Each session comes back to the scope, prompts, branch pair and commits it was left on.
   - **MCP (4)**: the project's servers with their health, details, re-authenticate, log out.
   - **Trace (5)**: each turn's tool calls as a timed waterfall, input and output on click.

@@ -40,6 +40,7 @@ mod querywin;
 mod quick;
 mod quote;
 mod remote;
+mod review_filter;
 mod sections;
 mod server;
 mod shortcuts;

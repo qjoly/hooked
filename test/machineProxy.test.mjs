@@ -96,7 +96,6 @@ describe('per-machine API shim', () => {
 
 describe('launching on a machine (fake transport)', () => {
   it('posts the launch to the machine, then finds the new session in the merged list', async () => {
-    const { launchedSession } = await import('#lib/remote.js');
     const sessions = [];
     const bodies = [];
     registry.registerSessionSource('mini', {
@@ -109,7 +108,6 @@ describe('launching on a machine (fake transport)', () => {
     });
     flags.drive = true;
     const payload = { cwd: '/srv/app', prompt: 'hi', model: 'opus', permissionMode: 'default' };
-    const since = Date.now();
     const ev = {
       params: { node: 'mini', path: 'launch' },
       url: new URL('http://hub/n/mini/api/launch'),
@@ -120,9 +118,7 @@ describe('launching on a machine (fake transport)', () => {
     expect(await res.json()).toEqual({ ok: true, sessionId: 's-new', cwd: '/srv/app' });
     expect(bodies).toEqual([['POST', '/api/launch', payload]]);
     const merged = registry.mergeRemoteSessions([{ id: 'l-1', project: '/srv/app', lastActivity: new Date().toISOString() }]);
-    expect(launchedSession(merged, { node: 'mini', cwd: '/srv/app', since, id: 's-new' })).toMatchObject({ id: 's-new', node: 'mini' });
-    // without the id: the newest session of that machine in that folder, never the local one
-    expect(launchedSession(merged, { node: 'mini', cwd: '/srv/app', since })).toMatchObject({ id: 's-new' });
-    expect(launchedSession(merged, { node: null, cwd: '/srv/app', since })).toMatchObject({ id: 'l-1' });
+    expect(merged.find((s) => s.id === 's-new')).toMatchObject({ node: 'mini', project: '/srv/app' });
+    expect(merged.find((s) => s.id === 'l-1').node).toBeUndefined();
   });
 });

@@ -20,7 +20,7 @@ fn window() -> web_sys::Window {
     web_sys::window().expect("the web build runs in a page")
 }
 
-/// The page's own origin: `web/serve.mjs` serves the app and proxies the API on the same one.
+/// The page's own origin: the hooked service serves the app and the API on the same one.
 pub fn origin() -> String {
     window().location().origin().unwrap_or_default()
 }

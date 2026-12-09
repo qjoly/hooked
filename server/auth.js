@@ -393,9 +393,8 @@ const guardPath = (p) => (p.startsWith('/n/') ? (/^\/n\/[^/]+(\/api(?:\/.*)?)$/.
  * What to do with a request. Pure.
  *   { allow: true }
  *   { allow: false, status: 401|403, error }        (API)
- *   { allow: false, status: 303, redirect }        (page, login mode)
  */
-function guardDecision({ mode, method = 'GET', pathname = '/', search = '', principal = null, origin = null, referer = null, host = null, forwardedHost = null }) {
+function guardDecision({ mode, method = 'GET', pathname = '/', principal = null, origin = null, referer = null, host = null, forwardedHost = null }) {
   // ── principal check hook ── A principal that carries its own rule is held to it whatever the
   // mode, before anything else (extensions/node/server/direct.js: what a direct-mode hub may ask).
   if (principal && typeof principal.check === 'function') {
@@ -405,14 +404,9 @@ function guardDecision({ mode, method = 'GET', pathname = '/', search = '', prin
   }
   if (mode !== 'tokens' && mode !== 'login') return { allow: true };
   if (isExemptPath(pathname)) return { allow: true };
-  if (!isApiPath(pathname)) {
-    // Pages are the SPA shell: in 'tokens' mode there is no browser login, the data is what's guarded.
-    if (mode === 'login' && !principal) {
-      const next = pathname === '/' && !search ? '' : '?next=' + encodeURIComponent(pathname + search);
-      return { allow: false, status: 303, redirect: '/login' + next };
-    }
-    return { allow: true };
-  }
+  // Pages are the web app (server/webApp.js), public code: the data is what's guarded. The app shows
+  // its own sign-in when the API answers 401 with X-Hooked-Auth.
+  if (!isApiPath(pathname)) return { allow: true };
   if (!principal) return { allow: false, status: 401, error: 'authentication required' };
   // A node's credentials open its tunnel to the hub (channel, responses, chunks, probe) and
   // nothing else; the tunnel handlers check the token and X-Hooked-Node themselves.

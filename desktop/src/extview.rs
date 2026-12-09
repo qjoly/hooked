@@ -466,11 +466,7 @@ pub fn page(s: &Hooked, k: &Kit, id: &'static str) -> El {
         .padding(24.0)
         .gap(12.0);
     let body = match s.ext.views.get(id) {
-        _ if info.is_some_and(|e| e.view_route().is_none()) => body.child(web_only(
-            k,
-            label,
-            info.and_then(|e| e.page_key()).unwrap_or(id),
-        )),
+        _ if info.is_some_and(|e| e.view_route().is_none()) => body.child(small(k, format!("{label} has no page in this app yet."), k.c.text_muted)),
         Some(v) if v.tree.is_some() => {
             let cx = Ctx { k, id, view: v };
             let confirm = v
@@ -500,27 +496,6 @@ pub fn page(s: &Hooked, k: &Kit, id: &'static str) -> El {
             stick_bottom: false,
         })
         .child(body)
-}
-
-/// An extension with a web page and no desktop view: the page opens in the browser.
-fn web_only(k: &Kit, label: &str, key: &str) -> El {
-    let url = format!("{}/{key}", api::base());
-    col()
-        .gap(10.0)
-        .child(small(
-            k,
-            format!("{label} has no desktop page yet."),
-            k.c.text_muted,
-        ))
-        .child(
-            Button::new("Open in the browser")
-                .control_size(ControlSize::Small)
-                .on_press_tx(move |_: &mut Hooked, tx| {
-                    let _ = tx.open_url(&url);
-                })
-                .build(k)
-                .key("ext-web"),
-        )
 }
 
 fn confirm_bar(k: &Kit, id: &'static str, msg: &str, action: Action, form: Option<String>) -> El {

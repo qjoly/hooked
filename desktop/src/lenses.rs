@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::api::{self, Change, ChangeTurn, McpLogin, McpServer, TraceTurn};
 use crate::app::{Hooked, Lens, Page};
 use crate::fmt;
+use crate::review_filter::{self, FilterHit};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum ReviewSource {
@@ -184,6 +185,12 @@ pub struct LensData {
     /// The working-tree diff hit the file limit, so some files are not listed.
     pub tree_truncated: bool,
     pub diff_count: usize,
+    /// The review filters with files to hide in this diff, and the files they took out of it.
+    pub filter_hits: Vec<FilterHit>,
+    pub hidden_files: Vec<String>,
+    /// The scope's diff as last read, before the review filters: a filter switched on or off
+    /// filters it again, with nothing read again.
+    pub unfiltered: Sections,
     pub asking: bool,
     pub turns: std::collections::BTreeSet<usize>,
     pub full: HashMap<String, Option<Change>>,
@@ -200,7 +207,7 @@ pub struct LensData {
     pub branch_root: Option<String>,
     /// The repos the Branch scope can pick from, when the session's directory holds several.
     pub repos: Vec<api::Repo>,
-    /// Parallel to the diff's files in the Working tree scope; see `TreeDiffs::repos`.
+    /// Parallel to the diff's files in the Working tree scope; see `Sections::repos`.
     pub file_repos: Vec<String>,
     pub worktree: Option<api::BaseDiff>,
     /// The attached worktree `worktree` was read from; none for the session's own. Threads are
@@ -293,6 +300,9 @@ impl Default for LensData {
             no_vcs: false,
             tree_truncated: false,
             diff_count: 0,
+            filter_hits: Vec::new(),
+            hidden_files: Vec::new(),
+            unfiltered: Sections::default(),
             asking: false,
             turns: Default::default(),
             full: HashMap::new(),
@@ -402,6 +412,25 @@ impl LensData {
         self.draft_at = None;
         self.def = None;
         self.show(Sections::default());
+        // What the filters hid was in the diff left.
+        self.unfiltered = Sections::default();
+        self.filter_hits.clear();
+        self.hidden_files.clear();
+    }
+
+    /// Puts the scope's diff on screen less the files of the review filters switched on (`on`).
+    /// → whether the diff on screen was replaced; see [`LensData::show`].
+    fn filter(
+        &mut self,
+        filters: &[review_filter::ReviewFilter],
+        on: &std::collections::BTreeSet<String>,
+        root: Option<&str>,
+    ) -> bool {
+        let mut s = self.unfiltered.clone();
+        let (hits, hidden) = review_filter::apply(&mut s, filters, on, root);
+        self.filter_hits = hits;
+        self.hidden_files = hidden;
+        self.show(s)
     }
 
     /// Puts a scope's diff on screen. The diff is read again each time the session moves, and
@@ -428,6 +457,7 @@ impl LensData {
         self.anchors = s.anchors;
         self.fps = s.fps;
         self.badges = s.badges;
+        self.file_repos = s.repos;
         !same
     }
 }
@@ -484,7 +514,7 @@ pub fn turns_key(selected: &std::collections::BTreeSet<usize>) -> String {
 }
 
 /// A scope's diff, ready for the lens: one entry per section, in the rail's order.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Sections {
     pub files: Vec<FileDiff>,
     /// The `(file, opIndex)` the web lens files each section's threads under.
@@ -494,6 +524,8 @@ pub struct Sections {
     /// How each section's file was changed, when not by an edit tool of the session itself:
     /// `cmd` (a shell command), `agent` (a subagent), else empty.
     pub badges: Vec<&'static str>,
+    /// The repo of each section, for the rail's headers; empty when there is only one repo.
+    pub repos: Vec<String>,
 }
 
 /// The web's rail badge: a file a shell command changed, or one only subagents touched.
@@ -508,6 +540,38 @@ fn badge(c: &Change) -> &'static str {
 }
 
 impl Sections {
+    /// The files of the diff, each once and in order: a file's sections follow each other.
+    pub fn changed_files(&self) -> Vec<String> {
+        let mut files: Vec<String> = self.anchors.iter().map(|(f, _)| f.clone()).collect();
+        files.dedup();
+        files
+    }
+
+    /// Takes out the sections of the files `hide` picks. → those files, each once.
+    pub fn take_out(&mut self, hide: impl Fn(&str) -> bool) -> Vec<String> {
+        let keep: Vec<bool> = self.anchors.iter().map(|(f, _)| !hide(f)).collect();
+        let mut out: Vec<String> = self
+            .anchors
+            .iter()
+            .zip(&keep)
+            .filter(|(_, k)| !**k)
+            .map(|((f, _), _)| f.clone())
+            .collect();
+        out.dedup();
+        fn keep_marked<T>(v: &mut Vec<T>, keep: &[bool]) {
+            let mut k = keep.iter();
+            v.retain(|_| k.next().copied().unwrap_or(true));
+        }
+        keep_marked(&mut self.files, &keep);
+        keep_marked(&mut self.anchors, &keep);
+        keep_marked(&mut self.fps, &keep);
+        keep_marked(&mut self.badges, &keep);
+        if !self.repos.is_empty() {
+            keep_marked(&mut self.repos, &keep);
+        }
+        out
+    }
+
     /// A section of `c`'s diff, filed under `key`. `compact` leaves out the unchanged lines
     /// around each change; they stay one click away, in the folded ranges. The fingerprint is
     /// taken on the usual diff either way, so a reviewed tick holds whichever way the file was
@@ -614,30 +678,21 @@ pub fn file_diffs(changes: &[Change], root: Option<&str>, key: &str, compact: bo
     out
 }
 
-pub struct TreeDiffs {
-    pub sections: Sections,
-    /// The repo of each file, for the rail's headers; empty when there is only one repo.
-    pub repos: Vec<String>,
-}
-
 /// The uncommitted changes of every detected repo, one repo after the other, as the web lens
 /// flattens them.
-pub fn tree_diffs(repos: &[api::Repo], root: Option<&str>, compact: bool) -> TreeDiffs {
+pub fn tree_diffs(repos: &[api::Repo], root: Option<&str>, compact: bool) -> Sections {
     let several = repos.len() > 1;
-    let mut out = TreeDiffs {
-        sections: Sections::default(),
-        repos: Vec::new(),
-    };
+    let mut out = Sections::default();
     for r in repos {
         let s = file_diffs(&r.changes, root, "vcs:wt", compact);
         if several {
             out.repos
                 .extend(std::iter::repeat_n(r.name().to_string(), s.files.len()));
         }
-        out.sections.files.extend(s.files);
-        out.sections.anchors.extend(s.anchors);
-        out.sections.fps.extend(s.fps);
-        out.sections.badges.extend(s.badges);
+        out.files.extend(s.files);
+        out.anchors.extend(s.anchors);
+        out.fps.extend(s.fps);
+        out.badges.extend(s.badges);
     }
     out
 }
@@ -650,6 +705,30 @@ fn worktree_key(root: Option<&str>, wt: Option<&api::BaseDiff>) -> String {
         Some(root) => format!("wta:{root}:{base}"),
         None => format!("wtb:{base}"),
     }
+}
+
+/// The ETag of the Worktree diff kept in `ld`, when it is the diff of `root` (none: the
+/// session's own worktree): what a read of that same worktree may send back.
+fn kept_etag(ld: &LensData, root: Option<&String>) -> Option<String> {
+    if ld.worktree_root.as_ref() != root {
+        return None;
+    }
+    ld.worktree.as_ref().and_then(|w| w.etag.clone())
+}
+
+/// The kept diff a 304 vouches for, taken out of `ld` (the caller stores it back, as it does a
+/// fresh one). Only the diff the request named: same worktree, same ETag. Anything else (it was
+/// dropped or replaced while the request ran) is left in place, and None asks for a full read.
+fn unchanged_diff(
+    ld: &mut LensData,
+    root: Option<&String>,
+    sent: Option<&str>,
+) -> Option<api::BaseDiff> {
+    let tag = kept_etag(ld, root)?;
+    if Some(tag.as_str()) != sent {
+        return None;
+    }
+    ld.worktree.take()
 }
 
 /// The worktrees the Worktree scope offers, in the picker's order: the session's own checkout
@@ -871,6 +950,14 @@ pub fn empty_message(ld: &LensData) -> String {
     }
     if let Some(e) = &ld.diff_error {
         return e.clone();
+    }
+    if !ld.hidden_files.is_empty() {
+        let n = ld.hidden_files.len();
+        return format!(
+            "{n} file{} of this diff {} hidden by a filter of the toolbar.",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "is" } else { "are" }
+        );
     }
     match ld.review_source {
         ReviewSource::Branch => match ld.branches.as_ref() {
@@ -1450,7 +1537,7 @@ impl Hooked {
         ld.commits.clear();
         ld.branch_info = BranchInfo::default();
         ld.diff_sig = None;
-        ld.show(Sections::default());
+        ld.clear_diff();
     }
 
     fn load_branch_diff(&mut self, id: String, sig: String) {
@@ -1771,8 +1858,10 @@ impl Hooked {
         let id = d.session.id.clone();
         let base = self.review_key_base();
         let scope_key = format!("{base}:*");
+        // A filter only narrows what is on screen: Claude reviews the whole diff.
         let mut files: Vec<String> = Vec::new();
-        for (f, _) in &self.lens_data.anchors {
+        let ld = &self.lens_data;
+        for f in ld.anchors.iter().map(|(f, _)| f).chain(&ld.hidden_files) {
             if !files.contains(f) {
                 files.push(f.clone());
             }
@@ -1846,11 +1935,100 @@ impl Hooked {
             .count()
     }
 
-    /// Puts a scope's diff on screen with the files already reviewed folded, as ticking them
-    /// left them. A diff read again unchanged is left alone, so a reviewed file opened by hand
-    /// stays open.
+    /// The review filters the active extensions offer.
+    fn review_filter_keys(&self) -> String {
+        self.ext
+            .review_filters
+            .iter()
+            .map(|f| f.key.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// Switches a review filter, for every session.
+    pub fn toggle_review_filter(&mut self, key: &str) {
+        if !self.review_hidden.remove(key) {
+            self.review_hidden.insert(key.to_string());
+        }
+        self.review_filters_changed();
+    }
+
+    /// Saves which filters are on and filters the diff on screen again, from the copy kept at
+    /// its last read: a switch reads nothing, however large the diff.
+    fn review_filters_changed(&mut self) {
+        let on = self.review_hidden.clone();
+        self.save_pref("reviewHidden", &on);
+        // The diff on screen is replaced: what is typed in a file edited in place is saved first,
+        // as when the scope changes.
+        self.close_in_place();
+        self.filter_diff();
+        self.annotate();
+    }
+
+    /// Where the filters match paths from: the checkout the diff was read in. A worktree attached
+    /// to the session is not its project.
+    fn filter_root(&self) -> Option<String> {
+        let ld = &self.lens_data;
+        (ld.review_source == ReviewSource::Worktree)
+            .then(|| ld.worktree.as_ref().and_then(|w| w.root.clone()))
+            .flatten()
+            .or_else(|| self.detail.as_ref().and_then(|d| d.session.project.clone()))
+    }
+
+    /// Brings back the files of thread `tid` when a filter hid them from this scope's diff, at
+    /// once; false when it did not.
+    fn show_hidden_thread(&mut self, tid: &str) -> bool {
+        let base = self.review_key_base();
+        let Some(t) = self
+            .lens_data
+            .threads
+            .iter()
+            .find(|t| t["id"].as_str() == Some(tid))
+        else {
+            return false;
+        };
+        let (Some(file), Some(op)) = (t["file"].as_str(), t["opIndex"].as_str()) else {
+            return false;
+        };
+        let here = op == base || op.starts_with(&format!("{base}:"));
+        if !here || !self.lens_data.hidden_files.iter().any(|f| f == file) {
+            return false;
+        }
+        let root = self.filter_root();
+        let hiding: Vec<String> = self
+            .ext
+            .review_filters
+            .iter()
+            .filter(|f| self.review_hidden.contains(&f.key) && f.hides(file, root.as_deref()))
+            .map(|f| f.key.clone())
+            .collect();
+        if hiding.is_empty() {
+            return false;
+        }
+        for key in &hiding {
+            self.review_hidden.remove(key);
+        }
+        self.review_filters_changed();
+        true
+    }
+
+    /// Puts a scope's diff on screen, less the files of the review filters switched on, with
+    /// the files already reviewed folded, as ticking them left them. A diff read again unchanged
+    /// is left alone, so a reviewed file opened by hand stays open.
     fn show_diff(&mut self, sections: Sections) {
-        if self.lens_data.show(sections) {
+        self.lens_data.unfiltered = sections;
+        self.filter_diff();
+    }
+
+    /// Filters the scope's diff as last read and puts it on screen; see [`Hooked::show_diff`].
+    fn filter_diff(&mut self) {
+        let root = self.filter_root();
+        let replaced = self.lens_data.filter(
+            &self.ext.review_filters,
+            &self.review_hidden,
+            root.as_deref(),
+        );
+        if replaced {
             for i in 0..self.lens_data.diff.files().len() {
                 if self.is_reviewed(i) {
                     self.lens_data.diff.set_collapsed(i, true);
@@ -1960,6 +2138,9 @@ impl Hooked {
                         }
                     }
                 };
+                // An extension switched on or off brings or takes filters: the diff is read
+                // again. A filter switched on or off is not: see `toggle_review_filter`.
+                let sig = format!("{sig}|{}", self.review_filter_keys());
                 if ld.diff_sig.as_deref() == Some(sig.as_str()) || ld.diff_loading {
                     return false;
                 }
@@ -2039,10 +2220,11 @@ impl Hooked {
                                         ld.tree_truncated = found.truncated;
                                         ld.diff_count =
                                             found.repos.iter().map(|r| r.changes.len()).sum();
-                                        let tree =
-                                            tree_diffs(&found.repos, project.as_deref(), compact);
-                                        ld.file_repos = tree.repos;
-                                        s.show_diff(tree.sections);
+                                        s.show_diff(tree_diffs(
+                                            &found.repos,
+                                            project.as_deref(),
+                                            compact,
+                                        ));
                                         s.annotate();
                                         s.load_threads();
                                     }
@@ -2057,14 +2239,36 @@ impl Hooked {
                         self.lens_data.diff_loading = true;
                         self.lens_data.no_worktree = false;
                         let asked = root.clone();
+                        // The diff in hand, if it is this worktree's: the service answers 304
+                        // while the checkout still is in the state it was built from.
+                        let etag = kept_etag(&self.lens_data, root.as_ref());
+                        let sent = etag.clone();
                         self.spawn(
-                            move || api::vcs_base_diff(&id, asked.as_deref()),
+                            move || api::vcs_base_diff(&id, asked.as_deref(), etag.as_deref()),
                             move |s, r, _| {
                                 s.lens_data.diff_loading = false;
                                 // Another worktree was picked meanwhile: the next pass reads it.
                                 if s.review_worktree() != Some(root.clone()) {
                                     return;
                                 }
+                                let r = match r {
+                                    Ok(api::BaseDiffRead::Fresh(wt)) => Ok(wt),
+                                    // Unchanged: the kept diff goes through the same path as a
+                                    // 200 with that body would, and `show_diff` leaves an
+                                    // identical screen alone. Only transfer and parsing go.
+                                    Ok(api::BaseDiffRead::Unchanged) => {
+                                        let ld = &mut s.lens_data;
+                                        match unchanged_diff(ld, root.as_ref(), sent.as_deref()) {
+                                            Some(wt) => Ok(wt),
+                                            // The kept diff went meanwhile: read it in full.
+                                            None => {
+                                                ld.diff_sig = None;
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    Err(e) => Err(e),
+                                };
                                 s.lens_data.diff_sig = Some(sig);
                                 match r {
                                     Ok(wt) => {
@@ -2256,9 +2460,18 @@ impl Hooked {
         ld.placed.clear();
         for t in ld.threads.iter().filter(|t| t["status"] != "archived") {
             let files = ld.diff.files();
-            let Some(p) = place_thread(t, &ld.anchors, files)
-                .or_else(|| lost_thread(t, &ld.anchors, &key_base))
-            else {
+            // A filter took its file out: it waits in the comments panel, whose jump shows the
+            // file again, rather than pass for a thread whose file left the diff.
+            let hidden = t["file"]
+                .as_str()
+                .is_some_and(|f| ld.hidden_files.iter().any(|h| h == f));
+            let Some(p) = place_thread(t, &ld.anchors, files).or_else(|| {
+                if hidden {
+                    None
+                } else {
+                    lost_thread(t, &ld.anchors, &key_base)
+                }
+            }) else {
                 continue;
             };
             let at = if p.outdated {
@@ -2475,34 +2688,6 @@ impl Hooked {
         self.review_op(json!({ "id": id, "action": "edit", "threadId": tid, "text": text }));
     }
 
-    /// The web's page for a Markdown file of the diff, rendered whole, at the revision its new
-    /// side comes from when there is one.
-    pub fn rendered_url(&self, file: usize) -> Option<String> {
-        let id = self.selected.as_deref()?;
-        let (path, _) = self.lens_data.anchors.get(file)?;
-        let mut url = format!(
-            "{}/render?id={}&file={}",
-            api::base(),
-            api::enc(id),
-            api::enc(path)
-        );
-        if let Some((_, rev)) = self
-            .blame_rev(file, Side::New)
-            .filter(|(_, rev)| !rev.is_empty())
-        {
-            url.push_str(&format!("&rev={}", api::enc(&rev)));
-        }
-        Some(url)
-    }
-
-    pub fn open_rendered(&mut self, file: usize, tx: &mut rune::Tx) {
-        if let Some(url) = self.rendered_url(file)
-            && tx.open_url(&url).is_err()
-        {
-            self.flash("✗ Could not open the rendered document", true);
-        }
-    }
-
     /// Opens a file of the diff in the editor chosen in Settings.
     pub fn open_in_editor(&mut self, file: usize) {
         let editor = self
@@ -2563,6 +2748,13 @@ impl Hooked {
     /// scrolls to it once its diff is on screen.
     pub fn jump_to_thread(&mut self, tid: &str, tx: &mut rune::Tx) {
         if self.reveal_thread(tid, tx) {
+            return;
+        }
+        // A filter hid its file: the file is back at once.
+        if self.show_hidden_thread(tid) {
+            if !self.reveal_thread(tid, tx) {
+                self.flash(GONE_FROM_DIFF, true);
+            }
             return;
         }
         let Some(op) = self
@@ -2683,6 +2875,8 @@ impl Hooked {
             return false;
         }
         let tid = ld.jump.take().unwrap_or_default();
+        // The scope a jump put back may have the thread's file hidden too.
+        self.show_hidden_thread(&tid);
         if !self.reveal_thread(&tid, tx) {
             self.flash(GONE_FROM_DIFF, true);
         }
@@ -2821,7 +3015,6 @@ impl Hooked {
             ld.no_worktree = false;
             ld.tree_truncated = false;
             ld.clear_diff();
-            ld.file_repos.clear();
         }
     }
 
@@ -3364,11 +3557,11 @@ mod tests {
             repo("/ws/web", "web", &["/ws/web/b.ts", "/ws/web/c.ts"]),
         ];
         let tree = tree_diffs(&repos, Some("/ws"), false);
-        let paths: Vec<&str> = tree.sections.files.iter().map(|f| f.path()).collect();
+        let paths: Vec<&str> = tree.files.iter().map(|f| f.path()).collect();
         assert_eq!(paths, ["api/a.rs", "web/b.ts", "web/c.ts"]);
         assert_eq!(tree.repos, ["api", "web", "web"]);
         assert_eq!(
-            tree.sections.anchors[1],
+            tree.anchors[1],
             ("/ws/web/b.ts".to_string(), "vcs:wt:0".to_string())
         );
     }
@@ -3376,7 +3569,7 @@ mod tests {
     #[test]
     fn working_tree_of_a_single_repo_has_no_repo_headers() {
         let tree = tree_diffs(&[repo("/r", "", &["/r/a.rs"])], Some("/r"), false);
-        assert_eq!(tree.sections.files.len(), 1);
+        assert_eq!(tree.files.len(), 1);
         assert!(tree.repos.is_empty());
     }
 
@@ -3497,6 +3690,60 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_switch_filters_the_diff_as_read_again() {
+        let changes: Vec<Change> = ["/r/src/a.rs", "/r/src/a_test.go", "/r/src/b.rs"]
+            .iter()
+            .map(|f| {
+                serde_json::from_value(json!({ "file": f, "ops": [{ "old": "", "new": "x\n" }] }))
+                    .unwrap()
+            })
+            .collect();
+        let ext = crate::extensions::ExtInfo {
+            id: "hide-tests".into(),
+            active: true,
+            review_filter: vec![
+                json!({ "id": "tests", "label": "Hide tests", "match": "_test\\." }),
+            ],
+            ..Default::default()
+        };
+        let filters = review_filter::ReviewFilter::of(&[ext]);
+        let mut on = std::collections::BTreeSet::new();
+        let shown = |ld: &LensData| -> Vec<String> {
+            ld.diff
+                .files()
+                .iter()
+                .map(|f| f.path().to_string())
+                .collect()
+        };
+
+        let mut ld = LensData {
+            unfiltered: file_diffs(&changes, Some("/r"), "full", false),
+            ..Default::default()
+        };
+        assert!(ld.filter(&filters, &on, Some("/r")));
+        assert_eq!(shown(&ld).len(), 3);
+        assert_eq!(ld.filter_hits[0].files, 1);
+
+        on.insert("hide-tests:tests".to_string());
+        assert!(ld.filter(&filters, &on, Some("/r")));
+        assert_eq!(shown(&ld), ["src/a.rs", "src/b.rs"]);
+        assert_eq!(ld.hidden_files, ["/r/src/a_test.go"]);
+        assert_eq!(ld.anchors.len(), 2);
+        // The copy as read stays whole: switching the filter off brings the file back.
+        assert_eq!(ld.unfiltered.files.len(), 3);
+        on.clear();
+        assert!(ld.filter(&filters, &on, Some("/r")));
+        assert_eq!(shown(&ld).len(), 3);
+        assert!(ld.hidden_files.is_empty());
+
+        // Leaving the diff leaves nothing to filter again.
+        ld.clear_diff();
+        assert!(!ld.filter(&filters, &on, Some("/r")));
+        assert!(ld.diff.files().is_empty());
+        assert!(ld.filter_hits.is_empty());
+    }
+
+    #[test]
     fn a_thread_follows_its_snippet_or_turns_outdated() {
         let lines = ["a", "b", "c", "b", "d"];
         // still where it was written
@@ -3583,6 +3830,17 @@ mod tests {
             ..Default::default()
         };
         assert!(empty_message(&ld).starts_with("This session does not run in a git worktree"));
+
+        // Every file hidden by a filter is not a clean tree either.
+        let ld = LensData {
+            review_source: ReviewSource::Tree,
+            hidden_files: vec!["/r/a_test.go".into(), "/r/b_test.go".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            empty_message(&ld),
+            "2 files of this diff are hidden by a filter of the toolbar."
+        );
 
         let mut ld = LensData {
             review_source: ReviewSource::Branch,
@@ -3712,6 +3970,46 @@ mod tests {
         let outside = offered_worktrees(None, &attached);
         assert_eq!(chosen_worktree(&outside, None), Some(Some("/wt/a".into())));
         assert_eq!(chosen_worktree(&offered_worktrees(None, &[]), None), None);
+    }
+
+    #[test]
+    fn a_304_only_vouches_for_the_diff_it_was_asked_with() {
+        let kept = |root: Option<&str>, etag: Option<&str>| LensData {
+            worktree_root: root.map(str::to_string),
+            worktree: Some(api::BaseDiff {
+                commits: 3,
+                etag: etag.map(str::to_string),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let wt = Some("/wt/a".to_string());
+        // Nothing kept, a diff without ETag, or another worktree's: nothing to send.
+        assert_eq!(kept_etag(&LensData::default(), None), None);
+        assert_eq!(kept_etag(&kept(None, None), None), None);
+        assert_eq!(kept_etag(&kept(None, Some("\"e\"")), wt.as_ref()), None);
+        assert_eq!(kept_etag(&kept(Some("/wt/a"), Some("\"e\"")), None), None);
+        assert_eq!(
+            kept_etag(&kept(Some("/wt/a"), Some("\"e\"")), wt.as_ref()).as_deref(),
+            Some("\"e\"")
+        );
+
+        // The diff the request named comes out, for the caller to store back.
+        let mut ld = kept(Some("/wt/a"), Some("\"e\""));
+        let got = unchanged_diff(&mut ld, wt.as_ref(), Some("\"e\"")).unwrap();
+        assert_eq!(got.commits, 3);
+        assert!(ld.worktree.is_none());
+        // Replaced while the request ran (another ETag), dropped, or another worktree's: left
+        // alone, and the caller reads again in full.
+        let mut ld = kept(Some("/wt/a"), Some("\"new\""));
+        assert!(unchanged_diff(&mut ld, wt.as_ref(), Some("\"e\"")).is_none());
+        assert_eq!(ld.worktree.as_ref().unwrap().etag.as_deref(), Some("\"new\""));
+        let mut ld = LensData::default();
+        assert!(unchanged_diff(&mut ld, None, Some("\"e\"")).is_none());
+        let mut ld = kept(None, Some("\"e\""));
+        assert!(unchanged_diff(&mut ld, wt.as_ref(), Some("\"e\"")).is_none());
+        assert!(ld.worktree.is_some());
+        assert!(unchanged_diff(&mut ld, None, None).is_none());
     }
 
     #[test]

@@ -257,6 +257,8 @@ pub struct Hooked {
     pub media: HashMap<String, Option<rune::Image>>,
     pub drafts: HashMap<String, String>,
     pub reviewed: HashMap<String, Vec<String>>,
+    /// The review filters switched on (`crate::review_filter`), by key, for every session.
+    pub review_hidden: std::collections::BTreeSet<String>,
     /// Where each session's review was left, by session id.
     pub review_places: HashMap<String, crate::lenses::ReviewPlace>,
     /// `review_places` changed since it was last written, and when that was (ms).
@@ -489,6 +491,7 @@ impl Hooked {
         let tag_colors: HashMap<String, usize> = prefs.get("tagColors").unwrap_or_default();
         let drafts: HashMap<String, String> = prefs.get("drafts").unwrap_or_default();
         let reviewed: HashMap<String, Vec<String>> = prefs.get("reviewed").unwrap_or_default();
+        let review_hidden = prefs.get("reviewHidden").unwrap_or_default();
         let review_places: HashMap<String, crate::lenses::ReviewPlace> =
             prefs.get("reviewPlaces").unwrap_or_default();
         let saved_keys: HashMap<String, String> = prefs.get("shortcuts").unwrap_or_default();
@@ -611,6 +614,7 @@ impl Hooked {
             media: HashMap::new(),
             drafts,
             reviewed,
+            review_hidden,
             review_places,
             places_dirty: false,
             places_saved_at: 0,

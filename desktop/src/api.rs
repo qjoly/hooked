@@ -1779,15 +1779,74 @@ pub struct BaseDiff {
     pub commits: u32,
     pub changes: Vec<Change>,
     pub truncated: bool,
+    /// The service's ETag for this diff: the state of the checkout it was built from. Sent back
+    /// on the next read, it gets a 304 while that state holds.
+    #[serde(skip)]
+    pub etag: Option<String>,
+}
+
+/// What a read of the Worktree scope brought back.
+#[derive(Debug)]
+pub enum BaseDiffRead {
+    Fresh(BaseDiff),
+    /// The checkout is still in the state `etag` named: the diff read with it stands.
+    Unchanged,
 }
 
 /// The session's own worktree vs its base, or `root`, a worktree attached to the session.
-pub fn vcs_base_diff(id: &str, root: Option<&str>) -> Result<BaseDiff, String> {
+/// `etag` is the one of the diff already in hand for the same worktree, if any.
+pub fn vcs_base_diff(
+    id: &str,
+    root: Option<&str>,
+    etag: Option<&str>,
+) -> Result<BaseDiffRead, String> {
     let root = root.map_or(String::new(), |r| format!("&root={}", enc(r)));
-    decode(get(&format!(
-        "/api/session/vcs-base-diff?id={}{root}",
-        enc(id)
-    ))?)
+    let t = target(
+        &format!("/api/session/vcs-base-diff?id={}{root}", enc(id)),
+        None,
+    )?;
+    let (reply, tag) = get_tagged(&t, etag)?;
+    if reply.status == 304 && etag.is_some() {
+        return Ok(BaseDiffRead::Unchanged);
+    }
+    let mut diff: BaseDiff = decode(t.read(Ok(reply))?)?;
+    diff.etag = tag;
+    Ok(BaseDiffRead::Fresh(diff))
+}
+
+/// GET `url` as a conditional request on `etag`, with the ETag of the answer. A 304 comes
+/// back as such, with an empty body.
+#[cfg(not(target_arch = "wasm32"))]
+fn get_tagged(t: &Target, etag: Option<&str>) -> Result<(Reply, Option<String>), String> {
+    let mut req = t.authed(agent().get(&t.url));
+    if let Some(e) = etag {
+        req = req.header("If-None-Match", e);
+    }
+    let resp = req.call().map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let auth = auth_header(&resp);
+    let tag = resp
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let body = if status == 304 {
+        String::new()
+    } else {
+        resp.into_body()
+            .into_with_config()
+            .limit(u64::MAX)
+            .read_to_string()
+            .map_err(|e| e.to_string())?
+    };
+    Ok((Reply { status, body, auth }, tag))
+}
+
+/// The browser revalidates on its own (the service answers `Cache-Control: no-cache`) and hands
+/// a 304 over as the 200 it kept, so the web build never asks conditionally itself.
+#[cfg(target_arch = "wasm32")]
+fn get_tagged(t: &Target, _etag: Option<&str>) -> Result<(Reply, Option<String>), String> {
+    Ok((t.send(None, TIMEOUT)?, None))
 }
 
 /// A linked worktree of a repository hooked knows of.

@@ -16,9 +16,9 @@ its status (shipped, in review, blocked…), plus highlights, blockers and the o
 - **Custom instructions** (`digest.instructions`, up to 4000 characters) are appended to the prompt
   after the built-in rules. They can change the language, focus or tone, never the JSON shape: the
   digest is parsed from it. Empty adds nothing, so the prompt stays byte for byte the same.
-- **Settings stay in `settings.json`** (`digest: { auto, hour, provider, model, instructions }`), where the desktop and
-  Android apps edit them natively. The web edits them in this extension's settings section (shown whatever
-  the providers: the digest runs on pi too).
+- **Settings stay in `settings.json`** (`digest: { auto, hour, provider, model, instructions }`), where the
+  desktop and Android apps edit them natively. The settings section asks for no capability: the digest
+  runs on pi too.
 - **Data stays in `HOOKED_DIR/digests/<date>.json`**, as before the extension.
 - **Our own runs are hidden.** Utility calls leave no session; runs from before that recorded one,
   and the generation prompt starts with `ctx.DIGEST_PROMPT_PREFIX`. The core keeps that constant

@@ -2,7 +2,7 @@
  * The extension registry at runtime (server/extensions.js): the fixture `hello` (no page) is
  * installed from a local git repo into a temporary HOOKED_EXTENSIONS_DIR, loaded into a running
  * registry, updated and removed, with no restart. Also the manifest / import checks, the route
- * dispatcher and the settings an extension declares (settings.json).
+ * dispatcher, the settings an extension declares (settings.json) and the names of `ctx`.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -183,7 +183,6 @@ describe('what the registry refuses', () => {
     ['bad-import', { 'extension.json': manifest('bad-import'), 'server/index.js': "import x from '#server/agent.js';" }, 'import not allowed (#server/agent.js)'],
     ['bad-escape', { 'extension.json': manifest('bad-escape'), 'api.js': "import x from '../../secret.js';" }, 'leaves the extension folder'],
     ['bad-npm', { 'extension.json': manifest('bad-npm'), 'tools.cjs': "require('lodash')" }, 'import not allowed (lodash)'],
-    ['bad-page-import', { 'extension.json': manifest('bad-page-import'), 'ui/Page.svelte': "<script>import x from '#lib/state.svelte.js';</script>" }, 'import not allowed'],
     ['bad-new', { 'extension.json': manifest('bad-new', { page: { key: 'new' } }) }, 'page.key "new" is a core page'],
     ['bad-select', { 'extension.json': manifest('bad-select'), 'settings.json': { 'badSelect.k': { label: 'K', type: 'select', options: [{ value: 5, label: 'five' }], default: 5 } } }, 'select options need text values'],
     ['old-settings', { 'extension.json': manifest('old-settings', { contributes: { settings: [{ key: 'k', label: 'K', type: 'bool' }] } }) }, 'contributes.settings is gone'],
@@ -197,17 +196,16 @@ describe('what the registry refuses', () => {
     ['form-tuple', { 'extension.json': manifest('form-tuple'), 'settings.json': { 'formTuple.t': { type: 'tuple', label: 'T', items: [{ type: 'bool' }], default: [true] } } }, 'has no automatic form'],
     ['bad-tool', { 'extension.json': manifest('bad-tool'), 'tools.cjs': "module.exports = () => ({ tools: [{ name: 'list_sessions', description: 'x', inputSchema: { type: 'object' } }] });" }, 'tool "list_sessions" is already provided by hooked'],
     ['bad-section', { 'extension.json': manifest('bad-section', { contributes: { settingsSection: { order: 1 } } }) }, 'settingsSection needs a title'],
-    ['no-section-ui', { 'extension.json': manifest('no-section-ui', { contributes: { settingsSection: { title: 'X' } } }) }, 'settingsSection needs ui/Settings.svelte'],
     ['bad-claude', { 'extension.json': manifest('bad-claude', { claudeAccount: 'yes' }) }, 'claudeAccount must be true or false'],
     ['bad-capability', { 'extension.json': manifest('bad-capability', { requiresCapability: 'claude' }) }, 'requiresCapability must name a provider capability'],
     ['bad-lens', { 'extension.json': manifest('bad-lens', { contributes: { lens: { key: 'review', label: 'R' } } }) }, 'is a core lens'],
     ['bad-kbd', { 'extension.json': manifest('bad-kbd', { contributes: { lens: { key: 'x-ray', label: 'X', kbd: '3' } } }) }, 'is taken or not a digit'],
-    ['no-lens-ui', { 'extension.json': manifest('no-lens-ui', { contributes: { lens: { key: 'x-ray', label: 'X' } } }) }, 'lens needs ui/Lens.svelte'],
     ['chip-no-window', { 'extension.json': manifest('chip-no-window', { contributes: { toolChip: [{ match: 'x$', label: 'V' }] } }) }, 'contributes.window is missing'],
     ['bad-chip', { 'extension.json': manifest('bad-chip', { contributes: { window: {}, toolChip: [{ match: '(', label: 'V' }] } }) }, 'not a regular expression'],
     ['bad-block', { 'extension.json': manifest('bad-block', { contributes: { window: {}, codeBlock: [{ lang: 'sql', label: 'V', needsMeta: '[' }] } }) }, 'not a regular expression'],
-    ['no-window-ui', { 'extension.json': manifest('no-window-ui', { contributes: { window: {} } }) }, 'window needs ui/Window.svelte'],
     ['bad-filter', { 'extension.json': manifest('bad-filter', { contributes: { reviewFilter: [{ id: 'tests', label: 'T', match: ['ok$', '('] }] } }) }, 'reviewFilter tests: not a regular expression'],
+    ['js-only-filter', { 'extension.json': manifest('js-only-filter', { contributes: { reviewFilter: [{ id: 'tests', label: 'T', match: ['spec(?!s)'] }] } }) }, 'reviewFilter tests: no lookaround'],
+    ['backref-filter', { 'extension.json': manifest('backref-filter', { contributes: { reviewFilter: [{ id: 'tests', label: 'T', match: '(a)\\1' }] } }) }, 'reviewFilter tests: no lookaround'],
     ['no-filter-match', { 'extension.json': manifest('no-filter-match', { contributes: { reviewFilter: [{ id: 'tests', label: 'T' }] } }) }, 'reviewFilter tests: match must be'],
     ['no-filter-id', { 'extension.json': manifest('no-filter-id', { contributes: { reviewFilter: [{ label: 'T', match: 'x' }] } }) }, 'a reviewFilter entry needs an id and a label'],
     ['bad-when', { 'extension.json': manifest('bad-when', { toolsWhen: 'a b' }) }, 'toolsWhen must name a setting'],
@@ -252,8 +250,8 @@ describe('what the registry refuses', () => {
 
   it('two extensions cannot share a page key or a tool name', async () => {
     const tool = (name) => `module.exports = () => ({ tools: [{ name: '${name}', description: 'x', inputSchema: { type: 'object' } }] });`;
-    place('pg-a', { 'extension.json': manifest('pg-a', { page: { key: 'thing' } }), 'ui/Page.svelte': '<p>a</p>', 'tools.cjs': tool('do_thing') });
-    place('pg-b', { 'extension.json': manifest('pg-b', { page: { key: 'thing' } }), 'ui/Page.svelte': '<p>b</p>' });
+    place('pg-a', { 'extension.json': manifest('pg-a', { page: { key: 'thing' } }), 'tools.cjs': tool('do_thing') });
+    place('pg-b', { 'extension.json': manifest('pg-b', { page: { key: 'thing' } }) });
     place('pg-c', { 'extension.json': manifest('pg-c'), 'tools.cjs': tool('do_thing') });
     expect(await ext.reloadExtension('pg-a')).toEqual({ id: 'pg-a', state: 'loaded' });
     expect(await ext.reloadExtension('pg-b')).toEqual({ id: 'pg-b', state: 'rejected' });
@@ -363,5 +361,39 @@ describe('settings migration', () => {
     // The dashboard writes `extensions`, which wins over a stale `modules` in the same patch.
     expect(writeSettings({ modules: { github: false }, extensions: { github: true } }).extensions.github).toBe(true);
     fs.writeFileSync(SETTINGS_FILE, before);
+  });
+});
+
+describe('facades (EXTENSION_API 1)', () => {
+  it('ctx', async () => {
+    const { buildContext, EXTENSION_API } = await import('../server/ext/context.js');
+    expect(EXTENSION_API).toBe(1);
+    expect(Object.keys(buildContext({ id: 'x', service: false, settings: () => ({}) })).sort()).toEqual([
+      'DIGEST_PROMPT_PREFIX', 'LAUNCH_PERMISSION_MODES', 'accountLimit', 'agentAlive', 'agentBusy',
+      'agentLastProse', 'agentPendingAsk', 'agentSession', 'agentTranscriptPath', 'api',
+      'attachWorktreeSession', 'autoNameBranch', 'broadcast', 'buildConversation', 'buildStats',
+      'createWorktree', 'currentUtilization', 'dataDir', 'deliverReply', 'engineForSession', 'engineOf',
+      'err400', 'extensionActive', 'fail', 'findGitConfig', 'findSessionAny', 'ghGraphql', 'ghRest',
+      'ghViewMany', 'headChecks', 'home', 'hookedDir', 'hookedSettings', 'id', 'interruptSession',
+      'isInsidePath', 'isValidModelArg', 'json', 'killSession', 'launchSession', 'liveSessionCwds',
+      'liveSessionIds', 'log', 'loginEnv', 'modelJson', 'objFromBraces', 'ok', 'oneShot', 'openWindow', 'parseItemUrl',
+      'piAgentDir', 'projectsDir', 'readJson', 'readSessionMeta', 'readTags', 'readWorktreeRegistry',
+      'removeWorktree', 'renameGroup', 'reservedTags', 'resolveClaudeBin', 'resultEnvelope', 'runClaude',
+      'runPiHeadless', 'scanAllSessions', 'service', 'sessionCapabilities', 'sessionIdForLaunchKey', 'sessionTranscriptPath',
+      'setSessionMeta', 'setTags', 'settings', 'sideFork', 'skillRoots', 'sweepStaleTmpPacks', 'toPromise', 'worktreeOf',
+      'writeHookedSettings',
+      // multiple machines (the hub and node extensions)
+      'DROP_REQUEST_HEADERS', 'DROP_RESPONSE_HEADERS', 'MACHINE_PRIVATE_PATH', 'authMode', 'createAttemptLimiter', 'createCodeStore', 'forwardRequestHeaders',
+      'hookedVersion', 'internalToken', 'isOwner', 'listSessionSources', 'notifySourceTick', 'port', 'principalOf',
+      'publicOrigin', 'registerSessionSource', 'registerTokenVerifier', 'relayResponse', 'requestAddress',
+      'requestRateKey', 'unregisterSessionSource', 'unregisterTokenVerifier',
+    ].sort());
+  });
+
+  it('the registry names survive the server barrel', async () => {
+    const core = await import('../src/lib/server/core.js');
+    for (const n of ['bootExtensions', 'reloadExtension', 'applyExtensionSettings', 'listExtensions', 'extensionAvailability', 'extensionEnabled', 'enabledExtensionIds', 'emitExtensionEvent', 'dispatchExtensionRoute', 'sessionToolFiles', 'extensionLabel', 'getExtensionSettings', 'saveExtensionSettings']) {
+      expect(typeof core[n], n).toBe('function');
+    }
   });
 });

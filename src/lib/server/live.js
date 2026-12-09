@@ -2,7 +2,7 @@
 // clients SSE, partagés par toutes les requêtes /api/stream. Reprend la logique de
 // l'ancien server.js (fs.watch HOOKED_DIR + PROJECTS_DIR récursif, débounce, heartbeat).
 import fs from 'node:fs';
-import { HOOKED_DIR, PROJECTS_DIR, USER_THEME_FILE, onShutdown, onPrApprovalChange } from './core.js';
+import { HOOKED_DIR, PROJECTS_DIR, onShutdown, onPrApprovalChange } from './core.js';
 // Straight from its module: tests that mock the core barrel must not lose it.
 import { onSourceTick } from '../../../server/sessionSources.js';
 
@@ -60,10 +60,8 @@ function ensureStarted() {
   // (récursif — macOS/Windows) pour pousser dès qu'un message est écrit.
   watch(PROJECTS_DIR, { recursive: true });
   setInterval(broadcast, 4000).unref();
-  // Polled rather than fs.watch: it follows a symlinked theme.css and survives atomic saves.
-  fs.watchFile(USER_THEME_FILE, { interval: 1000, persistent: false }, onUserTheme);
-  // Pull request approvals: the desktop app opens or closes its PR window on the event, the
-  // web reads the session's card again on the tick.
+  // Pull request approvals: the apps open or close their PR window on the event, and read the
+  // session's card again on the tick.
   state.offPr?.();
   state.offPr = onPrApprovalChange((a, closed) => {
     broadcastEvent('prApproval', { prApproval: closed ? { id: a.id, session: a.session, closed: true } : a });
@@ -89,15 +87,10 @@ function watch(dir, opts) {
 // drainent pas et adapter-node attend son SHUTDOWN_TIMEOUT (30 s) avant de fermer le serveur.
 export function stopLive() {
   for (const w of state.watchers.splice(0)) { try { w.close(); } catch (_) {} }
-  fs.unwatchFile(USER_THEME_FILE);
   clearTimeout(state.debounce);
   for (const c of [...state.clients]) { try { c.close(); } catch (_) {} }
   state.clients.clear();
   state.started = false;
-}
-
-function onUserTheme(cur, prev) {
-  if (cur.mtimeMs !== prev.mtimeMs || cur.size !== prev.size) broadcastEvent('userTheme', {});
 }
 
 // A named event for the open dashboards (e.g. a chart Claude asked to show), next to the ticks.

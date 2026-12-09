@@ -13,7 +13,7 @@ Claude app (claude.ai/code, mobile).
   is no longer wanted. A path that is no longer a directory is skipped.
 - **Switching the extension off kills the daemons** (`stop()` reads the switch). A reload of the
   extension does not: its new instance finds them in the PID file.
-- **Their sessions stay hidden** from the dashboard whether the extension is on or not: the daemons
+- **Their sessions stay hidden** from the session list whether the extension is on or not: the daemons
   run with `HOOKED_RC=1`, `hook.cjs` copies it into an `rc` flag on every event, and the core's
   session list drops those sessions.
 - **Claude account only** (`"requiresCapability": "account"`): the settings section is hidden when no

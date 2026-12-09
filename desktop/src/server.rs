@@ -207,6 +207,7 @@ pub fn normalize_code(code: &str) -> Option<String> {
 }
 
 /// What this device calls itself when it pairs: the name the service lists its token under.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn device_name() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: the buffer outlives the call and its length is passed along.
@@ -255,6 +256,7 @@ pub fn pair_refusal(status: u16, body: &serde_json::Value, retry_after: Option<&
 
 /// `POST <url>/api/auth/pair` with a one-time code: the device token it gives. Public: no token
 /// is sent.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn exchange_code(url: &str, code: &str, name: &str) -> Result<String, String> {
     use std::time::Duration;
     let code = normalize_code(code).ok_or("A pairing code reads XXXX-XXXX")?;
@@ -290,6 +292,17 @@ pub fn exchange_code(url: &str, code: &str, name: &str) -> Result<String, String
         .and_then(serde_json::Value::as_str)
         .and_then(|t| clean_token(Some(t)))
         .ok_or_else(|| "The service answered without a token".into())
+}
+
+/// The web build is served by the hooked it talks to and signs in there: it trades no code.
+#[cfg(target_arch = "wasm32")]
+pub fn device_name() -> String {
+    "hooked web".into()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn exchange_code(_url: &str, _code: &str, _name: &str) -> Result<String, String> {
+    Err("Pairing codes are for the apps: in the browser, sign in to this hooked instead".into())
 }
 
 /// The prefs file holds the token: readable by its owner alone. Called after every save, since a

@@ -157,7 +157,9 @@ Write an engine when the agent has its own protocol. An engine is a module in
 2. Pick the session store:
    - The journal store (`api.journal`): hooked writes what you send it, and the session list,
      conversation, Trace, todos, search and trash work at once.
-   - Your own store: implement `scan`, `conversation` and `trace` on the agent's files.
+   - Your own store: implement `scan`, `conversation` and `trace` on the agent's files. If the
+     scan is slow, add `find(provider, id)` (one session without the full scan, see
+     `docs/providers.md`).
 3. Implement the driver: `start`, `prompt`, `cancel` and `kill` at least. Call `ctx.setLive(id, st)`
    when the session id is known, and `ctx.done(st)` once the launch succeeded. Keep `st.busy` and
    `st.sdkState` current, and call `st.onTurnEnd()` at the end of a turn.
@@ -198,8 +200,8 @@ For a real end-to-end test in code, call `launchSession` / `deliverReply` / `kil
 
 To offer the provider to every hooked user:
 
-- Add a template to `TEMPLATES` in `src/lib/components/ProvidersSettings.svelte`. It is then one
-  click away in Settings → Providers.
+- Give its `providers` entry for `settings.json` in [providers.md](providers.md), ready to paste:
+  Settings → Providers in the apps only switches providers on and off.
 - Document it in [providers.md](providers.md), and in [pi-package.md](pi-package.md) for a bridge.
 - A new built-in engine (a new kind of agent, not a new model) goes in `server/engines/` and is
   registered in `server/providers.js`. Most needs fit paths 1 to 4 without one.

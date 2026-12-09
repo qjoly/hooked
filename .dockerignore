@@ -10,7 +10,8 @@ build-prev
 dist
 android
 ios
-desktop
+# The web app builds from desktop/; its own build output stays out.
+desktop/target
 desktop-rune
 contrib
 docs

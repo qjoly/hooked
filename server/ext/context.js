@@ -2,7 +2,7 @@
  * The server facade of extensions (docs/extensions.md): everything an extension gets from the core
  * comes through this object, never through an import, so an extension installed outside the checkout
  * resolves nothing from it. Its names are part of the contract (EXTENSION_API): removing or changing
- * one bumps the version, adding one does not. test/extensionPages.test.mjs pins them.
+ * one bumps the version, adding one does not. test/extensions.test.mjs pins them.
  *
  * Kept out of the server/index.js barrel on purpose: an ambiguous `export *` would silently drop a
  * name from it.
@@ -112,8 +112,8 @@ function buildContext({ id, service, reservedTags = () => ['incognito'], extensi
     // HTTP, and an event pushed to every dashboard and app on the live stream (name, JSON data).
     json, ok, fail, err400, readJson, toPromise,
     broadcast: broadcastEvent,
-    // Opens the extension's window (contributes.window, ui/Window.svelte) on every dashboard, with
-    // `props`; `session` lets an incognito dashboard skip a window about a session it hides.
+    // Opens the extension's window (contributes.window) on every app, with `props`; `session` lets
+    // an incognito client skip a window about a session it hides.
     // `props` also at the top level: the desktop and Android apps read a Grafana view there, as the
     // core's `showQuery` event had it (`spec`). Drop once they read `props`.
     openWindow: (props, { session = null } = {}) => broadcastEvent('extensionWindow', { ...props, extension: id, props, session }),
