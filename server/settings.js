@@ -34,7 +34,7 @@ const STATUS_BAR_KEYS = [
 const FEATURE_FLAGS = [
   'dockActions', // session actions (group, tags, pin, incognito, snooze, archive) at the bottom of the context panel
   'multiMachineDrive', // drive the sessions of another machine from the hub (the hub and node extensions, server/remoteRoute.js)
-  'accessControl', // authentication: Settings → Access, /login, /api/auth/*, the exposure warning (cf. server/auth.js)
+  'accessControl', // authentication: Settings → Access, the web sign-in, /api/auth/*, the exposure warning (cf. server/auth.js)
   'proxyAuth', // sign the owner in from an authenticating proxy's signed token (server/proxyAuth.js), on top of HOOKED_PROXY_AUTH_*
 ];
 

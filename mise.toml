@@ -405,10 +405,6 @@ run = "node scripts/sim/fleet.mjs status"
 description = "Run the automated V1/V2/V3 scenarios against the simulated fleet (pass v1, v2 or v3 to narrow)"
 run = "node scripts/sim/check.mjs"
 
-[tasks.sim-tour]
-description = "Capture the multi-machine screens of the simulated hub in Chrome (--show for a visible window)"
-run = "node scripts/sim/tour.mjs"
-
 [tasks.sim-down]
 description = "Stop the simulated fleet (--clean also deletes its data)"
 run = "node scripts/sim/fleet.mjs down"

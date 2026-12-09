@@ -8,7 +8,7 @@ or from an agent (`che_start_session`).
 - **Part of the hub extension**, behind its setting `featureFlags.cheWorkspaces` (Settings →
   Extensions → Machines → Eclipse Che workspaces), off by default, on the hub only. Turn
   `multiMachineDrive` on too, to drive their sessions from the hub. Code: `server/che/`,
-  `lib/devworkspace.js`, `lib/cheTools.cjs`, `ui/Workspaces.svelte`.
+  `lib/devworkspace.js`, `lib/cheTools.cjs`, the Workspaces tab of `lib/view.js`.
 - **Needs a Kubernetes API**: the hub in a pod with the chart's `che.enabled` (ServiceAccount
   token + Role), or `HOOKED_CHE_KUBE_URL` outside a cluster. Without one the page says so.
 - **Needs authentication on** (`auth: login` or `tokens`, Settings → Access): a workspace reaches

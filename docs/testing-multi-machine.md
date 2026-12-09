@@ -9,8 +9,7 @@ checklists for what only a human can judge.
 |---|---|
 | Start, stop, status | `mise run sim-up`, `sim-down [--clean]`, `sim-status` |
 | Automated scenarios | `mise run sim-check` (`sim-check v1`, `v2`, `v3` to narrow) |
-| Screens of the hub | `mise run sim-tour` (`-- --show` for a visible, slowed-down window) |
-| Code | `scripts/sim/` (`fleet.mjs`, `fake-kube.mjs`, `check.mjs`, `tour.mjs`, `data.mjs`) |
+| Code | `scripts/sim/` (`fleet.mjs`, `fake-kube.mjs`, `check.mjs`, `data.mjs`) |
 | Data, logs, state | `$HOOKED_SIM_DIR` (default `/tmp/hooked-sim`): `state.json`, `logs/`, `shots/`, one folder per machine |
 
 ## The fleet

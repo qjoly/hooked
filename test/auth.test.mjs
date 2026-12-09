@@ -200,8 +200,8 @@ describe('guardDecision', () => {
     expect(g({ mode: 'login', pathname: '/settings', principal: user })).toEqual({ allow: true });
   });
 
-  it('exempts the login page, the login endpoint and static files only', () => {
-    for (const p of ['/login', '/api/auth/login', '/_app/immutable/x.js', '/fonts/a.woff2', '/icon-192.png', '/manifest.webmanifest', '/service-worker.js']) {
+  it('exempts the login endpoint and static files only', () => {
+    for (const p of ['/api/auth/login', '/_app/immutable/x.js', '/fonts/a.woff2', '/icon-192.png', '/manifest.webmanifest', '/service-worker.js']) {
       expect(g({ mode: 'login', pathname: p, method: 'POST' })).toEqual({ allow: true });
     }
     for (const p of ['/api/auth/session', '/api/auth/logout', '/api/auth/tokens', '/api/auth/password', '/api/settings']) {
@@ -290,8 +290,9 @@ describe('accessControl feature flag', () => {
     expect(auth.accessControlOn({})).toBe(false);
   });
 
-  it('closes /login and /api/auth/* only', () => {
-    for (const p of ['/login', '/api/auth', '/api/auth/login', '/api/auth/tokens']) expect(auth.isAccessControlPath(p)).toBe(true);
+  it('closes /api/auth/* only', () => {
+    for (const p of ['/api/auth', '/api/auth/login', '/api/auth/tokens']) expect(auth.isAccessControlPath(p)).toBe(true);
+    expect(auth.isAccessControlPath('/login')).toBe(false);
     for (const p of ['/', '/api/sessions', '/api/authx', '/loginx', '/api/hub/enroll']) expect(auth.isAccessControlPath(p)).toBe(false);
   });
 });

@@ -367,10 +367,10 @@ function originMatches({ origin, referer, host, forwardedHost }) {
   return targets.includes(from);
 }
 
-// Paths that never need a principal: the login page and its endpoint, the pairing-code exchange
+// Paths that never need a principal: the login endpoint, the pairing-code exchange
 // (server/pairing.js) and the hub's node enrolment (extensions/hub/api.js), where the one-time code is
 // the credential, and static files.
-const EXEMPT_PATHS = new Set(['/login', '/api/auth/login', '/api/auth/pair', '/api/hub/enroll', '/favicon.ico', '/manifest.webmanifest', '/service-worker.js', '/robots.txt']);
+const EXEMPT_PATHS = new Set(['/api/auth/login', '/api/auth/pair', '/api/hub/enroll', '/favicon.ico', '/manifest.webmanifest', '/service-worker.js', '/robots.txt']);
 const EXEMPT_PREFIXES = ['/_app/', '/fonts/', '/icon'];
 const isExemptPath = (p) => EXEMPT_PATHS.has(p) || EXEMPT_PREFIXES.some((x) => p.startsWith(x));
 // `/api%2F…` cannot reach a route, but it is guarded as API anyway: fail closed.
@@ -539,8 +539,8 @@ const noteLoginSuccess = (ip) => LOGIN_LIMIT.succeed(ip);
 
 // ─── accessControl feature flag ─────────────────────────────────────────────────────────────
 
-// Authentication ships behind the accessControl feature flag: with it off, Settings → Access,
-// /login and /api/auth/* are hidden and the exposure warning stays quiet, so a hooked that turns
+// Authentication ships behind the accessControl feature flag: with it off, Settings → Access and
+// /api/auth/* are hidden and the exposure warning stays quiet, so a hooked that turns
 // nothing on looks exactly as before. An auth mode other than 'off' keeps all of it on whatever
 // the flag says: switching a flag off must never silently drop a protection.
 function accessControlOn(settings = readSettings()) {
@@ -549,7 +549,7 @@ function accessControlOn(settings = readSettings()) {
 
 // The paths that exist only while access control is on.
 function isAccessControlPath(pathname) {
-  return pathname === '/login' || pathname === '/api/auth' || pathname.startsWith('/api/auth/');
+  return pathname === '/api/auth' || pathname.startsWith('/api/auth/');
 }
 
 // ─── boot warning ──────────────────────────────────────────────────────────────────────────
