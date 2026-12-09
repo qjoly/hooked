@@ -23,5 +23,6 @@ the diff it matches, and only appears when the diff has some.
 - **Hiding is a view.** The files rail, the reviewed count and the navigation (j/k, [ ]) cover the
   files shown. "Review with Claude" still covers the whole diff. A comment on a hidden file waits
   in the comments panel, and jumping to it switches the filter off.
-- **On or off for every session**, kept in the app's preferences (`reviewHidden`). The diff is read
-  again on a switch, as Compact does.
+- **On or off for every session**, kept in the app's preferences (`reviewHidden`). A switch reads
+  nothing: the app keeps the diff as last read and filters it again, so it is instant however
+  large the diff.

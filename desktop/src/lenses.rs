@@ -188,6 +188,9 @@ pub struct LensData {
     /// The review filters with files to hide in this diff, and the files they took out of it.
     pub filter_hits: Vec<FilterHit>,
     pub hidden_files: Vec<String>,
+    /// The scope's diff as last read, before the review filters: a filter switched on or off
+    /// filters it again, with nothing read again.
+    pub unfiltered: Sections,
     pub asking: bool,
     pub turns: std::collections::BTreeSet<usize>,
     pub full: HashMap<String, Option<Change>>,
@@ -299,6 +302,7 @@ impl Default for LensData {
             diff_count: 0,
             filter_hits: Vec::new(),
             hidden_files: Vec::new(),
+            unfiltered: Sections::default(),
             asking: false,
             turns: Default::default(),
             full: HashMap::new(),
@@ -409,8 +413,24 @@ impl LensData {
         self.def = None;
         self.show(Sections::default());
         // What the filters hid was in the diff left.
+        self.unfiltered = Sections::default();
         self.filter_hits.clear();
         self.hidden_files.clear();
+    }
+
+    /// Puts the scope's diff on screen less the files of the review filters switched on (`on`).
+    /// → whether the diff on screen was replaced; see [`LensData::show`].
+    fn filter(
+        &mut self,
+        filters: &[review_filter::ReviewFilter],
+        on: &std::collections::BTreeSet<String>,
+        root: Option<&str>,
+    ) -> bool {
+        let mut s = self.unfiltered.clone();
+        let (hits, hidden) = review_filter::apply(&mut s, filters, on, root);
+        self.filter_hits = hits;
+        self.hidden_files = hidden;
+        self.show(s)
     }
 
     /// Puts a scope's diff on screen. The diff is read again each time the session moves, and
@@ -494,7 +514,7 @@ pub fn turns_key(selected: &std::collections::BTreeSet<usize>) -> String {
 }
 
 /// A scope's diff, ready for the lens: one entry per section, in the rail's order.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Sections {
     pub files: Vec<FileDiff>,
     /// The `(file, opIndex)` the web lens files each section's threads under.
@@ -1493,7 +1513,7 @@ impl Hooked {
         ld.commits.clear();
         ld.branch_info = BranchInfo::default();
         ld.diff_sig = None;
-        ld.show(Sections::default());
+        ld.clear_diff();
     }
 
     fn load_branch_diff(&mut self, id: String, sig: String) {
@@ -1891,30 +1911,48 @@ impl Hooked {
             .count()
     }
 
-    /// The review filters switched on that an active extension still offers.
-    fn review_hidden_key(&self) -> String {
+    /// The review filters the active extensions offer.
+    fn review_filter_keys(&self) -> String {
         self.ext
             .review_filters
             .iter()
-            .filter(|f| self.review_hidden.contains(&f.key))
             .map(|f| f.key.as_str())
             .collect::<Vec<_>>()
             .join(",")
     }
 
-    /// Switches a review filter, for every session. Its key is part of the diff's signature, so
-    /// the diff is read again with it.
+    /// Switches a review filter, for every session.
     pub fn toggle_review_filter(&mut self, key: &str) {
         if !self.review_hidden.remove(key) {
             self.review_hidden.insert(key.to_string());
         }
-        let on = self.review_hidden.clone();
-        self.save_pref("reviewHidden", &on);
-        self.lens_data.diff_sig = None;
+        self.review_filters_changed();
     }
 
-    /// Brings back the files of thread `tid` when a filter hid them from this scope's diff;
-    /// false when it did not. The diff is then read again, and a jump waits for it.
+    /// Saves which filters are on and filters the diff on screen again, from the copy kept at
+    /// its last read: a switch reads nothing, however large the diff.
+    fn review_filters_changed(&mut self) {
+        let on = self.review_hidden.clone();
+        self.save_pref("reviewHidden", &on);
+        // The diff on screen is replaced: what is typed in a file edited in place is saved first,
+        // as when the scope changes.
+        self.close_in_place();
+        self.filter_diff();
+        self.annotate();
+    }
+
+    /// Where the filters match paths from: the checkout the diff was read in. A worktree attached
+    /// to the session is not its project.
+    fn filter_root(&self) -> Option<String> {
+        let ld = &self.lens_data;
+        (ld.review_source == ReviewSource::Worktree)
+            .then(|| ld.worktree.as_ref().and_then(|w| w.root.clone()))
+            .flatten()
+            .or_else(|| self.detail.as_ref().and_then(|d| d.session.project.clone()))
+    }
+
+    /// Brings back the files of thread `tid` when a filter hid them from this scope's diff, at
+    /// once; false when it did not.
     fn show_hidden_thread(&mut self, tid: &str) -> bool {
         let base = self.review_key_base();
         let Some(t) = self
@@ -1932,40 +1970,41 @@ impl Hooked {
         if !here || !self.lens_data.hidden_files.iter().any(|f| f == file) {
             return false;
         }
-        let project = self.detail.as_ref().and_then(|d| d.session.project.as_deref());
+        let root = self.filter_root();
         let hiding: Vec<String> = self
             .ext
             .review_filters
             .iter()
-            .filter(|f| self.review_hidden.contains(&f.key) && f.hides(file, project))
+            .filter(|f| self.review_hidden.contains(&f.key) && f.hides(file, root.as_deref()))
             .map(|f| f.key.clone())
             .collect();
-        for key in &hiding {
-            self.toggle_review_filter(key);
+        if hiding.is_empty() {
+            return false;
         }
-        !hiding.is_empty()
+        for key in &hiding {
+            self.review_hidden.remove(key);
+        }
+        self.review_filters_changed();
+        true
     }
 
     /// Puts a scope's diff on screen, less the files of the review filters switched on, with
     /// the files already reviewed folded, as ticking them left them. A diff read again unchanged
     /// is left alone, so a reviewed file opened by hand stays open.
-    fn show_diff(&mut self, mut sections: Sections) {
-        // Paths are matched from the checkout the diff was read in: a worktree attached to the
-        // session is not its project.
-        let ld = &self.lens_data;
-        let worktree = (ld.review_source == ReviewSource::Worktree)
-            .then(|| ld.worktree.as_ref().and_then(|w| w.root.as_deref()))
-            .flatten();
-        let project = worktree.or(self.detail.as_ref().and_then(|d| d.session.project.as_deref()));
-        let (hits, hidden) = review_filter::apply(
-            &mut sections,
+    fn show_diff(&mut self, sections: Sections) {
+        self.lens_data.unfiltered = sections;
+        self.filter_diff();
+    }
+
+    /// Filters the scope's diff as last read and puts it on screen; see [`Hooked::show_diff`].
+    fn filter_diff(&mut self) {
+        let root = self.filter_root();
+        let replaced = self.lens_data.filter(
             &self.ext.review_filters,
             &self.review_hidden,
-            project,
+            root.as_deref(),
         );
-        self.lens_data.filter_hits = hits;
-        self.lens_data.hidden_files = hidden;
-        if self.lens_data.show(sections) {
+        if replaced {
             for i in 0..self.lens_data.diff.files().len() {
                 if self.is_reviewed(i) {
                     self.lens_data.diff.set_collapsed(i, true);
@@ -2075,8 +2114,9 @@ impl Hooked {
                         }
                     }
                 };
-                // A filter switched on or off reads the diff again, as Compact does.
-                let sig = format!("{sig}|{}", self.review_hidden_key());
+                // An extension switched on or off brings or takes filters: the diff is read
+                // again. A filter switched on or off is not: see `toggle_review_filter`.
+                let sig = format!("{sig}|{}", self.review_filter_keys());
                 if ld.diff_sig.as_deref() == Some(sig.as_str()) || ld.diff_loading {
                     return false;
                 }
@@ -2664,8 +2704,11 @@ impl Hooked {
         if self.reveal_thread(tid, tx) {
             return;
         }
+        // A filter hid its file: the file is back at once.
         if self.show_hidden_thread(tid) {
-            self.lens_data.jump = Some(tid.to_string());
+            if !self.reveal_thread(tid, tx) {
+                self.flash(GONE_FROM_DIFF, true);
+            }
             return;
         }
         let Some(op) = self
@@ -2787,9 +2830,8 @@ impl Hooked {
         }
         let tid = ld.jump.take().unwrap_or_default();
         // The scope a jump put back may have the thread's file hidden too.
-        if self.show_hidden_thread(&tid) {
-            self.lens_data.jump = Some(tid);
-        } else if !self.reveal_thread(&tid, tx) {
+        self.show_hidden_thread(&tid);
+        if !self.reveal_thread(&tid, tx) {
             self.flash(GONE_FROM_DIFF, true);
         }
         true
@@ -3578,6 +3620,60 @@ mod tests {
         assert!(ld.show(sections("a\nB\nc\n", true)));
         assert!(ld.diff.selection().is_none());
         assert_eq!(ld.fps.len(), 1);
+    }
+
+    #[test]
+    fn a_filter_switch_filters_the_diff_as_read_again() {
+        let changes: Vec<Change> = ["/r/src/a.rs", "/r/src/a_test.go", "/r/src/b.rs"]
+            .iter()
+            .map(|f| {
+                serde_json::from_value(json!({ "file": f, "ops": [{ "old": "", "new": "x\n" }] }))
+                    .unwrap()
+            })
+            .collect();
+        let ext = crate::extensions::ExtInfo {
+            id: "hide-tests".into(),
+            active: true,
+            review_filter: vec![
+                json!({ "id": "tests", "label": "Hide tests", "match": "_test\\." }),
+            ],
+            ..Default::default()
+        };
+        let filters = review_filter::ReviewFilter::of(&[ext]);
+        let mut on = std::collections::BTreeSet::new();
+        let shown = |ld: &LensData| -> Vec<String> {
+            ld.diff
+                .files()
+                .iter()
+                .map(|f| f.path().to_string())
+                .collect()
+        };
+
+        let mut ld = LensData {
+            unfiltered: file_diffs(&changes, Some("/r"), "full", false),
+            ..Default::default()
+        };
+        assert!(ld.filter(&filters, &on, Some("/r")));
+        assert_eq!(shown(&ld).len(), 3);
+        assert_eq!(ld.filter_hits[0].files, 1);
+
+        on.insert("hide-tests:tests".to_string());
+        assert!(ld.filter(&filters, &on, Some("/r")));
+        assert_eq!(shown(&ld), ["src/a.rs", "src/b.rs"]);
+        assert_eq!(ld.hidden_files, ["/r/src/a_test.go"]);
+        assert_eq!(ld.anchors.len(), 2);
+        // The copy as read stays whole: switching the filter off brings the file back.
+        assert_eq!(ld.unfiltered.files.len(), 3);
+        on.clear();
+        assert!(ld.filter(&filters, &on, Some("/r")));
+        assert_eq!(shown(&ld).len(), 3);
+        assert!(ld.hidden_files.is_empty());
+
+        // Leaving the diff leaves nothing to filter again.
+        ld.clear_diff();
+        assert!(!ld.filter(&filters, &on, Some("/r")));
+        assert!(ld.diff.files().is_empty());
+        assert!(ld.filter_hits.is_empty());
     }
 
     #[test]
