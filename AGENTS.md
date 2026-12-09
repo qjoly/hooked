@@ -1,6 +1,6 @@
 # AGENTS.md for hooked
 
-hooked is a local dashboard for Claude Code sessions. The front end is SvelteKit / Svelte 5. The back end is plain Node stdlib (`server/*` + `hook.cjs`), with a single runtime dependency for driving sessions: Anthropic's Agent SDK (`@anthropic-ai/claude-agent-sdk`). The MCP server (`mcp/server.cjs`) is a thin client that proxies the local HTTP API.
+hooked is a local dashboard for Claude Code sessions. Its UI is the desktop app (`desktop/`, Rust on Rune): native on macOS, Windows and Linux, and compiled to wasm for the browser, a build the service serves at `/` (`server/webApp.js`). The back end is plain Node stdlib (`server/*` + `hook.cjs`) behind SvelteKit, which only routes `/api/*` (`src/routes/api`), with a single runtime dependency for driving sessions: Anthropic's Agent SDK (`@anthropic-ai/claude-agent-sdk`). The MCP server (`mcp/server.cjs`) is a thin client that proxies the local HTTP API.
 
 ## Contributing
 
@@ -25,14 +25,11 @@ hooked is a local dashboard for Claude Code sessions. The front end is SvelteKit
   deploys when `build/` lags behind the checkout (a build input differs between the build stamp's
   commit and HEAD, or changed on disk since the build), and otherwise does nothing. If the restart cuts the session short,
   rerun the task: the back end is current by then, so it only builds and installs the app.
-- `npm run live` (Vite, `:4123`, `--strictPort`) is the live workflow to prefer. It gives front-end HMR and server reloads. The SvelteKit dev server runs the `/api/*` endpoints (`+server.js`) in-process, and Vite re-executes changed `server/*` / `#lib/server/*` modules on the next request, so a back-end change takes effect with no rebuild or restart. It uses the same port as prod (4123); `strictPort` fails loudly if `node build` still holds the port, instead of drifting to 4124.
+- `npm run live` (Vite, `:4123`, `--strictPort`) is the live workflow to prefer. It gives server reloads: the SvelteKit dev server runs the `/api/*` endpoints (`+server.js`) in-process, and Vite re-executes changed `server/*` / `#lib/server/*` modules on the next request, so a back-end change takes effect with no rebuild or restart. It uses the same port as prod (4123); `strictPort` fails loudly if `node build` still holds the port, instead of drifting to 4124.
 - `npm run dev` (Vite, `:5173`) is the same as `live`, on Vite's default port.
-- `npm start` (`node build`, prod, usually `:4123` through `PORT`) does not reload. After any change, run `mise run deploy` (build plus service restart, see the first bullet). **Never run `npm run build` on its own, not even "just to check it compiles":** it rewrites `build/` under the running service and kills hooked. To check without deploying, run `npm test`. The restart is needed because:
-  - the server bundle is loaded into memory at startup;
-  - the served HTML points to asset hashes fixed at build time;
-  - `static/` is served from a list adapter-node records at build time. A file added later (a font, say) returns 404 until the next build.
-- hooked is a SPA. Moving between sessions is client-side routing, so the tab keeps the old JS. Loading new code takes a full browser reload (Cmd+Shift+R), not an in-app click.
-- Before concluding that something doesn't work, make sure you are testing the latest build (restarted `node build` process plus a hard reload), especially in Gecko/Firefox.
+- `npm start` (`node build`, prod, usually `:4123` through `PORT`) does not reload. After any change, run `mise run deploy` (build plus service restart, see the first bullet). **Never run `npm run build` (or `npm run build:server`) on its own, not even "just to check it compiles":** it rewrites `build/` under the running service and kills hooked. To check without deploying, run `npm test`. The restart is needed because the server bundle is loaded into memory at startup.
+- **The web app needs no restart.** `npm run build` builds it first (`build:web`, `desktop/scripts/web`, into `desktop/target/web`), then the server (`build:server`). The service reads it from disk on every request, so `mise run build-web` rebuilds it alone and a page reload picks it up: no driven session is cut. The script installs what it lacks (the wasm target, the `wasm-bindgen` CLI of `desktop/Cargo.lock`'s version); Rust comes from mise's root `[tools]`. The app does not route: any path without an extension (a `/session/<id>` link) loads it, and a missing asset stays a 404. Native-only pieces (terminal, Luau panels, tray, extra windows, remote instances) are left out of the web build.
+- Before concluding that something doesn't work, make sure you are testing the latest build: a restarted `node build` for the back end, a rebuilt web app and a reload for the page.
 
 ## Driving sessions (`server/agent.js`)
 
@@ -55,7 +52,7 @@ Claude Code sessions run inside the hooked process, through the Agent SDK's `que
 - **"Ended" is not "archived".** A restart kills the subprocesses, which fires `SessionEnd` and
   marks them `ended`. `isSessionArchived()` used to treat that as archived, so the session left
   the active list and had to be fished out of the Archived tab. An ended session now counts as
-  archived only once it is cold (24 h without activity, see `isFinishedAndCold` in `format.js`).
+  archived only once it is cold (24 h without activity, see `finished_and_cold` in `desktop/src/fmt.rs`).
   Explicit archiving still moves it right away.
 - **Global hooks keep running.** `settingSources` stays at its default (all sources), so
   `~/.claude/settings.json`, and through it `hook.cjs` and `events.jsonl`, runs for SDK sessions the
@@ -81,8 +78,8 @@ Claude Code sessions run inside the hooked process, through the Agent SDK's `que
   - `ExitPlanMode` returns `allow` (plus `setPermissionMode` to `acceptEdits`/`auto`) to approve,
     or `deny` with the feedback as the message to reject;
   - any other tool is a permission request. The UI shows it as a 3-option AskUserQuestion
-    (`Allow once` / `Allow always` / `Deny`), so the existing `Question` component renders it with
-    no extra front-end code, and tools can be approved from the web (this used to need the
+    (`Allow once` / `Allow always` / `Deny`), so the apps render it as a question card with no
+    code of their own, and tools can be approved from any of them (this used to need the
     Terminal tab, so tmux). **The option order is a contract** with the dispatch in
     `answerPendingSelection` (index 0/1/2).
 - **Always release a pending wait before killing or interrupting.** A `canUseTool` promise left
@@ -136,7 +133,7 @@ Claude Code sessions run inside the hooked process, through the Agent SDK's `que
     it), and pass the same `effort` explicitly (the CLI does not restore it, see
     claude-code#66005). This is `resumeLaunchArgs()`, pure and tested; the snapshot stores the
     effective effort;
-  - the cache model lives in `src/lib/promptCache.js` (pure, shared by server and UI). The
+  - the cache model lives in `src/lib/promptCache.js` (pure). The
     registry timestamps each request (`isRequestStart`) and keeps `lastUsage` from the `result`
     (equal to the CLI's `context_tokens`, checked live). On resume, the clock is seeded from the
     transcript;
@@ -168,8 +165,8 @@ A **provider** is configuration (`settings.json` → `providers`, Settings → P
 add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
 
 - **Never test a provider id.** Ask the registry: `engineForSession(s)` for the session store
-  (conversation, trace, todos…), `driverFor(st)` for the live driver, capabilities for what the UI
-  may show (`can(id, cap)` in `src/lib/providers.js`). A custom provider such as `mistral` runs on
+  (conversation, trace, todos…), `driverFor(st)` for the live driver, capabilities for what an app
+  may show (`capabilities` of each `providerList` entry, `capabilitiesOf` in `server/providers.js`). A custom provider such as `mistral` runs on
   the `pi` engine: `s.provider === 'pi'` misses it.
 - **Files and storage go through engine hooks**: trash (`setArchived`, `listTrashed`, `restore`, once
   per store like the scan), Review (`fileOps`), served files and screenshots (`toolPaths`,
@@ -236,7 +233,7 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   whose engine has the `oneShot` hook (Claude Code, then pi). Never spawn `claude -p` / `pi -p` for
   that in a feature. WebSearch in the pi package stays a `claude -p`: it needs Claude's search tool.
 - **Sign-in is an engine hook** (`accounts`, capability `accounts`): Accounts shows one section per
-  enabled provider that has it (`ProviderAccounts.svelte`, `/api/provider-accounts`), and shutdown
+  enabled provider that has it (`/api/provider-accounts`), and shutdown
   calls each engine's `accounts.shutdown()`. pi's is `server/piAccounts.js`, ACP's
   `server/acpAccounts.js`. Claude keeps its own account section (profiles); only its shutdown goes
   through the hook.
@@ -244,11 +241,10 @@ add a provider or a bridge, step by step, in `docs/adding-a-provider.md`.
   Settings. A module cannot take a built-in engine id. `test/fixtures/providers/echo-engine.mjs` is
   a complete minimal engine, driven end to end through `agent.js` in `test/providerRegistry.test.mjs`.
 
-## Session groups (`server/sessionMeta.js`, `GroupTabs.svelte`)
+## Session groups (`server/sessionMeta.js`)
 
 Every session belongs to exactly one group. A session on its own is an implicit one-member group
-(nothing stored, rendered exactly as before). The panels (sidebar, Deck fleet) list groups, through
-`groupUnits()` in `state.svelte.js`.
+(nothing stored, rendered exactly as before). The panels (sidebar, Deck fleet) list groups.
 
 - **A group is identified by its parent session.** Storage is in `session-meta.json`: each child
   carries `groupOf: <parent>` (plus `groupAt`, which orders the children), and the parent carries
@@ -277,17 +273,18 @@ Every optional feature is an extension: one folder each (`extensions/<id>/` with
 Stats, Digest, Memory, Skills, Prompts, Cron, GitHub, incident.io, Flows, Learning (off by default: a
 `featureFlags.learning` left on carries over to its switch, `learningFromFlag` in
 `server/settings.js`). Session lens: Trace, and Artifacts (desktop app only). Review filter: Hide
-tests. Window: Grafana views. Agent tools only: Show your work, Panels, Side quests (off by default). Tool and instructions: PR approval gate (its wait, `/api/pr-approval`, stays in the core and answers `extension_off` while it is off).
+tests (desktop app, native and web). Window: Grafana views. Agent tools only: Show your work, Panels, Side quests (off by default). Tool and instructions: PR approval gate (its wait, `/api/pr-approval`, stays in the core and answers `extension_off` while it is off).
 Settings and background work: the 5-hour window (`warmup`), Remote control, Auto-pull, Worktree
 cleanup, Auto-tags. The full list, the contract and what stays in the core and why are in
 `docs/extensions.md`. Each extension's README holds its own rules and traps; read it before
 touching the extension.
 
 - **One kind.** Every extension follows the contract: loaded at runtime from a hashed copy of its
-  folder, server code through `ctx` only, its UI (page, settings section, lens, window) compiled at
-  runtime. Installing, updating or removing one (launcher, or `POST /api/extensions/reload`) needs
-  no rebuild and no restart. Nothing of an extension is compiled into the build; a manifest that
-  still says `legacy` is rejected. The core imports no extension.
+  folder, server code through `ctx` only, its UI declared in its manifest (a page the apps draw
+  natively, or the `desktop` declarative view). Installing, updating or removing one (launcher, or
+  `POST /api/extensions/reload`) needs no rebuild and no restart. Nothing of an extension is
+  compiled into the build; a manifest that still says `legacy` is rejected, and a `ui/` folder left
+  from the Svelte era is ignored. The core imports no extension.
 - **Nothing outside the folder names an extension**, except compatibility paths, each listed in
   `docs/extensions.md`: the native desktop and Android pages, lenses, windows and settings sections
   (mapped to their extension, hidden by `extension_on` / `moduleOn` when it is off), and the core
@@ -310,7 +307,7 @@ touching the extension.
   `get_digest`, `show_image/video/audio`, `show_query`, `show_panel` are served at their historical
   position inside the core list, by both engines, and only while their extension is on (and their
   setting, `toolsWhen`). The PR gate's text comes from the extension's `instructions(settings)`.
-- **Off means off everywhere**: API 404 `extension_off`, page gone from the web, desktop and
+- **Off means off everywhere**: API 404 `extension_off`, page gone from the desktop (and web) and
   Android navigation, background loops stopped (`stop()`), tools no longer offered to new sessions
   (`HOOKED_EXTENSION_TOOLS`, read by the MCP server and by hooked's pi package). Running sessions
   keep their tools until they restart.
@@ -345,37 +342,23 @@ a cron schedule. The Cron extension starts a new session per run; this does not.
   keeps an identical copy in `extensions/cron/lib/cron.js` and tests that one;
   `test/cronParserCopy.test.mjs` keeps the two byte for byte equal.
 
-## Incognito mode (`ui.incognito`, `incognito` flag in `session-meta.json`)
+## Incognito mode (`incognito` flag in `session-meta.json`)
 
-This is for screen sharing. While the mode is on, the dashboard shows only the sessions marked
-incognito. The mode itself is local to the browser (localStorage), since it is a display state.
-The flag lives on the server (`session-meta.json`), so the set of sessions survives a reload and
-follows you from one browser to another.
+This is for screen sharing. While the mode is on, an app shows only the sessions marked incognito.
+The mode itself is local to each app (its preferences), since it is a display state. The flag
+lives on the server (`session-meta.json`), so the set of sessions survives a restart and follows
+you from one app to another.
 
-- **The server sets the flag at launch**; the front end never guesses it. `launchSession` marks the
-  new session if the dashboard asked for `incognito`, or if its parent is incognito (MCP
+- **The server sets the flag at launch**; the apps never guess it. `launchSession` marks the
+  new session if the app asked for `incognito`, or if its parent is incognito (MCP
   `start_session` / `groupWith`), and `forkSession` copies it from the original session. Without
   that inheritance, a sub-session created in the middle of a demo would vanish from the screen the
   moment it was born.
-- **There is one filtering point: `data.sessions`** (`state.svelte.js`). The raw server list lives
-  in `raw`, and `data.sessions` is the filtered view. Every panel (sidebar, Deck, splits, group
-  picker, palette) reads it, so none of them has its own filter. `loadSessions`, on the other hand,
-  compares freshness on `raw`: in incognito the view is empty until `ui.meta` comes back, and
-  relying on it would stop the resync from ever firing.
-- **Filtering the lists is not enough.** A session pane renders its conversation by id. The
-  `hidden()` guard in `session/[id]/+page.svelte` hides the pane instead of redirecting; being
-  declarative, there is nothing to undo, and it fixes itself once `ui.meta` arrives. Two other
-  leaks get the same treatment. Notifications: `checkNotifications` receives the visible list,
-  because a system popup with the title of a hidden session is exactly what the mode prevents.
-  Full-text search: it runs on the server and ignores the mode, so `CommandPalette` drops hits from
-  hidden sessions.
-- **Tags are filtered separately.** `allTags()` / `tagUsage()` read `ui.tags`, not
-  `data.sessions`. Without a guard, the filter bar, the modal's suggestions and the settings tag
-  manager would name hidden sessions. Toggling the mode also clears `ui.tagFilters` (transient
-  state): an active filter on a tag that just disappeared from the bar would empty the sidebar with
-  nothing to explain why.
-- **Out of scope:** Stats and Digest, which aggregate every session without going through
-  `data.sessions`.
+- **Filtering the lists is not enough.** A session opened by id, a system notification, a
+  full-text search hit (the search runs on the server and ignores the mode) and a tag list can all
+  name a hidden session: each goes through the same filter, since such a leak is exactly what the
+  mode prevents.
+- **Out of scope:** Stats and Digest, which aggregate every session.
 
 ## GitHub calls (`server/ghClient.js`)
 
@@ -452,7 +435,7 @@ These were removed because they were tmux-specific and have no equivalent: the T
 
 These no longer need to exist and must not come back: parsing the spinner, the mode footer or the ghost text; comparing screen captures to guess "still writing vs done"; ink anti-coalescing delays between keystrokes; accepting the trust dialog; clearing the re-injected prompt after an Escape; confirming the "the conversation will be re-read" dialog after `/model`; and all the concurrent capture warm-up (`warmPaneCaptures`), which only existed because `capture-pane` was synchronous and blocked the event loop.
 
-## MCP lens (`server/mcp.js`, `Mcp.svelte`)
+## MCP lens (`server/mcp.js`)
 
 `/mcp` used to be a CLI TUI screen. Now that sessions live in the hooked process through the Agent
 SDK, there is no interactive terminal to open it in, so a server that fell back to *Needs
@@ -464,8 +447,7 @@ an engine without the hook has no lens (`mcp` capability).
 
 - **It is a session lens, not a nav page.** MCP scopes are per directory, so the lens uses the open
   session's `project`. The project picker (and the `Browse…` button) of the old `/mcp` page no
-  longer has a reason to exist. `SessionDetail` swaps the `id` prop without remounting, so
-  `Mcp.svelte` refetches from an `$effect` that tracks `project`.
+  longer has a reason to exist.
 - **We parse the text output of `claude mcp list`** rather than reading config files. It is the
   only source that health-checks every server and also sees claude.ai connectors (they live on the
   account, not on disk). There is no JSON mode, so the format is the contract, pinned by
@@ -523,7 +505,7 @@ The trap that shapes everything:
 ## Hand edits in the Review lens (`server/fileEdit.js`, `src/lib/lineEdit.js`)
 
 `POST /api/session/file-edit` is the only route of hooked that writes into a project: lines a
-reviewer rewrote in a diff (web: the pencil in `DiffView`; desktop: Edit in the file header).
+reviewer rewrote in a diff (Edit in the desktop app's file header).
 
 - **Only where the new side is the disk**: the Working tree and Worktree scopes. The Session scope
   replays the transcript and the Branch scope shows a commit; neither is editable.
@@ -533,15 +515,6 @@ reviewer rewrote in a diff (web: the pencil in `DiffView`; desktop: Edit in the 
   (`FILE_MAX`) from cutting the file's tail.
 - The file must already exist inside one of the session's detected repos, resolved by realpath
   (`repoOf`), so a symlink cannot lead out. Keep it that way: hooked may listen on the LAN.
-
-## Theme tokens (`src/app.css`, `docs/theming.md`)
-
-- **No literal radius or spacing in a component.** Use `var(--radius-N)` / `var(--space-N)` (named
-  after their px value), so `--roundness`, `--radius-max` and `--density` reach every element.
-  `test/themeTokens.test.mjs` fails on a literal; a new value needs its token in app.css's shape
-  and spacing block.
-- The user's `theme.css` is linked after `<body>`'s content in `app.html`, so it also follows Vite's
-  dev `<style>` tags, and reloads live through the `userTheme` SSE event.
 
 ## Pre-releases and updates (`.github/workflows/`, `server/updates.js`, `docs/updates.md`)
 
@@ -589,10 +562,6 @@ platform and moves the `edge` pre-release onto it. Full contract in `docs/update
 - `actionlint` is the check for these workflows (`mise x actionlint@latest -- actionlint
   .github/workflows/*.yml`); a workflow cannot be run locally, and `workflow_dispatch` only exists
   once the file is on `main`.
-
-## Svelte 5
-
-- Reactivity trap: `if (term && x) …` short-circuits when `term` is null (it is created asynchronously), so the prop `x` is never read and therefore never tracked as a dependency. A change to `x` then does not re-run the effect. Read tracked dependencies before the guards.
 
 ## Tests
 

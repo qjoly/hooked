@@ -1,45 +1,7 @@
 <!DOCTYPE html>
+<!-- SvelteKit only routes the API (src/routes/api), but it will not build without this template.
+     The pages are the web app, served by src/hooks.server.js (server/webApp.js). -->
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>🪝 hooked — agent sessions</title>
-  <!-- Thème : applique les choix persistants AVANT le premier rendu pour éviter le flash de
-       thème (FOUC). Deux axes ORTHOGONAUX, tous deux relus ici :
-       • clair/sombre — 'system' (défaut) → aucun attribut, prefers-color-scheme décide ;
-         'light'/'dark' → data-theme forcé sur <html>.
-       • palette (color-scheme) — 'default' (défaut, café) → aucun attribut ; 'indigo' (ancien défaut), 'legacy' (crème/terracotta)
-         'datadog' (violet Datadog), 'gruvbox', 'claude' (webui Claude) et 'hermes' (Hermes Desktop) → data-scheme forcé.
-       • coins — 'round' (défaut) → aucun attribut ; 'sharp' → data-corners, tout à angle vif.
-       • interface — 'full' (default) → no attribute; 'minimal' → data-interface, less chrome.
-       Doit rester synchro avec state.svelte.js. -->
-  <script>
-    (function () {
-      try {
-        var t = localStorage.getItem('hooked.theme');
-        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
-        var s = localStorage.getItem('hooked.scheme');
-        if (s === 'indigo' || s === 'legacy' || s === 'datadog' || s === 'gruvbox' || s === 'claude' || s === 'hermes') document.documentElement.setAttribute('data-scheme', s);
-        var c = localStorage.getItem('hooked.corners');
-        if (c === 'sharp') document.documentElement.setAttribute('data-corners', c);
-        var i = localStorage.getItem('hooked.interface');
-        if (i === 'minimal') document.documentElement.setAttribute('data-interface', i);
-      } catch (e) {}
-    })();
-  </script>
-  <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png" />
-  <link rel="apple-touch-icon" href="/icon-192.png" />
-  <meta name="apple-mobile-web-app-title" content="hooked" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#1e1512" />
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#110a09" />
-  %sveltekit.head%
-</head>
-<body>
-  <div style="display: contents">%sveltekit.body%</div>
-  <!-- The user's theme.css, last so it wins ties with hooked's own rules. -->
-  <link id="user-theme" rel="stylesheet" href="/api/theme.css" />
-</body>
+<head>%sveltekit.head%</head>
+<body>%sveltekit.body%</body>
 </html>

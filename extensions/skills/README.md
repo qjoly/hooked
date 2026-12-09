@@ -9,8 +9,8 @@ Code binary (`/simplify`, `/loop`…) are not listed.
   (named `<plugin>:<skill>`). pi: `<project>/.pi/skills`, `<project>/.agents/skills`,
   `<pi agent dir>/skills`, `~/.agents/skills`. ACP: the provider's `skillDirs`, if any.
   `?provider=all` lists every enabled provider, a folder once.
-- **Project skills** come from the projects of the sessions the page sees (`data`, the filtered
-  view: incognito applies).
+- **Project skills** come from the projects the client names (`?cwd=`, repeatable): the desktop
+  app sends those of the sessions it lists.
 - **Only listed ids resolve**: `?id=` never reads an arbitrary path.
 - `statSync` follows symlinks: skills installed by other tools are often linked in.
 - The composer's slash-command suggestions do not depend on this extension (`server/commands.js`

@@ -200,8 +200,8 @@ For a real end-to-end test in code, call `launchSession` / `deliverReply` / `kil
 
 To offer the provider to every hooked user:
 
-- Add a template to `TEMPLATES` in `src/lib/components/ProvidersSettings.svelte`. It is then one
-  click away in Settings → Providers.
+- Give its `providers` entry for `settings.json` in [providers.md](providers.md), ready to paste:
+  Settings → Providers in the apps only switches providers on and off.
 - Document it in [providers.md](providers.md), and in [pi-package.md](pi-package.md) for a bridge.
 - A new built-in engine (a new kind of agent, not a new model) goes in `server/engines/` and is
   registered in `server/providers.js`. Most needs fit paths 1 to 4 without one.

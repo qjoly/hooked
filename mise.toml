@@ -1,5 +1,8 @@
 [tools]
 node = "26"
+# Builds the web app (the desktop app compiled to wasm, desktop/scripts/web) along with the service:
+# in the ROOT [tools], like pi below, so deploy/service-run.sh finds it under `mise x`.
+rust = "1.100.1"
 # pi (the `pi` engine) sits in the ROOT [tools], not in a task: the hooked service runs through
 # `mise x -- bash deploy/service-run.sh` (cf. tasks.service-install), so only root tools are on its
 # PATH, and `which pi` (auto-detection of providers.pi) works under launchd. Remove the line on a
@@ -18,15 +21,21 @@ PORT = "4123"
 # Override to expose it: `HOST=0.0.0.0 mise run start`.
 
 [tasks.install]
-description = "Installe les dépendances de build (devDeps front Svelte)"
+description = "Installe les dépendances npm (dev comprises : SvelteKit et Vite construisent le serveur)"
 run = "npm install"
 
 [tasks.build]
-description = "Build le front Svelte dans dist/"
+description = "Build l'app web (wasm, desktop/target/web) puis le serveur (build/)"
 depends = ["install"]
 # The commit stamp lets deploy/service-run.sh skip its own rebuild when the
 # service restarts right after an explicit build (mise run deploy).
 run = "npm run build && (git rev-parse HEAD > build/.hooked-src-commit 2>/dev/null || true)"
+
+# The service reads the web app from disk on every request: a rebuild shows on the next page load,
+# with no restart, so no driven session is cut.
+[tasks.build-web]
+description = "Rebuild the web app only (the desktop app compiled to wasm), no service restart"
+run = "npm run build:web"
 
 [tasks.setup-hooks]
 description = "Branche hooked sur les hooks Claude Code (~/.claude/settings.json)"
@@ -81,7 +90,7 @@ description = "Démarre le dashboard (http://localhost:4123)"
 run = "HOST=${HOST:-127.0.0.1} BODY_SIZE_LIMIT=${BODY_SIZE_LIMIT:-21M} node build"
 
 [tasks.dev]
-description = "Lance Vite en mode dev (front uniquement)"
+description = "Lance le serveur en mode dev (Vite, rechargement du back à chaud)"
 run = "npm run dev"
 
 [tasks.dev-server]
@@ -93,18 +102,19 @@ description = "Lance la suite Vitest"
 run = "npm test"
 
 [tasks.deploy]
-description = "Rebuild le front puis redémarre le service (build && service-restart)"
+description = "Rebuild l'app web et le serveur, puis redémarre le service (build && service-restart)"
 run = "mise run build && mise run service-restart"
 
 # A deploy restarts hooked, which cuts the turn of every driven session (the one running it
 # included), so it is skipped when the build already holds the checkout's build inputs. The stamp
 # (the commit deploy/service-run.sh built) is compared on those inputs only, so commits touching
-# nothing else (desktop, docs) do not count. The mtime test catches edits made since the last
+# nothing else (desktop, docs) do not count: the web app built from desktop/ is read from disk, so it
+# needs `mise run build-web`, never a restart. The mtime test catches edits made since the last
 # build, and stops matching once they are built: rerunning after a restart cut it short is a no-op.
 [tasks.deploy-if-stale]
 description = "Redeploy the service only when its build lags behind the checkout"
 run = '''
-BUILD_INPUTS="src server extensions static package.json package-lock.json vite.config.js"
+BUILD_INPUTS="src server extensions package.json package-lock.json vite.config.js"
 STAMP="build/.hooked-src-commit"
 if [ -f "$STAMP" ] \
   && git diff --quiet "$(cat "$STAMP")" HEAD -- $BUILD_INPUTS 2>/dev/null \
@@ -331,20 +341,15 @@ Linux)
 esac
 '''
 
-[tasks.screenshots]
-description = "Regenerate docs/screenshots from a throwaway instance fed with fictional data (needs Google Chrome)"
-run = "node scripts/screenshots.mjs"
-
-# Rust n'est tiré que par ces tâches : le build du front n'en a pas besoin.
 [tasks.desktop-icon]
-description = "Régénère desktop/icons/icon.icns depuis static/icon-512.png (macOS)"
+description = "Régénère desktop/icons/icon.icns depuis desktop/icons/icon-512.png (macOS)"
 run = '''
 set -e
 SET="$(mktemp -d)/hooked.iconset"
 mkdir -p "$SET"
 for spec in 16 32 128 256 512; do
-  sips -z $spec $spec static/icon-512.png --out "$SET/icon_${spec}x${spec}.png" >/dev/null
-  sips -z $((spec*2)) $((spec*2)) static/icon-512.png --out "$SET/icon_${spec}x${spec}@2x.png" >/dev/null
+  sips -z $spec $spec desktop/icons/icon-512.png --out "$SET/icon_${spec}x${spec}.png" >/dev/null
+  sips -z $((spec*2)) $((spec*2)) desktop/icons/icon-512.png --out "$SET/icon_${spec}x${spec}@2x.png" >/dev/null
 done
 iconutil -c icns "$SET" -o desktop/icons/icon.icns
 '''
@@ -354,7 +359,7 @@ iconutil -c icns "$SET" -o desktop/icons/icon.icns
 [tasks.desktop]
 description = "Redeploy the service if stale, then build the desktop app, install it in /Applications and relaunch it"
 dir = "desktop"
-tools = { rust = "1.100.1", zig = "0.17.1" }
+tools = { zig = "0.17.1" }
 run = """
 set -e
 # The app reads some data (capabilities) once at launch, so the service is brought up to date before
@@ -371,7 +376,6 @@ scripts/install-app --open
 [tasks.launcher]
 description = "Build hooked-launcher (switch the service between branches, then update the desktop app), install it in /Applications and restart the service"
 dir = "desktop/launcher"
-tools = { rust = "1.100.1" }
 run = """
 set -e
 cargo build -p hooked-launcher --release
@@ -394,13 +398,13 @@ mise run service-restart
 [tasks.desktop-dev]
 description = "Run the desktop app from source with live editing: body edits patch it in place, others rebuild and relaunch"
 dir = "desktop"
-tools = { rust = "1.100.1", zig = "0.17.1", python = "3.15.2" }
+tools = { zig = "0.17.1", python = "3.15.2" }
 run = "scripts/dev"
 
 [tasks.desktop-run]
 description = "Run the desktop app from source once, without live editing"
 dir = "desktop"
-tools = { rust = "1.100.1", zig = "0.17.1" }
+tools = { zig = "0.17.1" }
 run = "cargo run --features knobs"
 
 # GNU rather than MSVC: Zig ships the MinGW headers and libraries, not the Windows SDK's, so it can
@@ -409,7 +413,7 @@ run = "cargo run --features knobs"
 [tasks.desktop-windows]
 description = "Cross-compile the desktop app for Windows into desktop/target/x86_64-pc-windows-gnu/release/hooked-rune.exe"
 dir = "desktop"
-tools = { rust = "1.100.1", zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
+tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
 run = """
 set -e
 rustup target add x86_64-pc-windows-gnu

@@ -1,7 +1,6 @@
 /*
- * Filtre d'affichage des modèles — partagé serveur (server/settings.js, pour le défaut) et client
- * (ModelEffort.svelte, page Réglages). Même statut que src/lib/editors.js : un registre neutre que
- * les deux côtés importent.
+ * Filtre d'affichage des modèles : le défaut du serveur (server/settings.js). Les apps appliquent
+ * le filtre elles-mêmes.
  *
  * C'est une LISTE NOIRE, pas une liste blanche, et c'est le point de conception : server/capabilities.js
  * dérive les modèles LIVE du binaire claude justement pour ne pas rater une nouvelle version. Une liste
@@ -9,11 +8,9 @@
  * l'utilisateur pense à le cocher. En liste noire, ce qui est nouveau est visible par défaut, et seules
  * les vieilles versions déjà connues sont masquées.
  *
- * Le filtre est purement COSMÉTIQUE et appliqué côté client : /api/capabilities renvoie toujours la
- * liste complète (la page Réglages en a besoin pour proposer les cases à cocher, et le store `settings`
- * est réactif → décocher une version met à jour les sélecteurs sans recharger). Rien ici ne restreint
- * ce qu'une session peut réellement utiliser : un modèle masqué reste valide au lancement, et
- * ModelEffort ré-injecte toujours le modèle courant d'une session même s'il est masqué.
+ * Le filtre est purement COSMÉTIQUE et appliqué par les apps : /api/capabilities renvoie toujours la
+ * liste complète (leurs Réglages en ont besoin pour proposer les cases à cocher). Rien ici ne
+ * restreint ce qu'une session peut réellement utiliser : un modèle masqué reste valide au lancement.
  */
 
 // Versions masquées par défaut : les générations anciennes de chaque famille. Ce qui reste visible

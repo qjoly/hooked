@@ -1,9 +1,9 @@
 # Cron extension
 
 A task launches a new driven session with its prompt on a five-field cron schedule, in local time.
-Tasks live in `cron-tasks.json`; the parser (`lib/cron.js`) is pure and shared with the web page's
-preview. The desktop page is a declarative view (`view` and `preview` routes of `api.js`), so the
-app needs no parser; Android's `CronSchedule.kt` still ports it. The core keeps an identical copy in
+Tasks live in `cron-tasks.json`; the parser (`lib/cron.js`) is pure. The desktop page is a
+declarative view (`view` and `preview` routes of `api.js`), so the app needs no parser; Android's
+`CronSchedule.kt` still ports it. The core keeps an identical copy in
 `src/lib/cron.js` for the scheduled tasks inside a session: an extension cannot import the core, so
 the two files are kept byte for byte equal (`test/cronParserCopy.test.mjs`).
 

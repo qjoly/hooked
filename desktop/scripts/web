@@ -1,16 +1,22 @@
 #!/bin/sh
 # Builds the app for the browser into target/web (Rune's scripts/web-build.sh, in the rune
-# checkout cargo pinned), with web/index.html as its page. Serve it with `node web/serve.mjs`.
-# Needs the wasm target and the wasm-bindgen CLI of Cargo.lock's version:
-#   rustup target add wasm32-unknown-unknown
-#   cargo install wasm-bindgen-cli --version <Cargo.lock's wasm-bindgen> --locked
+# checkout cargo pinned), with web/index.html as its page. The hooked service serves that folder at
+# / (server/webApp.js); `mise run build-web` runs this, `mise run build` too.
+# Installs what the build needs when it is missing: the wasm target and the wasm-bindgen CLI of
+# Cargo.lock's version (wasm-bindgen refuses a wasm made by another version of its library).
 # Extra arguments go to web-build.sh (`--dev` builds faster, `--opt` runs wasm-opt).
 set -eu
 cd "$(dirname "$0")/.."
+PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
+rustup target add wasm32-unknown-unknown >/dev/null
+bindgen=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock)
+if [ "$(wasm-bindgen --version 2>/dev/null | cut -d' ' -f2)" != "$bindgen" ]; then
+  cargo install wasm-bindgen-cli --version "$bindgen" --locked
+fi
 rune_manifest=$(cargo metadata --format-version 1 \
   | python3 -c 'import json,sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune"))')
 rune_root=$(dirname "$(dirname "$(dirname "$rune_manifest")")")
-PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin" "$rune_root/scripts/web-build.sh" hooked-rune --out target/web --no-html "$@"
+"$rune_root/scripts/web-build.sh" hooked-rune --out target/web --no-html "$@"
 # wasm-bindgen builds the JSPI import with `new WebAssembly.Suspending(…)` while it instantiates
 # the module, which throws where the browser has no JSPI. There the page starts through `start`,
 # which never waits, so the plain function does.

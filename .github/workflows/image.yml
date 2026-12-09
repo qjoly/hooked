@@ -39,6 +39,7 @@ jobs:
               - Dockerfile
               - .dockerignore
               - deploy/container/**
+              - desktop/**
               - package.json
               - package-lock.json
               - extensions/**

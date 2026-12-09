@@ -19,7 +19,7 @@ import { declarationKind, langOfPath } from '../src/lib/localDefs.js';
 
 const SYMBOL_RE = /^[A-Za-z_$][\w$]{0,127}$/;
 // Même grammaire que vcsBlame : SHA, `HEAD`, `SHA^`, ou un NOM DE BRANCHE — la lentille Branch
-// blâme et résout à `mergeBase → branch`, pas à des SHA (cf. Review.svelte, blameFor).
+// blâme et résout à `mergeBase → branch`, pas à des SHA.
 const REV_OK = /^(?:[0-9a-f]{4,64}|[A-Za-z0-9_][A-Za-z0-9._/-]*)\^?$/;
 
 const DEADLINE_MS = 5000;      // budget de la REQUÊTE, tous dépôts confondus (cf. lookup)
@@ -148,7 +148,7 @@ export function parseImports(text) {
 
 // Un specifier est-il INTERNE au dépôt ? Relatif, évidemment — mais aussi `$lib/…` (SvelteKit 2)
 // ou `#lib/…` (SvelteKit 3), l'alias de `src/lib` : le traiter comme un paquet répondait « vient d'une dépendance »
-// pour à peu près tout ce qu'importe un fichier .svelte de ce dépôt. `$app/…` reste externe
+// pour à peu près tout ce qu'importe un fichier .svelte d'un projet SvelteKit. `$app/…` reste externe
 // (runtime SvelteKit), comme les bare specifiers.
 const LIB_ALIAS = /^[$#]lib(\/|$)/;
 const isInternalSpec = (spec) => spec.startsWith('.') || LIB_ALIAS.test(spec);

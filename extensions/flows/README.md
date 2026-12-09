@@ -1,10 +1,10 @@
 # Flows extension
 
-A flow is a graph of stages, each one a driven session, walked like a CI pipeline (the `/flows`
-page draws it). The built-in "feature" template: pilot → build → review ‖ test & challenge → decide,
+A flow is a graph of stages, each one a driven session, walked like a CI pipeline (the Flows page
+draws it). The built-in "feature" template: pilot → build → review ‖ test & challenge → decide,
 with the decider looping back to build. Templates live in `flow-templates.json`, runs in
-`flow-runs.json`; a run keeps a snapshot of its flow. `lib/flows.js` is the pure model shared by
-the engine and the page (and ported by the desktop app's `desktop/src/flows.rs`).
+`flow-runs.json`; a run keeps a snapshot of its flow. `lib/flows.js` is the engine's pure model,
+ported by the desktop app's `desktop/src/flows.rs`.
 
 - **hooked drives the transitions, not a session.** A 3 s tick reads the registry. A stage reports
   with the agent tool `flow_report` (summary, plus `done`/`loop`/`escalate` for the decider) and is
@@ -27,5 +27,5 @@ the engine and the page (and ported by the desktop app's `desktop/src/flows.rs`)
   The engine still waits a grace period before calling a missing session lost.
 - **Everything from the core comes through `ctx`**: sessions (`launchSession`, `deliverReply`,
   `interruptSession`, `agentBusy`…), worktrees (`createWorktree`, `attachWorktreeSession`,
-  `autoNameBranch`), groups (`renameGroup`) and tags. The page imports `@hooked/ext/ui` only. Its
-  native desktop page (`desktop/src/flows.rs`) stays native, hidden when the extension is off.
+  `autoNameBranch`), groups (`renameGroup`) and tags. The page is native code of the desktop app
+  (`desktop/src/flows.rs`), hidden when the extension is off.

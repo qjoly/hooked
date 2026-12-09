@@ -39,6 +39,7 @@ mod querywin;
 mod quick;
 mod quote;
 mod remote;
+mod review_filter;
 mod sections;
 mod shortcuts;
 mod single;

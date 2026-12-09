@@ -12,6 +12,7 @@ use crate::api::{self, enc};
 use crate::app::{Hooked, Page};
 use crate::extview::{ExtView, Outcome};
 use crate::icons;
+use crate::review_filter::ReviewFilter;
 
 /// A fallback only: the service pushes `extensionsChanged` on its stream (`start_workers`).
 const LIST_REFRESH_MS: i64 = 30_000;
@@ -42,6 +43,8 @@ pub struct ExtInfo {
     pub desktop: Option<Value>,
     pub settings: Vec<Value>,
     pub session_menu: Vec<Value>,
+    /// Its toggles for the Review lens's diff (`crate::review_filter`).
+    pub review_filter: Vec<Value>,
     pub source: String,
     pub origin: Option<Value>,
     pub hash: String,
@@ -95,6 +98,8 @@ pub struct ExtState {
     /// `defaultPage` naming an extension the list did not hold at launch (a service still booting):
     /// opened once it shows up, unless the user went somewhere first.
     pub pending_page: Option<String>,
+    /// The review filters of the active extensions, compiled once per list.
+    pub review_filters: Vec<ReviewFilter>,
 }
 
 impl ExtState {
@@ -103,6 +108,7 @@ impl ExtState {
         self.list = v["extensions"].as_array().into_iter().flatten().filter_map(|e| api::decode(e.clone()).ok()).collect();
         self.rejected = v["rejected"].as_array().cloned().unwrap_or_default();
         self.pending = v["pending"].as_array().cloned().unwrap_or_default();
+        self.review_filters = ReviewFilter::of(&self.list);
     }
 
     /// The page of the active extension whose page has `key`.
