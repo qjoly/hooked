@@ -6,6 +6,7 @@ mod account;
 mod api;
 mod app;
 mod artifacts;
+mod chat_place;
 mod coderun;
 mod defs;
 mod diff_edit;
@@ -228,10 +229,12 @@ fn poll(s: &mut Hooked, clock: f64, tx: &mut Tx) -> bool {
     s.poll_artifacts();
     s.sync_webview();
     s.stash_review_place();
+    s.stash_chat_place(false);
     s.poll_threads(now, tx);
     changed |= s.fit_review();
     changed |= s.resolve_jump(tx);
     changed |= s.resolve_goto(tx);
+    changed |= s.resolve_chat_goto(tx);
     changed |= s.ensure_page();
     s.sync_ptys();
     s.sync_term_theme();
@@ -270,6 +273,7 @@ fn setup(s: &mut Hooked, waker: rune::Waker) {
 
 fn on_close(s: &mut Hooked, _tx: &mut Tx) {
     s.stash_draft();
+    s.stash_chat_place(true);
     // The app outlives its window for the tray icon. Without one the shell shows (it was refused, or
     // never given a place), nothing could bring the window back, so closing it quits.
     #[cfg(windows)]

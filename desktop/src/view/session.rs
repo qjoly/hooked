@@ -917,6 +917,7 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         let version = bubble_version(s, &d.session.id, m, k);
         chat = chat.child(memo(format!("msg-{}-{i}", d.session.id), version, || {
             bubble(s, &d.session.id, m, k, i)
+                .on_layout_tx(move |s: &mut Hooked, r, tx| s.chat_row_moved(i, r, tx))
         }));
     }
     for (i, q) in s.queued.iter().enumerate() {
@@ -1008,15 +1009,16 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: true })
+        // Turns that land while the reader is scrolled up take the oldest messages drawn out
+        // of the window above: without the anchor, what is being read would slide away.
+        .scroll_anchor()
         .scroll_edge_fade(12.0)
         .child(chat)
-        .on_layout_tx(|s: &mut Hooked, r, tx| s.chat_moved(1, r[1] + r[3], tx));
-    let mut pane = col()
-        .key("transcript-pane")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(scroller);
+        .on_layout_tx(|s: &mut Hooked, r, tx| {
+            s.chat_view_top = r[1];
+            s.chat_moved(1, r[1] + r[3], tx)
+        });
+    let mut pane = col().key("transcript-pane").w_full().grow(1.0).min_h(0.0).child(scroller);
     if s.chat_up {
         // Only there while the conversation is scrolled away from its end.
         pane = pane.child(
