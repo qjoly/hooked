@@ -372,6 +372,17 @@ pub struct Hooked {
     pub chat_up: bool,
     /// Bottom edge of the conversation's content, then of its viewport, in window points.
     pub chat_edges: [f32; 2],
+    /// Top and bottom edges of each message drawn in the conversation, by index, then the top of
+    /// its viewport, in window points: where [`crate::chat_place`] reads the message being read.
+    pub chat_rows: BTreeMap<usize, [f32; 2]>,
+    pub chat_view_top: f32,
+    /// Where each session's conversation was left, by session id.
+    pub chat_places: HashMap<String, crate::chat_place::ChatPlace>,
+    /// `chat_places` changed since it was last written, and when that was (ms).
+    pub chat_places_dirty: bool,
+    pub chat_places_saved_at: i64,
+    /// Where the conversation of the session being opened goes back to, once it is in.
+    pub chat_goto: Option<crate::chat_place::ChatPlace>,
 }
 
 pub const WINDOW: usize = 40;
@@ -487,6 +498,8 @@ impl Hooked {
         let review_hidden = prefs.get("reviewHidden").unwrap_or_default();
         let review_places: HashMap<String, crate::lenses::ReviewPlace> =
             prefs.get("reviewPlaces").unwrap_or_default();
+        let chat_places: HashMap<String, crate::chat_place::ChatPlace> =
+            prefs.get("chatPlaces").unwrap_or_default();
         let saved_keys: HashMap<String, String> = prefs.get("shortcuts").unwrap_or_default();
         let shortcuts = crate::shortcuts::load(&saved_keys);
         let collapse_worktrees: bool = prefs.get("collapseWorktrees").unwrap_or(true);
@@ -702,6 +715,12 @@ impl Hooked {
             tray_dirty: true,
             chat_up: false,
             chat_edges: [f32::NAN; 2],
+            chat_rows: BTreeMap::new(),
+            chat_view_top: f32::NAN,
+            chat_places,
+            chat_places_dirty: false,
+            chat_places_saved_at: 0,
+            chat_goto: None,
         };
         // A synchronous first read: headless snapshots and the first frame show real data.
         if let Ok((list, providers)) = api::sessions_full() {
@@ -804,6 +823,7 @@ impl Hooked {
             if let Some(place) = s.review_places.get(&id).cloned() {
                 s.lens_data.restore(&place);
             }
+            s.chat_goto = s.chat_places.get(&id).cloned();
             s.selected = Some(id);
             s.reset_question();
         } else if s.page == Page::Session {
@@ -1667,13 +1687,19 @@ pub fn composer_changed(&mut self) {
     }
 
     pub fn open_session(&mut self, id: &str) {
+        let shown = self.page == Page::Session;
         self.page = Page::Session;
         self.ext.pending_page = None;
         self.palette_open = false;
         self.popup = None;
         if self.selected.as_deref() == Some(id) && self.detail.is_some() {
+            // Back from another page: the conversation is drawn anew, which opens at its end.
+            if !shown {
+                self.chat_goto = self.chat_places.get(id).cloned();
+            }
             return;
         }
+        self.stash_chat_place(false);
         self.stash_draft();
         self.save_pref("lastSession", &id);
         self.players.clear();
@@ -1684,6 +1710,10 @@ pub fn composer_changed(&mut self) {
         self.live = None;
         self.working_since = None;
         self.visible = WINDOW;
+        self.chat_goto = self.chat_places.get(id).cloned();
+        self.chat_rows.clear();
+        self.chat_edges = [f32::NAN; 2];
+        self.chat_up = false;
         self.queued.clear();
         self.attachments.clear();
         self.tools_open.clear();
@@ -1928,13 +1958,16 @@ pub fn composer_changed(&mut self) {
                     }
                 }
             },
-            move |s, r, _| {
+            move |s, r, tx| {
                 if gen_ref.load(Ordering::SeqCst) != generation {
                     return;
                 }
                 s.detail_loading = false;
                 match r {
-                    Ok(d) => s.apply_detail(d, generation),
+                    Ok(d) => {
+                        s.apply_detail(d, generation);
+                        s.resolve_chat_goto(tx);
+                    }
                     Err(e) => s.flash(format!("Could not load the session: {e}"), true),
                 }
             },
