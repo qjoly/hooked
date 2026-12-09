@@ -50,7 +50,13 @@ if (!dev || process.env.HOOKED_MODE) {
   // and the tools a session gets are decided at its launch.
   // Then the extensions' afterResume (Flows adopts its runs once their sessions are back).
   Promise.all([enginesReady, extensionsReady]).finally(() => {
-    try { resumeDrivenSessions(() => extensionsAfterResume()); } catch (e) {
+    try {
+      resumeDrivenSessions((_, r) => {
+        if (r && (r.resumed || r.failed?.length)) console.log(`[hooked] resume: ${r.resumed} session(s) back`);
+        for (const f of r?.failed || []) console.error(`[hooked] resume: ${f.id}: ${f.error}`);
+        extensionsAfterResume();
+      });
+    } catch (e) {
       console.error('[hooked] resume:', e?.message || e);
       extensionsAfterResume();
     }
