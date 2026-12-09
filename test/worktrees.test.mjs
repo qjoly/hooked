@@ -184,13 +184,26 @@ describe('attaching a worktree to a session', () => {
     const res = await wt.createWorktree({ cwd: REPO, base: 'main', branch: 'feat/attached' });
     fs.writeFileSync(path.join(res.path, 'new.txt'), 'n\n');
     const route = await import('../src/routes/api/session/vcs-base-diff/+server.js');
-    const get = async (root) => (await route.GET({ url: new URL('http://x/api/session/vcs-base-diff?id=sess-r' + (root ? '&root=' + encodeURIComponent(root) : '')) })).json();
+    const call = (root, headers = {}) => {
+      const url = new URL('http://x/api/session/vcs-base-diff?id=sess-r' + (root ? '&root=' + encodeURIComponent(root) : ''));
+      return route.GET({ url, request: new Request(url, { headers }) });
+    };
+    const get = async (root) => (await call(root)).json();
 
     expect(await get(res.path)).toMatchObject({ root: null, changes: [] });
     await post({ op: 'attach-worktree', id: 'sess-r', path: res.path });
     const d = await get(res.path);
     expect(d).toMatchObject({ root: res.path, base: 'main', branch: 'feat/attached', commits: 0 });
     expect(d.changes.map((c) => path.relative(res.path, c.file))).toEqual(['new.txt']);
+    // The ETag answers a 304 while the attached worktree holds still, and moves with an edit.
+    const etag = (await call(res.path)).headers.get('etag');
+    expect(etag).toMatch(/^"vb-/);
+    expect((await call(res.path, { 'if-none-match': etag })).status).toBe(304);
+    expect((await call(res.path, { 'if-none-match': 'W/' + etag })).status).toBe(304); // gzipped
+    fs.writeFileSync(path.join(res.path, 'new.txt'), 'edited\n');
+    const fresh = await call(res.path, { 'if-none-match': etag });
+    expect(fresh.status).toBe(200);
+    expect((await fresh.json()).changes[0].ops[0].new).toBe('edited\n');
     expect(await get(TMP)).toMatchObject({ root: null, changes: [] });
     expect((await get(null)).root).toBe(REPO);
     await wt.removeWorktree(res.path, { force: true });
