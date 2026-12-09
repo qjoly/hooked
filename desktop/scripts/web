@@ -22,4 +22,4 @@ rune_root=$(dirname "$(dirname "$(dirname "$rune_manifest")")")
 # which never waits, so the plain function does.
 sed -i.bak 's/new WebAssembly\.Suspending(/(typeof WebAssembly.Suspending === "function" ? (f) => new WebAssembly.Suspending(f) : (f) => f)(/g' target/web/app.js
 rm -f target/web/app.js.bak
-cp web/index.html target/web/index.html
+cp web/index.html web/icon.png target/web/
