@@ -223,18 +223,28 @@ pub fn normalize_code(code: &str) -> Option<String> {
     (c.len() == 8).then(|| format!("{}-{}", &c[..4], &c[4..]))
 }
 
-/// What this device calls itself when it pairs: the name the service lists its token under.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn device_name() -> String {
+#[cfg(unix)]
+fn host_name() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: the buffer outlives the call and its length is passed along.
     let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
-    let host = if ok {
-        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        String::from_utf8_lossy(&buf[..end]).trim().to_string()
-    } else {
-        String::new()
-    };
+    if !ok {
+        return String::new();
+    }
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..end]).trim().to_string()
+}
+
+/// Windows has no `gethostname` in libc: the computer name is in the environment.
+#[cfg(windows)]
+fn host_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default().trim().to_string()
+}
+
+/// What this device calls itself when it pairs: the name the service lists its token under.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn device_name() -> String {
+    let host = host_name();
     let host = host.split('.').next().unwrap_or_default();
     if host.is_empty() {
         "hooked desktop".into()

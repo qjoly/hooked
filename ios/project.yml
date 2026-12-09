@@ -91,6 +91,8 @@ targets:
     sources:
       - path: HookedShare
       - path: Hooked/Net/HookedClient.swift
+      - path: Hooked/Net/Pairing.swift
+      - path: Hooked/Net/TokenStore.swift
       - path: Hooked/Net/ServerConfig.swift
       - path: Hooked/Model/JSON.swift
       - path: Hooked/Model/Models.swift
