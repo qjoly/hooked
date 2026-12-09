@@ -32,7 +32,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | Flows | `extensions/flows` | full contract | Pipelines of driven sessions, walked like a CI pipeline |
 | Side quests | `extensions/side-quests` | full contract | `suggest_session`: an off-task finding offered as a session to start, above the composer (off by default) |
 | Learning | `extensions/learning` | full contract | Driven sessions review themselves into a skill library of hooked's own (off by default) |
-| Hide tests | `extensions/hide-tests` | full contract | A Hide tests button in the Review lens's file list |
+| Hide tests | `extensions/hide-tests` | full contract | A Hide tests button in the Review lens's toolbar |
 
 Everything else is the core: see "What stays in the core" below. Each extension's README holds its
 own rules and traps.
@@ -51,7 +51,7 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 | On/off switch | `settings.json` → `extensions` (`{ id: bool }`, missing = the manifest's `default`) |
 | Settings (keys of its `settings.json`) | hooked's `settings.json`, at the keys it declares |
 | Extension data | `ctx.dataDir` = `~/.claude/hooked/extension-data/<id>/` |
-| Loaded copies and compiled pages | `~/.claude/hooked/extension-cache/<id>/` |
+| Loaded copies | `~/.claude/hooked/extension-cache/<id>/` |
 
 ## The contract (`api: 1`)
 
@@ -68,27 +68,26 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   server/index.js    export default { start(ctx), stop(), applySettings(values), available(), on: { … },
                      afterResume(ctx), instructions(settings), suggestTags(sessionId), plugins(ctx) }
   api.js             export default (ctx) => ({ '<rest>': { GET?, POST?, … } })   → /api/<id>/<rest>
-  ui/Page.svelte     the web page, compiled at runtime (props: { rest })
-  ui/Settings.svelte its settings section, compiled at runtime (contributes.settingsSection)
-  ui/Lens.svelte     a session lens (contributes.lens; props: { id, session, version, active })
-  ui/Window.svelte   a floating window (contributes.window; props: { props, onclose })
-  lib/               pure code shared by server and page
+  lib/               pure code shared by the server files and the tests
   tools.cjs          module.exports = (h) => ({ tools: [{ name, description, inputSchema, run, after? }] })
   test/              vitest files (vitest picks up extensions/*/test/**/*.test.mjs)
 ```
 
+- **No web UI.** The apps render an extension's page natively or from its declarative view
+  (`desktop.view`, below); the other UI slots are manifest data (below). A `ui/` folder (Svelte
+  pages compiled at runtime, from before the web dashboard became the desktop app's web build) is
+  ignored: neither checked nor loaded, so an extension that still ships one loads without it.
 - **Imports.** Server code, `api.js` and `tools.cjs` import only `node:*` built-ins and files of the
-  folder. The page imports only `svelte`, `svelte/*`, `@hooked/ext/ui` and files of the folder.
-  Everything from the core comes through `ctx` (`server/ext/context.js`) on the server, through
-  `@hooked/ext/ui` (`src/lib/ext/ui.js`) in the page, through `h` in `tools.cjs`. A folder that breaks
-  a rule is rejected with its error, never loaded. This check guards the contract against an
-  accidental import; it is not isolation: server code has `node:*`, so it can read and run anything.
+  folder. Everything from the core comes through `ctx` (`server/ext/context.js`) on the server and
+  through `h` in `tools.cjs`. A folder that breaks a rule is rejected with its error, never loaded.
+  This check guards the contract against an accidental import; it is not isolation: server code
+  has `node:*`, so it can read and run anything.
 - **`api`** is the version of this contract. An extension whose `api` differs from hooked's
   `EXTENSION_API` is rejected. Adding to the contract keeps the number; renaming, removing or
   changing a signature bumps it and fixes the bundled extensions in the same PR.
-  `test/extensionPages.test.mjs` pins the names of `ctx`, `@hooked/ext/ui` and the shared runtime.
+  `test/extensions.test.mjs` pins the names of `ctx`.
 - **`page.key`** must not be a core page (`src/lib/nav.js`, plus `settings`, `session`, `new`,
-  `api`, `_ext`…) nor the page of an extension already loaded. Tool names follow the same rule: a
+  `api`…) nor the page of an extension already loaded. Tool names follow the same rule: a
   tool named like a core tool or another extension's gets the extension rejected. `order` places the tab among the core pages (Sessions 10) and the other extensions (Stats 20, Digest 30,
   Memory 40, GitHub 50, incident.io 55, Skills 70, Cron 80, Flows 90, Prompts 100), `tint` colours
   it when active. `defaultNav: true` puts the tab in the navigation of a fresh install (`navTabs`
@@ -104,44 +103,37 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
   kill or restart by hooked, not from the agent exiting on its own.
 - **`requiresCapability: '<capability>'`**: the extension needs a provider capability
   (`docs/providers.md`), e.g. `'account'` for the Claude account (Memory, the 5-hour window, Remote
-  control). Its page and settings section are hidden where no enabled provider has it (a pi-only
-  install). `settingsSection.requiresCapability` hides the section only. `claudeAccount: true`, the
-  older spelling, still reads as `'account'`; `GET /api/extensions` sends `requiresCapability`.
-- **Settings section** (`contributes.settingsSection: { title, order }` + `ui/Settings.svelte`, no
-  props): rendered as a card of Settings, after "Default project", by `order` (Auto-tags 5,
-  Show your work 6, Remote control 10, Digest 20, 5-hour window 30, PR approval gate 40, GitHub 45,
-  Worktree cleanup 50, Auto-pull 60, Panels 70), with the anchor `pset-<id>` and
-  `title` in the section rail. It is compiled with the page (one build, shared code in a
-  `chunk-*.js` next to them). The card offers the classes of the core cards to the section, whose
-  own styles are scoped: `h2`, `hint`, `check`, `cmd-row`, `cmd-input`, `save`, `status`, `rc-list`,
-  `rc-row`, `rc-dot` (`on`, `err`), `rc-path`, `rc-state`, `rc-rm`, `wt-row`, `wt-branch`, `badge`
-  (`dirty`), `dg-field`, `dg-sel`, `sc-section`, `mini`. Use it for a setting the automatic form
-  cannot render (below). The desktop app renders no
-  section yet: a converted feature keeps its native desktop section, gated by `extension_on`.
-  A section that changes what the core's Worktrees card lists dispatches
-  `window.dispatchEvent(new CustomEvent('hooked:worktrees-changed'))`: the card rescans (Worktree
-  cleanup's Clean up now).
-- **Session lens** (`contributes.lens: { key, label, icon, kbd }` + `ui/Lens.svelte`): a tab of the
-  session workspace after the core's Converse (1), Review (3) and MCP (4). `key` and `kbd` (a digit
-  2-9) may not be a core lens's. Props: `{ id, session, version, active }`: refetch only while
-  `active`, and when `version` (the transcript's last activity) moves. Switched off, an open lens
-  falls back to Converse. Trace is one.
-- **Window** (`contributes.window: { title }` + `ui/Window.svelte`): one floating window above
-  every page, opened with `props` by a tool chip, a code block, or the server
-  (`ctx.openWindow(props, { session })`: an incognito dashboard skips a window about a session it
-  hides). Props: `{ props, onclose }`; `FloatingWindow` from `@hooked/ext/ui` draws the frame.
-- **Tool chip** (`contributes.toolChip: [{ match, label, icon, title, needsResult }]`): a button on
-  the chip of a tool call whose name matches the regular expression `match`; it opens the window
-  with `{ session, agent, id, name }`. `needsResult`: only once the call has a result.
-- **Code block** (`contributes.codeBlock: [{ lang, label, icon, title, needsMeta, disabledTitle }]`):
-  a button on a fenced block whose language matches `lang`; it opens the window with
-  `{ lang, meta, code }`. `needsMeta`: a key of the info-string without which it is disabled.
-- **Review filter** (`contributes.reviewFilter: [{ id, label, title, match }]`): a toggle in the
-  file list of the Review lens that hides the changed files whose path matches `match` (a regular
-  expression, or a list of them: any one hides), tested on the path inside the session's project.
-  The button only shows when the diff on screen has such files; its state is per browser
-  (`ui.reviewHidden`, keyed `<extension>:<id>`). Hidden files leave the list, J/K and the reviewed
-  count, not the comment threads or what is sent to the session. Web only. Hide tests is one.
+  control): its page and settings section have no use where no enabled provider has it (a pi-only
+  install). `settingsSection.requiresCapability` concerns the section only. `claudeAccount: true`,
+  the older spelling, still reads as `'account'`; `GET /api/extensions` sends `requiresCapability`.
+- **UI slots** (`contributes.settingsSection`, `lens`, `window`, `toolChip`, `codeBlock`,
+  `reviewFilter`): manifest data, validated at load and listed as is by `GET /api/extensions`,
+  which the apps may read. No file goes with them, and the server applies none of them: the apps
+  draw the bundled features natively (Trace's lens, Grafana's window, the settings sections of the
+  extensions that have one), each hidden while its extension is off (`extension_on`). Review
+  filters are the generic one: the desktop app applies those of every active extension.
+  - **Settings section** (`{ title, order, requiresCapability }`): a card of Settings for what the
+    automatic form cannot render (below), placed by `order` (Auto-tags 5, Show your work 6, Remote
+    control 10, Digest 20, 5-hour window 30, PR approval gate 40, GitHub 45, Worktree cleanup 50,
+    Auto-pull 60, Panels 70).
+  - **Session lens** (`{ key, label, icon, kbd }`): a tab of the session workspace after the core's
+    Converse (1), Review (3) and MCP (4). `key` and `kbd` (a digit 2-9) may not be a core lens's.
+    Trace is one.
+  - **Window** (`{ title }`): one floating window, opened with `props` by a tool chip, a code block,
+    or the server: `ctx.openWindow(props, { session })` sends the `extensionWindow` event on the
+    live stream, and `session` lets a client in incognito skip a window about a session it hides.
+  - **Tool chip** (`[{ match, label, icon, title, needsResult }]`, needs `window`): a button on the
+    chip of a tool call whose name matches the regular expression `match`, which opens the window
+    with `{ session, agent, id, name }`. `needsResult`: only once the call has a result.
+  - **Code block** (`[{ lang, label, icon, title, needsMeta, disabledTitle }]`, needs `window`): a
+    button on a fenced block whose language matches `lang`, which opens the window with
+    `{ lang, meta, code }`. `needsMeta`: a key of the info-string without which it is disabled.
+  - **Review filter** (`[{ id, label, title, match }]`): a toggle in the Review lens's toolbar that
+    takes the changed files whose path matches `match` (a regular expression, or a list of them:
+    any one hides) out of the diff, tested on the path inside the session's project. The desktop
+    app (native and web build) draws it, with the number of files it matches, only when the diff
+    has some (`desktop/src/review_filter.rs`); Android does not read it. The patterns run in Rust's
+    `regex-lite`, so lookaround and backreferences are refused at load. Hide tests is one.
 - **Tool place** (`after` on a tool of `tools.cjs`: a tool name, or a list, the first offered wins):
   the tool is served right after that tool, inside the core list, instead of after it. It is how
   a tool that left the core keeps its place, and the prompt prefix its bytes (`mergeTools`,
@@ -213,9 +205,9 @@ the core's settings code names an extension.
     (`promptLibrary`).
   - A top-level entry needs a `default` (an object's comes from its properties) that passes its own rules.
 - **Automatic form.** An entry with a `label` (types `bool`, `integer`, `number`, `string`, `select`,
-  `list` of strings; plus `placeholder`, `hint`) is rendered by Settings → Extensions on the web and
-  the desktop, which check it strictly (`must be true or false`…) before saving it. Anything else
-  is the job of the extension's settings section (`ui/Settings.svelte`, `updateSettings`).
+  `list` of strings; plus `placeholder`, `hint`) is rendered by Settings → Extensions in the desktop
+  app (native and web builds), which checks it strictly (`must be true or false`…) before saving it. Anything else
+  is edited by a settings section of the apps, through `POST /api/settings`.
 - **Reading.** `GET /api/settings`, `readSettings()` and `ctx.hookedSettings()` carry the keys of
   the extensions that are on, with their defaults. `ctx.settings()` returns the extension's own keys
   as declared (`{ 'worktrees.cleanup': {…} }`). `applySettings(values)` (same shape) is called
@@ -235,10 +227,10 @@ the core's settings code names an extension.
 - `contributes.settings` and `extension-settings/<id>.json` are gone: a manifest that still has
   `contributes.settings` is rejected with a pointer here.
 
-## The facades
+## The facade (`ctx`)
 
-`ctx` (`server/ext/context.js`) and `@hooked/ext/ui` (`src/lib/ext/ui.js`) grow with the features
-that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs` pins both lists.
+`ctx` (`server/ext/context.js`) grows with the features that need it; adding a name keeps `api: 1`,
+and `test/extensions.test.mjs` pins the list.
 
 - `ctx`: places (`hookedDir`, `home`, `projectsDir`, `dataDir`); settings
   (`settings` (its own keys), `hookedSettings`, `writeHookedSettings` (its own keys only), `LAUNCH_PERMISSION_MODES`,
@@ -258,14 +250,6 @@ that need them; adding a name keeps `api: 1`, and `test/extensionPages.test.mjs`
   `resolveClaudeBin`, `loginEnv`, `runClaude`, `runPiHeadless`, `piAgentDir`; usage
   (`currentUtilization`, `accountLimit`, `buildStats`, `DIGEST_PROMPT_PREFIX`); HTTP and events
   (`json`, `ok`, `fail`, `err400`, `readJson`, `toPromise`, `broadcast`, `openWindow`); `log`.
-- `@hooked/ext/ui`: `jget`, `jpost`, `pickFolder`, `goto`, `page`; `data` (filtered), `sessionTitle`, `settings`,
-  `updateSettings`, `extensionSettings`, `liveTick()` (read it in an effect to refetch on live
-  events); `providerListAll`, `providerInfo`, `can`, `providerEngine`, `effectiveProvider`, `knownProjects`; `fmtSpan`,
-  `ago`, `tagColor`, `fmtCost`, `fmtTokens`, `fmtDuration`, `shortModel`, `lotColor`, `prLabel`,
-  `issueLabel`, `themeType`; `flash`, `copyText`; the components `Icon`, `ModelEffort`, `Markdown`,
-  `BarChart`, `FloatingWindow`, `GhDetail` (`ModelEffort` takes a `provider`: its options and hide list).
-- An extension page inherits the dashboard's global stylesheet (`src/app.css`, colour schemes
-  included): Stats' classes live there.
 
 ## What stays in the core
 
@@ -310,8 +294,8 @@ off (`extensionOffResponse`), and the tool and instructions are the extension's.
   module URLs: Node never unloads an ES module, and an import with `?v=` would refresh only the entry
   file, not its relative imports. A version loaded again in the same process (uninstalled, then
   reinstalled) gets a fresh copy, so it does not inherit its first instance's state.
-- **Reload** = `POST /api/extensions/reload { id }`: loads the new version (page compiled) before
-  stopping the old one. Boot loads every folder; `npm run live` watches both roots and reloads the
+- **Reload** = `POST /api/extensions/reload { id }`: loads the new version before stopping the old
+  one. Boot loads every folder; `npm run live` watches both roots and reloads the
   extension whose folder changed.
 - **Switch** = `POST /api/extensions { id, enabled }`, which writes `settings.extensions[id]`. A
   settings file from before extensions is migrated on read (`modules` → `extensions`), and
@@ -319,20 +303,15 @@ off (`extensionOffResponse`), and the tool and instructions are the extension's.
   of `GET /api/extensions`). Both go away with the Android PR.
 - **Dispatcher** = `src/routes/api/[ext]/[...rest]/+server.js`: 404 `extension_off` while the
   extension is off, 404 / 405 for an unknown route or method, 500 for a handler that throws.
-- **Page compiler** (`server/extensionPages.js`): `vite.build()` in a child process with
-  `configFile: false` and an inline (empty) PostCSS config: no Vite or PostCSS config is read, from
-  the extension or above it. Pages are compiled in runes mode (`$props`, `$state`), with Svelte
-  `css: 'injected'`, and every `svelte*` / `@hooked/ext/ui` import
-  redirected to `globalThis.__hookedExt`, which `src/lib/ext/runtime.js` fills in the browser the
-  first time an extension page opens. One Svelte instance, so the page shares the dashboard's
-  reactivity (`data` is the filtered view: incognito applies). Output in
-  `extension-cache/<id>/<key>/page.js`, served by `/_ext/…`; the key covers the folder hash, the
-  Svelte version and `api`, so a restart compiles nothing. The catch-all route
-  `src/routes/[page]/[...rest]` renders it inside `ExtensionGate`.
+- **Cache** = `extension-cache/<id>/<hash>/`, one copy per version. At the end of a boot, what the
+  loaded version does not use goes once a week old (another hooked on the same data dir may run
+  another version).
 - **`GET /api/extensions`** lists `extensions` (with `source`, `legacy` (always false, kept for older clients), `origin` from the
   launcher's `.origin.json`, `enabled`, `available`, `active`, `tools`, `errors`), `rejected`
-  (folders that failed a check) and `pending` (disk and memory disagree). The web, the desktop app
-  and the launcher read it; it is pushed again on the `extensionsChanged` SSE event.
+  (folders that failed a check) and `pending` (disk and memory disagree), with each extension's
+  manifest data (`page`, `requiresCapability`, `desktop`, `settings`, `sessionMenu` and the UI
+  slots above). The desktop app, Android (`GET /api/modules`) and the launcher read it; it is pushed
+  again on the `extensionsChanged` SSE event.
 
 ## Agent tools and the prompt cache
 
@@ -370,9 +349,11 @@ values in `settings.json`.
 ## Adding a bundled extension
 
 1. Create `extensions/<id>/` with `extension.json` (`id` = folder name, `api: 1`) and `README.md`.
-2. Then whatever it contributes: `settings.json`, `server/index.js`, `api.js`, `ui/Page.svelte`,
-   `tools.cjs`, `test/`. Nothing else to register: the navigation, the palette, Settings → Extensions, the
-   desktop app (declarative view, settings, session menu), the MCP server and pi find it.
+2. Then whatever it contributes: `settings.json`, `server/index.js`, `api.js`, `tools.cjs`,
+   `test/`. Nothing else to register: the desktop app (navigation, declarative view, settings,
+   session menu), the MCP server and pi find it. A page needs a declarative view (`desktop.view`)
+   or native code in the apps (`NATIVE_PAGES` in `desktop/src/extensions.rs`); without either, the
+   desktop app says it has no page yet.
 3. Android lists pages natively: an extension page it should show needs native code there, until
    Android renders declarative views. Its top bar hides a tab whose key is switched off in the
    `settings.modules` mirror, so give the page the extension's id as its key.

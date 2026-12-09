@@ -8,8 +8,8 @@
  *     tâche (id séquentiel 1-based, cf. « Task #N created »). `TaskUpdate {taskId,
  *     status}` change son statut (pending|in_progress|completed|deleted).
  *
- * On normalise les deux vers la même forme { content, status, activeForm } pour que le
- * front (Todos.svelte + résumé sidebar) reste inchangé. Une session n'utilise qu'un seul
+ * On normalise les deux vers la même forme { content, status, activeForm } pour que les
+ * apps n'en lisent qu'une. Une session n'utilise qu'un seul
  * système ; si on voit le moindre évènement Task*, il prime sur TodoWrite.
  *
  * Lecture cachée par mtime (comme transcript.js) : /api/sessions appelle ceci pour

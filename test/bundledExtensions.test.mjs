@@ -52,7 +52,8 @@ describe('bundled extensions', () => {
     if (m.page) expect(exists('src', 'routes', m.page.key)).toBe(false);
     expect(exists('src', 'routes', 'api', id, '+server.js')).toBe(false);
     expect(apiShims(id)).toEqual([]);
-    if (m.contributes?.settingsSection) expect(exists('extensions', id, 'ui', 'Settings.svelte')).toBe(true);
+    // The apps render extensions natively or through `desktop.view`: a ui/ folder is never loaded.
+    expect(exists('extensions', id, 'ui')).toBe(false);
   });
 
   it('the features that became extensions left no module in the core', () => {

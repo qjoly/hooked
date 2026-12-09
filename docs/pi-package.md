@@ -97,7 +97,7 @@ Free-text dialogs of other extensions are cancelled (no card for them yet).
 `STATUS_DIR/<session>.json` in the statusline shape, where the header gauges read them.
 
 The driver side is `server/piHooked.js`. The pending card is the same `pendingAsk` as on the Claude
-path, so `Question.svelte`, `Plan.svelte` and the desktop app render it with no change.
+path, so the apps render it with no change.
 
 ## Side forks
 

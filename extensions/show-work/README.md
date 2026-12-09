@@ -11,7 +11,7 @@ with what changed and a before/after when relevant.
   (`after`, falling back to `get_stats`, then `search_sessions`): a session launched with the
   setting on keeps the prompt prefix it had when the tools were in the core.
 - **The tools only check the file** (absolute path, supported extension, 50 MB at most). The card
-  is drawn by the core from the transcript (`server/util.js` `toolShowWork`, `ShowWork.svelte`),
+  is built by the core from the transcript (`server/util.js` `toolShowWork`),
   and its files are served by `/api/user-file`'s allowlist: a conversation keeps its cards whether
   the extension is on or not.
 - `tools.cjs` requires only `node:fs` and `node:path`.

@@ -131,14 +131,16 @@ checks fail or pass, a conflict appears or someone comments; Cron and Flows add 
 ### 🎨 And also
 
 Split view for several sessions side by side, focus mode, several themes (including a Datadog-like
-one), installable as a PWA, and `claude --remote-control` daemons managed per project.
+one), and `claude --remote-control` daemons managed per project.
 
 ---
 
 ## Requirements
 
 - **[mise](https://mise.jdx.dev)**: it installs the right Node version (≥ 24, needed for
-  `node:sqlite`) and runs every project task.
+  `node:sqlite`) and Rust, and runs every project task. The page you open in the browser is the
+  desktop app compiled to WebAssembly: the first build fetches its toolchain (the wasm target, the
+  `wasm-bindgen` CLI) and takes a few minutes.
 - **Claude Code**, installed and logged in.
 
 That's all: sessions are driven through `@anthropic-ai/claude-agent-sdk`, installed with the
@@ -192,7 +194,7 @@ Open **http://localhost:4123**.
 <details>
 <summary><strong>Without mise</strong></summary>
 
-With Node.js ≥ 24 already installed:
+With Node.js ≥ 24 and Rust ([rustup](https://rustup.rs)) already installed:
 
 ```bash
 npm install
@@ -390,24 +392,25 @@ flowchart LR
   E --> S[hooked server]
   T --> S
   S -- Agent SDK --> D[Driven sessions]
-  S -- SSE --> UI[Browser]
+  S -- SSE --> UI[Apps: browser, desktop, mobile]
 ```
 
 1. **`hook.cjs`** is wired into every Claude Code hook and appends one line per event to
    `~/.claude/hooked/events.jsonl`. That gives the live state of *every* session, even one
    opened in a terminal.
 2. The **server** also reads the transcripts in `~/.claude/projects` for the conversation, files,
-   tokens and costs, and pushes updates to the browser over SSE.
+   tokens and costs, and pushes updates to the apps over SSE. The page it serves is the desktop app
+   (`desktop/`) compiled to WebAssembly.
 3. Sessions launched from hooked run **inside the hooked process** through the Agent SDK. That is
    what makes replying, approving and switching modes possible from the browser.
 
 ## Development
 
 ```bash
-mise run dev       # Vite with HMR, front end and API in one process (:5173)
+mise run dev       # the server under Vite, reloaded on every back-end change (:5173)
 mise run test      # Vitest suite
+mise run build-web # rebuild the web app (wasm): a page reload picks it up, no restart
 mise run deploy    # rebuild and restart the installed service
-mise run screenshots  # regenerate docs/screenshots from fictional data (needs Google Chrome)
 mise tasks         # every available task
 ```
 

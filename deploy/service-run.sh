@@ -9,7 +9,7 @@
 # left half-switched converges on the next restart.
 #
 #   HOOKED_MODE=prod (default) → node build (rebuilds first if stale)
-#   HOOKED_MODE=dev            → Vite dev server (HMR, /api in-process,
+#   HOOKED_MODE=dev            → Vite dev server (server reloads, /api in-process,
 #                                follows branch switches live)
 set -e
 cd "$(dirname "$0")/.." || exit 1

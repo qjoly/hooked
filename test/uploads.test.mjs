@@ -6,7 +6,6 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { formatAttachments, splitMessageFiles, splitMessageImages, fmtBytes } from '../src/lib/format.js';
 
 // The routes use the default dir under HOOKED_DIR, read once at import: point it at a tmpdir first.
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-uploads-'));
@@ -132,33 +131,5 @@ describe('POST /api/upload-file + GET /api/upload', () => {
     const d = await (await post('x', null)).json();
     expect(d.name).toBe('file');
     expect((await get('/etc/hosts')).status).toBe(404);
-  });
-});
-
-describe('attachment message format', () => {
-  const up = '/home/u/.claude/hooked/uploads/mabc12-1a2b3c4d/';
-  it('keeps the bare image prefix and puts one line per file first', () => {
-    expect(formatAttachments('hi', ['/h/images/a.png'], [])).toBe('/h/images/a.png hi');
-    expect(formatAttachments('  look  ', [], [up + 'a.pdf', up + 'b c.zip']))
-      .toBe(`Attached file: ${up}a.pdf\nAttached file: ${up}b c.zip\n\nlook`);
-    expect(formatAttachments('', ['/h/images/a.png'], [up + 'a.pdf'])).toBe(`Attached file: ${up}a.pdf\n\n/h/images/a.png`);
-    expect(formatAttachments('', [], [up + 'a.pdf'])).toBe(`Attached file: ${up}a.pdf`);
-  });
-  it('splits the files back out of the displayed text', () => {
-    const msg = formatAttachments('what is in there?', ['/h/images/a.png'], [up + 'a.pdf', up + 'b c.zip']);
-    const f = splitMessageFiles(msg);
-    expect(f.files).toEqual([up + 'a.pdf', up + 'b c.zip']);
-    expect(splitMessageImages(f.text)).toEqual({ images: ['/h/images/a.png'], text: 'what is in there?' });
-  });
-  it('leaves other text alone', () => {
-    for (const t of ['Attached file: /tmp/a.pdf', 'see Attached file: /x/uploads/a-b/c.txt', 'plain']) {
-      expect(splitMessageFiles(t)).toEqual({ files: [], text: t });
-    }
-  });
-  it('formats sizes', () => {
-    expect(fmtBytes(812)).toBe('812 B');
-    expect(fmtBytes(14 * 1024)).toBe('14 KB');
-    expect(fmtBytes(3.2 * 1024 * 1024)).toBe('3.2 MB');
-    expect(fmtBytes(42 * 1024 * 1024)).toBe('42 MB');
   });
 });

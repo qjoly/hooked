@@ -7,7 +7,7 @@ open PRs of a repo), PR watches that wake a session, and PR review tags.
 extension says: the request policy (`server/ghClient.js`, also used by worktrees), the link summaries
 of the dock's PR/issue pills (`server/ghMeta.js`, `/api/gh`, GitLab included), and the viewers the
 dock opens with their actions (`server/github.js`: PR/issue detail, diff, Actions runs and logs,
-approve, close; `server/prReview.js`: review in a session; `GhDetail.svelte`, `GhRunWindow.svelte`).
+approve, close; `server/prReview.js`: review in a session).
 Approving or closing a PR drops this extension's page caches through globalThis
 (`hooked.github.overview`, `hooked.github.repoPrs`), so the core never imports the extension.
 
@@ -23,13 +23,12 @@ Approving or closing a PR drops this extension's page caches through globalThis
   `ghMeta.ghViewMany`'s cache; a lock file keeps two processes from polling at once. Started with
   the service, re-applied in any process when the settings change. The tag names are in
   `lib/reviewTags.js`, which auto-tagging reads to keep them out of its vocabulary.
-- **The page** (`server/github.js`, `ui/GitHub.svelte`): one overview cached 90 s (and in
-  `github-overview.json`), PR details fetched by ids in parallel chunks (a search with
+- **The page** (`server/github.js`; native code in the apps): one overview cached
+  90 s (and in `github-overview.json`), PR details fetched by ids in parallel chunks (a search with
   statusCheckRollup brushes GitHub's 10 s gateway timeout).
 - API: `/api/github` (overview), `/api/github/repo`, `/api/github/notifications`, `/api/pr-watch`.
 - **Through `ctx` only**: GitHub calls go through the core's request policy (`ctx.ghRest`,
   `ctx.ghGraphql`, `ctx.ghViewMany`, `ctx.headChecks`), the modules share one `ctx` (`server/ctx.js`).
-  The page uses the core's `GhDetail` through `@hooked/ext/ui`.
 - **Reserved tags**: `contributes.tags` lists `pr-approved` and `pr-changes-requested`, so tag
   suggestions (Auto-tags) never propose them. No core file reads this extension any more.
 - **PR review tags follow `autoPrReviewTag`** through the `settings:changed` event.

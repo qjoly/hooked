@@ -12,7 +12,7 @@ const stripAnsi = (s) => String(s).replace(ANSI_RE, '');
 //
 // It is a FENCED `console` code block, with the exit code and the folder in the info string. Two
 // readers, one format: the model reads an ordinary terminal transcript, and the UI recognises the
-// `console` language to render the bubble as a terminal (TerminalBlock.svelte) instead of prose.
+// `console` language to render the bubble as a terminal instead of prose.
 function formatLocalCommand(command, code, output, truncated, cwd) {
   const info = ['console', `exit=${code}`];
   if (cwd) info.push(`cwd=${cwd}`);

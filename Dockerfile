@@ -1,6 +1,17 @@
 # hooked as a container (deploy/helm/hooked). HOME is meant to be a persistent volume: it holds
 # ~/.claude (hooked's state, transcripts, Claude's credentials) and the projects sessions work in.
 
+# The web app: the desktop app compiled to wasm (desktop/scripts/web).
+FROM rust:1.100.1-bookworm AS web
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY desktop ./desktop
+# The image has no .git for build.rs to read the commit from (Settings → This app → Build).
+ARG HOOKED_BUILD_COMMIT=
+ARG HOOKED_BUILD_TIME=
+RUN sh desktop/scripts/web
+
 FROM node:26-bookworm-slim AS build
 # node-pty has no Linux prebuild: it compiles.
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ git ca-certificates \
@@ -10,7 +21,7 @@ COPY package.json package-lock.json ./
 # Scripts skipped here: `prepare` (svelte-kit sync) needs the sources, copied after for layer caching.
 RUN npm ci --ignore-scripts
 COPY . .
-RUN npm rebuild node-pty && npm run prepare && npm run build && npm prune --omit=dev
+RUN npm rebuild node-pty && npm run prepare && npm run build:server && npm prune --omit=dev
 
 FROM node:26-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -49,16 +60,15 @@ RUN UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_D
 
 WORKDIR /app
 COPY --from=build /app/build ./build
+COPY --from=web /app/desktop/target/web ./desktop/target/web
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./
 COPY hook.cjs install.cjs statusline-tap.sh ./
 COPY scripts/provider-login.mjs ./scripts/
 COPY mcp ./mcp
 COPY pi-package ./pi-package
-# Extensions load at runtime from here, and their pages compile on the server (server/ext with
-# vite, svelte and @sveltejs/vite-plugin-svelte, which are runtime dependencies for that reason).
+# Extensions load at runtime from here.
 COPY extensions ./extensions
-COPY server/ext ./server/ext
 COPY --chmod=0755 deploy/container/entrypoint.sh /usr/local/bin/hooked-entrypoint
 
 # The Agent SDK ships the Claude Code binary; expose it as `claude` (claude -p, claude mcp, /login).

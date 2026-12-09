@@ -35,6 +35,7 @@ base64 = "0.23"
 pulldown-cmark = { version = "0.13", default-features = false }
 sha2 = "0.11"
 image = { version = "0.25", default-features = false, features = ["png"] }
+regex-lite = "0.1.9"
 
 # Native-only: blocking HTTP, the Ghostty terminal, Luau panels (its C++ needs the WASI SDK on
 # the web) and libc. The web build (`src/web.rs`) reaches the server through the browser instead.

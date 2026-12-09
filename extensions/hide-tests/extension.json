@@ -3,7 +3,7 @@
   "label": "Hide tests",
   "version": "1.0.0",
   "api": 1,
-  "description": "A Hide tests button in the Review lens's file list: test files, fixtures and snapshots step aside while you review the code.",
+  "description": "A Hide tests button in the Review lens's toolbar: test files, fixtures and snapshots step aside while you review the code.",
   "icon": "eye-off",
   "default": true,
   "contributes": {

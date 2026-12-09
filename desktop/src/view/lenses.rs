@@ -879,15 +879,6 @@ fn file_actions(s: &Hooked, k: &Kit, i: usize) -> El {
                 })
                 .build(k),
         );
-        r = r.child(
-            rune_kit::IconButton::new(&icons::LINK)
-                .variant(rune_kit::IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .label("Open rendered")
-                .help("Open the rendered document in the browser")
-                .on_press_tx(move |s: &mut Hooked, tx| s.open_rendered(i, tx))
-                .build(k),
-        );
     }
     // An editor would open on this machine: not offered for a remote session's files.
     let local = s
@@ -1412,7 +1403,8 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
                 .key("review-turns-toggle"),
         );
     }
-    if !ld.diff.files().is_empty() {
+    // A filter only narrows what is on screen: with every file hidden, the review still has a diff.
+    if !ld.diff.files().is_empty() || !ld.hidden_files.is_empty() {
         top = top.child(
             Button::new(if ld.asking {
                 "Asking…"
@@ -1467,6 +1459,30 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
             .on_press(|s: &mut Hooked| s.send_review())
             .build(k)
             .key("review-send"),
+        );
+    }
+    // In the bar rather than the files rail, which a narrow lens hides: a filter that hid every
+    // file must stay one click from undoing it.
+    for hit in &ld.filter_hits {
+        let on = s.review_hidden.contains(&hit.key);
+        let key = hit.key.clone();
+        top = top.child(
+            Button::new(format!("{} · {}", hit.label, hit.files))
+                .icon(&icons::EYE_OFF)
+                .variant(if on {
+                    ButtonVariant::Outline
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+                .control_size(ControlSize::Regular)
+                .help(if hit.title.is_empty() {
+                    hit.label.clone()
+                } else {
+                    hit.title.clone()
+                })
+                .on_press(move |s: &mut Hooked| s.toggle_review_filter(&key))
+                .build(k)
+                .key(format!("review-filter-{}", hit.key)),
         );
     }
     top = top.child(
