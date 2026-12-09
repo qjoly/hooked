@@ -24,12 +24,13 @@ const EDITORS: [(&str, &str); 6] = [
     ("jetbrains", "JetBrains"),
 ];
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-static SECTIONS: [(&str, &str, &Icon); 13] = [
+static SECTIONS: [(&str, &str, &Icon); 14] = [
     ("set-app", "This app", &icons::MONITOR),
     ("set-sessions", "New sessions", &icons::PLUS),
     ("set-providers", "Providers", &icons::BOT),
     ("set-display", "Sidebar and session", &icons::SIDEBAR),
     ("set-service", "hooked service", &icons::ACTIVITY),
+    ("set-access", "Access", &icons::LOCK),
     ("set-worktrees", "Worktrees", &icons::GIT_BRANCH),
     ("set-tags", "Tags", &icons::TAG),
     ("set-rc", "Remote control", &icons::PLUG),
@@ -39,7 +40,7 @@ static SECTIONS: [(&str, &str, &Icon); 13] = [
     ("set-extensions", "Extensions", &icons::PLUG),
     ("set-flags", "Feature flags", &icons::SPARKLE),
 ];
-const FEATURE_FLAGS: [(&str, &str, &str); 2] = [
+const FEATURE_FLAGS: [(&str, &str, &str); 5] = [
     (
         "dockActions",
         "Session actions in the context panel",
@@ -49,6 +50,21 @@ const FEATURE_FLAGS: [(&str, &str, &str); 2] = [
         "showPanels",
         "Interactive panels",
         "Claude gets the show_panel tool and draws small sandboxed Luau panels in a window here. Applies from the next launch or resume.",
+    ),
+    (
+        "multiMachineDrive",
+        "Drive remote sessions",
+        "Reply to, launch and control the sessions of another machine from the hub. Needs the Machines (hub) and Node extensions, on the hub and on each machine.",
+    ),
+    (
+        "accessControl",
+        "Access control",
+        "Password login and device tokens for this hooked (Settings → Access). Stays on while authentication is on, even with this off.",
+    ),
+    (
+        "proxyAuth",
+        "Sign in through the proxy",
+        "An authenticating proxy in front of hooked (oauth2-proxy…) signs the owner in, without the password. Needs HOOKED_PROXY_AUTH_* on the server (docs/kubernetes.md) and the login mode.",
     ),
 ];
 const ACTIVE_BAND: f32 = 64.0;
@@ -774,7 +790,10 @@ fn flags_card(s: &Hooked, k: &Kit, v: &Value) -> El {
             title,
             hint,
             toggle(k, key, on, move |s| {
-                s.save_nested("featureFlags", key, json!(!on))
+                s.save_nested("featureFlags", key, json!(!on));
+                if key == "accessControl" && !on {
+                    s.load_access();
+                }
             }),
         ));
     }
@@ -1055,6 +1074,372 @@ fn server_block(s: &Hooked, k: &Kit) -> El {
     )
 }
 
+/// A token's or a code's date: `Mon 3 Dec 09:00`, or `never`.
+fn when(v: &Value) -> String {
+    v.as_i64()
+        .or_else(|| v.as_f64().map(|f| f as i64))
+        .or_else(|| v.as_str().and_then(|t| fmt::parse_ts(t)))
+        .map_or_else(|| "never".into(), fmt::stamp)
+}
+
+fn small_button(k: &Kit, label: &str, key: String, f: impl Fn(&mut Hooked) + 'static) -> El {
+    Button::new(label.to_string())
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .on_press(f)
+        .build(k)
+        .key(key)
+}
+
+/// Settings → Access (`crate::access`): the authentication mode, the password, device tokens and
+/// pairing codes.
+fn access_card(s: &Hooked, k: &Kit, v: &Value) -> El {
+    use crate::access::{mode_blocked, scopes};
+    let a = &s.pages.access;
+    let info = a.info.as_ref();
+    let has_password = info.is_some_and(|i| i["hasPassword"] == true);
+    let can_manage = info.is_some_and(|i| i["canManage"] == true);
+    let signed_in = info.is_some_and(|i| i["principal"]["kind"] == "user");
+    let mode = v["auth"].as_str().unwrap_or("off").to_string();
+    let mut c = card(k, "set-access", "ACCESS");
+
+    let modes = [("off", "Off"), ("login", "Login"), ("tokens", "Tokens")]
+        .into_iter()
+        .map(|(m, label)| {
+            let blocked = mode != m && mode_blocked(m, has_password, a.tokens.len()).is_some();
+            let label = match (blocked, mode_blocked(m, has_password, a.tokens.len())) {
+                (true, Some(why)) => format!("{label} · {why}"),
+                _ => label.to_string(),
+            };
+            chip(k, format!("acc-mode-{m}"), label, mode == m, move |s| {
+                if !blocked {
+                    s.access_set_mode(m)
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    c = c.child(block(
+        k,
+        "Authentication",
+        "Off: anyone who can reach the port (fine on 127.0.0.1, risky with HOST=0.0.0.0). Login: the browser asks for a password; apps and scripts use device tokens. Tokens: the API only takes device tokens, for headless use (no browser access). The desktop and mobile apps need a token once it is on.",
+        row().gap(6.0).flex_wrap().children(modes),
+    ));
+    if signed_in && cfg!(target_arch = "wasm32") {
+        c = c.child(line(
+            k,
+            "Signed in in this browser",
+            "",
+            Button::new("Sign out")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut Hooked| s.access_sign_out())
+                .build(k)
+                .key("acc-signout"),
+        ));
+    }
+
+    // The password.
+    let needs_current = has_password && !signed_in;
+    let mut pw = row().w_full().gap(8.0).center_y().flex_wrap();
+    if needs_current {
+        pw = pw.child(
+            TextInput::new(&a.pw_current)
+                .secure()
+                .width(Some(200.0))
+                .placeholder("Current password")
+                .on_edit(|s: &mut Hooked| &mut s.pages.access.pw_current)
+                .build(k)
+                .key("acc-pw-cur"),
+        );
+    }
+    let can_save = !a.busy && a.pw_new.text.chars().count() >= 8;
+    pw = pw
+        .child(
+            TextInput::new(&a.pw_new)
+                .secure()
+                .width(Some(240.0))
+                .placeholder("New password (8+ characters)")
+                .on_edit(|s: &mut Hooked| &mut s.pages.access.pw_new)
+                .on_submit(move |s: &mut Hooked, _| {
+                    if can_save {
+                        s.access_save_password()
+                    }
+                })
+                .build(k)
+                .key("acc-pw-new"),
+        )
+        .child(
+            Button::new(if has_password { "Change" } else { "Set password" })
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Regular)
+                .disabled(!can_save)
+                .on_press(|s: &mut Hooked| s.access_save_password())
+                .build(k)
+                .key("acc-pw-save"),
+        );
+    c = c.child(block(
+        k,
+        "Password",
+        if has_password {
+            "A password is set. Changing it signs every other browser out."
+        } else {
+            "No password yet: set one before switching to Login."
+        },
+        pw,
+    ));
+
+    if !can_manage {
+        c = c.child(
+            text("Tokens and pairing codes are managed by the signed-in owner, or from this machine while authentication is off.")
+                .font(k.ty.text_small)
+                .color(k.c.text_faint)
+                .wrap()
+                .w_full(),
+        );
+    } else {
+        // Device tokens.
+        let mut toks = col().w_full().gap(8.0).child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .flex_wrap()
+                .child(
+                    TextInput::new(&a.tok_name)
+                        .width(Some(220.0))
+                        .placeholder("Name, e.g. phone")
+                        .on_edit(|s: &mut Hooked| &mut s.pages.access.tok_name)
+                        .on_submit(|s: &mut Hooked, _| s.access_add_token())
+                        .build(k)
+                        .key("acc-tok-name"),
+                )
+                .child(
+                    Switch::new(a.tok_drive)
+                        .label("Can drive sessions")
+                        .on_toggle(|s: &mut Hooked| s.pages.access.tok_drive = !s.pages.access.tok_drive)
+                        .build(k)
+                        .key("acc-tok-drive"),
+                )
+                .child(
+                    Button::new("Create token")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Regular)
+                        .on_press(|s: &mut Hooked| s.access_add_token())
+                        .build(k)
+                        .key("acc-tok-add"),
+                ),
+        );
+        if let Some((name, token)) = a.tok_fresh.clone() {
+            let copy = token.clone();
+            toks = toks.child(
+                col()
+                    .key("acc-tok-fresh")
+                    .w_full()
+                    .padding(12.0)
+                    .gap(8.0)
+                    .radius(k.radius.md)
+                    .fill(k.c.surface_raised)
+                    .border(1.0, k.c.info.border)
+                    .child(
+                        text(format!("Token “{name}”: copy it now, it will not be shown again."))
+                            .font(k.ty.text_small)
+                            .color(k.c.text_base)
+                            .wrap(),
+                    )
+                    .child(text(token).font(k.ty.mono).color(k.c.text_base).wrap())
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .child(
+                                Button::new("Copy")
+                                    .icon(&icons::COPY)
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(ControlSize::Small)
+                                    .on_press_tx(move |s: &mut Hooked, tx| {
+                                        tx.copy(&copy);
+                                        s.flash("Copied", false);
+                                    })
+                                    .build(k)
+                                    .key("acc-tok-copy"),
+                            )
+                            .child(
+                                small_button(k, "Done", "acc-tok-done".into(), |s| {
+                                    s.pages.access.tok_fresh = None
+                                }),
+                            ),
+                    ),
+            );
+        }
+        for t in &a.tokens {
+            let id = t["id"].as_str().unwrap_or("").to_string();
+            let armed = a.armed.as_deref() == Some(format!("revoke:{id}").as_str());
+            let rid = id.clone();
+            toks = toks.child(
+                row()
+                    .key(format!("acc-tok-{id}"))
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .child(
+                                text(format!("{} · {}", t["name"].as_str().unwrap_or(""), scopes(t)))
+                                    .font(k.ty.text_small_medium)
+                                    .color(k.c.text_base)
+                                    .truncate(),
+                            )
+                            .child(
+                                text(format!(
+                                    "created {} · last used {}",
+                                    when(&t["createdAt"]),
+                                    when(&t["lastUsedAt"])
+                                ))
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_faint),
+                            ),
+                    )
+                    .child(
+                        Button::new(if armed { "Revoke?" } else { "Revoke" })
+                            .variant(if armed { ButtonVariant::Danger } else { ButtonVariant::GhostMuted })
+                            .control_size(ControlSize::Small)
+                            .help("Whatever uses it loses access at once (click twice)")
+                            .on_press(move |s: &mut Hooked| s.access_revoke_token(rid.clone()))
+                            .build(k)
+                            .key(format!("acc-tok-rm-{id}")),
+                    ),
+            );
+        }
+        c = c.child(block(
+            k,
+            "Device tokens",
+            "Bearer tokens for apps, scripts and other machines (Authorization: Bearer …). Read tokens only look; drive tokens can also launch and drive sessions. A token is shown once, when created.",
+            toks,
+        ));
+
+        // Pairing codes.
+        let mut pair = col().w_full().gap(8.0).child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .flex_wrap()
+                .child(
+                    TextInput::new(&a.pair_name)
+                        .width(Some(220.0))
+                        .placeholder("Name, e.g. tablet (optional)")
+                        .on_edit(|s: &mut Hooked| &mut s.pages.access.pair_name)
+                        .on_submit(|s: &mut Hooked, _| s.access_add_pair_code())
+                        .build(k)
+                        .key("acc-pair-name"),
+                )
+                .child(
+                    Switch::new(a.pair_drive)
+                        .label("Can drive sessions")
+                        .on_toggle(|s: &mut Hooked| s.pages.access.pair_drive = !s.pages.access.pair_drive)
+                        .build(k)
+                        .key("acc-pair-drive"),
+                )
+                .child(
+                    Button::new("Create code")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Regular)
+                        .on_press(|s: &mut Hooked| s.access_add_pair_code())
+                        .build(k)
+                        .key("acc-pair-add"),
+                ),
+        );
+        if let Some(f) = a.pair_fresh.clone() {
+            let code = f["code"].as_str().unwrap_or("").to_string();
+            let link = f["link"].as_str().unwrap_or("").to_string();
+            let mut copies = row().gap(8.0);
+            if !link.is_empty() {
+                let l = link.clone();
+                copies = copies.child(
+                    Button::new("Copy link")
+                        .icon(&icons::COPY)
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .on_press_tx(move |s: &mut Hooked, tx| {
+                            tx.copy(&l);
+                            s.flash("Copied", false);
+                        })
+                        .build(k)
+                        .key("acc-pair-copy"),
+                );
+            }
+            copies = copies.child(
+                small_button(k, "Done", "acc-pair-done".into(), |s| s.pages.access.pair_fresh = None),
+            );
+            pair = pair.child(
+                col()
+                    .key("acc-pair-fresh")
+                    .w_full()
+                    .padding(12.0)
+                    .gap(8.0)
+                    .radius(k.radius.md)
+                    .fill(k.c.surface_raised)
+                    .border(1.0, k.c.info.border)
+                    .child(
+                        text(format!("Code {code}, until {}.", when(&f["expiresAt"])))
+                            .font(k.ty.mono)
+                            .color(k.c.text_base),
+                    )
+                    .children((!link.is_empty()).then(|| {
+                        text(link.clone()).font(k.ty.mono).color(k.c.text_muted).wrap()
+                    }))
+                    .child(copies),
+            );
+        }
+        for p in &a.codes {
+            let id = p["id"].as_str().unwrap_or("").to_string();
+            let cid = id.clone();
+            pair = pair.child(
+                row()
+                    .key(format!("acc-code-{id}"))
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        text(format!(
+                            "{} · {} · pending until {}",
+                            p["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("unnamed device"),
+                            scopes(p),
+                            when(&p["expiresAt"])
+                        ))
+                        .font(k.ty.text_small)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                    )
+                    .child(
+                        small_button(k, "Cancel", format!("acc-code-rm-{id}"), move |s| {
+                            s.access_cancel_pair_code(cid.clone())
+                        }),
+                    ),
+            );
+        }
+        c = c.child(block(
+            k,
+            "Pair a device",
+            "A one-time code for the desktop, Android or iOS app: open the link on the device (or type the code in its connection screen) and it trades the code for its own device token. Valid 15 minutes, single use.",
+            pair,
+        ));
+    }
+    if !a.msg.is_empty() {
+        c = c.child(
+            text(a.msg.clone())
+                .font(k.ty.text_small)
+                .color(if a.msg.starts_with('✗') { k.c.danger.fg } else { k.c.text_muted })
+                .wrap()
+                .w_full(),
+        );
+    }
+    c
+}
+
 fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let theme = |t: Theme, label: &str| {
         chip(
@@ -1090,8 +1475,9 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let nav_on = strs(&v["navTabs"]);
     let home = v["defaultPage"].as_str().unwrap_or("deck").to_string();
     let review_split = s.prefs.get::<bool>("diffSplit").unwrap_or(false);
+    // The web build is served by the hooked it talks to: no address, no token to set.
     card(k, "set-app", "THIS APP")
-        .child(server_block(s, k))
+        .children((!cfg!(target_arch = "wasm32")).then(|| server_block(s, k)))
         .child(build_line(k))
         .child(update_line(s, k))
         .child(line(k, "Theme", "Follows the system unless forced.", chips(vec![theme(Theme::System, "System"), theme(Theme::Light, "Light"), theme(Theme::Dark, "Dark")])))
@@ -2263,6 +2649,11 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
         providers_card(s, k, v),
         sidebar_card(k, v),
         service_card(s, k, v),
+        if crate::access::access_on(v) {
+            access_card(s, k, v)
+        } else {
+            el().key("set-access")
+        },
         worktrees_card(s, k, v),
         tags_card(s, k, v),
         // Remote control = `claude --remote-control` daemons, on the Claude account: hidden when
@@ -2346,6 +2737,9 @@ pub fn toc(s: &Hooked, k: &Kit) -> El {
     let rc_shown = s.providers.claude_account() && s.extension_on("remote-control");
     for (i, &(key, label, icon)) in SECTIONS.iter().enumerate() {
         if key == "set-rc" && !rc_shown {
+            continue;
+        }
+        if key == "set-access" && !s.pages.settings.as_ref().is_some_and(crate::access::access_on) {
             continue;
         }
         sb = sb.child(

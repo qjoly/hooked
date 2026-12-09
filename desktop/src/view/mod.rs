@@ -15,6 +15,7 @@ mod panel;
 mod querywin;
 pub(crate) mod session;
 mod settings;
+mod signin;
 mod split;
 mod terminal;
 
@@ -97,6 +98,12 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
     crate::knobs::sync(&s.knobs);
     let k = kit(s, cx);
     s.drop_live.borrow_mut().clear();
+    // The web build signs in on its own page: the dashboard has nothing to show until then.
+    if cfg!(target_arch = "wasm32")
+        && let Some(mode) = crate::server::auth_mode()
+    {
+        return signin::view(s, &k, &mode);
+    }
     let mut layer = Vec::new();
     let main = match s.page {
         p if !s.page_on(p) => pages::extension_off(s, &k, p),

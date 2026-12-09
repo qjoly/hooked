@@ -14,6 +14,8 @@ use web_sys::{RequestInit, Response, XmlHttpRequest};
 pub struct Reply {
     pub status: u16,
     pub body: String,
+    /// The `X-Hooked-Auth` header of a refusal (`crate::server::auth_refusal`).
+    pub auth: Option<String>,
 }
 
 fn window() -> web_sys::Window {
@@ -34,10 +36,10 @@ fn js_error(e: JsValue) -> String {
         .unwrap_or_else(|| format!("{e:?}"))
 }
 
-fn init(body: Option<&str>) -> RequestInit {
+fn init(method: &str, body: Option<&str>) -> RequestInit {
     let init = RequestInit::new();
+    init.set_method(method);
     if let Some(body) = body {
-        init.set_method("POST");
         init.set_body(&JsValue::from_str(body));
         let headers = js_sys::Object::new();
         let _ = Reflect::set(&headers, &"Content-Type".into(), &"application/json".into());
@@ -48,27 +50,40 @@ fn init(body: Option<&str>) -> RequestInit {
 
 /// GET `url`, or POST `body` as JSON to it.
 pub fn request(url: &str, body: Option<&str>) -> Result<Reply, String> {
+    request_with(if body.is_some() { "POST" } else { "GET" }, url, body)
+}
+
+/// `method` on `url`, with `body` as JSON when given.
+pub fn request_with(method: &str, url: &str, body: Option<&str>) -> Result<Reply, String> {
     if rune::task::can_wait() {
-        let resp = wait_response(url, body)?;
+        let resp = wait_response(method, url, body)?;
+        let auth = resp.headers().get("x-hooked-auth").ok().flatten();
         let text = rune::task::wait(&resp.text().map_err(js_error)?)
             .ok_or("could not wait")?
             .map_err(js_error)?;
         return Ok(Reply {
             status: resp.status(),
             body: text.as_string().unwrap_or_default(),
+            auth,
         });
     }
-    let xhr = blocking_xhr(url, body)?;
+    let xhr = blocking_xhr(method, url, body)?;
     Ok(Reply {
         status: xhr.status().map_err(js_error)?,
         body: xhr.response_text().map_err(js_error)?.unwrap_or_default(),
+        auth: xhr.get_response_header("x-hooked-auth").ok().flatten(),
     })
+}
+
+/// Reloads the page: after signing in or out, the app starts again with the new cookie.
+pub fn reload() {
+    let _ = window().location().reload();
 }
 
 /// The raw bytes at `url`, for images and media.
 pub fn bytes(url: &str) -> Result<(u16, Vec<u8>), String> {
     if rune::task::can_wait() {
-        let resp = wait_response(url, None)?;
+        let resp = wait_response("GET", url, None)?;
         let buf = rune::task::wait(&resp.array_buffer().map_err(js_error)?)
             .ok_or("could not wait")?
             .map_err(js_error)?;
@@ -86,8 +101,8 @@ pub fn bytes(url: &str) -> Result<(u16, Vec<u8>), String> {
     Ok((xhr.status().map_err(js_error)?, bytes))
 }
 
-fn wait_response(url: &str, body: Option<&str>) -> Result<Response, String> {
-    let promise = window().fetch_with_str_and_init(url, &init(body));
+fn wait_response(method: &str, url: &str, body: Option<&str>) -> Result<Response, String> {
+    let promise = window().fetch_with_str_and_init(url, &init(method, body));
     rune::task::wait(&promise)
         .ok_or("could not wait")?
         .map_err(js_error)?
@@ -95,9 +110,9 @@ fn wait_response(url: &str, body: Option<&str>) -> Result<Response, String> {
         .map_err(js_error)
 }
 
-fn blocking_xhr(url: &str, body: Option<&str>) -> Result<XmlHttpRequest, String> {
+fn blocking_xhr(method: &str, url: &str, body: Option<&str>) -> Result<XmlHttpRequest, String> {
     let xhr = XmlHttpRequest::new().map_err(js_error)?;
-    xhr.open_with_async(if body.is_some() { "POST" } else { "GET" }, url, false)
+    xhr.open_with_async(method, url, false)
         .map_err(js_error)?;
     if body.is_some() {
         xhr.set_request_header("Content-Type", "application/json")

@@ -25,6 +25,8 @@ struct Conn {
     token: Option<String>,
     /// The last answer of the service was a 401 asking for a token.
     auth_failed: bool,
+    /// Its `X-Hooked-Auth`: `login` (a browser may sign in) or `tokens` (device tokens only).
+    auth_mode: Option<String>,
 }
 
 static CONN: LazyLock<RwLock<Conn>> = LazyLock::new(Default::default);
@@ -83,16 +85,31 @@ pub fn auth_refusal(status: u16, header: Option<&str>, remote: Option<&str>) -> 
     })
 }
 
-/// Called with every answer of the configured service: whether it asked for a token.
-pub fn note_auth(failed: bool) {
-    if read().auth_failed != failed {
-        write().auth_failed = failed;
+/// Called with every answer of the configured service: the `X-Hooked-Auth` mode of a refusal
+/// for want of a token, `None` for any other answer.
+pub fn note_auth(mode: Option<&str>) {
+    let failed = mode.is_some();
+    let r = read();
+    if r.auth_failed == failed && r.auth_mode.as_deref() == mode {
+        return;
     }
+    drop(r);
+    let mut w = write();
+    w.auth_failed = failed;
+    w.auth_mode = mode.map(str::to_string);
+}
+
+/// The mode of the last refusal (`login`, `tokens`), while the service refuses this app.
+pub fn auth_mode() -> Option<String> {
+    let r = read();
+    r.auth_failed.then(|| r.auth_mode.clone()).flatten()
 }
 
 /// Why the configured service is out of reach, for the connection dot and the Deck.
 pub fn unreachable_reason() -> String {
-    if read().auth_failed {
+    if read().auth_failed && cfg!(target_arch = "wasm32") {
+        "Sign in to this hooked".to_string()
+    } else if read().auth_failed {
         AUTH_REQUIRED.to_string()
     } else {
         format!("hooked is unreachable on {}", crate::api::base_label())

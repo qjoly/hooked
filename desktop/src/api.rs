@@ -151,8 +151,8 @@ fn reply_auth(r: &Reply) -> Option<&str> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn reply_auth(_r: &Reply) -> Option<&str> {
-    None
+fn reply_auth(r: &Reply) -> Option<&str> {
+    r.auth.as_deref()
 }
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -231,7 +231,7 @@ impl Target {
             .map(|b| crate::remote::name_of(b).unwrap_or_else(|| b.to_string()));
         let why = crate::server::auth_refusal(status, header, name.as_deref());
         if self.remote.is_none() {
-            crate::server::note_auth(why.is_some());
+            crate::server::note_auth(why.as_ref().and(header));
         }
         why
     }
@@ -359,6 +359,36 @@ pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
         .read_to_end(&mut out)
         .map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+/// `DELETE path` on the configured service: the JSON body whatever the status (the routes that
+/// take one explain a refusal in it).
+pub fn delete_any(path: &str) -> Result<Value, String> {
+    let t = Target::local(path);
+    let resp = send_method("DELETE", &t.url, t.bearer().as_deref())?;
+    if let Some(why) = t.refusal(resp.status, reply_auth(&resp)) {
+        return Err(why);
+    }
+    json(&resp)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn send_method(method: &str, url: &str, bearer: Option<&str>) -> Result<Reply, String> {
+    let a: Agent = config().timeout_global(Some(TIMEOUT)).build().into();
+    let req = match method {
+        "DELETE" => with_bearer(a.delete(url), bearer).call(),
+        _ => with_bearer(a.get(url), bearer).call(),
+    }
+    .map_err(|e| e.to_string())?;
+    let status = req.status().as_u16();
+    let auth = auth_header(&req);
+    let body = req.into_body().read_to_string().map_err(|e| e.to_string())?;
+    Ok(Reply { status, body, auth })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn send_method(method: &str, url: &str, _bearer: Option<&str>) -> Result<Reply, String> {
+    crate::web::request_with(method, url, None)
 }
 
 /// The JSON body whatever the status, for endpoints that explain a refusal in it.

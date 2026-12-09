@@ -325,6 +325,8 @@ pub struct PageData {
     pub server_url: TextEdit,
     pub server_token: TextEdit,
     pub server_link: TextEdit,
+    /// Settings → Access, and the web build's sign-in screen (`crate::access`).
+    pub access: crate::access::Access,
     pub wt_location: Option<TextEdit>,
     pub wt_names: Option<TextEdit>,
     pub wt_cleanup: Option<Value>,
@@ -1231,6 +1233,14 @@ impl Hooked {
 
     pub fn load_settings_extras(&mut self) {
         self.load_extension_settings();
+        if self
+            .pages
+            .settings
+            .as_ref()
+            .is_some_and(crate::access::access_on)
+        {
+            self.load_access();
+        }
         let on = self.settings_extras_on();
         self.spawn(
             move || {
