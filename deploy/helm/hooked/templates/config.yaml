@@ -1,0 +1,14 @@
+{{- if include "hooked.configured" . }}
+# The config init container: the settings to merge and its script.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "hooked.fullname" . }}-config
+  labels:
+    {{- include "hooked.labels" . | nindent 4 }}
+data:
+  settings.json: |
+    {{- .Values.settings | toPrettyJson | nindent 4 }}
+  configure.cjs: |
+    {{- .Files.Get "files/configure.cjs" | nindent 4 }}
+{{- end }}

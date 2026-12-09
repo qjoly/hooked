@@ -3,8 +3,8 @@ mod deck;
 mod dock;
 mod fleet;
 mod ghdetail;
-mod incidents;
 pub(crate) mod ghrun;
+mod incidents;
 mod lenses;
 pub mod new_session;
 mod organize;
@@ -15,6 +15,7 @@ mod panel;
 mod querywin;
 pub(crate) mod session;
 mod settings;
+mod signin;
 mod split;
 mod terminal;
 
@@ -26,10 +27,10 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem,
 };
 
-pub use hooked_ui::widgets::{glyph, pill, section_title};
 use hooked_ui::widgets::{
     connection_dot, list_row, list_row_lines, list_row_subtitle, list_row_title,
 };
+pub use hooked_ui::widgets::{glyph, pill, section_title};
 
 use crate::api::Session;
 use crate::app::{Hooked, Page, Popup, Theme};
@@ -59,14 +60,21 @@ pub fn state_color(k: &Kit, state: &str) -> Color {
 
 pub fn dot(k: &Kit, state: &str, size: f32) -> El {
     el().size(size, size)
-        .radius(if crate::theme::sharp() { 0.0 } else { size / 2.0 })
+        .radius(if crate::theme::sharp() {
+            0.0
+        } else {
+            size / 2.0
+        })
         .fill(state_color(k, state))
 }
 
 /// What the gauges are of: an account other than the main one is named, since two accounts have
 /// two sets of limits.
 fn account_limits_label(s: &Hooked) -> String {
-    match s.gauge_profile().and_then(|id| s.profile(&id).map(|p| p.name())) {
+    match s
+        .gauge_profile()
+        .and_then(|id| s.profile(&id).map(|p| p.name()))
+    {
         Some(name) => format!("Rate limits of {name}"),
         None => "Account rate limits".to_string(),
     }
@@ -90,6 +98,12 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
     crate::knobs::sync(&s.knobs);
     let k = kit(s, cx);
     s.drop_live.borrow_mut().clear();
+    // The web build signs in on its own page: the dashboard has nothing to show until then.
+    if cfg!(target_arch = "wasm32")
+        && let Some(mode) = crate::server::auth_mode()
+    {
+        return signin::view(s, &k, &mode);
+    }
     let mut layer = Vec::new();
     let main = match s.page {
         p if !s.page_on(p) => pages::extension_off(s, &k, p),
@@ -202,7 +216,10 @@ pub fn view(s: &Hooked, cx: &mut Cx<Hooked>) -> El {
 
 /// A newer build of this app is out: a small button that opens where it is installed.
 fn update_chip(s: &Hooked, k: &Kit) -> Option<El> {
-    let offer = s.upd.pending().filter(|_| s.upd.busy == crate::update::Busy::Idle)?;
+    let offer = s
+        .upd
+        .pending()
+        .filter(|_| s.upd.busy == crate::update::Busy::Idle)?;
     let mut help = format!(
         "A newer build of this app is available ({}). Opens Settings → This app.",
         offer.commit
@@ -259,7 +276,48 @@ use crate::extensions::NavPage;
 /// The pages the top bar can show next to Deck and Sessions: those of the active extensions, by
 /// their `page.order` (Stats, Digest, Memory, Skills and Prompts are extensions too).
 pub(crate) fn nav_pages(s: &Hooked) -> Vec<NavPage> {
-    crate::extensions::nav_entries(&s.ext.list).into_iter().map(|(p, _)| p).collect()
+    crate::extensions::nav_entries(&s.ext.list)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
+}
+
+/// A hub's machines, once it has one: how many are online, a click away from the Machines page.
+fn machines_indicator(s: &Hooked, k: &Kit) -> Option<El> {
+    let nodes = crate::hub::nodes();
+    if nodes.is_empty() || !s.extension_on("hub") {
+        return None;
+    }
+    let online = nodes.iter().filter(|n| n.status == "online").count();
+    let color = match online {
+        0 => k.c.text_faint,
+        n if n == nodes.len() => k.c.success.fg,
+        _ => k.c.warning.fg,
+    };
+    let help = format!("Machines: {online} of {} online", nodes.len());
+    Some(
+        row()
+            .key("tb-machines")
+            .center_y()
+            .child(
+                IconButton::new(&icons::MONITOR)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .label(help.clone())
+                    .help(help)
+                    .on_press(|s: &mut Hooked| s.open_extension_page("machines", ""))
+                    .build(k),
+            )
+            // The dot sits on the icon's corner, as the web's did.
+            .child(
+                el().w(0.0).child(
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(color)
+                        .ml(-12.0)
+                        .mt(10.0),
+                ),
+            ),
+    )
 }
 
 fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
@@ -363,7 +421,9 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
     // (s.usage_views / toggle_usage_view).
     let view = s.current_usage_view();
     let pi_g = match &view {
-        Some(crate::api::UsageView::Provider(id)) => s.provider_usage.iter().find(|u| &u.provider == id),
+        Some(crate::api::UsageView::Provider(id)) => {
+            s.provider_usage.iter().find(|u| &u.provider == id)
+        }
         _ => None,
     };
     let both = s.usage_views().len() > 1;
@@ -386,7 +446,9 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
             .help(match pi_g {
                 Some(p) => format!(
                     "{} session usage — click to switch",
-                    p.label.clone().unwrap_or_else(|| s.providers.info(&p.provider).label)
+                    p.label
+                        .clone()
+                        .unwrap_or_else(|| s.providers.info(&p.provider).label)
                 ),
                 None => format!(
                     "{} — click to switch to the next provider",
@@ -428,6 +490,7 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
                 .build(k)
                 .key("tb-incognito")
         })
+        .children(machines_indicator(s, k))
         .child(
             IconButton::new(&icons::TRASH)
                 .variant(IconButtonVariant::GhostMuted)
@@ -517,13 +580,14 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
         .on_press(|s: &mut Hooked| s.go_new(None))
         .build(k)
         .key("tb-new");
+    let reason = crate::server::unreachable_reason();
     let live = connection_dot(
         k,
         s.connected,
-        &if s.connected {
-            "Connected to hooked".to_string()
+        if s.connected {
+            "Connected to hooked"
         } else {
-            format!("hooked is unreachable on {}", crate::api::base_label())
+            &reason
         },
     );
     // Pages picked in Settings → navigation are tabs; the others (and Incidents, once the
@@ -555,7 +619,11 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
             .center_y()
             .radius(k.radius.md)
             .cursor(Cursor::Pointer)
-            .fill(if open { k.c.layer_02 } else { Color::TRANSPARENT })
+            .fill(if open {
+                k.c.layer_02
+            } else {
+                Color::TRANSPARENT
+            })
             .child(text("More").font(k.ty.ui_medium).color(k.c.text_muted))
             .child(glyph(&icons::CHEVRON_DOWN, 12.0, k.c.icon_muted));
         if let Some(n) = pending {
@@ -686,7 +754,10 @@ fn gauge(k: &Kit, label: &str, pct: Option<f64>, w: f32) -> El {
 /// as the main value, the day's tokens below. No gauge — no account limit is known for those
 /// providers. The freshest session (model, context) stays in the tooltip.
 fn usage_pi(s: &Hooked, k: &Kit, p: &crate::api::PiUsage, w: f32) -> El {
-    let name = p.label.clone().unwrap_or_else(|| s.providers.info(&p.provider).label);
+    let name = p
+        .label
+        .clone()
+        .unwrap_or_else(|| s.providers.info(&p.provider).label);
     let mut help = format!(
         "{name} — usage today: {} · {} tokens",
         crate::fmt::cost(p.today_cost),
@@ -741,9 +812,12 @@ fn usage_pi(s: &Hooked, k: &Kit, p: &crate::api::PiUsage, w: f32) -> El {
                 ),
         )
         .child(
-            text(format!("{} tok today", human_tokens(p.today_tokens.unwrap_or(0.0))))
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_faint),
+            text(format!(
+                "{} tok today",
+                human_tokens(p.today_tokens.unwrap_or(0.0))
+            ))
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint),
         )
 }
 
@@ -905,13 +979,21 @@ fn session_row(
                     .radius(k.radius.sm)
                     .cursor(Cursor::Pointer)
                     .child(glyph(
-                        if folded { &icons::CHEVRON_RIGHT } else { &icons::CHEVRON_DOWN },
+                        if folded {
+                            &icons::CHEVRON_RIGHT
+                        } else {
+                            &icons::CHEVRON_DOWN
+                        },
                         12.0,
                         k.c.icon_muted,
                     )),
             )
             .on_press(move |s: &mut Hooked| s.toggle_group_fold(&lead))
-            .help(if folded { "Unfold the group" } else { "Fold the group" }),
+            .help(if folded {
+                "Unfold the group"
+            } else {
+                "Fold the group"
+            }),
         );
     }
     if s.is_pinned(&x.id) {
@@ -1124,7 +1206,11 @@ fn drag_ghost(s: &Hooked, k: &Kit, d: &crate::dnd::Dnd) -> El {
         }
         Some(crate::dnd::Drop::Detach(_)) => "Take out of its group".to_string(),
         Some(crate::dnd::Drop::Folder(Some(f))) => {
-            let name = s.folders.iter().find(|x| x.id == *f).map(|x| x.name.as_str());
+            let name = s
+                .folders
+                .iter()
+                .find(|x| x.id == *f)
+                .map(|x| x.name.as_str());
             format!("Move to {}", name.unwrap_or_default())
         }
         Some(crate::dnd::Drop::Folder(None)) => "Take out of its folder".to_string(),
@@ -1234,16 +1320,17 @@ fn folder_section(
         .iter()
         .flat_map(|u| std::iter::once(u.mother).chain(u.children.iter().copied()))
         .collect();
-    let action = |icon: &'static rune::Icon, label: &str, key: String, f: Box<dyn Fn(&mut Hooked)>| {
-        IconButton::new(icon)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .label(label.to_string())
-            .help(label.to_string())
-            .on_press(move |s: &mut Hooked| f(s))
-            .build(k)
-            .key(key)
-    };
+    let action =
+        |icon: &'static rune::Icon, label: &str, key: String, f: Box<dyn Fn(&mut Hooked)>| {
+            IconButton::new(icon)
+                .variant(IconButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .label(label.to_string())
+                .help(label.to_string())
+                .on_press(move |s: &mut Hooked| f(s))
+                .build(k)
+                .key(key)
+        };
     let (new_in, rename) = (folder.id.clone(), folder.id.clone());
     let mut head = row()
         .key("folder-head")
@@ -1255,7 +1342,11 @@ fn folder_section(
         .radius(k.radius.md)
         .cursor(Cursor::Pointer)
         .child(glyph(
-            if folded { &icons::CHEVRON_RIGHT } else { &icons::CHEVRON_DOWN },
+            if folded {
+                &icons::CHEVRON_RIGHT
+            } else {
+                &icons::CHEVRON_DOWN
+            },
             12.0,
             k.c.icon_faint,
         ))
@@ -1486,14 +1577,19 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
             .build(k)
             .key("ssb-old"),
     );
-    let collapse = small_icon_button(&icons::ARROW_LEFT, &crate::fmt::keys("Collapse sidebar (⌘B)"), false)
-        .on_press(|s: &mut Hooked| {
-            s.sidebar_open = false;
-            s.save_pref("sidebarOpen", &false);
-        })
-        .build(k)
-        .key("ssb-collapse");
-    let picked = s.tag_filter.len() + s.repo_filter.len() + if s.provider_filter.is_some() { 1 } else { 0 };
+    let collapse = small_icon_button(
+        &icons::ARROW_LEFT,
+        &crate::fmt::keys("Collapse sidebar (⌘B)"),
+        false,
+    )
+    .on_press(|s: &mut Hooked| {
+        s.sidebar_open = false;
+        s.save_pref("sidebarOpen", &false);
+    })
+    .build(k)
+    .key("ssb-collapse");
+    let picked =
+        s.tag_filter.len() + s.repo_filter.len() + if s.provider_filter.is_some() { 1 } else { 0 };
     let filter_btn = small_icon_button(
         &icons::FILTER,
         &if picked > 0 {
@@ -1923,7 +2019,11 @@ fn row_menu(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
     );
     if folder.is_some() {
         m = m.item(MenuItem::new("Remove from folder").on_select(i(|s, id| {
-            s.group_op("folder", id.to_string(), serde_json::json!({ "folder": null }))
+            s.group_op(
+                "folder",
+                id.to_string(),
+                serde_json::json!({ "folder": null }),
+            )
         })));
     }
     m = m
@@ -2055,7 +2155,16 @@ pub fn md(src: impl Into<String>) -> rune_kit::Markdown {
 }
 
 pub(super) fn floating(s: &Hooked, k: &Kit, key: &'static str, head: El, body: El) -> El {
-    floating_sized(s, k, key, 760.0, (s.window_h * 0.7).max(320.0), None, head, body)
+    floating_sized(
+        s,
+        k,
+        key,
+        760.0,
+        (s.window_h * 0.7).max(320.0),
+        None,
+        head,
+        body,
+    )
 }
 
 pub(super) fn floating_sized(
@@ -2169,7 +2278,8 @@ pub fn md_code(
     md(src).code_frame(move |card, c| {
         let code = c.source.to_string();
         let lang = c.language.unwrap_or("").to_string();
-        let query = grafana && matches!(lang.to_lowercase().as_str(), "promql" | "logql") && !c.open;
+        let query =
+            grafana && matches!(lang.to_lowercase().as_str(), "promql" | "logql") && !c.open;
         let shell = matches!(
             lang.to_lowercase().as_str(),
             "sh" | "bash" | "shell" | "zsh"
@@ -2300,7 +2410,16 @@ pub fn remote_badge(k: &Kit, r: &crate::remote::Instance) -> El {
         .center_y()
         .radius(if crate::theme::sharp() { 0.0 } else { 4.0 })
         .fill(crate::theme::remote_color(k.dark))
-        .help(format!("Remote session: runs on the hooked instance “{}” ({})", r.name, r.url))
+        .help(match &r.node {
+            Some(node) => format!(
+                "Runs on the machine “{}” ({node}), reached through this hub",
+                r.name
+            ),
+            None => format!(
+                "Remote session: runs on the hooked instance “{}” ({})",
+                r.name, r.url
+            ),
+        })
         .child(glyph(&icons::GLOBE, 10.0, ink))
         .child(text(r.name.to_uppercase()).font(f).color(ink))
 }
@@ -2310,7 +2429,11 @@ pub fn remote_badge(k: &Kit, r: &crate::remote::Instance) -> El {
 pub fn profile_badge(k: &Kit, p: &crate::profiles::ProfileRef) -> El {
     let mut f = tag_font(k);
     f.weight = 700.0;
-    let ink = if p.missing { k.c.warning.fg } else { k.c.text_muted };
+    let ink = if p.missing {
+        k.c.warning.fg
+    } else {
+        k.c.text_muted
+    };
     row()
         .h(17.0)
         .px(6.0)
@@ -2319,9 +2442,15 @@ pub fn profile_badge(k: &Kit, p: &crate::profiles::ProfileRef) -> El {
         .radius(if crate::theme::sharp() { 0.0 } else { 4.0 })
         .fill(k.c.layer_02)
         .help(if p.missing {
-            format!("This session ran on “{}”, which is no longer in profiles.json", p.label)
+            format!(
+                "This session ran on “{}”, which is no longer in profiles.json",
+                p.label
+            )
         } else if p.compatible() {
-            format!("Runs on the server “{}”: no account limits, no prompt cache", p.label)
+            format!(
+                "Runs on the server “{}”: no account limits, no prompt cache",
+                p.label
+            )
         } else {
             format!("Runs on the account “{}”", p.label)
         })

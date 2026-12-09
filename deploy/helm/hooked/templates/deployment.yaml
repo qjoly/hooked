@@ -19,13 +19,19 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations (include "hooked.configured" .) }}
       annotations:
+        {{- if include "hooked.configured" . }}
+        # A change of the injected settings restarts the pod, so the init container applies it.
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
     spec:
       serviceAccountName: {{ include "hooked.serviceAccountName" . }}
-      automountServiceAccountToken: {{ .Values.serviceAccount.automountToken }}
+      automountServiceAccountToken: {{ or .Values.serviceAccount.automountToken .Values.che.enabled }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -33,8 +39,33 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      {{- with .Values.pi.packages }}
+      {{- if or .Values.pi.packages (include "hooked.configured" .) }}
       initContainers:
+      {{- if include "hooked.configured" . }}
+        # Merges `settings` into hooked's settings.json and sets the password of `auth.passwordSecret`
+        # (files/configure.cjs), before hooked starts.
+        - name: config
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          command: [node, /etc/hooked/config/configure.cjs]
+          {{- with .Values.auth.passwordSecret.name }}
+          env:
+            - name: HOOKED_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: {{ $.Values.auth.passwordSecret.key }}
+          {{- end }}
+          volumeMounts:
+            - name: home
+              mountPath: /home/hooked
+            - name: config
+              mountPath: /etc/hooked/config
+              readOnly: true
+      {{- end }}
+      {{- with .Values.pi.packages }}
         # Installs pi packages on the home volume before hooked starts. A failure (network, bad ref)
         # only warns: hooked still starts, with whatever was installed before.
         - name: pi-packages
@@ -58,6 +89,7 @@ spec:
               mountPath: /home/hooked
             - name: tmp
               mountPath: /tmp
+      {{- end }}
       {{- end }}
       containers:
         - name: hooked
@@ -91,6 +123,22 @@ spec:
                 secretKeyRef:
                   name: {{ $ref.secret }}
                   key: {{ $ref.key }}
+            {{- end }}
+            {{- with (.Values.trustedProxies | default (ternary "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7" "" .Values.ingress.enabled)) }}
+            - name: HOOKED_TRUSTED_PROXIES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.che.enabled }}
+            - name: HOOKED_CHE_NAMESPACE
+              value: {{ .Values.che.namespace | default .Release.Namespace | quote }}
+            - name: HOOKED_CHE_HUB_URL
+              value: {{ .Values.che.hubUrl | default (printf "http://%s.%s.svc:%v" (include "hooked.fullname" .) .Release.Namespace .Values.service.port) | quote }}
+            - name: HOOKED_CHE_IMAGE
+              value: {{ .Values.che.image | default (printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion)) | quote }}
+            - name: HOOKED_CHE_MAX_WORKSPACES
+              value: {{ .Values.che.maxWorkspaces | quote }}
+            - name: HOOKED_CHE_IDLE_MINUTES
+              value: {{ .Values.che.idleMinutes | quote }}
             {{- end }}
             {{- if .Values.mcpServers }}
             - name: HOOKED_MCP_COMMON_FILE
@@ -144,6 +192,11 @@ spec:
           {{- end }}
         - name: tmp
           emptyDir: {}
+        {{- if include "hooked.configured" . }}
+        - name: config
+          configMap:
+            name: {{ include "hooked.fullname" . }}-config
+        {{- end }}
         {{- if .Values.mcpServers }}
         - name: mcp
           configMap:

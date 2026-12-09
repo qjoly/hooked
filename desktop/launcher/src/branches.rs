@@ -57,7 +57,12 @@ pub struct Running {
 /// Renovate commits as `renovate[bot]` from the GitHub app, as `Renovate Bot` self-hosted.
 fn is_housekeeping(b: &Branch) -> bool {
     const PREFIXES: [&str; 4] = ["chore/", "deps/", "renovate/", "dependabot/"];
-    const BOTS: [&str; 4] = ["renovate[bot]", "renovate bot", "renovate-bot", "dependabot[bot]"];
+    const BOTS: [&str; 4] = [
+        "renovate[bot]",
+        "renovate bot",
+        "renovate-bot",
+        "dependabot[bot]",
+    ];
     let author = b.author.trim().to_ascii_lowercase();
     PREFIXES.iter().any(|p| b.name.starts_with(p)) || BOTS.contains(&author.as_str())
 }
@@ -79,9 +84,7 @@ pub fn rows(
     let mut rows: Vec<Row> = all
         .into_iter()
         .filter(|b| {
-            b.name == MAIN
-                || is_running(b)
-                || (unmerged.contains(&b.name) && !is_housekeeping(b))
+            b.name == MAIN || is_running(b) || (unmerged.contains(&b.name) && !is_housekeeping(b))
         })
         .map(|b| {
             let running_here = is_running(&b);
@@ -90,7 +93,11 @@ pub fn rows(
                     .commit
                     .as_deref()
                     .is_some_and(|c| c != b.sha && behind(c, &b.sha));
-            Row { branch: b, running: running_here, update }
+            Row {
+                branch: b,
+                running: running_here,
+                update,
+            }
         })
         .collect();
     rows.sort_by(|a, b| {
@@ -117,7 +124,13 @@ mod tests {
     use super::*;
 
     fn branch(name: &str, sha: &str, time: i64) -> Branch {
-        Branch { name: name.into(), sha: sha.into(), subject: String::new(), author: String::new(), time }
+        Branch {
+            name: name.into(),
+            sha: sha.into(),
+            subject: String::new(),
+            author: String::new(),
+            time,
+        }
     }
 
     #[test]
@@ -164,13 +177,19 @@ mod tests {
             branch("main", "0", 5),
             tip("chore/lint", "chore: lint"),
             tip("deps/svelte", "build(deps): bump svelte to v6"),
-            tip("dependabot/npm_and_yarn/vite-7.1.0", "Bump vite from 7.0.0 to 7.1.0"),
+            tip(
+                "dependabot/npm_and_yarn/vite-7.1.0",
+                "Bump vite from 7.0.0 to 7.1.0",
+            ),
             tip("feat/x", "chore(extensions): drop stale comments"),
             tip("feat/chores", "feat: chores list"),
             tip("chore/running", "chore(mise): y"),
         ];
         let unmerged: Vec<String> = all[1..].iter().map(|b| b.name.clone()).collect();
-        let running = Running { branch: Some("chore/running".into()), commit: None };
+        let running = Running {
+            branch: Some("chore/running".into()),
+            commit: None,
+        };
         let names: Vec<_> = rows(all, &unmerged, &running, |_, _| false)
             .into_iter()
             .map(|r| r.branch.name)
@@ -180,7 +199,10 @@ mod tests {
 
     #[test]
     fn hides_a_tip_dependabot_authored() {
-        let by = |name: &str, author: &str| Branch { author: author.into(), ..branch(name, name, 1) };
+        let by = |name: &str, author: &str| Branch {
+            author: author.into(),
+            ..branch(name, name, 1)
+        };
         let all = vec![
             branch("main", "0", 5),
             by("bump/vite", "dependabot[bot]"),
@@ -204,27 +226,57 @@ mod tests {
         // As `git for-each-ref` shows them on origin: the subject is no chore.
         let all = vec![
             branch("main", "0", 5),
-            by("renovate/vitest-5.x", "renovate[bot]", "Update dependency vitest to v5"),
-            by("renovate/lock-file-maintenance", "Ada", "fix the lockfile by hand"),
-            by("deps/mermaid", "renovate[bot]", "Update dependency mermaid to v12"),
-            by("deps/gradle", " Renovate Bot ", "Update dependency gradle to v9"),
+            by(
+                "renovate/vitest-5.x",
+                "renovate[bot]",
+                "Update dependency vitest to v5",
+            ),
+            by(
+                "renovate/lock-file-maintenance",
+                "Ada",
+                "fix the lockfile by hand",
+            ),
+            by(
+                "deps/mermaid",
+                "renovate[bot]",
+                "Update dependency mermaid to v12",
+            ),
+            by(
+                "deps/gradle",
+                " Renovate Bot ",
+                "Update dependency gradle to v9",
+            ),
             by("feat/renovate-config", "Ada", "feat(ci): renovate config"),
             by("fix/renovated", "renovate-fan", "fix: x"),
             by("renovate/running", "renovate[bot]", "Update dependency x"),
         ];
         let unmerged: Vec<String> = all[1..].iter().map(|b| b.name.clone()).collect();
-        let running = Running { branch: Some("renovate/running".into()), commit: None };
+        let running = Running {
+            branch: Some("renovate/running".into()),
+            commit: None,
+        };
         let names: Vec<_> = rows(all, &unmerged, &running, |_, _| false)
             .into_iter()
             .map(|r| r.branch.name)
             .collect();
-        assert_eq!(names, ["main", "feat/renovate-config", "fix/renovated", "renovate/running"]);
+        assert_eq!(
+            names,
+            [
+                "main",
+                "feat/renovate-config",
+                "fix/renovated",
+                "renovate/running"
+            ]
+        );
     }
 
     #[test]
     fn marks_the_running_branch_even_merged_and_flags_an_update() {
         let all = vec![branch("main", "2", 5), branch("merged", "3", 50)];
-        let running = Running { branch: Some("merged".into()), commit: Some("0".into()) };
+        let running = Running {
+            branch: Some("merged".into()),
+            commit: Some("0".into()),
+        };
         let rows = rows(all, &[], &running, |c, tip| c == "0" && tip == "3");
         let r = rows.iter().find(|r| r.branch.name == "merged").unwrap();
         assert!(r.running && r.update);
@@ -233,15 +285,26 @@ mod tests {
 
     #[test]
     fn no_update_when_the_build_is_ahead_of_its_branch() {
-        let running = Running { branch: Some("main".into()), commit: Some("local".into()) };
+        let running = Running {
+            branch: Some("main".into()),
+            commit: Some("local".into()),
+        };
         let rows = rows(vec![branch("main", "2", 5)], &[], &running, |_, _| false);
         assert!(rows[0].running && !rows[0].update);
     }
 
     #[test]
     fn detached_checkout_is_found_by_its_commit() {
-        let running = Running { branch: None, commit: Some("4".into()) };
-        let rows = rows(vec![branch("main", "2", 5), branch("x", "4", 1)], &["x".into()], &running, |_, _| false);
+        let running = Running {
+            branch: None,
+            commit: Some("4".into()),
+        };
+        let rows = rows(
+            vec![branch("main", "2", 5), branch("x", "4", 1)],
+            &["x".into()],
+            &running,
+            |_, _| false,
+        );
         assert!(rows[1].running && !rows[1].update);
     }
 

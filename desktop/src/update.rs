@@ -211,7 +211,10 @@ pub fn parse_updates(v: &Value, platform: &str) -> Result<Option<Offer>, String>
     };
     // `null` (it cannot tell) and `false` both mean nothing to warn about.
     let service_behind = if v["serverBehind"].as_bool() == Some(true) {
-        v["server"]["commit"].as_str().filter(|c| !c.is_empty()).map(str::to_string)
+        v["server"]["commit"]
+            .as_str()
+            .filter(|c| !c.is_empty())
+            .map(str::to_string)
     } else {
         None
     };
@@ -276,7 +279,10 @@ pub fn relation_to_app(r: &Release) -> Relation {
 /// commit, or no time to compare it by).
 pub fn parse_server(v: &Value) -> Option<ServerBuild> {
     Some(ServerBuild {
-        commit: v["server"]["commit"].as_str().filter(|c| !c.is_empty())?.to_string(),
+        commit: v["server"]["commit"]
+            .as_str()
+            .filter(|c| !c.is_empty())?
+            .to_string(),
         built_at: v["server"]["builtAt"].as_u64()?,
     })
 }
@@ -366,10 +372,9 @@ pub fn verify(got: &str, want: &str) -> Result<(), String> {
 }
 
 fn checksum(offer: &Offer) -> Result<&str, String> {
-    offer
-        .sha256
-        .as_deref()
-        .ok_or_else(|| "the pre-release lists no checksum for this build, so it cannot be checked".into())
+    offer.sha256.as_deref().ok_or_else(|| {
+        "the pre-release lists no checksum for this build, so it cannot be checked".into()
+    })
 }
 
 /// Downloads the offer to `dest` and checks it; nothing is left at `dest` when that fails.
@@ -419,14 +424,19 @@ pub fn install(offer: &Offer) -> Result<PathBuf, String> {
 /// Whether a path is a macOS application bundle.
 #[cfg(any(target_os = "macos", test))]
 fn is_app(p: &Path) -> bool {
-    p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("app"))
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("app"))
 }
 
 /// The bundle the running binary lives in (`hooked.app/Contents/MacOS/hooked-rune`): the innermost
 /// `.app` among its ancestors. `None` for a binary run on its own, a `cargo run` say.
 #[cfg(any(target_os = "macos", test))]
 fn bundle_of(exe: &Path) -> Option<PathBuf> {
-    exe.ancestors().skip(1).find(|p| is_app(p)).map(Path::to_path_buf)
+    exe.ancestors()
+        .skip(1)
+        .find(|p| is_app(p))
+        .map(Path::to_path_buf)
 }
 
 /// Where an update is staged beside the bundle: the swap is two renames, which only work on one
@@ -486,14 +496,18 @@ fn clear_staging(stage: &MacStage) {
 pub fn install(offer: &Offer) -> Result<PathBuf, String> {
     checksum(offer)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bundle = bundle_of(&exe)
-        .ok_or("this app does not run from an .app bundle (a cargo run, say), so it cannot replace itself")?;
+    let bundle = bundle_of(&exe).ok_or(
+        "this app does not run from an .app bundle (a cargo run, say), so it cannot replace itself",
+    )?;
     let stage = mac_stage(&bundle).ok_or("could not tell where to stage the update")?;
     clear_staging(&stage);
     let _ = std::fs::remove_dir_all(&stage.prev);
     let staged = (|| -> Result<(), String> {
         let beside = |e: std::io::Error| {
-            format!("could not write beside {} (is the folder writable, or does macOS App Management refuse?): {e}", bundle.display())
+            format!(
+                "could not write beside {} (is the folder writable, or does macOS App Management refuse?): {e}",
+                bundle.display()
+            )
         };
         fetch(offer, &stage.zip)?;
         let out = std::process::Command::new("/usr/bin/ditto")
@@ -503,7 +517,10 @@ pub fn install(offer: &Offer) -> Result<PathBuf, String> {
             .output()
             .map_err(beside)?;
         if !out.status.success() {
-            return Err(format!("could not unpack the update: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(format!(
+                "could not unpack the update: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
         let app = std::fs::read_dir(&stage.extract)
             .map_err(beside)?
@@ -540,12 +557,18 @@ pub fn install(offer: &Offer) -> Result<PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
     checksum(offer)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().ok_or("could not tell where the running binary lives")?;
+    let dir = exe
+        .parent()
+        .ok_or("could not tell where the running binary lives")?;
     // Beside the binary, not in /tmp: the rename over it has to stay on one volume.
     let stage = dir.join(".hooked-rune.update");
     let _ = std::fs::remove_dir_all(&stage);
-    std::fs::create_dir(&stage)
-        .map_err(|e| format!("could not write beside {} (is the folder writable?): {e}", exe.display()))?;
+    std::fs::create_dir(&stage).map_err(|e| {
+        format!(
+            "could not write beside {} (is the folder writable?): {e}",
+            exe.display()
+        )
+    })?;
     let placed = (|| -> Result<(), String> {
         let archive = stage.join("build.tar.gz");
         fetch(offer, &archive)?;
@@ -557,13 +580,17 @@ pub fn install(offer: &Offer) -> Result<PathBuf, String> {
             .output()
             .map_err(|e| format!("could not run tar: {e}"))?;
         if !out.status.success() {
-            return Err(format!("could not unpack the update: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(format!(
+                "could not unpack the update: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
         let new = stage.join(LINUX_BINARY);
         if !std::fs::symlink_metadata(&new).is_ok_and(|m| m.is_file()) {
             return Err(format!("the download holds no {LINUX_BINARY}"));
         }
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
         std::fs::rename(&new, &exe).map_err(|e| format!("could not replace {}: {e}", exe.display()))
     })();
     let _ = std::fs::remove_dir_all(&stage);
@@ -765,7 +792,11 @@ impl Hooked {
                 Ok(()) => tx.quit(),
                 Err(e) => {
                     s.upd.busy = Busy::Idle;
-                    *(if explicit { &mut s.upd.pick_error } else { &mut s.upd.error }) = Some(e.clone());
+                    *(if explicit {
+                        &mut s.upd.pick_error
+                    } else {
+                        &mut s.upd.error
+                    }) = Some(e.clone());
                     s.flash(format!("✗ Update: {e}"), true);
                 }
             },
@@ -800,16 +831,25 @@ mod tests {
     }
 
     fn offer(a: &Value, platform: &str) -> Offer {
-        parse_updates(a, platform).expect("an answer").expect("an offer")
+        parse_updates(a, platform)
+            .expect("an answer")
+            .expect("an offer")
     }
 
     #[test]
     fn the_offer_is_the_one_for_this_platform() {
         let o = offer(&answer(), "linux-x64");
-        assert_eq!((o.commit.as_str(), o.built_at, o.date.as_str()), ("abc1234", 1795000000, "2026-11-28"));
+        assert_eq!(
+            (o.commit.as_str(), o.built_at, o.date.as_str()),
+            ("abc1234", 1795000000, "2026-11-28")
+        );
         assert_eq!(o.sha256.as_deref(), Some(HEX));
         assert_eq!(o.url, format!("{BASE}/hooked-desktop-linux-x64.tar.gz"));
-        assert!(offer(&answer(), "macos-arm64").url.ends_with("macos-arm64.zip"));
+        assert!(
+            offer(&answer(), "macos-arm64")
+                .url
+                .ends_with("macos-arm64.zip")
+        );
     }
 
     #[test]
@@ -840,7 +880,10 @@ mod tests {
             assert_eq!(parse_updates(&a, "linux-x64"), Ok(None), "{url}");
         }
         let mut a = answer();
-        a["latest"]["assets"]["linux-x64"].as_object_mut().unwrap().remove("url");
+        a["latest"]["assets"]["linux-x64"]
+            .as_object_mut()
+            .unwrap()
+            .remove("url");
         assert_eq!(parse_updates(&a, "linux-x64"), Ok(None), "no url at all");
         assert!(is_github_download(&format!("{BASE}/x.zip?download=1")));
     }
@@ -864,15 +907,23 @@ mod tests {
         assert!(checksum(&o).is_err(), "such a build is refused");
         a["latest"]["assets"]["linux-x64"]["sha256"] = json!(HEX.repeat(2));
         assert_eq!(offer(&a, "linux-x64").sha256, None, "too long");
-        a["latest"]["assets"]["linux-x64"].as_object_mut().unwrap().remove("sha256");
+        a["latest"]["assets"]["linux-x64"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sha256");
         assert_eq!(offer(&a, "linux-x64").sha256, None);
         a["latest"]["assets"]["linux-x64"]["sha256"] = json!(HEX.to_uppercase());
-        assert_eq!(offer(&a, "linux-x64").sha256.as_deref(), Some(HEX), "kept in lower case");
+        assert_eq!(
+            offer(&a, "linux-x64").sha256.as_deref(),
+            Some(HEX),
+            "kept in lower case"
+        );
     }
 
     #[test]
     fn a_service_with_no_release_information_is_an_error() {
-        let a = json!({ "latest": null, "server": null, "serverBehind": null, "error": "HTTP 503" });
+        let a =
+            json!({ "latest": null, "server": null, "serverBehind": null, "error": "HTTP 503" });
         let e = parse_updates(&a, "linux-x64").unwrap_err();
         assert!(e.contains("HTTP 503"), "{e}");
         let a = json!({ "latest": null, "error": null });
@@ -892,13 +943,24 @@ mod tests {
         let mut a = answer();
         assert_eq!(offer(&a, "linux-x64").service_behind, None, "false");
         a["serverBehind"] = Value::Null;
-        assert_eq!(offer(&a, "linux-x64").service_behind, None, "null: it cannot tell");
+        assert_eq!(
+            offer(&a, "linux-x64").service_behind,
+            None,
+            "null: it cannot tell"
+        );
         a.as_object_mut().unwrap().remove("serverBehind");
         assert_eq!(offer(&a, "linux-x64").service_behind, None, "absent");
         a["serverBehind"] = json!(true);
-        assert_eq!(offer(&a, "linux-x64").service_behind.as_deref(), Some("70aa759"));
+        assert_eq!(
+            offer(&a, "linux-x64").service_behind.as_deref(),
+            Some("70aa759")
+        );
         a["server"] = Value::Null;
-        assert_eq!(offer(&a, "linux-x64").service_behind, None, "behind, but nothing to name");
+        assert_eq!(
+            offer(&a, "linux-x64").service_behind,
+            None,
+            "behind, but nothing to name"
+        );
     }
 
     #[test]
@@ -922,7 +984,10 @@ mod tests {
             assert!(explain_error(e.to_string()).contains("too old"), "{e}");
         }
         assert_eq!(explain_error("HTTP 500".into()), "HTTP 500");
-        assert_eq!(explain_error("connection refused".into()), "connection refused");
+        assert_eq!(
+            explain_error("connection refused".into()),
+            "connection refused"
+        );
     }
 
     #[test]
@@ -931,8 +996,14 @@ mod tests {
         assert!(newer("1111111", 1794000000, &o));
         assert!(newer("1111111+", 1794000000, &o));
         assert!(!newer("abc1234", 1794000000, &o), "same commit");
-        assert!(!newer("abc1234+", 1794000000, &o), "same commit, with edits");
-        assert!(!newer("1111111", 1796000000, &o), "an older build is no update");
+        assert!(
+            !newer("abc1234+", 1794000000, &o),
+            "same commit, with edits"
+        );
+        assert!(
+            !newer("1111111", 1796000000, &o),
+            "an older build is no update"
+        );
         assert!(!newer("1111111", 1795000000, &o), "made at the same time");
     }
 
@@ -946,14 +1017,23 @@ mod tests {
     #[test]
     fn the_bundle_is_the_app_the_binary_runs_in() {
         assert_eq!(
-            bundle_of(Path::new("/Applications/hooked.app/Contents/MacOS/hooked-rune")),
+            bundle_of(Path::new(
+                "/Applications/hooked.app/Contents/MacOS/hooked-rune"
+            )),
             Some(PathBuf::from("/Applications/hooked.app"))
         );
         assert_eq!(
-            bundle_of(Path::new("/Users/me/Apps/hooked (Rune).APP/Contents/MacOS/hooked-rune")),
+            bundle_of(Path::new(
+                "/Users/me/Apps/hooked (Rune).APP/Contents/MacOS/hooked-rune"
+            )),
             Some(PathBuf::from("/Users/me/Apps/hooked (Rune).APP"))
         );
-        assert_eq!(bundle_of(Path::new("/Users/me/dev/hooked/desktop/target/release/hooked-rune")), None);
+        assert_eq!(
+            bundle_of(Path::new(
+                "/Users/me/dev/hooked/desktop/target/release/hooked-rune"
+            )),
+            None
+        );
         assert_eq!(bundle_of(Path::new("hooked-rune")), None);
     }
 
@@ -969,7 +1049,11 @@ mod tests {
         assert_eq!(s.next, Path::new("/Users/me/Apps/.hooked (Rune).next"));
         for p in [&s.zip, &s.extract, &s.next, &s.prev] {
             assert!(!is_app(p), "{} must not look like an app", p.display());
-            assert_eq!(p.parent(), Some(Path::new("/Users/me/Apps")), "one volume with the bundle");
+            assert_eq!(
+                p.parent(),
+                Some(Path::new("/Users/me/Apps")),
+                "one volume with the bundle"
+            );
         }
         assert_eq!(mac_stage(Path::new("/")), None);
     }
@@ -979,7 +1063,8 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let dir = std::env::temp_dir().join(format!("hooked-update-{name}-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("hooked-update-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Scratch(dir)
@@ -1003,9 +1088,16 @@ mod tests {
     #[test]
     fn the_swap_puts_the_new_app_in_place_and_keeps_the_old_one_aside() {
         let t = Scratch::new("swap");
-        let (bundle, next, prev) = (t.app("hooked.app", "old"), t.app(".hooked.next", "new"), t.0.join(".hooked.prev"));
+        let (bundle, next, prev) = (
+            t.app("hooked.app", "old"),
+            t.app(".hooked.next", "new"),
+            t.0.join(".hooked.prev"),
+        );
         swap(&bundle, &next, &prev).expect("swap");
-        assert_eq!(std::fs::read_to_string(bundle.join("build")).unwrap(), "new");
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("build")).unwrap(),
+            "new"
+        );
         assert_eq!(std::fs::read_to_string(prev.join("build")).unwrap(), "old");
         assert!(!next.exists());
     }
@@ -1017,7 +1109,10 @@ mod tests {
         // The new app is not there, so the second rename fails.
         let err = swap(&bundle, &t.0.join(".hooked.next"), &prev).unwrap_err();
         assert!(err.contains("could not put the new app in place"), "{err}");
-        assert_eq!(std::fs::read_to_string(bundle.join("build")).unwrap(), "old");
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("build")).unwrap(),
+            "old"
+        );
         assert!(!prev.exists());
         // Nothing to replace: refused before anything moves.
         let next = t.app(".hooked.next", "new");
@@ -1054,13 +1149,33 @@ mod tests {
     #[test]
     fn the_kept_builds_are_read_with_the_asset_of_this_platform() {
         let all = releases(&history());
-        assert_eq!(all.iter().map(|r| r.build).collect::<Vec<_>>(), [1234, 1233, 1232]);
+        assert_eq!(
+            all.iter().map(|r| r.build).collect::<Vec<_>>(),
+            [1234, 1233, 1232]
+        );
         let r = &all[0];
-        assert_eq!((r.tag.as_str(), r.commit.as_str(), r.built_at, r.date.as_str()), ("build-1234", "aaaaaaa", 1795000000, "2026-11-20"));
+        assert_eq!(
+            (
+                r.tag.as_str(),
+                r.commit.as_str(),
+                r.built_at,
+                r.date.as_str()
+            ),
+            ("build-1234", "aaaaaaa", 1795000000, "2026-11-20")
+        );
         let asset = r.asset.as_ref().expect("asset");
-        assert_eq!(asset.url, format!("{KEPT}/build-1234/hooked-desktop-linux-x64.tar.gz"));
+        assert_eq!(
+            asset.url,
+            format!("{KEPT}/build-1234/hooked-desktop-linux-x64.tar.gz")
+        );
         assert_eq!(asset.sha256, HEX);
-        assert_eq!(parse_releases(&history(), "windows-x64").iter().filter(|r| r.asset.is_some()).count(), 0);
+        assert_eq!(
+            parse_releases(&history(), "windows-x64")
+                .iter()
+                .filter(|r| r.asset.is_some())
+                .count(),
+            0
+        );
     }
 
     #[test]
@@ -1077,7 +1192,8 @@ mod tests {
         for field in ["tag", "build", "commit", "builtAt"] {
             let mut bad = kept("build-1230", 1230, "ddddddd", 1790000000);
             bad.as_object_mut().unwrap().remove(field);
-            let v = json!({ "releases": [bad, kept("build-1234", 1234, "aaaaaaa", 1795000000u64)] });
+            let v =
+                json!({ "releases": [bad, kept("build-1234", 1234, "aaaaaaa", 1795000000u64)] });
             assert_eq!(releases(&v).len(), 1, "without {field}");
         }
         let mut empty = kept("build-1230", 1230, "ddddddd", 1790000000);
@@ -1086,21 +1202,32 @@ mod tests {
         assert!(releases(&json!({ "releases": [empty] })).is_empty());
         let mut text = kept("build-1230", 1230, "ddddddd", 1790000000);
         text["build"] = json!("1230");
-        assert!(releases(&json!({ "releases": [text] })).is_empty(), "a build number is a number");
+        assert!(
+            releases(&json!({ "releases": [text] })).is_empty(),
+            "a build number is a number"
+        );
     }
 
     #[test]
     fn an_asset_that_fails_the_checks_of_an_update_is_dropped_but_the_build_stays() {
         let mut v = history();
-        v["releases"][0]["assets"]["linux-x64"]["url"] = json!("https://example.com/releases/download/build-1234/x.tar.gz");
+        v["releases"][0]["assets"]["linux-x64"]["url"] =
+            json!("https://example.com/releases/download/build-1234/x.tar.gz");
         v["releases"][1]["assets"]["linux-x64"]["sha256"] = json!("nope");
-        v["releases"][2]["assets"].as_object_mut().unwrap().remove("linux-x64");
+        v["releases"][2]["assets"]
+            .as_object_mut()
+            .unwrap()
+            .remove("linux-x64");
         let all = releases(&v);
         assert_eq!(all.len(), 3);
         assert!(all.iter().all(|r| r.asset.is_none()));
         let mut v = history();
         v["releases"][0]["assets"]["linux-x64"]["sha256"] = json!(HEX.to_uppercase());
-        assert_eq!(releases(&v)[0].asset.as_ref().map(|a| a.sha256.as_str()), Some(HEX), "kept in lower case");
+        assert_eq!(
+            releases(&v)[0].asset.as_ref().map(|a| a.sha256.as_str()),
+            Some(HEX),
+            "kept in lower case"
+        );
     }
 
     #[test]
@@ -1112,12 +1239,20 @@ mod tests {
             kept("build-1233", 1233, "bbbbbbb", 1794000000u64),
         ] });
         let tags: Vec<_> = releases(&v).into_iter().map(|r| r.tag).collect();
-        assert_eq!(tags, ["build-1234", "build-1233", "build-1232"], "a tag is listed once");
+        assert_eq!(
+            tags,
+            ["build-1234", "build-1233", "build-1232"],
+            "a tag is listed once"
+        );
         let same_second = json!({ "releases": [
             kept("build-1", 1, "aaaaaaa", 1795000000u64),
             kept("build-2", 2, "bbbbbbb", 1795000000u64),
         ] });
-        assert_eq!(releases(&same_second)[0].build, 2, "the build number breaks a tie");
+        assert_eq!(
+            releases(&same_second)[0].build,
+            2,
+            "the build number breaks a tie"
+        );
     }
 
     #[test]
@@ -1125,10 +1260,18 @@ mod tests {
         let all = releases(&history());
         // This app is build 1233, made at 1794000000.
         assert_eq!(relation("bbbbbbb", 1794000000, &all[1]), Relation::Current);
-        assert_eq!(relation("bbbbbbb+", 1794000000, &all[1]), Relation::Current, "edits do not make it another build");
+        assert_eq!(
+            relation("bbbbbbb+", 1794000000, &all[1]),
+            Relation::Current,
+            "edits do not make it another build"
+        );
         assert_eq!(relation("bbbbbbb", 1794000000, &all[0]), Relation::Newer);
         assert_eq!(relation("bbbbbbb", 1794000000, &all[2]), Relation::Older);
-        assert_eq!(relation("zzzzzzz", 1795000000, &all[0]), Relation::Older, "another commit made at the same moment");
+        assert_eq!(
+            relation("zzzzzzz", 1795000000, &all[0]),
+            Relation::Older,
+            "another commit made at the same moment"
+        );
         // The commit decides before the time does.
         assert_eq!(relation("aaaaaaa", 1, &all[0]), Relation::Current);
     }
@@ -1146,9 +1289,18 @@ mod tests {
     #[test]
     fn a_build_reads_with_its_number_date_and_commit() {
         let all = releases(&history());
-        assert_eq!(build_label(&all[2], Relation::Older, false, "linux-x64"), "build 1232 · 2026-11-20 · ccccccc");
-        assert_eq!(build_label(&all[0], Relation::Newer, true, "linux-x64"), "build 1234 · 2026-11-20 · aaaaaaa · newest");
-        assert_eq!(build_label(&all[1], Relation::Current, false, "linux-x64"), "build 1233 · 2026-11-20 · bbbbbbb · this app");
+        assert_eq!(
+            build_label(&all[2], Relation::Older, false, "linux-x64"),
+            "build 1232 · 2026-11-20 · ccccccc"
+        );
+        assert_eq!(
+            build_label(&all[0], Relation::Newer, true, "linux-x64"),
+            "build 1234 · 2026-11-20 · aaaaaaa · newest"
+        );
+        assert_eq!(
+            build_label(&all[1], Relation::Current, false, "linux-x64"),
+            "build 1233 · 2026-11-20 · bbbbbbb · this app"
+        );
         assert_eq!(
             build_label(&all[0], Relation::Current, true, "linux-x64"),
             "build 1234 · 2026-11-20 · aaaaaaa · this app · newest"
@@ -1156,71 +1308,150 @@ mod tests {
         let mut none = all[2].clone();
         none.asset = None;
         none.date.clear();
-        assert_eq!(build_label(&none, Relation::Older, false, "windows-x64"), "build 1232 · ccccccc · no windows-x64 build");
+        assert_eq!(
+            build_label(&none, Relation::Older, false, "windows-x64"),
+            "build 1232 · ccccccc · no windows-x64 build"
+        );
     }
 
     #[test]
     fn the_service_build_is_known_only_with_a_commit_and_a_time() {
-        let v = json!({ "server": { "commit": "70aa759", "builtAt": 1794000000u64, "build": 1200 } });
-        assert_eq!(parse_server(&v), Some(ServerBuild { commit: "70aa759".into(), built_at: 1794000000 }));
+        let v =
+            json!({ "server": { "commit": "70aa759", "builtAt": 1794000000u64, "build": 1200 } });
+        assert_eq!(
+            parse_server(&v),
+            Some(ServerBuild {
+                commit: "70aa759".into(),
+                built_at: 1794000000
+            })
+        );
         assert_eq!(parse_server(&json!({ "server": null })), None);
         assert_eq!(parse_server(&json!({})), None);
-        assert_eq!(parse_server(&json!({ "server": { "commit": "70aa759", "builtAt": null } })), None);
-        assert_eq!(parse_server(&json!({ "server": { "commit": "", "builtAt": 1794000000u64 } })), None);
+        assert_eq!(
+            parse_server(&json!({ "server": { "commit": "70aa759", "builtAt": null } })),
+            None
+        );
+        assert_eq!(
+            parse_server(&json!({ "server": { "commit": "", "builtAt": 1794000000u64 } })),
+            None
+        );
     }
 
     #[test]
     fn a_build_made_after_the_service_has_the_warning() {
-        let server = ServerBuild { commit: "70aa759".into(), built_at: 1794000000 };
-        assert_eq!(service_behind(Some(&server), "abc1234", 1795000000).as_deref(), Some("70aa759"));
-        assert_eq!(service_behind(Some(&server), "abc1234", 1794000000), None, "made at the same moment");
-        assert_eq!(service_behind(Some(&server), "abc1234", 1793000000), None, "older than the service");
-        assert_eq!(service_behind(Some(&server), "70aa759", 1795000000), None, "the very build the service runs");
-        assert_eq!(service_behind(None, "abc1234", 1795000000), None, "unknown service build");
+        let server = ServerBuild {
+            commit: "70aa759".into(),
+            built_at: 1794000000,
+        };
+        assert_eq!(
+            service_behind(Some(&server), "abc1234", 1795000000).as_deref(),
+            Some("70aa759")
+        );
+        assert_eq!(
+            service_behind(Some(&server), "abc1234", 1794000000),
+            None,
+            "made at the same moment"
+        );
+        assert_eq!(
+            service_behind(Some(&server), "abc1234", 1793000000),
+            None,
+            "older than the service"
+        );
+        assert_eq!(
+            service_behind(Some(&server), "70aa759", 1795000000),
+            None,
+            "the very build the service runs"
+        );
+        assert_eq!(
+            service_behind(None, "abc1234", 1795000000),
+            None,
+            "unknown service build"
+        );
     }
 
     #[test]
     fn a_picked_build_carries_its_asset_and_the_warning_of_an_update() {
-        let mut state = State { releases: releases(&history()), ..State::default() };
-        assert_eq!(state.choice_for("bbbbbbb", 1794000000), None, "nothing picked");
+        let mut state = State {
+            releases: releases(&history()),
+            ..State::default()
+        };
+        assert_eq!(
+            state.choice_for("bbbbbbb", 1794000000),
+            None,
+            "nothing picked"
+        );
         state.pick = Some("build-1234".into());
         let c = state.choice_for("bbbbbbb", 1794000000).expect("a choice");
         assert_eq!((c.build, c.relation), (1234, Relation::Newer));
         assert_eq!(c.offer.sha256.as_deref(), Some(HEX));
-        assert_eq!(c.offer.url, format!("{KEPT}/build-1234/hooked-desktop-linux-x64.tar.gz"));
-        assert_eq!(c.offer.warning(), None, "no service build known");
-        state.server = Some(ServerBuild { commit: "70aa759".into(), built_at: 1793500000 });
         assert_eq!(
-            state.choice_for("bbbbbbb", 1794000000).and_then(|c| c.offer.warning()),
+            c.offer.url,
+            format!("{KEPT}/build-1234/hooked-desktop-linux-x64.tar.gz")
+        );
+        assert_eq!(c.offer.warning(), None, "no service build known");
+        state.server = Some(ServerBuild {
+            commit: "70aa759".into(),
+            built_at: 1793500000,
+        });
+        assert_eq!(
+            state
+                .choice_for("bbbbbbb", 1794000000)
+                .and_then(|c| c.offer.warning()),
             Some(behind_warning("70aa759", "aaaaaaa"))
         );
         state.pick = Some("build-1232".into());
         let c = state.choice_for("bbbbbbb", 1794000000).expect("a choice");
-        assert_eq!(c.relation, Relation::Older, "going back is a choice like another");
+        assert_eq!(
+            c.relation,
+            Relation::Older,
+            "going back is a choice like another"
+        );
         assert_eq!(c.offer.warning(), None, "older than the service");
     }
 
     #[test]
     fn a_pick_that_cannot_be_installed_is_no_choice() {
-        let mut state = State { releases: releases(&history()), pick: Some("build-1233".into()), ..State::default() };
-        assert_eq!(state.choice_for("bbbbbbb", 1794000000), None, "the build this app is");
+        let mut state = State {
+            releases: releases(&history()),
+            pick: Some("build-1233".into()),
+            ..State::default()
+        };
+        assert_eq!(
+            state.choice_for("bbbbbbb", 1794000000),
+            None,
+            "the build this app is"
+        );
         state.pick = Some("build-9999".into());
-        assert_eq!(state.choice_for("bbbbbbb", 1794000000), None, "a build the list no longer holds");
+        assert_eq!(
+            state.choice_for("bbbbbbb", 1794000000),
+            None,
+            "a build the list no longer holds"
+        );
         state.pick = Some("build-1232".into());
         state.releases[2].asset = None;
-        assert_eq!(state.choice_for("bbbbbbb", 1794000000), None, "no asset for this platform");
+        assert_eq!(
+            state.choice_for("bbbbbbb", 1794000000),
+            None,
+            "no asset for this platform"
+        );
     }
 
     #[test]
     fn a_pick_leaves_the_automatic_offer_alone() {
-        let mut state = State { releases: releases(&history()), ..State::default() };
+        let mut state = State {
+            releases: releases(&history()),
+            ..State::default()
+        };
         state.latest = parse_updates(&answer(), "linux-x64").unwrap();
         let before = state.latest.clone();
         state.pick = Some("build-1232".into());
         assert!(state.choice_for("bbbbbbb", 1794000000).is_some());
         assert_eq!(state.latest, before);
         // The offer keeps its own rule: an older build is a choice, never an update.
-        let older = state.choice_for("bbbbbbb", 1794000000).expect("a choice").offer;
+        let older = state
+            .choice_for("bbbbbbb", 1794000000)
+            .expect("a choice")
+            .offer;
         assert!(!newer("bbbbbbb", 1794000000, &older));
     }
 }

@@ -1,8 +1,8 @@
+use rune::time::Instant;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use rune::time::Instant;
 
 use rune::{FrameEncoded, FrameOutcome, Tx};
 use rune_perf::{Config, Frame, Outcome, Recorder};
@@ -33,7 +33,11 @@ pub fn dir() -> PathBuf {
     if let Some(d) = std::env::var_os("HOOKED_PERF_DIR") {
         return d.into();
     }
-    let leaf = if rune::is_headless() { "perf-headless" } else { "perf" };
+    let leaf = if rune::is_headless() {
+        "perf-headless"
+    } else {
+        "perf"
+    };
     rune::dirs::AppDirs::new(crate::theme::PREFS_ID)
         .map_or_else(|| PathBuf::from(leaf), |d| d.data().join(leaf))
 }
@@ -67,7 +71,10 @@ pub fn set_enabled(on: bool) {
 /// procwatch's listener can't be stopped, so it is opt-in and started at most once.
 fn serve_procwatch() {
     static STARTED: AtomicBool = AtomicBool::new(false);
-    let Some(port) = std::env::var("HOOKED_PERF_PORT").ok().and_then(|p| p.trim().parse::<u16>().ok()) else {
+    let Some(port) = std::env::var("HOOKED_PERF_PORT")
+        .ok()
+        .and_then(|p| p.trim().parse::<u16>().ok())
+    else {
         return;
     };
     if STARTED.swap(true, Relaxed) {

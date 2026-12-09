@@ -9,7 +9,8 @@ mod imp {
 
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{
-        CreateEventW, CreateMutexW, INFINITE, OpenMutexW, OpenProcess, SetEvent, WaitForSingleObject,
+        CreateEventW, CreateMutexW, INFINITE, OpenMutexW, OpenProcess, SetEvent,
+        WaitForSingleObject,
     };
 
     /// The standard right to wait on an object, which is all a look at the mutex needs.

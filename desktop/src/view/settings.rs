@@ -24,12 +24,13 @@ const EDITORS: [(&str, &str); 6] = [
     ("jetbrains", "JetBrains"),
 ];
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-static SECTIONS: [(&str, &str, &Icon); 13] = [
+static SECTIONS: [(&str, &str, &Icon); 14] = [
     ("set-app", "This app", &icons::MONITOR),
     ("set-sessions", "New sessions", &icons::PLUS),
     ("set-providers", "Providers", &icons::BOT),
     ("set-display", "Sidebar and session", &icons::SIDEBAR),
     ("set-service", "hooked service", &icons::ACTIVITY),
+    ("set-access", "Access", &icons::LOCK),
     ("set-worktrees", "Worktrees", &icons::GIT_BRANCH),
     ("set-tags", "Tags", &icons::TAG),
     ("set-rc", "Remote control", &icons::PLUG),
@@ -39,7 +40,7 @@ static SECTIONS: [(&str, &str, &Icon); 13] = [
     ("set-extensions", "Extensions", &icons::PLUG),
     ("set-flags", "Feature flags", &icons::SPARKLE),
 ];
-const FEATURE_FLAGS: [(&str, &str, &str); 2] = [
+const FEATURE_FLAGS: [(&str, &str, &str); 5] = [
     (
         "dockActions",
         "Session actions in the context panel",
@@ -49,6 +50,21 @@ const FEATURE_FLAGS: [(&str, &str, &str); 2] = [
         "showPanels",
         "Interactive panels",
         "Claude gets the show_panel tool and draws small sandboxed Luau panels in a window here. Applies from the next launch or resume.",
+    ),
+    (
+        "multiMachineDrive",
+        "Drive remote sessions",
+        "Reply to, launch and control the sessions of another machine from the hub. Needs the Machines (hub) and Node extensions, on the hub and on each machine.",
+    ),
+    (
+        "accessControl",
+        "Access control",
+        "Password login and device tokens for this hooked (Settings → Access). Stays on while authentication is on, even with this off.",
+    ),
+    (
+        "proxyAuth",
+        "Sign in through the proxy",
+        "An authenticating proxy in front of hooked (oauth2-proxy…) signs the owner in, without the password. Needs HOOKED_PROXY_AUTH_* on the server (docs/kubernetes.md) and the login mode.",
     ),
 ];
 const ACTIVE_BAND: f32 = 64.0;
@@ -61,7 +77,9 @@ const MENU: [(&str, &str); 2] = [
 
 /// (nav key, label) of the active extensions' pages.
 fn nav_keys(s: &Hooked) -> impl Iterator<Item = (&'static str, &'static str)> {
-    crate::extensions::nav_entries(&s.ext.list).into_iter().map(|((key, _, label, _, _), _)| (key, label))
+    crate::extensions::nav_entries(&s.ext.list)
+        .into_iter()
+        .map(|((key, _, label, _, _), _)| (key, label))
 }
 
 fn card(k: &Kit, key: &str, title: &str) -> El {
@@ -79,7 +97,8 @@ fn card(k: &Kit, key: &str, title: &str) -> El {
 /// What the Incidents page is doing, or why there is none.
 fn incidents_hint(s: &Hooked) -> String {
     use crate::incidents::Avail;
-    let what = "The Incidents page: preview, pin and merge incidents through the incident.io desktop app.";
+    let what =
+        "The Incidents page: preview, pin and merge incidents through the incident.io desktop app.";
     match &s.inc.avail {
         Avail::Off => "The incident.io desktop app is not installed on this machine, so there is no Incidents page.".into(),
         Avail::Checking => format!("{what} Checking the connection…"),
@@ -195,7 +214,14 @@ fn swatch_chip(
             .radius(k.radius.sm)
             .cursor(Cursor::Pointer)
             .fill(if on { k.c.layer_02 } else { Color::TRANSPARENT })
-            .border(1.0, if on { k.c.border_focus } else { k.c.border_weak })
+            .border(
+                1.0,
+                if on {
+                    k.c.border_focus
+                } else {
+                    k.c.border_weak
+                },
+            )
             .child(el().size(8.0, 8.0).radius(4.0).fill(swatch))
             .child(text(label).font(k.ty.text_small_medium).color(if on {
                 k.c.text_base
@@ -267,7 +293,11 @@ fn digest_provider(s: &Hooked, current: &str, list: &[crate::api::ProviderInfo])
         .into_iter()
         .find(|id| !id.is_empty())
         .map(str::to_string)
-        .or_else(|| list.iter().find(|p| p.mode.as_deref() != Some("off")).map(|p| p.id.clone()))
+        .or_else(|| {
+            list.iter()
+                .find(|p| p.mode.as_deref() != Some("off"))
+                .map(|p| p.id.clone())
+        })
 }
 
 /// The models of `provider` as (id, label): Claude Code's list, or the provider's catalogue.
@@ -278,7 +308,11 @@ fn digest_models(s: &Hooked, provider: &str) -> Vec<(String, String)> {
     s.visible_provider_models(provider)
         .iter()
         .map(|m| {
-            let alias = m["alias"].as_str().or(m["name"].as_str()).unwrap_or("").to_string();
+            let alias = m["alias"]
+                .as_str()
+                .or(m["name"].as_str())
+                .unwrap_or("")
+                .to_string();
             let label = fmt::model_choice_label(m["label"].as_str(), &alias);
             (alias, label)
         })
@@ -307,30 +341,58 @@ fn digest_model_lines(s: &Hooked, k: &Kit, dg: &Value) -> Vec<El> {
         }
     };
     let utility_hint = match (&effective, current.is_empty()) {
-        (Some(id), true) => format!("Utility = the one set in Providers, now {}.", s.providers.info(id).label),
+        (Some(id), true) => format!(
+            "Utility = the one set in Providers, now {}.",
+            s.providers.info(id).label
+        ),
         _ => "Utility = the one set in Providers.".to_string(),
     };
     let providers = chips(
-        std::iter::once(chip(k, "dg-prov-utility".into(), "Utility".into(), current.is_empty(), pick(String::new())))
-            .chain(list.iter().map(|p| {
-                let label = if p.mode.as_deref() == Some("off") { format!("{} (hidden)", p.label) } else { p.label.clone() };
-                chip(k, format!("dg-prov-{}", p.id), label, current == p.id, pick(p.id.clone()))
-            }))
-            .collect(),
+        std::iter::once(chip(
+            k,
+            "dg-prov-utility".into(),
+            "Utility".into(),
+            current.is_empty(),
+            pick(String::new()),
+        ))
+        .chain(list.iter().map(|p| {
+            let label = if p.mode.as_deref() == Some("off") {
+                format!("{} (hidden)", p.label)
+            } else {
+                p.label.clone()
+            };
+            chip(
+                k,
+                format!("dg-prov-{}", p.id),
+                label,
+                current == p.id,
+                pick(p.id.clone()),
+            )
+        }))
+        .collect(),
     );
-    let mut models = effective.as_deref().map(|id| digest_models(s, id)).unwrap_or_default();
+    let mut models = effective
+        .as_deref()
+        .map(|id| digest_models(s, id))
+        .unwrap_or_default();
     // The saved model stays shown, even when the list is not loaded or no longer holds it.
     if !model.is_empty() && !models.iter().any(|(id, _)| *id == model) {
         models.insert(0, (model.clone(), model.clone()));
     }
     let model_chips = chips(
-        std::iter::once(chip(k, "dg-model-default".into(), "Provider default".into(), model.is_empty(), |s| {
-            s.save_nested("digest", "model", json!(""))
-        }))
+        std::iter::once(chip(
+            k,
+            "dg-model-default".into(),
+            "Provider default".into(),
+            model.is_empty(),
+            |s| s.save_nested("digest", "model", json!("")),
+        ))
         .chain(models.into_iter().map(|(id, label)| {
             let on = model == id;
             let label = if label.is_empty() { id.clone() } else { label };
-            chip(k, format!("dg-model-{id}"), label, on, move |s| s.save_nested("digest", "model", json!(id)))
+            chip(k, format!("dg-model-{id}"), label, on, move |s| {
+                s.save_nested("digest", "model", json!(id))
+            })
         }))
         .collect(),
     );
@@ -338,10 +400,17 @@ fn digest_model_lines(s: &Hooked, k: &Kit, dg: &Value) -> Vec<El> {
         block(
             k,
             "Digest provider",
-            &format!("Who writes the digest. {utility_hint} If it cannot run the call, the next one that can takes over."),
+            &format!(
+                "Who writes the digest. {utility_hint} If it cannot run the call, the next one that can takes over."
+            ),
             providers,
         ),
-        block(k, "Digest model", "A cheaper model keeps the daily cost low on busy days.", model_chips),
+        block(
+            k,
+            "Digest model",
+            "A cheaper model keeps the daily cost low on busy days.",
+            model_chips,
+        ),
     ]
 }
 
@@ -352,28 +421,83 @@ fn flag(v: &Value, key: &str) -> bool {
 /// Settings → Extensions: one row per extension the service lists, with its declarative settings
 /// underneath, then what it could not load.
 fn extensions_card(s: &Hooked, k: &Kit) -> El {
-    let note = |msg: String, color: Color| text(msg).font(k.ty.text_xsmall).color(color).wrap().w_full();
-    let mut c = card(k, "set-extensions", "EXTENSIONS").child(note("Installs and updates go through the launcher.".into(), k.c.text_faint));
+    let note = |msg: String, color: Color| {
+        text(msg)
+            .font(k.ty.text_xsmall)
+            .color(color)
+            .wrap()
+            .w_full()
+    };
+    let mut c = card(k, "set-extensions", "EXTENSIONS").child(note(
+        "Installs and updates go through the launcher.".into(),
+        k.c.text_faint,
+    ));
     for e in &s.ext.list {
         let (id, on) = (intern(&e.id), e.enabled);
-        let hint = [e.description.clone(), e.provenance()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
+        let hint = [e.description.clone(), e.provenance()]
+            .into_iter()
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         c = c
-            .child(line(k, &e.label, &hint, toggle(k, intern(&format!("ext-{id}")), on, move |s| s.set_extension_enabled(id, !on))))
-            .children((on && !e.active).then(|| note("On, but not available on this machine: no page, no background work.".into(), k.c.warning.fg)))
-            .children(e.errors.iter().map(|x| note(x.as_str().map_or_else(|| x.to_string(), str::to_string), k.c.danger.fg)));
+            .child(line(
+                k,
+                &e.label,
+                &hint,
+                toggle(k, intern(&format!("ext-{id}")), on, move |s| {
+                    s.set_extension_enabled(id, !on)
+                }),
+            ))
+            .children((on && !e.active).then(|| {
+                note(
+                    "On, but not available on this machine: no page, no background work.".into(),
+                    k.c.warning.fg,
+                )
+            }))
+            .children(e.errors.iter().map(|x| {
+                note(
+                    x.as_str().map_or_else(|| x.to_string(), str::to_string),
+                    k.c.danger.fg,
+                )
+            }));
         if let Some(form) = s.ext.settings.get(id) {
-            c = c.child(col().w_full().pl(20.0).children(form.schema.iter().map(|f| extension_setting(k, id, form, f))));
+            c = c.child(
+                col().w_full().pl(20.0).children(
+                    form.schema
+                        .iter()
+                        .map(|f| extension_setting(k, id, form, f)),
+                ),
+            );
         }
     }
-    let named = |v: &Value, what: &str| format!("{} · {}", v["id"].as_str().unwrap_or("?"), v[what].as_str().unwrap_or(""));
-    c.children(s.ext.rejected.iter().map(|r| note(format!("Not loaded: {}", named(r, "error")), k.c.danger.fg)))
-        .children(s.ext.pending.iter().map(|p| note(named(p, "state"), k.c.text_muted)))
+    let named = |v: &Value, what: &str| {
+        format!(
+            "{} · {}",
+            v["id"].as_str().unwrap_or("?"),
+            v[what].as_str().unwrap_or("")
+        )
+    };
+    c.children(
+        s.ext
+            .rejected
+            .iter()
+            .map(|r| note(format!("Not loaded: {}", named(r, "error")), k.c.danger.fg)),
+    )
+    .children(
+        s.ext
+            .pending
+            .iter()
+            .map(|p| note(named(p, "state"), k.c.text_muted)),
+    )
 }
 
 /// One declarative setting, rendered by its type. Switches and choices save at once, text fields
 /// on Enter.
 fn extension_setting(k: &Kit, id: &'static str, form: &SettingsForm, f: &Value) -> El {
-    let (kind, key) = (f["type"].as_str().unwrap_or(""), intern(f["key"].as_str().unwrap_or("")));
+    let (kind, key) = (
+        f["type"].as_str().unwrap_or(""),
+        intern(f["key"].as_str().unwrap_or("")),
+    );
     let label = f["label"].as_str().unwrap_or(key);
     let mut hint = f["hint"].as_str().unwrap_or("").to_string();
     if let (Some(min), Some(max)) = (f["min"].as_f64(), f["max"].as_f64()) {
@@ -384,29 +508,61 @@ fn extension_setting(k: &Kit, id: &'static str, form: &SettingsForm, f: &Value) 
     let control = match (kind, form.drafts.get(key)) {
         ("bool", _) => {
             let on = value.as_bool().unwrap_or(false);
-            line(k, label, &hint, toggle(k, el_key, on, move |s| s.save_extension_setting(id, key, json!(!on))))
+            line(
+                k,
+                label,
+                &hint,
+                toggle(k, el_key, on, move |s| {
+                    s.save_extension_setting(id, key, json!(!on))
+                }),
+            )
         }
         ("select", _) => {
             let options = f["options"].as_array().into_iter().flatten().map(|o| {
                 let v = o["value"].clone();
                 let name = o["label"].as_str().or(v.as_str()).unwrap_or("").to_string();
-                chip(k, format!("{el_key}-{name}"), name, *value == v, move |s| s.save_extension_setting(id, key, v.clone()))
+                chip(k, format!("{el_key}-{name}"), name, *value == v, move |s| {
+                    s.save_extension_setting(id, key, v.clone())
+                })
             });
             block(k, label, &hint, chips(options.collect()))
         }
         (_, Some(draft)) => {
             let input = TextInput::new(draft)
                 .width(Some(280.0))
-                .placeholder(f["placeholder"].as_str().unwrap_or(if kind == "list" { "a, b, c" } else { "" }).to_string())
-                .on_edit(move |s: &mut Hooked| s.ext.settings.entry(id.into()).or_default().drafts.entry(key.into()).or_insert_with(|| TextEdit::new(String::new())))
+                .placeholder(
+                    f["placeholder"]
+                        .as_str()
+                        .unwrap_or(if kind == "list" { "a, b, c" } else { "" })
+                        .to_string(),
+                )
+                .on_edit(move |s: &mut Hooked| {
+                    s.ext
+                        .settings
+                        .entry(id.into())
+                        .or_default()
+                        .drafts
+                        .entry(key.into())
+                        .or_insert_with(|| TextEdit::new(String::new()))
+                })
                 .on_submit(move |s: &mut Hooked, _| s.submit_extension_setting(id, key))
                 .build(k)
                 .key(el_key);
             line(k, label, format!("{hint} Enter saves.").trim_start(), input)
         }
-        _ => line(k, label, "This setting needs a newer hooked desktop app.", el()),
+        _ => line(
+            k,
+            label,
+            "This setting needs a newer hooked desktop app.",
+            el(),
+        ),
     };
-    let error = form.errors.get(key).map(|e| text(e.clone()).font(k.ty.text_xsmall).color(k.c.danger.fg).wrap());
+    let error = form.errors.get(key).map(|e| {
+        text(e.clone())
+            .font(k.ty.text_xsmall)
+            .color(k.c.danger.fg)
+            .wrap()
+    });
     col().w_full().child(control).children(error)
 }
 
@@ -438,7 +594,9 @@ fn update_line(s: &Hooked, k: &Kit) -> El {
     let u = &s.upd;
     let pending = u.pending();
     let status = match (u.busy, pending, &u.error, u.checked) {
-        (Busy::Installing, ..) => "Downloading and checking the update; the app restarts when it is done.".to_string(),
+        (Busy::Installing, ..) => {
+            "Downloading and checking the update; the app restarts when it is done.".to_string()
+        }
         (_, Some(o), ..) if o.sha256.is_none() => format!(
             "Update available: {} · {}. The pre-release lists no checksum for it, so it cannot be installed.",
             o.commit, o.date
@@ -492,7 +650,11 @@ fn update_line(s: &Hooked, k: &Kit) -> El {
                     .key("set-update-check"),
             ),
     );
-    col().w_full().child(control).children(warning).children(builds_block(s, k))
+    col()
+        .w_full()
+        .child(control)
+        .children(warning)
+        .children(builds_block(s, k))
 }
 
 /// A build of the list that cannot be picked: the app itself, or one with no build for this platform.
@@ -504,7 +666,11 @@ fn inert_chip(k: &Kit, key: String, label: String) -> El {
         .center_y()
         .radius(k.radius.sm)
         .border(1.0, k.c.border_weak)
-        .child(text(label).font(k.ty.text_small_medium).color(k.c.text_faint))
+        .child(
+            text(label)
+                .font(k.ty.text_small_medium)
+                .color(k.c.text_faint),
+        )
 }
 
 /// The builds kept as releases of their own, to put one in place of this app. Unlike the automatic
@@ -529,7 +695,13 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
                     return inert_chip(k, key, label);
                 }
                 let tag = r.tag.clone();
-                chip(k, key, label, u.pick.as_deref() == Some(r.tag.as_str()), move |s| s.pick_build(&tag))
+                chip(
+                    k,
+                    key,
+                    label,
+                    u.pick.as_deref() == Some(r.tag.as_str()),
+                    move |s| s.pick_build(&tag),
+                )
             })
             .collect(),
     );
@@ -606,51 +778,6 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
     ))
 }
 
-/// Where this app finds the hooked service. A pref of this app alone, and the way out when
-/// `localhost:4123` is not the service (hooked in WSL2 or on another machine).
-fn server_line(s: &Hooked, k: &Kit) -> El {
-    let hint = if crate::api::server_from_env() {
-        format!(
-            "HOOKED_URL is set to {} and takes precedence over this field.",
-            crate::api::base()
-        )
-    } else {
-        format!(
-            "Where the hooked service answers, now {}. Leave it empty for localhost:4123. The service has to listen there: start it with HOST=0.0.0.0 to reach it from another machine. Kept in this app only.",
-            crate::api::base_label()
-        )
-    };
-    let input = TextInput::new(&s.pages.server_url)
-        .width(Some(260.0))
-        .placeholder("localhost:4123")
-        .on_edit(|s: &mut Hooked| &mut s.pages.server_url)
-        .on_submit(|s: &mut Hooked, _| s.apply_server())
-        .build(k)
-        .key("set-server-url");
-    let connect = Button::new("Connect")
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Regular)
-        .on_press(|s: &mut Hooked| s.apply_server())
-        .build(k)
-        .key("set-server-connect");
-    let reset = Button::new("Reset")
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Regular)
-        .disabled(s.pages.server_url.text.is_empty())
-        .on_press(|s: &mut Hooked| {
-            s.pages.server_url = rune::TextEdit::new("");
-            s.apply_server();
-        })
-        .build(k)
-        .key("set-server-reset");
-    line(
-        k,
-        "Server",
-        &hint,
-        row().gap(8.0).center_y().flex_wrap().child(input).child(connect).child(reset),
-    )
-}
-
 fn flags_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let mut c = card(k, "set-flags", "FEATURE FLAGS");
     for &(key, title, hint) in &FEATURE_FLAGS {
@@ -662,7 +789,12 @@ fn flags_card(s: &Hooked, k: &Kit, v: &Value) -> El {
             k,
             title,
             hint,
-            toggle(k, key, on, move |s| s.save_nested("featureFlags", key, json!(!on))),
+            toggle(k, key, on, move |s| {
+                s.save_nested("featureFlags", key, json!(!on));
+                if key == "accessControl" && !on {
+                    s.load_access();
+                }
+            }),
         ));
     }
     // A flag of this app alone (its prefs, not the service's settings): see `crate::remote`.
@@ -693,7 +825,19 @@ fn remote_instances(s: &Hooked, k: &Kit) -> El {
             Status::Unreachable(_) => ("unreachable".to_string(), k.c.danger.fg),
         };
         // The reason gets a line of its own: on the row it pushed the URL out of sight.
+        let via_hub = crate::remote::via_hub(&inst.url);
+        let (label, color) = if via_hub {
+            ("via the hub".to_string(), k.c.text_muted)
+        } else {
+            (label, color)
+        };
         let why = match &status {
+            _ if via_hub => Some(
+                "Also a machine of the hub this app is connected to: its sessions are listed and driven through the hub, so this entry is skipped. You can remove it.".to_string(),
+            ),
+            Status::Unreachable(e) if e.contains("requires a token") => Some(format!(
+                "{e}. Remove the instance and add it again with its token."
+            )),
             Status::Unreachable(e) if crate::remote::local_network_blocked(e) => Some(format!(
                 "{}. On macOS this usually means this app is not allowed on the local network yet: accept the system prompt, or turn “hooked” on in System Settings → Privacy & Security → Local Network.",
                 crate::remote::brief_error(e)
@@ -736,7 +880,11 @@ fn remote_instances(s: &Hooked, k: &Kit) -> El {
                 text(why)
                     .key(format!("ri-why-{}", inst.url))
                     .font(k.ty.text_xsmall)
-                    .color(k.c.danger.fg)
+                    .color(if via_hub {
+                        k.c.text_muted
+                    } else {
+                        k.c.danger.fg
+                    })
                     .wrap()
                     .w_full(),
             );
@@ -756,20 +904,48 @@ fn remote_instances(s: &Hooked, k: &Kit) -> El {
         .on_submit(|s: &mut Hooked, _| s.add_remote())
         .build(k)
         .key("ri-url");
+    let token = TextInput::new(&s.pages.remote_token)
+        .secure()
+        .width(Some(200.0))
+        .placeholder("Token (optional)")
+        .on_edit(|s: &mut Hooked| &mut s.pages.remote_token)
+        .on_submit(|s: &mut Hooked, _| s.add_remote())
+        .build(k)
+        .key("ri-token");
     let add = Button::new("Add instance")
         .variant(ButtonVariant::Neutral)
         .control_size(ControlSize::Regular)
         .on_press(|s: &mut Hooked| s.add_remote())
         .build(k)
         .key("ri-add");
-    list.child(row().w_full().gap(8.0).center_y().flex_wrap().child(name).child(url).child(add))
-        .child(
-            text("hooked has no authentication, and a remote session can be replied to and stopped from here: only add an instance you reach over a network you trust (VPN, Tailscale). Launching a new session, shells, the MCP lens and “open in editor” stay on this machine.")
+    if crate::hub::is_hub() {
+        list = list.child(
+            text("The hooked this app is connected to is a hub: the machines enrolled in it already show here, badged with their name, and are driven through it. An instance below that is also one of its machines is skipped.")
+                .key("ri-hub")
                 .font(k.ty.text_xsmall)
-                .color(k.c.text_faint)
+                .color(k.c.text_muted)
                 .wrap()
                 .w_full(),
-        )
+        );
+    }
+    list.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .flex_wrap()
+            .child(name)
+            .child(url)
+            .child(token)
+            .child(add),
+    )
+    .child(
+        text("A remote session can be replied to and stopped from here. Give the instance a device token (hkd_…, from its Settings → Access) when its access control is on; without it, only add an instance you reach over a network you trust (VPN, Tailscale). Launching a new session, shells, the MCP lens and “open in editor” stay on this machine.")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint)
+            .wrap()
+            .w_full(),
+    )
 }
 
 fn strs(v: &Value) -> Vec<String> {
@@ -778,6 +954,490 @@ fn strs(v: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|x| x.as_str().map(str::to_string))
         .collect()
+}
+
+/// This app → Server: where this app finds the hooked service (a pref of this app alone, and the
+/// way out when `localhost:4123` is not the service: hooked in WSL2 or on another machine), the
+/// device token it presents (`crate::server`), and the pairing link that sets both.
+fn server_block(s: &Hooked, k: &Kit) -> El {
+    let mut hint = if crate::api::server_from_env() {
+        format!(
+            "HOOKED_URL is set to {} and takes precedence over this field.",
+            crate::api::base()
+        )
+    } else {
+        format!(
+            "Where the hooked service answers, now {}. Leave it empty for localhost:4123. The service has to listen there: start it with HOST=0.0.0.0 to reach it from another machine.",
+            crate::api::base_label()
+        )
+    };
+    hint.push_str(" The token is a device token (hkd_…) from that hooked's Settings → Access, needed once its access control is on. Both are kept in this app's preferences file (readable by you alone).");
+    if crate::server::auth_failed() {
+        hint.push_str(" This hooked refused the last request: it requires a token.");
+    }
+    if crate::hub::is_hub() {
+        let n = crate::hub::nodes()
+            .iter()
+            .filter(|n| n.status == "online")
+            .count();
+        hint.push_str(&format!(
+            " It is a hub: {n} machine{} online.",
+            if n == 1 { "" } else { "s" }
+        ));
+    }
+    let url = TextInput::new(&s.pages.server_url)
+        .width(Some(240.0))
+        .placeholder("localhost:4123")
+        .on_edit(|s: &mut Hooked| &mut s.pages.server_url)
+        .on_submit(|s: &mut Hooked, _| s.apply_server())
+        .build(k)
+        .key("srv-url");
+    let token = TextInput::new(&s.pages.server_token)
+        .secure()
+        .width(Some(220.0))
+        .placeholder("Token (optional)")
+        .invalid(crate::server::auth_failed())
+        .on_edit(|s: &mut Hooked| &mut s.pages.server_token)
+        .on_submit(|s: &mut Hooked, _| s.apply_server())
+        .build(k)
+        .key("srv-token");
+    let save = Button::new("Connect")
+        .variant(ButtonVariant::Neutral)
+        .control_size(ControlSize::Regular)
+        .on_press(|s: &mut Hooked| s.apply_server())
+        .build(k)
+        .key("srv-save");
+    let reset = Button::new("Reset")
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular)
+        .disabled(s.pages.server_url.text.is_empty())
+        .on_press(|s: &mut Hooked| {
+            s.pages.server_url = rune::TextEdit::new("");
+            s.apply_server();
+        })
+        .build(k)
+        .key("set-server-reset");
+    let link = TextInput::new(&s.pages.server_link)
+        .width(Some(360.0))
+        .placeholder("hooked://connect?host=…&port=4123&code=… or &token=…")
+        .on_edit(|s: &mut Hooked| &mut s.pages.server_link)
+        .on_submit(|s: &mut Hooked, _| {
+            let l = s.pages.server_link.text.clone();
+            s.use_pairing_link(&l)
+        })
+        .build(k)
+        .key("srv-link");
+    // The field's link when one was typed, else whatever the clipboard holds.
+    let paste = Button::new("Paste link")
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Regular)
+        .on_press_tx(|s: &mut Hooked, tx| {
+            let typed = s.pages.server_link.text.trim().to_string();
+            if typed.is_empty() {
+                tx.read_clipboard(|s: &mut Hooked, c, _| {
+                    let l = c.text().to_string();
+                    s.use_pairing_link(&l)
+                });
+            } else {
+                s.use_pairing_link(&typed);
+            }
+        })
+        .build(k)
+        .key("srv-paste");
+    block(
+        k,
+        "Server",
+        &hint,
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .center_y()
+                    .flex_wrap()
+                    .child(url)
+                    .child(token)
+                    .child(save)
+                    .child(reset),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .center_y()
+                    .flex_wrap()
+                    .child(link)
+                    .child(paste),
+            ),
+    )
+}
+
+/// A token's or a code's date: `Mon 3 Dec 09:00`, or `never`.
+fn when(v: &Value) -> String {
+    v.as_i64()
+        .or_else(|| v.as_f64().map(|f| f as i64))
+        .or_else(|| v.as_str().and_then(|t| fmt::parse_ts(t)))
+        .map_or_else(|| "never".into(), fmt::stamp)
+}
+
+fn small_button(k: &Kit, label: &str, key: String, f: impl Fn(&mut Hooked) + 'static) -> El {
+    Button::new(label.to_string())
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .on_press(f)
+        .build(k)
+        .key(key)
+}
+
+/// Settings → Access (`crate::access`): the authentication mode, the password, device tokens and
+/// pairing codes.
+fn access_card(s: &Hooked, k: &Kit, v: &Value) -> El {
+    use crate::access::{mode_blocked, scopes};
+    let a = &s.pages.access;
+    let info = a.info.as_ref();
+    let has_password = info.is_some_and(|i| i["hasPassword"] == true);
+    let can_manage = info.is_some_and(|i| i["canManage"] == true);
+    let signed_in = info.is_some_and(|i| i["principal"]["kind"] == "user");
+    let mode = v["auth"].as_str().unwrap_or("off").to_string();
+    let mut c = card(k, "set-access", "ACCESS");
+
+    let modes = [("off", "Off"), ("login", "Login"), ("tokens", "Tokens")]
+        .into_iter()
+        .map(|(m, label)| {
+            let blocked = mode != m && mode_blocked(m, has_password, a.tokens.len()).is_some();
+            let label = match (blocked, mode_blocked(m, has_password, a.tokens.len())) {
+                (true, Some(why)) => format!("{label} · {why}"),
+                _ => label.to_string(),
+            };
+            chip(k, format!("acc-mode-{m}"), label, mode == m, move |s| {
+                if !blocked {
+                    s.access_set_mode(m)
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    c = c.child(block(
+        k,
+        "Authentication",
+        "Off: anyone who can reach the port (fine on 127.0.0.1, risky with HOST=0.0.0.0). Login: the browser asks for a password; apps and scripts use device tokens. Tokens: the API only takes device tokens, for headless use (no browser access). The desktop and mobile apps need a token once it is on.",
+        row().gap(6.0).flex_wrap().children(modes),
+    ));
+    if signed_in && cfg!(target_arch = "wasm32") {
+        c = c.child(line(
+            k,
+            "Signed in in this browser",
+            "",
+            Button::new("Sign out")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut Hooked| s.access_sign_out())
+                .build(k)
+                .key("acc-signout"),
+        ));
+    }
+
+    // The password.
+    let needs_current = has_password && !signed_in;
+    let mut pw = row().w_full().gap(8.0).center_y().flex_wrap();
+    if needs_current {
+        pw = pw.child(
+            TextInput::new(&a.pw_current)
+                .secure()
+                .width(Some(200.0))
+                .placeholder("Current password")
+                .on_edit(|s: &mut Hooked| &mut s.pages.access.pw_current)
+                .build(k)
+                .key("acc-pw-cur"),
+        );
+    }
+    let can_save = !a.busy && a.pw_new.text.chars().count() >= 8;
+    pw = pw
+        .child(
+            TextInput::new(&a.pw_new)
+                .secure()
+                .width(Some(240.0))
+                .placeholder("New password (8+ characters)")
+                .on_edit(|s: &mut Hooked| &mut s.pages.access.pw_new)
+                .on_submit(move |s: &mut Hooked, _| {
+                    if can_save {
+                        s.access_save_password()
+                    }
+                })
+                .build(k)
+                .key("acc-pw-new"),
+        )
+        .child(
+            Button::new(if has_password { "Change" } else { "Set password" })
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Regular)
+                .disabled(!can_save)
+                .on_press(|s: &mut Hooked| s.access_save_password())
+                .build(k)
+                .key("acc-pw-save"),
+        );
+    c = c.child(block(
+        k,
+        "Password",
+        if has_password {
+            "A password is set. Changing it signs every other browser out."
+        } else {
+            "No password yet: set one before switching to Login."
+        },
+        pw,
+    ));
+
+    if !can_manage {
+        c = c.child(
+            text("Tokens and pairing codes are managed by the signed-in owner, or from this machine while authentication is off.")
+                .font(k.ty.text_small)
+                .color(k.c.text_faint)
+                .wrap()
+                .w_full(),
+        );
+    } else {
+        // Device tokens.
+        let mut toks = col().w_full().gap(8.0).child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .flex_wrap()
+                .child(
+                    TextInput::new(&a.tok_name)
+                        .width(Some(220.0))
+                        .placeholder("Name, e.g. phone")
+                        .on_edit(|s: &mut Hooked| &mut s.pages.access.tok_name)
+                        .on_submit(|s: &mut Hooked, _| s.access_add_token())
+                        .build(k)
+                        .key("acc-tok-name"),
+                )
+                .child(
+                    Switch::new(a.tok_drive)
+                        .label("Can drive sessions")
+                        .on_toggle(|s: &mut Hooked| s.pages.access.tok_drive = !s.pages.access.tok_drive)
+                        .build(k)
+                        .key("acc-tok-drive"),
+                )
+                .child(
+                    Button::new("Create token")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Regular)
+                        .on_press(|s: &mut Hooked| s.access_add_token())
+                        .build(k)
+                        .key("acc-tok-add"),
+                ),
+        );
+        if let Some((name, token)) = a.tok_fresh.clone() {
+            let copy = token.clone();
+            toks = toks.child(
+                col()
+                    .key("acc-tok-fresh")
+                    .w_full()
+                    .padding(12.0)
+                    .gap(8.0)
+                    .radius(k.radius.md)
+                    .fill(k.c.surface_raised)
+                    .border(1.0, k.c.info.border)
+                    .child(
+                        text(format!("Token “{name}”: copy it now, it will not be shown again."))
+                            .font(k.ty.text_small)
+                            .color(k.c.text_base)
+                            .wrap(),
+                    )
+                    .child(text(token).font(k.ty.mono).color(k.c.text_base).wrap())
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .child(
+                                Button::new("Copy")
+                                    .icon(&icons::COPY)
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(ControlSize::Small)
+                                    .on_press_tx(move |s: &mut Hooked, tx| {
+                                        tx.copy(&copy);
+                                        s.flash("Copied", false);
+                                    })
+                                    .build(k)
+                                    .key("acc-tok-copy"),
+                            )
+                            .child(
+                                small_button(k, "Done", "acc-tok-done".into(), |s| {
+                                    s.pages.access.tok_fresh = None
+                                }),
+                            ),
+                    ),
+            );
+        }
+        for t in &a.tokens {
+            let id = t["id"].as_str().unwrap_or("").to_string();
+            let armed = a.armed.as_deref() == Some(format!("revoke:{id}").as_str());
+            let rid = id.clone();
+            toks = toks.child(
+                row()
+                    .key(format!("acc-tok-{id}"))
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .child(
+                                text(format!("{} · {}", t["name"].as_str().unwrap_or(""), scopes(t)))
+                                    .font(k.ty.text_small_medium)
+                                    .color(k.c.text_base)
+                                    .truncate(),
+                            )
+                            .child(
+                                text(format!(
+                                    "created {} · last used {}",
+                                    when(&t["createdAt"]),
+                                    when(&t["lastUsedAt"])
+                                ))
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_faint),
+                            ),
+                    )
+                    .child(
+                        Button::new(if armed { "Revoke?" } else { "Revoke" })
+                            .variant(if armed { ButtonVariant::Danger } else { ButtonVariant::GhostMuted })
+                            .control_size(ControlSize::Small)
+                            .help("Whatever uses it loses access at once (click twice)")
+                            .on_press(move |s: &mut Hooked| s.access_revoke_token(rid.clone()))
+                            .build(k)
+                            .key(format!("acc-tok-rm-{id}")),
+                    ),
+            );
+        }
+        c = c.child(block(
+            k,
+            "Device tokens",
+            "Bearer tokens for apps, scripts and other machines (Authorization: Bearer …). Read tokens only look; drive tokens can also launch and drive sessions. A token is shown once, when created.",
+            toks,
+        ));
+
+        // Pairing codes.
+        let mut pair = col().w_full().gap(8.0).child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .flex_wrap()
+                .child(
+                    TextInput::new(&a.pair_name)
+                        .width(Some(220.0))
+                        .placeholder("Name, e.g. tablet (optional)")
+                        .on_edit(|s: &mut Hooked| &mut s.pages.access.pair_name)
+                        .on_submit(|s: &mut Hooked, _| s.access_add_pair_code())
+                        .build(k)
+                        .key("acc-pair-name"),
+                )
+                .child(
+                    Switch::new(a.pair_drive)
+                        .label("Can drive sessions")
+                        .on_toggle(|s: &mut Hooked| s.pages.access.pair_drive = !s.pages.access.pair_drive)
+                        .build(k)
+                        .key("acc-pair-drive"),
+                )
+                .child(
+                    Button::new("Create code")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Regular)
+                        .on_press(|s: &mut Hooked| s.access_add_pair_code())
+                        .build(k)
+                        .key("acc-pair-add"),
+                ),
+        );
+        if let Some(f) = a.pair_fresh.clone() {
+            let code = f["code"].as_str().unwrap_or("").to_string();
+            let link = f["link"].as_str().unwrap_or("").to_string();
+            let mut copies = row().gap(8.0);
+            if !link.is_empty() {
+                let l = link.clone();
+                copies = copies.child(
+                    Button::new("Copy link")
+                        .icon(&icons::COPY)
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .on_press_tx(move |s: &mut Hooked, tx| {
+                            tx.copy(&l);
+                            s.flash("Copied", false);
+                        })
+                        .build(k)
+                        .key("acc-pair-copy"),
+                );
+            }
+            copies = copies.child(
+                small_button(k, "Done", "acc-pair-done".into(), |s| s.pages.access.pair_fresh = None),
+            );
+            pair = pair.child(
+                col()
+                    .key("acc-pair-fresh")
+                    .w_full()
+                    .padding(12.0)
+                    .gap(8.0)
+                    .radius(k.radius.md)
+                    .fill(k.c.surface_raised)
+                    .border(1.0, k.c.info.border)
+                    .child(
+                        text(format!("Code {code}, until {}.", when(&f["expiresAt"])))
+                            .font(k.ty.mono)
+                            .color(k.c.text_base),
+                    )
+                    .children((!link.is_empty()).then(|| {
+                        text(link.clone()).font(k.ty.mono).color(k.c.text_muted).wrap()
+                    }))
+                    .child(copies),
+            );
+        }
+        for p in &a.codes {
+            let id = p["id"].as_str().unwrap_or("").to_string();
+            let cid = id.clone();
+            pair = pair.child(
+                row()
+                    .key(format!("acc-code-{id}"))
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        text(format!(
+                            "{} · {} · pending until {}",
+                            p["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("unnamed device"),
+                            scopes(p),
+                            when(&p["expiresAt"])
+                        ))
+                        .font(k.ty.text_small)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                    )
+                    .child(
+                        small_button(k, "Cancel", format!("acc-code-rm-{id}"), move |s| {
+                            s.access_cancel_pair_code(cid.clone())
+                        }),
+                    ),
+            );
+        }
+        c = c.child(block(
+            k,
+            "Pair a device",
+            "A one-time code for the desktop, Android or iOS app: open the link on the device (or type the code in its connection screen) and it trades the code for its own device token. Valid 15 minutes, single use.",
+            pair,
+        ));
+    }
+    if !a.msg.is_empty() {
+        c = c.child(
+            text(a.msg.clone())
+                .font(k.ty.text_small)
+                .color(if a.msg.starts_with('✗') { k.c.danger.fg } else { k.c.text_muted })
+                .wrap()
+                .w_full(),
+        );
+    }
+    c
 }
 
 fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
@@ -815,8 +1475,9 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let nav_on = strs(&v["navTabs"]);
     let home = v["defaultPage"].as_str().unwrap_or("deck").to_string();
     let review_split = s.prefs.get::<bool>("diffSplit").unwrap_or(false);
+    // The web build is served by the hooked it talks to: no address, no token to set.
     card(k, "set-app", "THIS APP")
-        .child(server_line(s, k))
+        .children((!cfg!(target_arch = "wasm32")).then(|| server_block(s, k)))
         .child(build_line(k))
         .child(update_line(s, k))
         .child(line(k, "Theme", "Follows the system unless forced.", chips(vec![theme(Theme::System, "System"), theme(Theme::Light, "Light"), theme(Theme::Dark, "Dark")])))
@@ -985,7 +1646,11 @@ fn sessions_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let pi_source = if s.providers.pi {
         Some("pi".to_string())
     } else {
-        s.providers.list.iter().find(|p| p.enabled && p.engine() == "pi").map(|p| p.id.clone())
+        s.providers
+            .list
+            .iter()
+            .find(|p| p.enabled && p.engine() == "pi")
+            .map(|p| p.id.clone())
     };
     let pi_visible: Vec<El> = if let Some(src) = pi_source.as_deref() {
         s.opts_for(src)["models"]
@@ -999,7 +1664,10 @@ fn sessions_card(s: &Hooked, k: &Kit, v: &Value) -> El {
                     .or(m["name"].as_str())
                     .unwrap_or("")
                     .to_string();
-                let label = m["label"].as_str().map(str::to_string).unwrap_or_else(|| alias.clone());
+                let label = m["label"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| alias.clone());
                 let off = pi_hidden.contains(&alias);
                 let alias2 = alias.clone();
                 chip(k, format!("vpm-{alias}"), label, !off, move |s| {
@@ -1090,7 +1758,10 @@ fn sessions_card(s: &Hooked, k: &Kit, v: &Value) -> El {
 /// one. Customising or adding a provider (label, command, models, an ACP agent…) is a JSON entry:
 /// the web settings have the editor (cf. docs/providers.md).
 fn providers_card(s: &Hooked, k: &Kit, v: &Value) -> El {
-    let default = v["defaultProvider"].as_str().unwrap_or("claude").to_string();
+    let default = v["defaultProvider"]
+        .as_str()
+        .unwrap_or("claude")
+        .to_string();
     let defaults: Vec<El> = s
         .providers
         .list
@@ -1098,9 +1769,15 @@ fn providers_card(s: &Hooked, k: &Kit, v: &Value) -> El {
         .filter(|p| p.enabled || p.id == default)
         .map(|p| {
             let id = p.id.clone();
-            chip(k, format!("dp-{id}"), p.label.clone(), default == id, move |s| {
-                s.save_setting("defaultProvider", json!(id));
-            })
+            chip(
+                k,
+                format!("dp-{id}"),
+                p.label.clone(),
+                default == id,
+                move |s| {
+                    s.save_setting("defaultProvider", json!(id));
+                },
+            )
         })
         .collect();
     let mut c = card(k, "set-providers", "PROVIDERS").child(block(
@@ -1123,23 +1800,43 @@ fn providers_card(s: &Hooked, k: &Kit, v: &Value) -> El {
             .into_iter()
             .map(|(m, label)| {
                 let (id, entry) = (p.id.clone(), entry.clone());
-                chip(k, format!("pm-{}-{m}", p.id), label.into(), mode == m, move |s| {
-                    // Keep a customised entry as an object; a built-in left with nothing but its
-                    // mode keeps the bare-string shape.
-                    let value = if entry.is_object() {
-                        let mut e = entry.clone();
-                        e["enabled"] = json!(m);
-                        e
-                    } else {
-                        json!(m)
-                    };
-                    s.save_nested("providers", &id, value);
-                    s.refresh_sessions();
-                })
+                chip(
+                    k,
+                    format!("pm-{}-{m}", p.id),
+                    label.into(),
+                    mode == m,
+                    move |s| {
+                        // Keep a customised entry as an object; a built-in left with nothing but its
+                        // mode keeps the bare-string shape.
+                        let value = if entry.is_object() {
+                            let mut e = entry.clone();
+                            e["enabled"] = json!(m);
+                            e
+                        } else {
+                            json!(m)
+                        };
+                        s.save_nested("providers", &id, value);
+                        s.refresh_sessions();
+                    },
+                )
             })
             .collect();
-        let state = if mode == "off" { "hidden" } else if p.enabled { "shown" } else { "unavailable" };
-        let hint = format!("{} · engine {} · {state}", p.id, if p.engine().is_empty() { "?" } else { p.engine() });
+        let state = if mode == "off" {
+            "hidden"
+        } else if p.enabled {
+            "shown"
+        } else {
+            "unavailable"
+        };
+        let hint = format!(
+            "{} · engine {} · {state}",
+            p.id,
+            if p.engine().is_empty() {
+                "?"
+            } else {
+                p.engine()
+            }
+        );
         c = c.child(block(k, &p.label, &hint, chips(modes)));
     }
     c.child(
@@ -1353,51 +2050,66 @@ fn service_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     if !s.extension_on("warmup") {
         return c;
     }
-    c.child(line(k, "Working hours", "Slots separated by commas. Enter to save.", hours))
-        .child(line(
-            k,
-            "Days",
-            "",
-            chips(
-                DAYS.iter()
-                    .enumerate()
-                    .map(|(i, d)| {
-                        let i = i as i64;
-                        let mut next = days.clone();
-                        if let Some(p) = next.iter().position(|x| *x == i) {
-                            next.remove(p);
-                        } else {
-                            next.push(i);
-                            next.sort();
-                        }
-                        chip(k, format!("wu-day-{i}"), (*d).into(), days.contains(&i), move |s| s.save_nested("warmup", "days", json!(next)))
+    c.child(line(
+        k,
+        "Working hours",
+        "Slots separated by commas. Enter to save.",
+        hours,
+    ))
+    .child(line(
+        k,
+        "Days",
+        "",
+        chips(
+            DAYS.iter()
+                .enumerate()
+                .map(|(i, d)| {
+                    let i = i as i64;
+                    let mut next = days.clone();
+                    if let Some(p) = next.iter().position(|x| *x == i) {
+                        next.remove(p);
+                    } else {
+                        next.push(i);
+                        next.sort();
+                    }
+                    chip(
+                        k,
+                        format!("wu-day-{i}"),
+                        (*d).into(),
+                        days.contains(&i),
+                        move |s| s.save_nested("warmup", "days", json!(next)),
+                    )
+                })
+                .collect(),
+        ),
+    ))
+    .child(line(
+        k,
+        "Ping model",
+        "",
+        chips(
+            ["haiku", "sonnet"]
+                .into_iter()
+                .map(|m| {
+                    chip(k, format!("wu-m-{m}"), m.into(), wu_model == m, move |s| {
+                        s.save_nested("warmup", "model", json!(m))
                     })
-                    .collect(),
-            ),
-        ))
-        .child(line(
+                })
+                .collect(),
+        ),
+    ))
+    .child(line(
+        k,
+        "Skip above",
+        "No ping once the weekly limit is used this much.",
+        stepper(
             k,
-            "Ping model",
-            "",
-            chips(
-                ["haiku", "sonnet"]
-                    .into_iter()
-                    .map(|m| chip(k, format!("wu-m-{m}"), m.into(), wu_model == m, move |s| s.save_nested("warmup", "model", json!(m))))
-                    .collect(),
-            ),
-        ))
-        .child(line(
-            k,
-            "Skip above",
-            "No ping once the weekly limit is used this much.",
-            stepper(
-                k,
-                "wu-skip",
-                format!("{skip}%"),
-                move |s| s.save_nested("warmup", "skipIfWeeklyOver", json!((skip - 5).max(0))),
-                move |s| s.save_nested("warmup", "skipIfWeeklyOver", json!((skip + 5).min(100))),
-            ),
-        ))
+            "wu-skip",
+            format!("{skip}%"),
+            move |s| s.save_nested("warmup", "skipIfWeeklyOver", json!((skip - 5).max(0))),
+            move |s| s.save_nested("warmup", "skipIfWeeklyOver", json!((skip + 5).min(100))),
+        ),
+    ))
 }
 
 fn tags_card(s: &Hooked, k: &Kit, v: &Value) -> El {
@@ -1712,19 +2424,43 @@ fn cleanup_report(s: &Hooked, k: &Kit) -> El {
     };
     let list = |key: &str| r[key].as_array().cloned().unwrap_or_default();
     let name = |x: &Value| {
-        let branch = x["branch"].as_str().map(|b| format!(" ({b})")).unwrap_or_default();
+        let branch = x["branch"]
+            .as_str()
+            .map(|b| format!(" ({b})"))
+            .unwrap_or_default();
         format!("{}{branch}", tilde(x["path"].as_str().unwrap_or("")))
     };
     let mut lines: Vec<(String, bool)> = Vec::new();
     for x in list("removed") {
-        let gone = if x["branchDeleted"] == true { ", branch deleted" } else { "" };
-        lines.push((format!("Removed {} · {}{gone}", name(&x), x["reason"].as_str().unwrap_or("")), false));
+        let gone = if x["branchDeleted"] == true {
+            ", branch deleted"
+        } else {
+            ""
+        };
+        lines.push((
+            format!(
+                "Removed {} · {}{gone}",
+                name(&x),
+                x["reason"].as_str().unwrap_or("")
+            ),
+            false,
+        ));
     }
     for x in list("kept") {
-        lines.push((format!("Kept {} · {}", name(&x), x["why"].as_str().unwrap_or("")), true));
+        lines.push((
+            format!("Kept {} · {}", name(&x), x["why"].as_str().unwrap_or("")),
+            true,
+        ));
     }
     for x in list("failed") {
-        lines.push((format!("Failed {} · {}", name(&x), x["error"].as_str().unwrap_or("")), true));
+        lines.push((
+            format!(
+                "Failed {} · {}",
+                name(&x),
+                x["error"].as_str().unwrap_or("")
+            ),
+            true,
+        ));
     }
     if lines.is_empty() {
         lines.push(("Nothing to clean up.".into(), false));
@@ -1743,20 +2479,41 @@ fn pull_report(s: &Hooked, k: &Kit) -> El {
         let at = format!(
             "{}{}",
             tilde(c["path"].as_str().unwrap_or("")),
-            c["branch"].as_str().map(|b| format!(" ({b})")).unwrap_or_default()
+            c["branch"]
+                .as_str()
+                .map(|b| format!(" ({b})"))
+                .unwrap_or_default()
         );
         match c["result"].as_str().unwrap_or("") {
             "pulled" => {
                 let n = c["commits"].as_i64().unwrap_or(0);
-                lines.push((format!("Pulled {n} commit{} into {at}", if n == 1 { "" } else { "s" }), false));
+                lines.push((
+                    format!(
+                        "Pulled {n} commit{} into {at}",
+                        if n == 1 { "" } else { "s" }
+                    ),
+                    false,
+                ));
             }
             "up to date" => fresh += 1,
-            "failed" => lines.push((format!("Failed {at} · {}", c["why"].as_str().unwrap_or("")), true)),
-            _ => lines.push((format!("Skipped {at} · {}", c["why"].as_str().unwrap_or("")), false)),
+            "failed" => lines.push((
+                format!("Failed {at} · {}", c["why"].as_str().unwrap_or("")),
+                true,
+            )),
+            _ => lines.push((
+                format!("Skipped {at} · {}", c["why"].as_str().unwrap_or("")),
+                false,
+            )),
         }
     }
     if fresh > 0 || all.is_empty() {
-        lines.push((format!("{fresh} checkout{} up to date.", if fresh == 1 { "" } else { "s" }), false));
+        lines.push((
+            format!(
+                "{fresh} checkout{} up to date.",
+                if fresh == 1 { "" } else { "s" }
+            ),
+            false,
+        ));
     }
     report(k, "set-wt-pull-report", lines)
 }
@@ -1767,25 +2524,32 @@ fn worktrees_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let on_archive = wt["cleanup"]["onArchive"].as_bool().unwrap_or(false);
     let idle = wt["cleanup"]["inactiveDays"].as_i64().unwrap_or(0);
     let busy = s.pages.busy.is_some();
-    let input = |edit: &Option<rune::TextEdit>, field: &'static str, placeholder: &str, key: &str| {
-        edit.as_ref().map_or_else(el, |e| {
-            TextInput::new(e)
-                .width(Some(320.0))
-                .placeholder(placeholder.to_string())
-                .on_edit(move |s: &mut Hooked| match field {
-                    "location" => s.pages.wt_location.as_mut().expect("loaded"),
-                    _ => s.pages.wt_names.as_mut().expect("loaded"),
-                })
-                .on_submit(move |s: &mut Hooked, _| s.save_wt_text(field))
-                .build(k)
-                .key(key.to_string())
-        })
-    };
+    let input =
+        |edit: &Option<rune::TextEdit>, field: &'static str, placeholder: &str, key: &str| {
+            edit.as_ref().map_or_else(el, |e| {
+                TextInput::new(e)
+                    .width(Some(320.0))
+                    .placeholder(placeholder.to_string())
+                    .on_edit(move |s: &mut Hooked| match field {
+                        "location" => s.pages.wt_location.as_mut().expect("loaded"),
+                        _ => s.pages.wt_names.as_mut().expect("loaded"),
+                    })
+                    .on_submit(move |s: &mut Hooked, _| s.save_wt_text(field))
+                    .build(k)
+                    .key(key.to_string())
+            })
+        };
     let days: Vec<El> = IDLE_DAYS
         .iter()
         .map(|&d| {
-            let label = if d == 0 { "Never".to_string() } else { format!("{d} days") };
-            chip(k, format!("wt-idle-{d}"), label, idle == d, move |s| s.save_wt_cleanup("inactiveDays", json!(d)))
+            let label = if d == 0 {
+                "Never".to_string()
+            } else {
+                format!("{d} days")
+            };
+            chip(k, format!("wt-idle-{d}"), label, idle == d, move |s| {
+                s.save_wt_cleanup("inactiveDays", json!(d))
+            })
         })
         .collect();
     let mut c = card(k, "set-worktrees", "WORKTREES")
@@ -1885,6 +2649,11 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
         providers_card(s, k, v),
         sidebar_card(k, v),
         service_card(s, k, v),
+        if crate::access::access_on(v) {
+            access_card(s, k, v)
+        } else {
+            el().key("set-access")
+        },
         worktrees_card(s, k, v),
         tags_card(s, k, v),
         // Remote control = `claude --remote-control` daemons, on the Claude account: hidden when
@@ -1968,6 +2737,9 @@ pub fn toc(s: &Hooked, k: &Kit) -> El {
     let rc_shown = s.providers.claude_account() && s.extension_on("remote-control");
     for (i, &(key, label, icon)) in SECTIONS.iter().enumerate() {
         if key == "set-rc" && !rc_shown {
+            continue;
+        }
+        if key == "set-access" && !s.pages.settings.as_ref().is_some_and(crate::access::access_on) {
             continue;
         }
         sb = sb.child(

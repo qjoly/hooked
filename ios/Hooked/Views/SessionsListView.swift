@@ -296,6 +296,7 @@ struct ChildRow: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
+            if let m = session.machineLabel { MachineBadge(label: m) }
             if !tags.isEmpty { TagChips(tags: tags, limit: 2) }
             Spacer()
             if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Theme.muted).accessibilityLabel("Pinned") }
@@ -326,6 +327,7 @@ struct SessionRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 StatePill(style: pill.0, label: pill.1)
+                if let m = session.machineLabel { MachineBadge(label: m) }
                 Spacer()
                 if pinned {
                     Image(systemName: "pin.fill")

@@ -304,9 +304,7 @@ fn view(s: &Quick, cx: &mut Cx<Quick>) -> El {
         );
     }
     for (i, (user, body)) in s.msgs.iter().enumerate() {
-        let agent = crate::fmt::agent_label(
-            s.items.get(s.at).and_then(|x| x.provider.as_deref()),
-        );
+        let agent = crate::fmt::agent_label(s.items.get(s.at).and_then(|x| x.provider.as_deref()));
         let who = text(if *user { "You".to_string() } else { agent })
             .font(k.ty.text_xsmall_medium)
             .color(k.c.text_faint);
@@ -338,7 +336,9 @@ fn view(s: &Quick, cx: &mut Cx<Quick>) -> El {
         chat = chat.child(b);
     }
     let input = TextArea::new(&s.reply)
-        .placeholder(crate::fmt::keys("Reply… (Enter sends, ↑↓ switches, ⌘O opens in hooked, Esc closes)"))
+        .placeholder(crate::fmt::keys(
+            "Reply… (Enter sends, ↑↓ switches, ⌘O opens in hooked, Esc closes)",
+        ))
         .width(None)
         .auto_grow(1, 6)
         .on_edit(|s: &mut Quick| &mut s.reply)

@@ -38,7 +38,10 @@ impl Step {
 /// extension in place). An uninstall has nothing to fetch.
 pub fn extension_order(uninstall: bool) -> Vec<Step> {
     let steps = [Step::Fetch, Step::Place, Step::Reload, Step::Verify];
-    steps.into_iter().filter(|s| !(uninstall && *s == Step::Fetch)).collect()
+    steps
+        .into_iter()
+        .filter(|s| !(uninstall && *s == Step::Fetch))
+        .collect()
 }
 
 /// `npm ci` empties node_modules under the running service, so when the lockfile changed the wait
@@ -193,7 +196,9 @@ pub fn check_manifest(
         return Err(format!("invalid id \"{id}\""));
     }
     if let Some(want) = expected.filter(|w| *w != id) {
-        return Err(format!("the manifest's id is \"{id}\", expected \"{want}\""));
+        return Err(format!(
+            "the manifest's id is \"{id}\", expected \"{want}\""
+        ));
     }
     if m["api"].as_u64() != Some(api) {
         return Err(format!("api {}, hooked offers {api}", m["api"]));
@@ -212,16 +217,28 @@ pub fn verify_listing(v: &serde_json::Value, id: &str, present: bool) -> Result<
         .into_iter()
         .flatten()
         .find(|e| e["id"] == id && e["source"] == "installed");
-    let rejected = v["rejected"].as_array().into_iter().flatten().find(|r| r["id"] == id && r["source"] == "installed");
+    let rejected = v["rejected"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["id"] == id && r["source"] == "installed");
     match (present, installed) {
         (false, None) => Ok(()),
         (false, Some(_)) => Err(format!("hooked still runs {id}")),
         (true, None) => Err(match rejected {
-            Some(r) => format!("hooked rejected {id}: {}", r["error"].as_str().unwrap_or("no reason given")),
+            Some(r) => format!(
+                "hooked rejected {id}: {}",
+                r["error"].as_str().unwrap_or("no reason given")
+            ),
             None => format!("hooked did not load {id}"),
         }),
         (true, Some(e)) => {
-            let errors: Vec<&str> = e["errors"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+            let errors: Vec<&str> = e["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str())
+                .collect();
             if !errors.is_empty() {
                 return Err(errors.join("; "));
             }
@@ -240,7 +257,13 @@ pub fn rejected_notes(v: &serde_json::Value) -> Vec<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| format!("Extension {} rejected: {}", r["id"].as_str().unwrap_or("?"), r["error"].as_str().unwrap_or("?")))
+        .map(|r| {
+            format!(
+                "Extension {} rejected: {}",
+                r["id"].as_str().unwrap_or("?"),
+                r["error"].as_str().unwrap_or("?")
+            )
+        })
         .collect()
 }
 
@@ -265,7 +288,14 @@ mod tests {
     fn waits_after_the_build_when_the_lockfile_is_unchanged() {
         assert_eq!(
             order(false),
-            [Step::Fetch, Step::Checkout, Step::Build, Step::WaitTurns, Step::Swap, Step::Verify]
+            [
+                Step::Fetch,
+                Step::Checkout,
+                Step::Build,
+                Step::WaitTurns,
+                Step::Swap,
+                Step::Verify
+            ]
         );
     }
 
@@ -285,7 +315,10 @@ mod tests {
 
     #[test]
     fn an_older_branch_builds_through_the_wrapped_config() {
-        assert_eq!(build_out("sveltekit({ adapter: adapter() })"), BuildOut::WrappedConfig);
+        assert_eq!(
+            build_out("sveltekit({ adapter: adapter() })"),
+            BuildOut::WrappedConfig
+        );
         // No vite.config.js at all: the wrapper fails on its own, before writing anything.
         assert_eq!(build_out(""), BuildOut::WrappedConfig);
     }
@@ -307,22 +340,38 @@ mod tests {
 
     #[test]
     fn a_failed_checkout_restores_the_checkout() {
-        let c = Changes { checkout: true, ..Changes::default() };
+        let c = Changes {
+            checkout: true,
+            ..Changes::default()
+        };
         assert_eq!(undo_plan(c), [Undo::RestoreCheckout]);
     }
 
     #[test]
     fn a_failed_build_keeps_the_service_running() {
-        let c = Changes { checkout: true, build_next: true, ..Changes::default() };
+        let c = Changes {
+            checkout: true,
+            build_next: true,
+            ..Changes::default()
+        };
         assert_eq!(undo_plan(c), [Undo::RemoveBuildNext, Undo::RestoreCheckout]);
     }
 
     #[test]
     fn a_failed_build_after_an_install_reinstalls_the_old_lockfile() {
-        let c = Changes { checkout: true, deps: true, build_next: true, ..Changes::default() };
+        let c = Changes {
+            checkout: true,
+            deps: true,
+            build_next: true,
+            ..Changes::default()
+        };
         assert_eq!(
             undo_plan(c),
-            [Undo::RemoveBuildNext, Undo::RestoreCheckout, Undo::ReinstallDeps]
+            [
+                Undo::RemoveBuildNext,
+                Undo::RestoreCheckout,
+                Undo::ReinstallDeps
+            ]
         );
     }
 
@@ -349,7 +398,12 @@ mod tests {
 
     #[test]
     fn a_swap_cut_halfway_still_restores_the_old_build() {
-        let c = Changes { checkout: true, build_next: true, old_build_moved: true, ..Changes::default() };
+        let c = Changes {
+            checkout: true,
+            build_next: true,
+            old_build_moved: true,
+            ..Changes::default()
+        };
         assert_eq!(
             undo_plan(c),
             [
@@ -363,32 +417,65 @@ mod tests {
 
     #[test]
     fn an_uninstall_has_no_fetch() {
-        assert_eq!(extension_order(false), [Step::Fetch, Step::Place, Step::Reload, Step::Verify]);
-        assert_eq!(extension_order(true), [Step::Place, Step::Reload, Step::Verify]);
+        assert_eq!(
+            extension_order(false),
+            [Step::Fetch, Step::Place, Step::Reload, Step::Verify]
+        );
+        assert_eq!(
+            extension_order(true),
+            [Step::Place, Step::Reload, Step::Verify]
+        );
     }
 
     #[test]
     fn a_failed_fetch_removes_only_what_it_staged() {
         assert!(ext_undo_plan(ExtChanges::default()).is_empty());
-        let c = ExtChanges { staged: true, ..ExtChanges::default() };
+        let c = ExtChanges {
+            staged: true,
+            ..ExtChanges::default()
+        };
         assert_eq!(ext_undo_plan(c), [ExtUndo::RemoveNext]);
     }
 
     #[test]
     fn a_place_cut_halfway_puts_the_old_folder_back_without_a_reload() {
-        let c = ExtChanges { staged: true, old_moved: true, ..ExtChanges::default() };
-        assert_eq!(ext_undo_plan(c), [ExtUndo::RemoveNext, ExtUndo::RestorePrev]);
+        let c = ExtChanges {
+            staged: true,
+            old_moved: true,
+            ..ExtChanges::default()
+        };
+        assert_eq!(
+            ext_undo_plan(c),
+            [ExtUndo::RemoveNext, ExtUndo::RestorePrev]
+        );
     }
 
     #[test]
     fn a_failed_verify_puts_the_old_folder_back_and_reloads_it() {
-        let c = ExtChanges { staged: true, old_moved: true, new_moved: true, reloaded: true };
-        assert_eq!(ext_undo_plan(c), [ExtUndo::DiscardNew, ExtUndo::RemoveNext, ExtUndo::RestorePrev, ExtUndo::Reload]);
+        let c = ExtChanges {
+            staged: true,
+            old_moved: true,
+            new_moved: true,
+            reloaded: true,
+        };
+        assert_eq!(
+            ext_undo_plan(c),
+            [
+                ExtUndo::DiscardNew,
+                ExtUndo::RemoveNext,
+                ExtUndo::RestorePrev,
+                ExtUndo::Reload
+            ]
+        );
     }
 
     #[test]
     fn a_failed_uninstall_puts_the_folder_back_and_reloads_it() {
-        let c = ExtChanges { old_moved: true, reloaded: true, ..ExtChanges::default() };
+        let c = ExtChanges {
+            old_moved: true,
+            reloaded: true,
+            ..ExtChanges::default()
+        };
         assert_eq!(ext_undo_plan(c), [ExtUndo::RestorePrev, ExtUndo::Reload]);
     }
 
@@ -396,7 +483,16 @@ mod tests {
     fn extension_ids_follow_the_service_rule() {
         assert!(valid_extension_id("hello"));
         assert!(valid_extension_id("a1-b"));
-        for bad in ["", "a", "Hello", "1abc", "../x", "a/b", "hello.next", &"a".repeat(33)] {
+        for bad in [
+            "",
+            "a",
+            "Hello",
+            "1abc",
+            "../x",
+            "a/b",
+            "hello.next",
+            &"a".repeat(33),
+        ] {
             assert!(!valid_extension_id(bad), "{bad}");
         }
     }
@@ -405,11 +501,25 @@ mod tests {
     fn checks_a_cloned_manifest() {
         let hello = json!({ "id": "hello", "api": 1 });
         let none = |_: &str| false;
-        assert_eq!(check_manifest(&hello, Some("hello"), 1, none), Ok("hello".into()));
+        assert_eq!(
+            check_manifest(&hello, Some("hello"), 1, none),
+            Ok("hello".into())
+        );
         assert_eq!(check_manifest(&hello, None, 1, none), Ok("hello".into()));
-        assert!(check_manifest(&hello, Some("other"), 1, none).unwrap_err().contains("expected \"other\""));
-        assert_eq!(check_manifest(&hello, None, 2, none), Err("api 1, hooked offers 2".into()));
-        assert!(check_manifest(&hello, None, 1, |id| id == "hello").unwrap_err().contains("already ships"));
+        assert!(
+            check_manifest(&hello, Some("other"), 1, none)
+                .unwrap_err()
+                .contains("expected \"other\"")
+        );
+        assert_eq!(
+            check_manifest(&hello, None, 2, none),
+            Err("api 1, hooked offers 2".into())
+        );
+        assert!(
+            check_manifest(&hello, None, 1, |id| id == "hello")
+                .unwrap_err()
+                .contains("already ships")
+        );
         assert!(check_manifest(&json!({ "id": "../x", "api": 1 }), None, 1, none).is_err());
         assert!(check_manifest(&json!({ "api": 1 }), None, 1, none).is_err());
     }
@@ -422,12 +532,21 @@ mod tests {
         let off = json!({ "id": "hello", "source": "installed", "enabled": false, "active": false, "errors": [] });
         assert_eq!(verify_listing(&listing(off), "hello", true), Ok(()));
         let broken = json!({ "id": "hello", "source": "installed", "enabled": true, "active": false, "errors": ["start: boom"] });
-        assert_eq!(verify_listing(&listing(broken), "hello", true), Err("start: boom".into()));
+        assert_eq!(
+            verify_listing(&listing(broken), "hello", true),
+            Err("start: boom".into())
+        );
         let idle = json!({ "id": "hello", "source": "installed", "enabled": true, "available": true, "active": false, "errors": [] });
         assert!(verify_listing(&listing(idle), "hello", true).is_err());
         let rejected = json!({ "extensions": [], "rejected": [{ "id": "hello", "source": "installed", "error": "api 2, hooked offers 1" }] });
-        assert_eq!(verify_listing(&rejected, "hello", true), Err("hooked rejected hello: api 2, hooked offers 1".into()));
-        assert_eq!(verify_listing(&json!({}), "hello", true), Err("hooked did not load hello".into()));
+        assert_eq!(
+            verify_listing(&rejected, "hello", true),
+            Err("hooked rejected hello: api 2, hooked offers 1".into())
+        );
+        assert_eq!(
+            verify_listing(&json!({}), "hello", true),
+            Err("hooked did not load hello".into())
+        );
     }
 
     #[test]
@@ -441,7 +560,10 @@ mod tests {
     #[test]
     fn notes_the_extensions_a_branch_rejects() {
         let v = json!({ "rejected": [{ "id": "cron", "error": "api 2, hooked offers 1" }] });
-        assert_eq!(rejected_notes(&v), ["Extension cron rejected: api 2, hooked offers 1"]);
+        assert_eq!(
+            rejected_notes(&v),
+            ["Extension cron rejected: api 2, hooked offers 1"]
+        );
         assert!(rejected_notes(&json!({})).is_empty());
     }
 

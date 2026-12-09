@@ -1,4 +1,5 @@
 import { agentSession, subscribeAgent, streamSnapshot } from '#lib/server/core.js';
+import { sseStream } from '#lib/server/sse.js';
 
 // Flux SSE PAR SESSION : pousse l'avancement d'un tour au fil de l'eau (texte en cours d'écriture,
 // raisonnement, outil courant, état).
@@ -16,37 +17,38 @@ export function GET({ url }) {
 
   const encoder = new TextEncoder();
   const frame = (obj) => encoder.encode(`data: ${JSON.stringify(obj)}\n\n`);
-  let unsubscribe;
-  let heartbeat;
-
-  const stream = new ReadableStream({
-    start(controller) {
-      controller.enqueue(encoder.encode('retry: 3000\n\n'));
-      const st = agentSession(id);
-      // Session non pilotée (terminée, ou ouverte hors hooked) : on le dit et on laisse le client
-      // fermer plutôt que de tenir une connexion qui ne dira jamais rien.
-      if (!st) {
-        controller.enqueue(frame({ live: false }));
-        controller.close();
-        return;
-      }
-      // État courant d'abord : un client qui s'abonne au milieu d'un tour voit tout de suite ce qui
-      // a déjà été écrit, au lieu d'attendre le prochain delta.
-      controller.enqueue(frame({ live: true, ...streamSnapshot(st) }));
-      unsubscribe = subscribeAgent(id, (snap) => {
-        try { controller.enqueue(frame({ live: true, ...snap })); }
-        catch (_) { if (unsubscribe) unsubscribe(); }
-      });
-      // Un proxy peut couper une connexion muette ; un tour peut rester silencieux longtemps
-      // (un Bash lent). Commentaire SSE = trafic sans évènement côté client.
-      heartbeat = setInterval(() => {
-        try { controller.enqueue(encoder.encode(': ping\n\n')); } catch (_) {}
-      }, 15000);
-    },
-    cancel() {
-      if (unsubscribe) unsubscribe();
-      clearInterval(heartbeat);
-    },
+  // Each frame is a full snapshot (the whole text and thinking so far), so a later one supersedes
+  // an earlier one: while the client is behind (a slow phone, the hub through the node tunnel), only
+  // the latest is kept and sent when it has room again. Without that, frames piled up unread in the
+  // stream's queue, off the V8 heap, until the OOM killer took hooked down (sse.js).
+  const stream = sseStream((sink) => {
+    sink.send(encoder.encode('retry: 3000\n\n'));
+    const st = agentSession(id);
+    // Session non pilotée (terminée, ou ouverte hors hooked) : on le dit et on laisse le client
+    // fermer plutôt que de tenir une connexion qui ne dira jamais rien.
+    if (!st) {
+      sink.send(frame({ live: false }));
+      sink.close();
+      return;
+    }
+    // État courant d'abord : un client qui s'abonne au milieu d'un tour voit tout de suite ce qui
+    // a déjà été écrit, au lieu d'attendre le prochain delta.
+    sink.send(frame({ live: true, ...streamSnapshot(st) }));
+    let latest = null;
+    sink.onDrain(() => {
+      if (!latest) return;
+      const snap = latest;
+      latest = null;
+      sink.send(frame({ live: true, ...snap }));
+    });
+    const unsubscribe = subscribeAgent(id, (snap) => {
+      if (sink.backlogged) latest = snap;
+      else { latest = null; sink.send(frame({ live: true, ...snap })); }
+    });
+    // Un proxy peut couper une connexion muette ; un tour peut rester silencieux longtemps
+    // (un Bash lent). Commentaire SSE = trafic sans évènement côté client.
+    const heartbeat = setInterval(() => { sink.send(encoder.encode(': ping\n\n')); }, 15000);
+    return () => { unsubscribe(); clearInterval(heartbeat); };
   });
 
   return new Response(stream, {

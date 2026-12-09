@@ -200,7 +200,12 @@ impl Hooked {
             // Visible until the frozen picture replaces it: WebKit draws the capture from it.
             && self.artifacts.zone.as_ref().is_none_or(|z| z.shot.is_none());
         let target = shown
-            .then(|| Some((self.selected_artifact()?.url.as_str(), self.artifacts.frame?)))
+            .then(|| {
+                Some((
+                    self.selected_artifact()?.url.as_str(),
+                    self.artifacts.frame?,
+                ))
+            })
             .flatten();
         crate::webview::sync(target);
     }
@@ -294,7 +299,10 @@ impl Hooked {
             .iter()
             .find(|a| a.url == z.url)
             .cloned()
-            .unwrap_or_else(|| ArtifactLink { url: z.url.clone(), title: None });
+            .unwrap_or_else(|| ArtifactLink {
+                url: z.url.clone(),
+                title: None,
+            });
         let (png, size, comment) = (png.clone(), z.size, z.comment.text.clone());
         // The picture has to land on the machine whose Claude will read it.
         let remote = self
@@ -308,7 +316,7 @@ impl Hooked {
         self.spawn(
             move || {
                 let zone = crop_png(&png, size, rect)?;
-                api::upload_image("image/png", &zone, remote.as_deref())
+                api::upload_image("image/png", &zone, remote.as_deref(), None)
             },
             move |s, r, _| match r {
                 Ok(path) if s.open_session_id() == Some(session.as_str()) => {
@@ -342,16 +350,30 @@ mod tests {
     fn the_artifact_to_open_is_the_newest_unseen_one() {
         let old = [link("a", None), link("b", None)];
         assert_eq!(newest_new(&old, &[link("a", None), link("b", None)]), None);
-        let new = [link("a", None), link("b", None), link("c", None), link("d", None)];
+        let new = [
+            link("a", None),
+            link("b", None),
+            link("c", None),
+            link("d", None),
+        ];
         assert_eq!(newest_new(&old, &new).as_deref(), Some("d"));
         assert_eq!(newest_new(&[], &[link("a", None)]).as_deref(), Some("a"));
     }
 
     #[test]
     fn a_zone_spans_the_drag_whichever_way_and_stays_on_the_picture() {
-        assert_eq!(zone_between([10.0, 20.0], [40.0, 60.0], [100.0, 100.0]), [10.0, 20.0, 30.0, 40.0]);
-        assert_eq!(zone_between([40.0, 60.0], [10.0, 20.0], [100.0, 100.0]), [10.0, 20.0, 30.0, 40.0]);
-        assert_eq!(zone_between([90.0, 90.0], [150.0, -5.0], [100.0, 100.0]), [90.0, 0.0, 10.0, 90.0]);
+        assert_eq!(
+            zone_between([10.0, 20.0], [40.0, 60.0], [100.0, 100.0]),
+            [10.0, 20.0, 30.0, 40.0]
+        );
+        assert_eq!(
+            zone_between([40.0, 60.0], [10.0, 20.0], [100.0, 100.0]),
+            [10.0, 20.0, 30.0, 40.0]
+        );
+        assert_eq!(
+            zone_between([90.0, 90.0], [150.0, -5.0], [100.0, 100.0]),
+            [90.0, 0.0, 10.0, 90.0]
+        );
     }
 
     fn png(w: u32, h: u32) -> Vec<u8> {

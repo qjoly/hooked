@@ -569,7 +569,8 @@ fn project_row(s: &Hooked, k: &Kit, path: &str, fav: bool, hint: Option<usize>) 
     if let Some(n) = hint {
         end = end.child(kbd(k, &format!("⌘{n}")));
     }
-    end = end.child(
+    // The favorites are the hub's own setting: not offered for another machine.
+    end = end.children(s.new_machine.is_none().then(|| {
         IconButton::new(&icons::STAR)
             .variant(if fav {
                 IconButtonVariant::Neutral
@@ -580,8 +581,8 @@ fn project_row(s: &Hooked, k: &Kit, path: &str, fav: bool, hint: Option<usize>) 
             .label(if fav { "Unpin" } else { "Pin" })
             .help(if fav { "Unpin" } else { "Pin to the top" })
             .on_press(move |s: &mut Hooked| s.toggle_in_list("favoriteProjects", &star))
-            .build(k),
-    );
+            .build(k)
+    }));
     k.interactive(
         row()
             .key(format!("proj-{path}"))
@@ -787,8 +788,9 @@ fn project_picker(s: &Hooked, k: &Kit) -> El {
         .child(head)
         .child(collapse)
         .child(popover::fit_scroll(list))
-        .child(el().w_full().h(1.0).fill(k.c.border_weak))
-        .child(browse)
+        // The folder picker opens on the hub's own screen: another machine's folder is typed.
+        .children(s.new_machine.is_none().then(|| el().w_full().h(1.0).fill(k.c.border_weak)))
+        .children(s.new_machine.is_none().then_some(browse))
 }
 
 fn mode_picker(s: &Hooked, k: &Kit) -> El {
@@ -1013,6 +1015,8 @@ fn recent_projects(s: &Hooked, k: &Kit) -> El {
             .on_press(move |s: &mut Hooked| pick_project(s, pick.clone()))
         })
         .collect();
+    // The folder picker opens on the hub's own screen: not for another machine.
+    if s.new_machine.is_none() {
     chips.push(
         k.interactive(
             row()
@@ -1035,6 +1039,7 @@ fn recent_projects(s: &Hooked, k: &Kit) -> El {
         )
         .on_press(|s: &mut Hooked| s.pick_folder()),
     );
+    }
     col()
         .key("new-recent")
         .w_full()
@@ -1108,6 +1113,7 @@ pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
     let form = form
         .child(fable_notice(s, k))
         .child(el().h(6.0))
+        .children(machine_picker(s, k))
         .child(recent_projects(s, k))
         .child(el().h(6.0))
         .child(prompt_pills(s, k));
@@ -1119,6 +1125,33 @@ pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
             stick_bottom: false,
         })
         .child(form)
+}
+
+/// A hub with machines online: where the session runs. A machine's projects and the launch go
+/// through the hub's `/n/<node>/api/…`.
+fn machine_picker(s: &Hooked, k: &Kit) -> Option<El> {
+    let machines = s.launch_machines();
+    if machines.is_empty() {
+        return None;
+    }
+    let row_ = chips(
+        machines
+            .into_iter()
+            .map(|m| {
+                let key = format!("nm-machine-{}", m.node.as_deref().unwrap_or(""));
+                let on = s.new_machine == m.node;
+                chip(k, key, m.label, on, move |s| s.pick_machine(m.node.clone()))
+            })
+            .collect(),
+    );
+    Some(
+        col()
+            .key("new-machine")
+            .w_full()
+            .gap(8.0)
+            .child(section_title(k, "MACHINE"))
+            .child(row_),
+    )
 }
 
 /// The new-session prompt field, built on the bare `text_input` like the session composer

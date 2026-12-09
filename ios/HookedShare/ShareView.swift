@@ -20,7 +20,8 @@ struct ShareView: View {
     @State private var error: String?
 
     private var server: ServerConfig? { servers.servers.first { $0.id == (serverId ?? servers.active) } }
-    private var client: HookedClient? { server.map(HookedClient.init) }
+    // The app's device token for that server: both read the shared Keychain group.
+    private var client: HookedClient? { server.map { HookedClient(config: $0, token: TokenStore.load(for: $0.id)) } }
 
     private var projects: [String] {
         var seen = Set<String>()

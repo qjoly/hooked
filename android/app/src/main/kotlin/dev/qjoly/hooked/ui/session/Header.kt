@@ -71,6 +71,7 @@ import dev.qjoly.hooked.ui.kit.KMenuGroup
 import dev.qjoly.hooked.ui.kit.KMenuItem
 import dev.qjoly.hooked.ui.kit.KMenuSeparator
 import dev.qjoly.hooked.ui.kit.Lucide
+import dev.qjoly.hooked.ui.kit.MachineBadge
 import dev.qjoly.hooked.ui.kit.SectionTitle
 import dev.qjoly.hooked.ui.kit.Size
 import dev.qjoly.hooked.ui.kit.TagPill
@@ -103,6 +104,7 @@ fun SessionHeader(app: AppModel, model: SessionModel, ui: SessionUi, onBack: () 
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 KIconButton(Lucide.ArrowLeft, "Back to the Deck", onBack)
                 Text(app.title(x), style = k.ty.bodyMedium, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                x.machineLabel?.let { MachineBadge(it) }
                 Row(
                     Modifier.height(22.dp).widthIn(max = 280.dp).clip(RoundedCornerShape(11.dp)).background(c.chip).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,

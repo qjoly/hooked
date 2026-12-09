@@ -504,7 +504,10 @@ impl MergePlan<'_> {
     /// The arguments of the one `incident_merge` call, or why there is nothing to send.
     pub fn args(&self) -> Result<Value, String> {
         let Some((target, _)) = self.target.as_ref() else {
-            return Err(self.wait.clone().unwrap_or_else(|| "Pick the incident to keep.".into()));
+            return Err(self
+                .wait
+                .clone()
+                .unwrap_or_else(|| "Pick the incident to keep.".into()));
         };
         if self.sources.is_empty() {
             return Err("Nothing left to merge into it.".into());
@@ -1085,11 +1088,16 @@ impl Hooked {
                             s.inc.seen_open = Some(p.items.iter().map(|i| i.id.clone()).collect());
                             if s.notify {
                                 for i in fresh {
-                                    let sev = i.severity.as_ref().map(|x| x.name.as_str()).unwrap_or("");
+                                    let sev =
+                                        i.severity.as_ref().map(|x| x.name.as_str()).unwrap_or("");
                                     crate::tray::notify_link(
                                         &format!("inc-{}", i.id),
                                         &format!("New incident {}", i.reference),
-                                        &if sev.is_empty() { i.name.clone() } else { format!("{sev} · {}", i.name) },
+                                        &if sev.is_empty() {
+                                            i.name.clone()
+                                        } else {
+                                            format!("{sev} · {}", i.name)
+                                        },
                                         "incident",
                                         &i.id,
                                     );
@@ -1253,7 +1261,11 @@ impl Hooked {
                         .ok_or_else(|| "not found".to_string())
                 });
                 let out = out.map_err(|e| {
-                    if e.to_lowercase().contains("not found") { "not found".to_string() } else { e }
+                    if e.to_lowercase().contains("not found") {
+                        "not found".to_string()
+                    } else {
+                        e
+                    }
                 });
                 (r, out)
             },
@@ -1718,7 +1730,12 @@ mod tests {
         form.found = Some(("INC-9".into(), Err("not found".into())));
         assert_eq!(form.plan().args().unwrap_err(), "INC-9: not found");
         form.found = Some(("INC-9".into(), Ok(inc(9, "old", "merged", 40))));
-        assert!(form.plan().args().unwrap_err().starts_with("INC-9 cannot take a merge"));
+        assert!(
+            form.plan()
+                .args()
+                .unwrap_err()
+                .starts_with("INC-9 cannot take a merge")
+        );
         // A lookup for another number does not count for the one typed now.
         form.found = Some(("INC-8".into(), Ok(inc(8, "x", "active", 1))));
         assert_eq!(form.plan().args().unwrap_err(), "Looking up INC-9…");
@@ -1726,7 +1743,13 @@ mod tests {
 
     #[test]
     fn a_reference_reads_from_a_number_a_hash_or_a_link() {
-        for t in ["123", "#123", "INC-123", "inc-123", " https://app.incident.io/acme/incidents/123?tab=timeline "] {
+        for t in [
+            "123",
+            "#123",
+            "INC-123",
+            "inc-123",
+            " https://app.incident.io/acme/incidents/123?tab=timeline ",
+        ] {
             assert_eq!(normalize_reference(t).as_deref(), Some("INC-123"), "{t}");
         }
         assert_eq!(

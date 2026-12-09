@@ -76,4 +76,29 @@ class NewSessionDataTest {
         assertEquals(j("""{"base":"origin/main"}"""), base.copy(worktree = true, base = " origin/main ", branch = " ").json()["worktree"])
         assertEquals(j("{}"), base.copy(worktree = true).json()["worktree"])
     }
+
+    @Test fun `a hub with machines online offers Local and them`() {
+        val nodes = parseNodes(j("""{"nodes":[{"id":"mini","label":"Mac mini","status":"online"},{"id":"nas","status":"offline"},{"id":"pi","label":"","status":"online"},{"label":"x"}]}"""))
+        assertEquals(listOf(HubNode("mini", "Mac mini", "online"), HubNode("nas", "nas", "offline"), HubNode("pi", "pi", "online")), nodes)
+        assertEquals(listOf(LaunchMachine(null, "Local"), LaunchMachine("mini", "Mac mini"), LaunchMachine("pi", "pi")), launchMachines(nodes))
+        // No machine online, or no hub: no picker.
+        assertEquals(emptyList<LaunchMachine>(), launchMachines(listOf(HubNode("nas", "nas", "offline"))))
+        assertEquals(emptyList<LaunchMachine>(), launchMachines(parseNodes(null)))
+    }
+
+    @Test fun `a hub machine's calls go through its route`() {
+        assertEquals("api/launch", onMachine(null, "api/launch"))
+        assertEquals("api/launch", onMachine("", "api/launch"))
+        assertEquals("n/mini/api/launch", onMachine("mini", "api/launch"))
+        assertEquals("n/my%20box/api/settings", onMachine("my box", "api/settings"))
+    }
+
+    @Test fun `the project picker lists the picked machine's sessions`() {
+        val list = listOf(
+            Session.of(j("""{"id":"a","project":"/here"}""")),
+            Session.of(j("""{"id":"b","project":"/there","node":"mini","nodeLabel":"Mac mini"}""")),
+        )
+        assertEquals(listOf("/here"), seenOn(list, null).map { it.project })
+        assertEquals(listOf("/there"), seenOn(list, "mini").map { it.project })
+    }
 }

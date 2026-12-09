@@ -44,6 +44,10 @@ pub enum Picker {
     Agent {
         title: String,
         messages: Option<Vec<crate::api::Message>>,
+        /// The agent shown, so a running one is followed (`Hooked::follow_agent`).
+        agent: String,
+        /// The agent file's last write when `messages` was read; `None` once the agent stopped.
+        rev: Option<String>,
     },
     Fork {
         uuid: String,
@@ -142,7 +146,10 @@ impl Hooked {
     pub fn folder_of(&self, id: &str) -> Option<&str> {
         let lead = self.group_of(id).unwrap_or(id);
         let folder = self.meta.get(lead)?.folder.as_deref()?;
-        self.folders.iter().any(|f| f.id == folder).then_some(folder)
+        self.folders
+            .iter()
+            .any(|f| f.id == folder)
+            .then_some(folder)
     }
 
     /// The folders above the sidebar's list, with their groups among `live`. By status, a snoozed
@@ -415,7 +422,11 @@ impl Hooked {
     /// The view actually shown: the persisted choice when it is still available, else the first.
     pub fn current_usage_view(&self) -> Option<crate::api::UsageView> {
         let views = self.usage_views();
-        if views.contains(&self.usage_view) { Some(self.usage_view.clone()) } else { views.into_iter().next() }
+        if views.contains(&self.usage_view) {
+            Some(self.usage_view.clone())
+        } else {
+            views.into_iter().next()
+        }
     }
 
     /// A click on the header usage block cycles Claude → each provider → Claude, when there is
@@ -631,13 +642,33 @@ impl Hooked {
     }
 
     pub fn open_agent(&mut self, agent: String, title: String) {
-        let Some(session) = self.selected.clone() else {
-            return;
-        };
+        let rev = self.agent_rev(&agent);
         self.picker = Some(Picker::Agent {
             title,
             messages: None,
+            agent: agent.clone(),
+            rev,
         });
+        self.load_agent(agent);
+    }
+
+    /// The last write of a running agent's file, from the session detail; `None` when it is not
+    /// running (nothing to follow).
+    pub fn agent_rev(&self, agent: &str) -> Option<String> {
+        let d = self.detail.as_ref()?;
+        d.subagents
+            .iter()
+            .find(|a| a["agentId"].as_str() == Some(agent))
+            .filter(|a| a["status"].as_str() == Some("running"))
+            .and_then(|a| a["progress"]["updatedAt"].as_str())
+            .map(str::to_string)
+    }
+
+    fn load_agent(&mut self, agent: String) {
+        let Some(session) = self.selected.clone() else {
+            return;
+        };
+        let shown = agent.clone();
         self.spawn(
             move || {
                 api::get(&format!(
@@ -646,13 +677,37 @@ impl Hooked {
                     api::enc(&agent)
                 ))
             },
-            |s, r, _| {
-                let list = agent_messages(r.ok());
-                if let Some(Picker::Agent { messages, .. }) = s.picker.as_mut() {
+            move |s, r, _| {
+                let Ok(v) = r else {
+                    return;
+                };
+                let list = agent_messages(Some(v));
+                if let Some(Picker::Agent {
+                    messages, agent, ..
+                }) = s.picker.as_mut()
+                    && *agent == shown
+                {
                     *messages = Some(list);
                 }
             },
         );
+    }
+
+    /// A new session detail: the open trace of a running agent reloads when its file moved.
+    pub fn follow_agent(&mut self) {
+        let Some(Picker::Agent { agent, rev, .. }) = self.picker.as_ref() else {
+            return;
+        };
+        let (agent, was) = (agent.clone(), rev.clone());
+        let now = self.agent_rev(&agent);
+        if now == was {
+            return;
+        }
+        // Read once more after it stops: its last steps landed with the stop.
+        if let Some(Picker::Agent { rev, .. }) = self.picker.as_mut() {
+            *rev = now;
+        }
+        self.load_agent(agent);
     }
 
     pub fn fork_options(&mut self, uuid: String) {
@@ -736,9 +791,18 @@ mod tests {
         assert_eq!(next_provider_filter(None, &one), None);
         assert_eq!(next_provider_filter(Some("pi"), &one), None);
         // several -> all → each one → all
-        assert_eq!(next_provider_filter(None, &three).as_deref(), Some("claude"));
-        assert_eq!(next_provider_filter(Some("claude"), &three).as_deref(), Some("pi"));
-        assert_eq!(next_provider_filter(Some("pi"), &three).as_deref(), Some("gemini"));
+        assert_eq!(
+            next_provider_filter(None, &three).as_deref(),
+            Some("claude")
+        );
+        assert_eq!(
+            next_provider_filter(Some("claude"), &three).as_deref(),
+            Some("pi")
+        );
+        assert_eq!(
+            next_provider_filter(Some("pi"), &three).as_deref(),
+            Some("gemini")
+        );
         assert_eq!(next_provider_filter(Some("gemini"), &three), None);
         // a filter on a provider switched off since → back to all
         assert_eq!(next_provider_filter(Some("gone"), &three), None);

@@ -301,7 +301,11 @@ lucide!(
     "chevron-right",
     r#"<path d="m9 18 6-6-6-6"/>"#
 );
-lucide!(ARROW_DOWN, "arrow-down", r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#);
+lucide!(
+    ARROW_DOWN,
+    "arrow-down",
+    r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#
+);
 lucide!(
     EYE,
     "eye",

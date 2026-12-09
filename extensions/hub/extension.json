@@ -1,0 +1,11 @@
+{
+  "id": "hub",
+  "label": "Machines",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A hub for other hooked instances: their sessions in the list, their state on the Machines page, enrolment with one-time codes; Eclipse Che workspaces as machines.",
+  "icon": "monitor",
+  "default": false,
+  "page": { "key": "machines", "order": 110, "tint": "var(--info)" },
+  "desktop": { "view": "view" }
+}

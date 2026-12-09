@@ -188,7 +188,11 @@ pub fn view(s: &Hooked, k: &Kit, decisions: usize, width: f32) -> El {
         } else {
             units.len().min(cap)
         };
-        let project = units[0].mother.project.clone().filter(|_| units[0].mother.remote.is_none());
+        let project = units[0]
+            .mother
+            .project
+            .clone()
+            .filter(|_| units[0].mother.remote.is_none());
         // The table needs the full width: only the grid packs groups side by side.
         let group_w = if grid {
             group_width(shown, cols, card_w, width)
@@ -502,7 +506,6 @@ fn caption(k: &Kit, label: &str) -> El {
     text(label.to_string()).font(f).color(k.c.text_faint)
 }
 
-
 /// Small provider badge shown next to a session row/card — only when several providers are
 /// enabled (with a single one, the badge would tell nothing). Pill with a filled background so
 /// the provider is readable at a glance: the provider's configured colour when it has one, the
@@ -557,8 +560,7 @@ fn table_row(s: &Hooked, k: &Kit, u: &Unit, i: usize) -> El {
                 .grow(2.0)
                 .min_w(0.0)
                 .w(0.0),
-        )
-        ;
+        );
     if let Some(b) = prov_badge(s, k, x) {
         line = line.child(b);
     }

@@ -65,6 +65,7 @@ import dev.qjoly.hooked.ui.kit.KMenu
 import dev.qjoly.hooked.ui.kit.KMenuItem
 import dev.qjoly.hooked.ui.kit.KTextInput
 import dev.qjoly.hooked.ui.kit.Lucide
+import dev.qjoly.hooked.ui.kit.MachineBadge
 import dev.qjoly.hooked.ui.kit.Pill
 import dev.qjoly.hooked.ui.kit.Pressable
 import dev.qjoly.hooked.ui.kit.SectionTitle
@@ -121,7 +122,7 @@ private fun Decisions(app: AppModel, modifier: Modifier, wide: Boolean) {
     val snoozed = waiting.size - decisions.size
     Column(modifier, verticalArrangement = Arrangement.spacedBy(26.dp)) {
         if (!app.connected && app.loaded) {
-            Text("hooked is not answering on ${app.config?.base}.", style = k.ty.body, color = c.danger.fg)
+            Text(app.authError ?: "hooked is not answering on ${app.config?.base}.", style = k.ty.body, color = c.danger.fg)
         }
         if (decisions.isEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -176,6 +177,7 @@ private fun DecisionCard(app: AppModel, s: Session, modifier: Modifier) {
             Pressable({ app.open(s.id) }, Modifier.weight(1f), radius = k.r.sm) {
                 Text(app.title(s), style = k.ty.uiMedium, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            s.machineLabel?.let { MachineBadge(it) }
             Text(agoShort(s.lastActivity, app.now), style = k.ty.textXsmall, color = c.faint)
         }
         Text(s.repo ?: s.projectName ?: "?", style = k.ty.textXsmall, color = c.faint, maxLines = 1)

@@ -142,6 +142,9 @@ struct Session: Identifiable, Equatable, Sendable {
     let followup: String?
     let group: SessionGroup?
     let todo: TodoSummary?
+    /// The hub machine the session runs on (multi-machine hub), nil for the service's own.
+    let node: String?
+    let nodeLabel: String?
 
     init(_ j: JSON) {
         id = j["id"].string ?? ""
@@ -170,7 +173,12 @@ struct Session: Identifiable, Equatable, Sendable {
         group = g.object == nil ? nil : SessionGroup(mother: g["mother"].text, name: g["name"].text, members: g["members"].array.compactMap(\.string))
         let td = j["todo"]
         todo = td.object == nil ? nil : TodoSummary(total: td["total"].int ?? 0, done: td["done"].int ?? 0, current: td["current"].text)
+        node = j["node"].text
+        nodeLabel = j["nodeLabel"].text
     }
+
+    /// The machine badge of a hub machine's session, nil for a local one.
+    var machineLabel: String? { node.map { nodeLabel ?? $0 } }
 
     var motherId: String { group?.mother ?? id }
 
@@ -586,4 +594,31 @@ extension String {
         let ver = parts.dropFirst().filter { $0.count < 5 }.joined(separator: ".")
         return ver.isEmpty ? String(fam) : "\(fam) \(ver)"
     }
+}
+
+/// One machine of a multi-machine hub (`GET /api/hub/nodes`).
+struct HubNode: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let status: String
+
+    static func list(_ j: JSON) -> [HubNode] {
+        j["nodes"].array.compactMap { n in
+            n["id"].text.map { HubNode(id: $0, label: n["label"].text ?? $0, status: n["status"].string ?? "") }
+        }
+    }
+
+    /// The New session machine picker: Local (nil), then each online machine; empty (no picker) when none is online.
+    static func launchMachines(_ nodes: [HubNode]) -> [LaunchMachine] {
+        let online = nodes.filter { $0.status == "online" && !$0.id.isEmpty }
+        guard !online.isEmpty else { return [] }
+        return [LaunchMachine(node: nil, label: "Local")] + online.map { LaunchMachine(node: $0.id, label: $0.label) }
+    }
+}
+
+/// A choice of the New session machine picker; `node` nil is the service itself.
+struct LaunchMachine: Identifiable, Hashable, Sendable {
+    let node: String?
+    let label: String
+    var id: String { node ?? "" }
 }
