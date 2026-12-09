@@ -4,6 +4,7 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Spinner, TextArea, TextInput,
 };
 
+use super::new_session::base_name;
 use super::{column_grip, column_width, glyph, section_title};
 use crate::api::{Detail, McpServer, TraceSpan};
 use crate::app::Hooked;
@@ -11,7 +12,7 @@ use crate::lenses::ReviewSource;
 use crate::mddiff::is_markdown;
 use crate::{fmt, icons};
 
-fn bar(k: &Kit, key: &str) -> El {
+pub(super) fn bar(k: &Kit, key: &str) -> El {
     row()
         .key(key.to_string())
         .w_full()
@@ -22,7 +23,7 @@ fn bar(k: &Kit, key: &str) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
 }
 
-fn empty(k: &Kit, key: &str, msg: &str) -> El {
+pub(super) fn empty(k: &Kit, key: &str, msg: &str) -> El {
     col()
         .key(key.to_string())
         .w_full()
@@ -251,6 +252,146 @@ fn branch_panel(s: &Hooked, k: &Kit) -> El {
         .child(c)
 }
 
+/// From how many worktrees the picker offers to filter them, as the web's does.
+const WORKTREE_FILTER_FROM: usize = 8;
+
+/// The Worktree scope's picker: the worktree under review among those the session offers, and
+/// every other worktree hooked knows of, to attach to the session.
+fn worktree_panel(s: &Hooked, d: &Detail, k: &Kit) -> El {
+    use super::settings::{chip, chips};
+    let ld = &s.lens_data;
+    let hint = |t: &str| {
+        text(t.to_string())
+            .font(k.ty.text_small)
+            .color(k.c.text_faint)
+    };
+    let known = ld.known_worktrees.as_deref().unwrap_or_default();
+    let inside = |p: &str, dir: &str| p == dir || p.starts_with(&format!("{dir}/"));
+    // Named after its repository and branch once hooked has listed it.
+    let label = |p: &str| match known.iter().find(|w| inside(p, &w.path)) {
+        Some(w) => format!(
+            "{} · {}",
+            base_name(&w.root),
+            w.branch.clone().unwrap_or_else(|| {
+                let head = w.head.as_deref().unwrap_or_default();
+                head.chars().take(8).collect()
+            })
+        ),
+        None => base_name(p),
+    };
+    let project = d.session.project.as_deref().unwrap_or_default();
+    let offered = s.review_worktrees();
+    let current = s.review_worktree();
+
+    let mut under = col()
+        .w_full()
+        .gap(6.0)
+        .child(section_title(k, "WORKTREE · under review"));
+    if offered.is_empty() {
+        under = under.child(hint(
+            "This session does not run in a git worktree, and none is attached to it yet.",
+        ));
+    } else {
+        let items = offered
+            .iter()
+            .map(|w| {
+                let path = w.as_deref().unwrap_or(project);
+                let pick = w.clone();
+                chip(
+                    k,
+                    format!("wt-{path}"),
+                    format!(
+                        "{} · {}",
+                        label(path),
+                        if w.is_none() { "session" } else { "attached" }
+                    ),
+                    current.as_ref() == Some(w),
+                    move |s| s.pick_worktree(pick.clone()),
+                )
+            })
+            .collect();
+        under = under.child(chips(items));
+        if let Some(Some(root)) = &current {
+            let r = root.clone();
+            under = under
+                .child(hint(
+                    "Detaching only takes it off this session's review: the worktree stays on disk.",
+                ))
+                .child(chips(vec![chip(
+                    k,
+                    format!("wt-detach-{root}"),
+                    format!("Detach {}", label(root)),
+                    false,
+                    move |s| s.detach_worktree(r.clone()),
+                )]));
+        }
+    }
+
+    let candidates: Vec<&crate::api::KnownWorktree> = known
+        .iter()
+        .filter(|w| {
+            !offered
+                .iter()
+                .any(|o| inside(o.as_deref().unwrap_or(project), &w.path))
+        })
+        .collect();
+    let filterable = candidates.len() > WORKTREE_FILTER_FROM;
+    let typed = ld.worktree_filter.text.trim();
+    let needle = typed.to_lowercase();
+    let shown: Vec<El> = candidates
+        .iter()
+        .filter(|w| {
+            let hay = format!("{} {}", w.path, w.branch.as_deref().unwrap_or_default());
+            !filterable || needle.is_empty() || hay.to_lowercase().contains(&needle)
+        })
+        .map(|w| {
+            let p = w.path.clone();
+            chip(
+                k,
+                format!("wt-attach-{p}"),
+                format!("+ {}", label(&w.path)),
+                false,
+                move |s| s.attach_worktree(p.clone()),
+            )
+        })
+        .collect();
+    let title = "ATTACH A WORKTREE · kept with this session";
+    let mut attach = col().w_full().gap(6.0).child(section_title(k, title));
+    if filterable {
+        attach = attach.child(
+            TextInput::new(&ld.worktree_filter)
+                .placeholder("Filter worktrees…")
+                .width(Some(280.0))
+                .on_edit(|s: &mut Hooked| &mut s.lens_data.worktree_filter)
+                .build(k)
+                .key("wt-filter"),
+        );
+    }
+    attach = if ld.known_worktrees.is_none() {
+        attach.child(hint("Looking for worktrees…"))
+    } else if shown.is_empty() {
+        attach.child(hint(&if filterable && !needle.is_empty() {
+            format!("No other worktree matching “{typed}”.")
+        } else {
+            "No other worktree.".to_string()
+        }))
+    } else {
+        attach.child(chips(shown))
+    };
+
+    col()
+        .key("review-worktree")
+        .w_full()
+        .max_h(340.0)
+        .px(12.0)
+        .py(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(col().w_full().gap(10.0).child(under).child(attach))
+}
+
 fn turns_panel(s: &Hooked, d: &Detail, k: &Kit) -> El {
     let ld = &s.lens_data;
     let files_of = |turn: usize| {
@@ -366,14 +507,12 @@ fn thread_row(s: &Hooked, k: &Kit, t: &serde_json::Value, archived: bool) -> El 
     let first = fmt::first_line(t["messages"][0]["text"].as_str().unwrap_or(""), 90);
     let sent = t["sent"].as_bool() == Some(true);
     let armed = s.lens_data.delete_armed.as_deref() == Some(tid.as_str());
-    // No scope shows a retired key any more, nor a worktree's diff outside a worktree.
-    let in_worktree = s
-        .detail
-        .as_ref()
-        .is_some_and(|d| d.session.worktree_of.is_some());
+    // No scope shows a retired key any more, nor a worktree the session no longer offers.
     let reachable = archived
         || match crate::lenses::thread_context(t["opIndex"].as_str().unwrap_or("")) {
-            Some(crate::lenses::ThreadContext::Worktree) => in_worktree,
+            Some(crate::lenses::ThreadContext::Worktree { root }) => {
+                s.review_worktrees().contains(&root)
+            }
             Some(_) => true,
             None => false,
         };
@@ -740,15 +879,6 @@ fn file_actions(s: &Hooked, k: &Kit, i: usize) -> El {
                 })
                 .build(k),
         );
-        r = r.child(
-            rune_kit::IconButton::new(&icons::LINK)
-                .variant(rune_kit::IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .label("Open rendered")
-                .help("Open the rendered document in the browser")
-                .on_press_tx(move |s: &mut Hooked, tx| s.open_rendered(i, tx))
-                .build(k),
-        );
     }
     // An editor would open on this machine: not offered for a remote session's files.
     let local = s
@@ -771,6 +901,28 @@ fn file_actions(s: &Hooked, k: &Kit, i: usize) -> El {
                 .on_press(move |s: &mut Hooked| s.open_in_editor(i))
                 .build(k),
         );
+    }
+    let binary = s.lens_data.diff.files().get(i).is_some_and(|f| f.binary);
+    // A truncated diff holds part of the file: edit it once it is loaded whole.
+    if s.can_edit_lines() && !binary && s.truncated_at(i).is_none() {
+        r = r.child(if s.lens_data.diff.editing() == Some(i) {
+            Button::new("Done")
+                .variant(ButtonVariant::Contrast)
+                .control_size(ControlSize::Small)
+                .help("Stop editing: what is left is saved, and the diff is read again (Escape)")
+                .on_press(|s: &mut Hooked| s.close_in_place())
+                .build(k)
+                .key(format!("in-place-done-{i}"))
+        } else {
+            Button::new("Edit")
+                .icon(&icons::PENCIL)
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .help("Edit this file right in its diff: click a line and type, it saves as you go")
+                .on_press(move |s: &mut Hooked| s.start_in_place(i))
+                .build(k)
+                .key(format!("in-place-edit-{i}"))
+        });
     }
     if let Some(path) = s.truncated_at(i) {
         let loading = s.lens_data.full.contains_key(&path);
@@ -1055,7 +1207,6 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
         ReviewSource::Branch,
     ]
     .into_iter()
-    .filter(|&x| x != ReviewSource::Worktree || d.session.worktree_of.is_some())
     .collect();
     let labels: Vec<String> = sources
         .iter()
@@ -1164,6 +1315,30 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
                 .key("review-branch-toggle"),
         );
     }
+    if ld.review_source == ReviewSource::Worktree {
+        let label = match s.review_worktree() {
+            Some(root) => base_name(
+                root.as_deref()
+                    .or(d.session.project.as_deref())
+                    .unwrap_or_default(),
+            ),
+            None => "Attach a worktree…".to_string(),
+        };
+        top = top.child(
+            Button::new(label)
+                .icon(&icons::GIT_BRANCH)
+                .variant(if ld.worktree_open {
+                    ButtonVariant::Outline
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+                .control_size(ControlSize::Regular)
+                .help("Pick the worktree under review, or attach another one to this session")
+                .on_press(|s: &mut Hooked| s.toggle_worktree_picker())
+                .build(k)
+                .key("review-worktree-toggle"),
+        );
+    }
     if ld.review_source == ReviewSource::Worktree
         && let Some(wt) = ld.worktree.as_ref().filter(|w| w.merge_base.is_some())
     {
@@ -1228,7 +1403,8 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
                 .key("review-turns-toggle"),
         );
     }
-    if !ld.diff.files().is_empty() {
+    // A filter only narrows what is on screen: with every file hidden, the review still has a diff.
+    if !ld.diff.files().is_empty() || !ld.hidden_files.is_empty() {
         top = top.child(
             Button::new(if ld.asking {
                 "Asking…"
@@ -1283,6 +1459,30 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
             .on_press(|s: &mut Hooked| s.send_review())
             .build(k)
             .key("review-send"),
+        );
+    }
+    // In the bar rather than the files rail, which a narrow lens hides: a filter that hid every
+    // file must stay one click from undoing it.
+    for hit in &ld.filter_hits {
+        let on = s.review_hidden.contains(&hit.key);
+        let key = hit.key.clone();
+        top = top.child(
+            Button::new(format!("{} · {}", hit.label, hit.files))
+                .icon(&icons::EYE_OFF)
+                .variant(if on {
+                    ButtonVariant::Outline
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+                .control_size(ControlSize::Regular)
+                .help(if hit.title.is_empty() {
+                    hit.label.clone()
+                } else {
+                    hit.title.clone()
+                })
+                .on_press(move |s: &mut Hooked| s.toggle_review_filter(&key))
+                .build(k)
+                .key(format!("review-filter-{}", hit.key)),
         );
     }
     top = top.child(
@@ -1375,6 +1575,7 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
                     let k = k.clone();
                     move |s: &Hooked, i| file_actions(s, &k, i)
                 })
+                .on_edit(|s: &mut Hooked, file, ev, tx| s.on_diff_edit(file, ev, tx))
                 .build(s, k),
             );
         // A narrow lens keeps its room for the diff: the rail shrinks, and gives way entirely
@@ -1432,6 +1633,9 @@ pub fn review(s: &Hooked, d: &Detail, k: &Kit) -> El {
     }
     if ld.branch_open && ld.review_source == ReviewSource::Branch {
         out = out.child(branch_panel(s, k));
+    }
+    if ld.worktree_open && ld.review_source == ReviewSource::Worktree {
+        out = out.child(worktree_panel(s, d, k));
     }
     if ld.review_source == ReviewSource::Branch
         && ld.branch_info.merged

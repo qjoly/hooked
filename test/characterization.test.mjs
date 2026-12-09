@@ -107,6 +107,21 @@ describe('parseTranscript', () => {
     expect(Object.keys(s.byDay).sort()).toEqual(['2026-06-10', '2026-06-11']);
     expect(s.subagentCost).toBeGreaterThan(0);
   });
+  it('the last /rename title wins over ai-title', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-custom-title-'));
+    try {
+      const fp = path.join(dir, 'sess-alpha.jsonl');
+      const rename = (customTitle) => JSON.stringify({ type: 'custom-title', customTitle, sessionId: 'sess-alpha' });
+      fs.writeFileSync(fp, fs.readFileSync(FILES.alpha, 'utf8') + [
+        rename('First name'),
+        rename('INC-7536 eu1-worker-9 not ready'),
+        JSON.stringify({ type: 'ai-title', aiTitle: 'Later ai title', sessionId: 'sess-alpha' }),
+      ].join('\n') + '\n');
+      expect(lib.parseTranscript(fp, 'sess-alpha').title).toBe('INC-7536 eu1-worker-9 not ready');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('buildConversation', () => {
@@ -202,10 +217,10 @@ describe('buildFileChanges', () => {
   // avec la référence figée — le reste de la forme doit rester identique.
   const stripNew = (ch) => ch.map(({ original, rawOps, truncated, ...rest }) => rest);
   it('identique (alpha), hors champs original/rawOps ajoutés par le redesign', () => {
-    expect(stripNew(lib.buildFileChanges(FILES.alpha))).toEqual(legacy.buildFileChanges(FILES.alpha));
+    expect(stripNew(lib.buildFileChanges({ file: FILES.alpha }))).toEqual(legacy.buildFileChanges(FILES.alpha));
   });
   it('expose original (S0, null si le fichier disque est absent) + rawOps horodatées', () => {
-    const ch = lib.buildFileChanges(FILES.alpha);
+    const ch = lib.buildFileChanges({ file: FILES.alpha });
     const byName = Object.fromEntries(ch.map((c) => [c.name, c]));
     const u = byName['util.js'];
     // `original` existe toujours (peut être null : les fixtures ne sont pas sur disque, donc la
@@ -215,7 +230,7 @@ describe('buildFileChanges', () => {
     expect(u.rawOps.every((o) => 'ts' in o)).toBe(true);
   });
   it('détecte Write/Edit/MultiEdit/NotebookEdit', () => {
-    const ch = lib.buildFileChanges(FILES.alpha);
+    const ch = lib.buildFileChanges({ file: FILES.alpha });
     const byName = Object.fromEntries(ch.map((c) => [c.name, c]));
     expect(byName['app.js'].ops.some((o) => o.kind === 'write')).toBe(true);
     expect(byName['app.js'].ops.some((o) => o.kind === 'edit')).toBe(true);

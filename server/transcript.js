@@ -70,6 +70,7 @@ function newAcc(sessionId, fp) {
     prRaw: [],           // matches d'URL de PR dans l'ordre du fichier (dédup/reverse au finalize)
     issueRaw: [],        // idem pour les issues
     aiTitle: null,       // dernier ai-title vu (prioritaire sur le fallback firstPrompt)
+    customTitle: null,   // last `custom-title`, written by /rename
   };
 }
 
@@ -100,6 +101,7 @@ function foldLine(acc, line) {
     if (!s.lastTs || j.timestamp > s.lastTs) s.lastTs = j.timestamp;
   }
   if (j.type === 'ai-title' && j.aiTitle) acc.aiTitle = j.aiTitle;
+  if (j.type === 'custom-title' && j.customTitle) acc.customTitle = j.customTitle;
 
   if (j.type === 'user' && j.message) {
     const c = j.message.content;
@@ -196,7 +198,7 @@ function finalize(acc) {
   s.model = Object.keys(acc.modelCount).sort((a, b) => acc.modelCount[b] - acc.modelCount[a])[0] || null;
   // Le titre de Claude Code (`ai-title`) est déjà une phrase complète : jamais tronqué. Le repli sur
   // le premier prompt, lui, est une COUPE → ellipse pour que ça ne s'arrête pas en plein mot.
-  s.title = acc.aiTitle != null ? acc.aiTitle : (truncTitle(s.firstPrompt, 80) || '(sans titre)');
+  s.title = acc.customTitle ?? acc.aiTitle ?? (truncTitle(s.firstPrompt, 80) || '(sans titre)');
   // dernière question AskUserQuestion ni répondue (tool_result) ni résolue (prompt postérieur) =
   // question en attente. Sans `resolved`, une question à laquelle on répond en TAPANT resterait
   // « en attente » à vie (l'outil abandonné n'émet aucun tool_result).

@@ -22,8 +22,8 @@ const SERVER_INFO = { name: 'hooked', version: '2.0.0' };
 
 // The CLI adds these to the system prompt of every session that loads this server, so every session
 // hooked drives (hookedMcpServer in server/agent.js), whatever the user's `systemPromptAppend`, which
-// goes through `systemPrompt.append` and only when it is set. The language must match
-// CodeBlock.svelte's `runnable`.
+// goes through `systemPrompt.append` and only when it is set. The language must be the one the
+// apps give a Run button to.
 const INSTRUCTIONS =
   'This session is shown in hooked, a web dashboard. There, a fenced code block labelled `bash` gets a ' +
   "Run button: one click runs the whole block in the session's working directory and sends you its " +
@@ -71,6 +71,8 @@ async function groupOp(body) {
 // Modèles & efforts ne sont plus énumérés ici (liste figée = obsolète) : `type: string` libre,
 // le serveur hooked valide contre les valeurs dérivées du binaire claude (cf. server/capabilities.js)
 // et renvoie une erreur si la valeur est inconnue. MODES reste une liste (concept propre à hooked).
+// Author of the agent's review replies: AGENT_AUTHOR of src/lib/reviewPrompt.js (an ES module).
+const AGENT_AUTHOR = 'claude';
 const MODES = ['default', 'auto', 'plan'];
 
 const TOOLS = [
@@ -270,7 +272,7 @@ const TOOLS = [
       required: ['id', 'thread_id', 'text'],
       additionalProperties: false,
     },
-    run: (a) => httpRequest('POST', '/api/review', { id: a.id, action: 'reply', threadId: a.thread_id, text: a.text, author: 'claude' }),
+    run: (a) => httpRequest('POST', '/api/review', { id: a.id, action: 'reply', threadId: a.thread_id, text: a.text, author: AGENT_AUTHOR }),
   },
   {
     name: 'add_review_comment',

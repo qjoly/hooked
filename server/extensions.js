@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { HOOKED_DIR } from './config.js';
+import { CAPABILITY_KEYS } from './providerConfig.js';
 import { readSettings, registerExtensionSettings, unregisterExtensionSettings, onSettingsWritten, ownSettings, writeOwnSettings } from './settings.js';
 import { settingsSchemaError, formEntries, checkSetting } from './settingsSchema.js';
 import { checkoutDir } from './checkout.js';
@@ -30,7 +31,6 @@ import { onSessionArchived } from './sessionMeta.js';
 import { EXTENSION_API, buildContext } from './ext/context.js';
 import { subscribeExtension, unsubscribeExtension, emitExtensionEvent } from './extensionEvents.js';
 import { registerAgentExtension, unregisterAgentExtension } from './agentExtensions.js';
-import { SHARED_RUNTIME, compileExtensionPage, extensionPageFile } from './extensionPages.js';
 import { EXTENSION_ID, extensionOn } from '../src/lib/extensions.js';
 import { NAV_KEYS } from '../src/lib/nav.js';
 
@@ -38,7 +38,7 @@ import { NAV_KEYS } from '../src/lib/nav.js';
 const nativeImport = (url) => import(/* @vite-ignore */ url);
 
 const CACHE_DIR = path.join(HOOKED_DIR, 'extension-cache');
-const RESERVED_PAGES = new Set([...NAV_KEYS, 'deck', 'settings', 'session', 'sessions', 'api', '_ext', 'board', 'render', 'new']);
+const RESERVED_PAGES = new Set([...NAV_KEYS, 'deck', 'settings', 'session', 'sessions', 'api', 'board', 'render', 'new']);
 const MENU_WHEN = ['any', 'driven', 'live'];
 // The session lenses of the core: an extension lens takes neither their key nor their key binding.
 const CORE_LENSES = { chat: '1', review: '3', mcp: '4' };
@@ -102,6 +102,10 @@ function folderHash(dir) {
 
 // ── Validation ────────────────────────────────────────────────────────────────────────────────
 
+// What JavaScript's regexes have and the apps' engine (Rust's regex-lite) has not: lookaround and
+// backreferences. An unescaped `(?=`, `(?!`, `(?<=`, `(?<!`, `\1`…`\9` or `\k<`.
+const JS_ONLY_REGEX = /(?:^|[^\\])(?:\\\\)*(?:\(\?<?[=!]|\\[1-9]|\\k<)/;
+
 function manifestError(m, folder) {
   if (!m || typeof m !== 'object') return 'extension.json is not an object';
   if (m.id !== folder) return `id "${m.id}" differs from its folder "${folder}"`;
@@ -110,6 +114,7 @@ function manifestError(m, folder) {
   if (m.api !== EXTENSION_API) return `api ${m.api}, hooked offers ${EXTENSION_API}`;
   if (m.legacy) return 'legacy extensions are no longer supported: follow the contract (docs/extensions.md)';
   if (m.claudeAccount != null && typeof m.claudeAccount !== 'boolean') return 'claudeAccount must be true or false';
+  if (m.requiresCapability != null && !CAPABILITY_KEYS.includes(m.requiresCapability)) return 'requiresCapability must name a provider capability';
   if (m.toolsWhen != null && !(typeof m.toolsWhen === 'string' && /^[A-Za-z]\w*(\.\w+)*$/.test(m.toolsWhen))) return 'toolsWhen must name a setting (a.b.c)';
   if (m.page != null) {
     if (typeof m.page.key !== 'string' || !EXTENSION_ID.test(m.page.key)) return 'page.key missing or invalid';
@@ -123,6 +128,7 @@ function manifestError(m, folder) {
     if (!sec || typeof sec.title !== 'string' || !sec.title) return 'settingsSection needs a title';
     if (sec.order != null && typeof sec.order !== 'number') return 'settingsSection.order must be a number';
     if (sec.claudeAccount != null && typeof sec.claudeAccount !== 'boolean') return 'settingsSection.claudeAccount must be true or false';
+    if (sec.requiresCapability != null && !CAPABILITY_KEYS.includes(sec.requiresCapability)) return 'settingsSection.requiresCapability must name a provider capability';
   }
   if (c.window != null && (typeof c.window !== 'object' || Array.isArray(c.window))) return 'window must be an object';
   if (c.lens != null) {
@@ -140,6 +146,13 @@ function manifestError(m, folder) {
     if (!b || typeof b.lang !== 'string' || typeof b.label !== 'string') return 'a codeBlock entry needs lang and label';
     try { new RegExp(b.lang); if (b.needsMeta != null) new RegExp(b.needsMeta); } catch (_) { return `codeBlock ${b.label}: not a regular expression`; }
     if (!c.window) return 'codeBlock opens the window: contributes.window is missing';
+  }
+  for (const f of c.reviewFilter || []) {
+    if (!f || !EXTENSION_ID.test(String(f.id || '')) || typeof f.label !== 'string') return 'a reviewFilter entry needs an id and a label';
+    const patterns = [].concat(f.match);
+    if (!patterns.length || !patterns.every((p) => typeof p === 'string')) return `reviewFilter ${f.id}: match must be a regular expression or a list of them`;
+    try { patterns.forEach((p) => new RegExp(p)); } catch (_) { return `reviewFilter ${f.id}: not a regular expression`; }
+    if (patterns.some((p) => JS_ONLY_REGEX.test(p))) return `reviewFilter ${f.id}: no lookaround and no backreference (the apps match with Rust's regex syntax)`;
   }
   if (c.tags != null && !(Array.isArray(c.tags) && c.tags.every((t) => typeof t === 'string' && /^[a-z0-9][a-z0-9-]{0,23}$/.test(t)))) return 'tags must be a list of tag names';
   for (const a of c.sessionMenu || []) {
@@ -190,20 +203,17 @@ function importSpecs(src) {
   return out;
 }
 
-// Server code may only name node:* built-ins, the page only the shared runtime; nothing may leave
-// the folder. The page compiler enforces the page rule again on what it actually bundles.
+// Code may only name node:* built-ins, and nothing may leave the folder. ui/ held a web UI that
+// hooked no longer loads: skipped, so an extension that still ships one keeps loading.
 function importError(dir) {
   for (const rel of walkFiles(dir)) {
-    if (!/\.(m?js|cjs|svelte)$/.test(rel)) continue;
-    const isPage = rel.startsWith('ui/');
-    let src = fs.readFileSync(path.join(dir, rel), 'utf8');
-    // In a component, only its scripts import; the markup is text.
-    if (rel.endsWith('.svelte')) src = [...src.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
+    if (rel.startsWith('ui/') || !/\.(m?js|cjs)$/.test(rel)) continue;
+    const src = fs.readFileSync(path.join(dir, rel), 'utf8');
     for (const spec of importSpecs(src)) {
       if (spec.startsWith('.')) {
         const target = path.resolve(path.dirname(path.join(dir, rel)), spec);
         if (!target.startsWith(dir + path.sep)) return `${rel}: import leaves the extension folder (${spec})`;
-      } else if (isPage ? !SHARED_RUNTIME.includes(spec) : !spec.startsWith('node:')) {
+      } else if (!spec.startsWith('node:')) {
         return `${rel}: import not allowed (${spec})`;
       }
     }
@@ -325,7 +335,6 @@ async function loadExtension(scan) {
     running: false,
     errors: [],
     tools: has('tools.cjs') ? loadToolDefs(path.join(srcDir, 'tools.cjs'), STUB_HELPERS).map((t) => t.name) : [],
-    page: null,
   };
   entry.ctx = buildContext({
     id: scan.id, service: REG.service, reservedTags,
@@ -333,22 +342,6 @@ async function loadExtension(scan) {
   });
   const apiFactory = await importFrom('api.js');
   if (apiFactory) entry.routes = apiFactory(entry.ctx) || {};
-  const section = !!scan.manifest.contributes?.settingsSection;
-  const window = !!scan.manifest.contributes?.window;
-  const lens = !!scan.manifest.contributes?.lens;
-  if (section && !has('ui/Settings.svelte')) throw new Error('settingsSection needs ui/Settings.svelte');
-  if (lens && !has('ui/Lens.svelte')) throw new Error('lens needs ui/Lens.svelte');
-  if (window && !has('ui/Window.svelte')) throw new Error('window needs ui/Window.svelte');
-  // A UI that does not compile costs the UI only: tools, routes and loops stay on, and the error
-  // is shown where the page would be.
-  if (scan.manifest.page || section || window || lens) {
-    try {
-      entry.page = await compileExtensionPage({ id: scan.id, hash: scan.hash, srcDir, page: !!scan.manifest.page, settings: section, window, lens });
-    } catch (e) {
-      entry.uiError = String(e?.message || e).slice(0, 2000);
-      console.error(`[hooked] extension ${scan.id}: UI not compiled: ${entry.uiError}`);
-    }
-  }
   return entry;
 }
 
@@ -433,7 +426,7 @@ async function reloadNow(id) {
     try { next = await loadExtension(scan); } catch (e) { scan.error = 'load: ' + (e?.message || e); }
     if (next) { scan.error = toolClash(next); if (scan.error) next = null; }
   }
-  // The new version is fully loaded (page compiled) before the old one stops: the gap is a few ms.
+  // The new version is fully loaded before the old one stops: the gap is a few ms.
   if (old) deactivate(old);
   REG.loaded.delete(id);
   // Not loaded: its keys are nobody's, so they leave the settings and stay on disk as they are.
@@ -445,7 +438,7 @@ async function reloadNow(id) {
   if (next) {
     REG.loaded.set(id, next);
     if (enabled(next) && available(next)) activate(next);
-    console.log(`[hooked] extension ${id}: loaded ${next.hash} (${next.source})${next.page ? `, UI ${next.page.cached ? 'cached' : `compiled in ${next.page.ms} ms`}` : ''}`);
+    console.log(`[hooked] extension ${id}: loaded ${next.hash} (${next.source})`);
   } else if (old && !scan) {
     console.log(`[hooked] extension ${id}: unloaded`);
   }
@@ -479,18 +472,17 @@ function bootExtensions({ service = false, watch = false } = {}) {
   return REG.ready;
 }
 
-// Each version of an extension leaves its copy and its compiled UI in extension-cache/<id>/. Once
-// a week old, what the loaded version does not use goes. The age matters: another hooked on the
-// same data dir (`npm run live` of another checkout) may run, and serve, another version.
+// Each version of an extension leaves its copy in extension-cache/<id>/. Once a week old, what the
+// loaded version does not use goes. The age matters: another hooked on the same data dir
+// (`npm run live` of another checkout) may run another version.
 const CACHE_MAX_AGE_MS = 7 * 24 * 3600_000;
 function pruneCache(now = Date.now()) {
   for (const entry of REG.loaded.values()) {
     const dir = path.join(CACHE_DIR, entry.id);
-    const keep = new Set([entry.hash, entry.page?.key].filter(Boolean));
     let names = [];
     try { names = fs.readdirSync(dir); } catch (_) { continue; }
     for (const name of names) {
-      if (keep.has(name)) continue;
+      if (name === entry.hash) continue;
       const p = path.join(dir, name);
       try {
         if (now - fs.statSync(p).mtimeMs > CACHE_MAX_AGE_MS) fs.rmSync(p, { recursive: true, force: true });
@@ -499,8 +491,8 @@ function pruneCache(now = Date.now()) {
   }
 }
 
-// A cold boot compiles every UI (tens of seconds): a session launched meanwhile would miss the
-// tools of the extensions not loaded yet, for its whole life.
+// A session launched during the boot would miss the tools of the extensions not loaded yet, for
+// its whole life.
 function extensionsBooting() {
   return !!REG.booting;
 }
@@ -548,21 +540,23 @@ function isActive(entry, settings) {
   return entry.running && enabled(entry, settings) && !entry.errors.length;
 }
 
+// The capability an enabled provider must have for the page or section to show. `claudeAccount: true`
+// is the older spelling of 'account'.
+const requiredCapability = (o) => (o && (o.requiresCapability || (o.claudeAccount === true ? 'account' : null))) || null;
+
 function describe(entry, settings) {
   const m = entry.manifest;
+  const section = m.contributes?.settingsSection;
   return {
     id: entry.id, label: m.label, version: m.version || '', description: m.description || '', icon: m.icon || 'package',
     page: m.page || null,
-    claudeAccount: m.claudeAccount === true,
-    pageModule: entry.page?.url || null,
-    settingsSection: m.contributes?.settingsSection || null,
-    settingsModule: entry.page?.settingsUrl || null,
+    requiresCapability: requiredCapability(m),
+    settingsSection: section ? { ...section, requiresCapability: requiredCapability(section) } : null,
     window: m.contributes?.window || null,
-    windowModule: entry.page?.windowUrl || null,
     lens: m.contributes?.lens || null,
-    lensModule: entry.page?.lensUrl || null,
     toolChip: m.contributes?.toolChip || [],
     codeBlock: m.contributes?.codeBlock || [],
+    reviewFilter: m.contributes?.reviewFilter || [],
     desktop: m.desktop || null,
     settings: formEntries(entry.settingsSpec),
     sessionMenu: m.contributes?.sessionMenu || [],
@@ -570,7 +564,6 @@ function describe(entry, settings) {
     enabled: enabled(entry, settings), available: available(entry), active: isActive(entry, settings),
     tools: entry.tools,
     errors: entry.errors,
-    uiError: entry.uiError || null,
   };
 }
 
@@ -754,5 +747,4 @@ export {
   bootExtensions, extensionsBooting, extensionsReady, extensionsAfterResume, reloadExtension, applyExtensionSettings, listExtensions, extensionEnabled,
   enabledExtensionIds, extensionAvailability, extensionToolFiles, sessionToolFiles, sessionInstructions, reservedTags, suggestSessionTags, extensionLabel, dispatchExtensionRoute, callExtensionRoute, extensionOffResponse,
   getExtensionSettings, saveExtensionSettings, extensionToolsOn, setExtensionsNotifier, emitExtensionEvent,
-  extensionPageFile,
 };

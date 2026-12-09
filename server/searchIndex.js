@@ -5,7 +5,7 @@
  *
  * - Stockage : `~/.claude/hooked/search.db` (override : HOOKED_SEARCH_DB).
  * - Aucune dépendance externe : `node:sqlite` (stable depuis Node 24).
- * - Outils ignorés : on n'indexe que la `text` retournée par buildConversation()
+ * - Outils ignorés : on n'indexe que la `text` de la conversation de l'engine
  *   (= prompts user + prose assistant), sans tool_use / tool_result.
  * - Schéma external-content FTS5 : table `messages` + virtual `messages_fts`
  *   synchronisée par triggers → un seul write par message, un seul scan par token.
@@ -16,9 +16,8 @@ import { createRequire } from 'node:module';
 // `node:sqlite` est un module natif Node 24+. On le charge via createRequire pour que
 // le résolveur de Vite ne tente pas de le transformer (sinon : "Failed to load url sqlite").
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
-import { HOOKED_DIR, PROJECTS_DIR, PI_SESSIONS_DIR } from './config.js';
+import { HOOKED_DIR } from './config.js';
 import { scanAllSessions } from './sessions.js';
-import { buildConversation } from './conversation.js';
 import { engineForSession } from './providers.js';
 import { readdirSafe, statSafe } from './util.js';
 
@@ -76,9 +75,9 @@ function open() {
 // pour ce fichier avant insertion. Renvoie le nombre de messages insérés.
 function indexFile(d, sum, mtimeMs) {
   const key = sum.file;
-  // Non-Claude sessions are read through their engine (pi session file, provider journal…).
-  const eng = sum.engine && sum.engine !== 'claude' ? engineForSession(sum) : null;
-  const msgs = eng ? (eng.conversation ? eng.conversation(sum) : []) : buildConversation(sum.file, false);
+  // Read through the session's engine (Claude transcript, pi session file, provider journal…).
+  const eng = engineForSession(sum);
+  const msgs = eng && eng.conversation ? eng.conversation(sum) : [];
   const del = d.prepare('DELETE FROM messages WHERE file = ?');
   del.run(key);
   const ins = d.prepare(
@@ -100,15 +99,12 @@ function indexFile(d, sum, mtimeMs) {
   return n;
 }
 
-// mtime d'un fichier de session pi (le .jsonl lui-même).
-function piFileMtime(file) {
-  const st = statSafe(file);
-  return st ? Math.floor(st.mtimeMs) : 0;
-}
-
-// Rafraîchit l'index : pour chaque transcript (claude) / fichier de session (pi), ré-indexe
+// Rafraîchit l'index : pour chaque fichier de session (transcript, fichier pi, journal), ré-indexe
 // si mtime change. Supprime aussi les sessions disparues du FS. Renvoie un compte des opérations.
-function refresh(projectsDir = PROJECTS_DIR, piSessionsDir = PI_SESSIONS_DIR) {
+// With no directory given, the scan goes through the providers, as the session list does: it skips
+// pi-claude-bridge's shadow transcripts (a hit there opens a session /api/session answers 404 for)
+// and covers every provider's store. Explicit directories are for tests.
+function refresh(projectsDir, piSessionsDir) {
   const d = open();
   const sums = scanAllSessions(projectsDir, piSessionsDir);
   const seen = new Set();
@@ -119,9 +115,8 @@ function refresh(projectsDir = PROJECTS_DIR, piSessionsDir = PI_SESSIONS_DIR) {
     for (const sum of sums) {
       const key = sum.file;
       seen.add(key);
-      let mt;
-      if (sum.engine && sum.engine !== 'claude') mt = piFileMtime(sum.file);
-      else { let st; try { st = fs.statSync(sum.file); } catch (_) { continue; } mt = Math.floor(st.mtimeMs); }
+      const st = statSafe(sum.file);
+      const mt = st ? Math.floor(st.mtimeMs) : 0;
       if (!mt) continue;
       const row = get.get(key);
       if (row && row.mtime === mt) { skipped++; continue; }
@@ -156,7 +151,7 @@ function quotePhrase(s) {
 // chacun cité en phrase. Filtre optionnel sur project. Renvoie au plus `limit` résultats
 // classés par bm25(), avec un snippet HTML <mark>...</mark> autour du match.
 function search(q, opts = {}) {
-  const { project = null, limit = 50, projectsDir = PROJECTS_DIR, piSessionsDir = PI_SESSIONS_DIR } = opts;
+  const { project = null, limit = 50, projectsDir, piSessionsDir } = opts;
   const query = String(q || '').trim();
   if (!query) return [];
   refresh(projectsDir, piSessionsDir);

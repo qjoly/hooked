@@ -1,0 +1,80 @@
+name: build-desktop
+
+# The desktop app (desktop/, Rune) for macOS, Windows and Linux. Called by ci.yml (a pull request
+# touching desktop/) and prerelease.yml. Toolchain versions come from the repo's mise.toml files, so
+# CI builds with what a developer's `mise run desktop` does.
+on:
+  workflow_call:
+    inputs:
+      macos-runner:
+        description: "`runs-on` label of the macOS build. A label of a self-hosted runner (docs/self-hosted-runner.md) in place of the default makes it run on a maintainer's Mac. The other targets stay on GitHub's runners."
+        type: string
+        default: macos-latest
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: desktop (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            runner: ${{ inputs.macos-runner }}
+          # Cross-compiled with Zig standing in for MinGW, the way `mise run desktop-windows` does it,
+          # which is also the build the Windows test pass was done on.
+          - name: windows-x64
+            runner: ubuntu-24.04
+          # Not a documented target yet: a failure here does not stop the others from publishing.
+          - name: linux-x64
+            runner: ubuntu-24.04
+            experimental: true
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental == true }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/desktop-setup
+        with:
+          key: ${{ matrix.name }}
+          native: ${{ matrix.name != 'windows-x64' }}
+
+      - name: Build (macOS)
+        if: matrix.name == 'macos-arm64'
+        working-directory: desktop
+        run: |
+          cargo build --release --locked
+          APP=target/hooked.app
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/release/hooked-rune "$APP/Contents/MacOS/"
+          cp Info.plist "$APP/Contents/"
+          cp icons/icon.icns "$APP/Contents/Resources/"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(git rev-list --count HEAD)" "$APP/Contents/Info.plist"
+          # Ad hoc, as in scripts/install-app: the signature has to carry the bundle id, or macOS
+          # ignores the Local Network permission granted to it.
+          codesign --force --sign - "$APP"
+          ditto -c -k --keepParent "$APP" ../hooked-desktop-macos-arm64.zip
+
+      - name: Build (Windows)
+        if: matrix.name == 'windows-x64'
+        run: |
+          mise run desktop-windows
+          cp desktop/target/x86_64-pc-windows-gnu/release/hooked-rune.exe hooked-desktop-windows-x64.exe
+
+      - name: Build (Linux)
+        if: matrix.name == 'linux-x64'
+        working-directory: desktop
+        run: |
+          cargo build --release --locked
+          tar -C target/release -czf ../hooked-desktop-linux-x64.tar.gz hooked-rune
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.name }}
+          path: hooked-desktop-*
+          if-no-files-found: error
+          # A rerun of every job uploads the same name again.
+          overwrite: true

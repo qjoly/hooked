@@ -32,6 +32,8 @@ struct SettingsView: View {
                 Button("Manage servers…") { showServers = true }
             }
             .listRowBackground(Theme.card)
+            UpdatesSection()
+                .listRowBackground(Theme.card)
             if let error {
                 Section { Text(error).font(.footnote).foregroundStyle(StateStyle.of(.attention).ink) }.listRowBackground(Theme.card)
             }

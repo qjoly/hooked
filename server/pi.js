@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PI_SESSIONS_DIR } from './config.js';
 import { blankSummary } from './transcript.js';
-import { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolResultText, toolTodos } from './util.js';
+import { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, toolDetail, toolInputText, toolDiffOps, toolResultText, toolTodos, toolSideQuest, toolShowWork, showToolPaths } from './util.js';
 import { costForUsage } from './pricing.js';
 import { anyCachedModel } from './piCatalog.js';
 import { formatLocalCommand } from './localCommand.js';
@@ -21,24 +21,17 @@ import { formatLocalCommand } from './localCommand.js';
 const PR_URL_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 const ISSUE_URL_RE = /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/issues|[\w.-]+\/[\w./-]+?\/-\/(?:issues|work_items))\/\d+/g;
 
+// `provider/id` of a model pi records as a bare id plus its provider.
+const qualified = (model, modelProvider) => (modelProvider && model && !String(model).includes('/') ? `${modelProvider}/${model}` : model || '');
+
 // Context windows: pi's catalog when it was listed in this process (server/piCatalog.js, any
-// provider), else rough fallbacks by model family for the CTX gauge.
-const CTX_WINDOW = [
-  [/large/, 1_000_000],
-  [/glm/, 1_000_000],
-  [/devstral/, 262_144],
-  [/medium/, 262_144],
-  [/small|ministral|magistral/, 131_072],
-  [/codestral|pixtral/, 256_000],
-];
+// provider), else a common size until it is.
 const DEFAULT_CTX_WINDOW = 262_144;
 function contextWindowFor(model, modelProvider = null) {
-  const ref = modelProvider && model && !String(model).includes('/') ? `${modelProvider}/${model}` : model;
-  const hit = anyCachedModel(ref);
-  if (hit && hit.contextWindow) return hit.contextWindow;
-  for (const [re, w] of CTX_WINDOW) if (re.test(String(model || ''))) return w;
-  return DEFAULT_CTX_WINDOW;
+  const hit = anyCachedModel(qualified(model, modelProvider));
+  return (hit && hit.contextWindow) || DEFAULT_CTX_WINDOW;
 }
+
 
 // pi's own cost of a message ({ cost: { input, output, cacheRead, cacheWrite, total } }) in the
 // costForUsage shape, or null when pi did not price it.
@@ -180,8 +173,8 @@ function finalizePi(read) {
         if (u && (u.totalTokens || u.input || u.output)) {
           const ua = piUsageToAnthropic(u);
           // pi prices every message from its own catalog (the provider's real rates): prefer that
-          // over hooked's family table, which only knows Anthropic and a Mistral average.
-          const k = piCost(u) || costForUsage(ua, (m.provider || modelProvider) === 'mistral' ? 'mistral' : (m.model || model || ''));
+          // over hooked's table, which only knows Claude's families (the rest stays unpriced).
+          const k = piCost(u) || costForUsage(ua, qualified(m.model || model, m.provider || modelProvider), { guess: false });
           s.usage.input += k.inp; s.usage.output += k.out; s.usage.cacheCreate += k.cc; s.usage.cacheRead += k.cr;
           s.cost += k.total;
           s.costBreak.input += k.cIn; s.costBreak.output += k.cOut; s.costBreak.cacheCreate += k.cCc; s.costBreak.cacheRead += k.cCr;
@@ -200,7 +193,7 @@ function finalizePi(read) {
         const sub = String(m.details.model || '');
         const k = Number(u.cost) > 0
           ? { inp: u.input || 0, out: u.output || 0, cc: u.cacheWrite || 0, cr: u.cacheRead || 0, cIn: 0, cOut: 0, cCc: 0, cCr: 0, total: Number(u.cost) }
-          : costForUsage(piUsageToAnthropic(u), sub.startsWith('mistral/') ? 'mistral' : sub.slice(sub.indexOf('/') + 1));
+          : costForUsage(piUsageToAnthropic(u), sub, { guess: false });
         s.subagents += m.toolName === 'Workflow' ? (Number(m.details.agentCount) || 0) : 1;
         s.subagentCost += k.total;
         s.cost += k.total;
@@ -353,6 +346,8 @@ function buildPiConversation(file) {
             type: 'tool', tool, diff: tool.diff,
             ask: b.name === 'AskUserQuestion' && Array.isArray(b.arguments?.questions) ? b.arguments.questions : null,
             todos: toolTodos(b.name, b.arguments),
+            show: toolShowWork(b.name, b.arguments, read.header.cwd || null),
+            quest: toolSideQuest(b.name, b.arguments, null),
           };
           parts.push(part);
           if (b.id) { toolByCallId.set(b.id, tool); partByCallId.set(b.id, part); }
@@ -390,6 +385,42 @@ function piSetArchived(file, archived) {
     piCache.delete(file);
     return true;
   } catch (_) { return false; }
+}
+
+// Trashed sessions of a sessions folder, as summaries with `trashedAt` (the file's mtime).
+function piListTrashed(sessionsDir = PI_SESSIONS_DIR) {
+  const out = [];
+  for (const sub of readdirSafe(sessionsDir)) {
+    const dir = path.join(sessionsDir, sub);
+    if (!statSafe(dir)?.isDirectory()) continue;
+    for (const f of readdirSafe(dir)) {
+      if (!f.endsWith('.jsonl.trashed')) continue;
+      const fp = path.join(dir, f);
+      const read = piRead(fp);
+      if (!read) continue;
+      let sum;
+      try { sum = finalizePi(read); } catch (_) { continue; }
+      const st = statSafe(fp);
+      out.push({ ...sum, trashedAt: st ? new Date(st.mtimeMs).toISOString() : null });
+    }
+  }
+  return out;
+}
+
+// Restores a trashed session of a sessions folder: { from, to }, or null when it is not there.
+function piRestore(sessionsDir, id) {
+  for (const sub of readdirSafe(sessionsDir)) {
+    const dir = path.join(sessionsDir, sub);
+    if (!statSafe(dir)?.isDirectory()) continue;
+    for (const f of readdirSafe(dir)) {
+      if (!f.endsWith('.jsonl.trashed')) continue;
+      const from = path.join(dir, f);
+      if (piRead(from)?.header?.id !== id) continue;
+      if (!piSetArchived(from, false)) throw new Error('could not restore pi session');
+      return { from, to: from.slice(0, -'.trashed'.length) };
+    }
+  }
+  return null;
 }
 
 // ── Accessoires détail (subagents/screenshots : pi n'en a pas nativement) ──────────────────────
@@ -553,6 +584,7 @@ function piToolPaths(file) {
       if (b && b.type === 'toolCall' && ['read', 'edit', 'write'].includes(b.name) && b.arguments?.path) {
         out.add(path.isAbsolute(b.arguments.path) ? b.arguments.path : path.resolve(read.header.cwd || '', b.arguments.path));
       }
+      if (b && b.type === 'toolCall') for (const p of showToolPaths(b.name, b.arguments, read.header.cwd || '')) out.add(p);
     }
   }
   return [...out];
@@ -628,6 +660,21 @@ function piToolDetail(file, toolCallId) {
   return null;
 }
 
+// One tool call in full: { name, input, result } (result as text), or null.
+function piToolCall(file, toolCallId) {
+  const read = piRead(file);
+  if (!read) return null;
+  let call = null;
+  let result = null;
+  for (const e of activeBranch(read.entries)) {
+    const m = e.type === 'message' ? e.message : null;
+    if (!m) continue;
+    if (!call && m.role === 'assistant' && Array.isArray(m.content)) call = m.content.find((x) => x && x.type === 'toolCall' && x.id === toolCallId) || null;
+    if (m.role === 'toolResult' && m.toolCallId === toolCallId) result = textOf(m.content);
+  }
+  return call ? { name: call.name, input: call.arguments || {}, result } : null;
+}
+
 function piToolOutput(file, toolCallId) {
   const d = piToolDetail(file, toolCallId);
   return d ? d.result : null;
@@ -645,5 +692,5 @@ export {
   scanPiSessions, getPiSession, buildPiConversation, piRead, piSetArchived,
   latestPiTodos, piSubagents, piBackgroundJobs, piSubSessions, piScreenshots, piToolPaths, scanPiOps,
   piContext, buildPiTrace, piToolDetail, piToolOutput, piShortTool, piUsageToAnthropic,
-  piMessageText, contextWindowFor, activeBranch, finalizePi, findPiFile,
+  piMessageText, contextWindowFor, activeBranch, finalizePi, findPiFile, piListTrashed, piRestore, piToolCall,
 };

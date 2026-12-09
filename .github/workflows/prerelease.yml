@@ -1,0 +1,154 @@
+name: prerelease
+
+# The continuous pre-release: every merge to main is tested, built for every platform and published
+# to the `edge` pre-release (the same download links, replaced each time). The server's container
+# image is image.yml's job and already follows main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One run at a time, the newest last: a run in progress is not cut off in the middle of a publish,
+# and of several waiting runs only the newest is kept.
+concurrency:
+  group: prerelease
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  # The macOS builds run on a maintainer's Mac when the repository variable HOOKED_MACOS_RUNNER holds
+  # the label of the self-hosted runners (docs/self-hosted-runner.md), on GitHub's otherwise. Only
+  # this workflow does it: it runs on `main` and by hand, never on a pull request's code.
+  desktop:
+    uses: ./.github/workflows/build-desktop.yml
+    with:
+      macos-runner: ${{ vars.HOOKED_MACOS_RUNNER || 'macos-latest' }}
+
+  android:
+    uses: ./.github/workflows/build-android.yml
+    secrets: inherit
+
+  ios:
+    uses: ./.github/workflows/build-ios.yml
+    with:
+      runner: ${{ vars.HOOKED_MACOS_RUNNER || 'macos-latest' }}
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [test, desktop, android, ios]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: edge
+    steps:
+      # The whole history: the manifest carries the commit count.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Manifest, index and checksums
+        working-directory: assets
+        run: |
+          ls -l
+          sha256sum hooked-* > SHA256SUMS
+          N=$(git rev-list --count HEAD)
+          BUILD_TAG="build-$N"
+          COMMIT=$(git rev-parse --short=7 HEAD)
+          BUILT_AT=$(git log -1 --format=%ct)
+          DATE=$(git log -1 --format=%cs)
+          # What a client reads to know whether it is behind: `build` is the commit count (the Android
+          # versionCode and the iOS build number), `builtAt` the commit time (what the desktop app
+          # compares), and one entry per platform that was built.
+          declare -A PLATFORM=(
+            [hooked-desktop-macos-arm64.zip]=macos-arm64
+            [hooked-desktop-windows-x64.exe]=windows-x64
+            [hooked-desktop-linux-x64.tar.gz]=linux-x64
+            [hooked-android.apk]=android
+            [hooked-ios-unsigned.ipa]=ios
+          )
+          # The same files, described with the URLs of the release they are read from.
+          describe() {
+            local base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$1" out='{}' name
+            for name in "${!PLATFORM[@]}"; do
+              [ -f "$name" ] || continue
+              out=$(jq -c --arg k "${PLATFORM[$name]}" --arg name "$name" --arg url "$base/$name" \
+                --arg sha "$(sha256sum "$name" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$name")" \
+                '. + {($k): {name: $name, url: $url, sha256: $sha, size: $size}}' <<< "$out")
+            done
+            echo "$out"
+          }
+          jq -n --arg commit "$COMMIT" --argjson build "$N" --argjson builtAt "$BUILT_AT" --arg date "$DATE" \
+                --arg tag "$BUILD_TAG" --argjson assets "$(describe "$TAG")" \
+                '{commit: $commit, build: $build, builtAt: $builtAt, date: $date, tag: $tag, assets: $assets}' \
+            > manifest.json
+          entry=$(jq -nc --arg commit "$COMMIT" --argjson build "$N" --argjson builtAt "$BUILT_AT" --arg date "$DATE" \
+                --arg tag "$BUILD_TAG" --argjson assets "$(describe "$BUILD_TAG")" \
+                '{tag: $tag, build: $build, commit: $commit, builtAt: $builtAt, date: $date, assets: $assets}')
+          # The index: this build first, then what the index `edge` serves now already lists, 20 in all.
+          # None yet (the first publish), or one that does not read: start again from this build.
+          if ! curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/index.json" -o previous.json \
+             || ! jq -e '.releases | type == "array"' previous.json > /dev/null; then
+            echo '{"releases":[]}' > previous.json
+          fi
+          jq --argjson e "$entry" \
+            '{releases: ([$e] + [.releases[] | select(.build != $e.build)] | sort_by(-.build) | .[0:20])}' \
+            previous.json > index.json
+          rm previous.json
+          cat manifest.json index.json
+          echo "BUILD_TAG=$BUILD_TAG" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$N" >> "$GITHUB_ENV"
+      # Before the index names it: the index must never point at a download that is not there yet.
+      # A rerun of the same build finds the release and fills it again.
+      - name: Keep this build
+        run: |
+          NOTES="Build $BUILD_NUMBER, from $(git rev-parse --short=7 HEAD): $(git log -1 --format=%s). Kept to go back to; \`edge\` always holds the latest build."
+          if gh release view "$BUILD_TAG" > /dev/null 2>&1; then
+            gh release upload "$BUILD_TAG" assets/hooked-* assets/SHA256SUMS --clobber
+          else
+            gh release create "$BUILD_TAG" --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "hooked build $BUILD_NUMBER" --notes "$NOTES" assets/hooked-* assets/SHA256SUMS
+          fi
+      - name: Move the tag
+        run: |
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+      - name: Publish
+        run: |
+          SUBJECT=$(git log -1 --format=%s)
+          NOTES=$(printf 'Continuous pre-release, replaced by every merge to `main`.\n\nBuilt from %s: %s\n\nAndroid and desktop builds update in place; the iOS IPA is unsigned and needs signing on install (see ios/README.md). Every build is also kept as its own `build-<N>` release.' "$(git rev-parse --short=7 HEAD)" "$SUBJECT")
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --prerelease --latest=false --title "hooked $TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" --prerelease --latest=false --target "$GITHUB_SHA" --title "hooked $TAG" --notes "$NOTES"
+          fi
+          # Replace in place: the links keep working while the assets are swapped, and an asset a
+          # platform no longer produces does not stay behind.
+          gh release upload "$TAG" assets/* --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r name; do
+            [ -e "assets/$name" ] || gh release delete-asset "$TAG" "$name" --yes
+          done
+      # Last, once the index no longer names them.
+      - name: Delete the builds past the last 20
+        run: |
+          keep=$(jq -r '.releases[].tag' assets/index.json)
+          gh release list --limit 200 --json tagName --jq '.[].tagName | select(test("^build-[0-9]+$"))' | while read -r t; do
+            grep -qx "$t" <<< "$keep" || gh release delete "$t" --cleanup-tag --yes
+          done

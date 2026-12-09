@@ -124,7 +124,7 @@ Each point says what hooked does for pi-claude-bridge, and what a new bridge nee
 | Context | The wrapped agent may load its own instruction files on top of pi's | The bridge excludes Claude Code's `CLAUDE.md` / `AGENTS.md`. `mise run pi-migrate` copies the global `CLAUDE.md`, skills and MCP servers into pi | Exclude the agent's own context, and bring what matters into pi (`~/.pi/agent/AGENTS.md`, `skills`, `mcp.json`) |
 | Quotas | The 5h / 7d gauges read the account's rate limits | The bridge rebuilds `anthropic-ratelimit-unified-{5h,7d}-{utilization,reset}` headers in `after_provider_response`. The pi package relays them to the gauges | Emit the same headers when the agent runs on the Claude account. Other limits have no gauge yet |
 | Claude account | The header gauges, the account page, Memory and the 5-hour window appear when something uses the Claude account | `capabilities: { "account": true }` on the provider | Set it only when the bridge uses the Claude subscription |
-| Cost | pi reports a cost of 0 for subscription models | hooked prices them with its own table (`server/pricing.js`) | Add the model family to `priceFor()`. An unknown model gets Opus prices |
+| Cost | pi reports a cost of 0 for subscription models | hooked prices Claude's families with its own table (`server/pricing.js`) | Nothing for a Claude model. Any other model the agent does not price stays unpriced ($0) |
 | Subagents | `Agent` and `Workflow` start a child pi with the parent's `-e` extensions | The child reaches `claude-bridge/*` too, and its pi session lives in a temporary folder, so the bridge records its shadow | Nothing more if the bridge keys its state on pi's session id |
 | Resume | A hooked restart relaunches pi with `--session` | The bridge maps pi's session to its Claude Code session and resumes it | Persist the mapping from pi's session id to the agent's session |
 
@@ -144,7 +144,7 @@ only:
 ```
 
 hooked journals the sessions, hands its MCP server to the agent, and turns its permission requests
-into cards. The model and mode pickers fill in after the first live session. See
+into cards. An agent that advertises `authMethods` signs in from Accounts. The model and mode pickers fill in after the first live session. See
 [providers.md → ACP agents](providers.md#acp-agents) for the commands of known agents and the parts
 of the protocol hooked uses.
 
@@ -157,7 +157,9 @@ Write an engine when the agent has its own protocol. An engine is a module in
 2. Pick the session store:
    - The journal store (`api.journal`): hooked writes what you send it, and the session list,
      conversation, Trace, todos, search and trash work at once.
-   - Your own store: implement `scan`, `conversation` and `trace` on the agent's files.
+   - Your own store: implement `scan`, `conversation` and `trace` on the agent's files. If the
+     scan is slow, add `find(provider, id)` (one session without the full scan, see
+     `docs/providers.md`).
 3. Implement the driver: `start`, `prompt`, `cancel` and `kill` at least. Call `ctx.setLive(id, st)`
    when the session id is known, and `ctx.done(st)` once the launch succeeded. Keep `st.busy` and
    `st.sdkState` current, and call `st.onTurnEnd()` at the end of a turn.
@@ -198,8 +200,8 @@ For a real end-to-end test in code, call `launchSession` / `deliverReply` / `kil
 
 To offer the provider to every hooked user:
 
-- Add a template to `TEMPLATES` in `src/lib/components/ProvidersSettings.svelte`. It is then one
-  click away in Settings → Providers.
+- Give its `providers` entry for `settings.json` in [providers.md](providers.md), ready to paste:
+  Settings → Providers in the apps only switches providers on and off.
 - Document it in [providers.md](providers.md), and in [pi-package.md](pi-package.md) for a bridge.
 - A new built-in engine (a new kind of agent, not a new model) goes in `server/engines/` and is
   registered in `server/providers.js`. Most needs fit paths 1 to 4 without one.

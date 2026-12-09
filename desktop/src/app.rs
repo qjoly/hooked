@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[cfg(not(target_arch = "wasm32"))]
+use rune::time::Instant;
 
 use rune::prefs::Prefs;
 use rune::{AppHandle, TextEdit, Tx};
@@ -10,6 +13,7 @@ use crate::api::{self, Capabilities, Detail, Gauge, LiveSnapshot, Meta, Session}
 use crate::coderun::CodeRun;
 use crate::fmt;
 use crate::lenses::ReviewSource;
+use crate::sections::session_after;
 
 pub static HANDLE: OnceLock<AppHandle<Hooked>> = OnceLock::new();
 
@@ -27,7 +31,12 @@ impl Hooked {
 }
 
 pub fn spawn_named(name: &str, work: impl FnOnce() + Send + 'static) {
+    #[cfg(not(target_arch = "wasm32"))]
     let _ = std::thread::Builder::new().name(name.into()).spawn(work);
+    // The page has no threads: task work, which can wait on a request without holding the page
+    // (`crate::web`). Never a loop: it would hold one of Rune's few task fibers for good.
+    #[cfg(target_arch = "wasm32")]
+    let _ = rune::task::spawn(name, work);
 }
 
 pub fn spawn_on<T: Send + 'static>(
@@ -70,11 +79,13 @@ pub enum Lens {
     Review,
     Mcp,
     Trace,
+    Artifacts,
 }
 
 pub fn lens_extension(lens: Lens) -> Option<&'static str> {
     match lens {
         Lens::Trace => Some("trace"),
+        Lens::Artifacts => Some("artifacts"),
         _ => None,
     }
 }
@@ -94,6 +105,12 @@ pub enum Popup {
     HintMode,
     HintModel,
     HintEffort,
+    /// The Artifacts lens's pick among the session's artifacts.
+    Artifacts,
+    /// New session: the project picker, the provider / model / effort pickers, the modes.
+    NewProject,
+    NewAgent,
+    NewMode,
 }
 
 pub struct Attachment {
@@ -145,6 +162,9 @@ pub struct Hooked {
     pub sessions: Vec<Session>,
     pub meta: HashMap<String, Meta>,
     pub tags: HashMap<String, Vec<String>>,
+    pub folders: Vec<api::Folder>,
+    /// The folder the New session page launches into.
+    pub new_folder: Option<String>,
     pub tag_filter: Vec<String>,
     pub repo_filter: Vec<String>,
     /// Provider filter (a provider id, None = all) — cycled by the filter-provider shortcut.
@@ -237,6 +257,8 @@ pub struct Hooked {
     pub media: HashMap<String, Option<rune::Image>>,
     pub drafts: HashMap<String, String>,
     pub reviewed: HashMap<String, Vec<String>>,
+    /// The review filters switched on (`crate::review_filter`), by key, for every session.
+    pub review_hidden: std::collections::BTreeSet<String>,
     /// Where each session's review was left, by session id.
     pub review_places: HashMap<String, crate::lenses::ReviewPlace>,
     /// `review_places` changed since it was last written, and when that was (ms).
@@ -257,6 +279,10 @@ pub struct Hooked {
     pub gh_page_view: Option<crate::ghdetail::GhView>,
     pub gh_dock_view: Option<crate::ghdetail::GhView>,
     pub plan_quote: Option<String>,
+    /// The passage selected in a reply of the agent, once the press making it has released:
+    /// what the floating "Comment" button quotes (`quote.rs`).
+    pub reply_quote: Option<String>,
+    pub artifacts: crate::artifacts::Artifacts,
     pub usage: Option<serde_json::Value>,
     pub logo: Option<([usize; 6], [rune::Image; 2])>,
     pub handle: Option<AppHandle<Hooked>>,
@@ -363,10 +389,7 @@ pub fn is_bang_command(text: &str) -> bool {
 pub fn compose_plan_feedback(comments: &[(String, String)]) -> String {
     let blocks: Vec<String> = comments
         .iter()
-        .map(|(quote, comment)| {
-            let q: Vec<String> = quote.lines().map(|l| format!("> {l}")).collect();
-            format!("{}\n{comment}", q.join("\n"))
-        })
+        .map(|(quote, comment)| crate::quote::quote_comment(quote, comment))
         .collect();
     format!(
         "Feedback on the plan — please keep planning and revise:\n\n{}",
@@ -461,6 +484,7 @@ impl Hooked {
         let tag_colors: HashMap<String, usize> = prefs.get("tagColors").unwrap_or_default();
         let drafts: HashMap<String, String> = prefs.get("drafts").unwrap_or_default();
         let reviewed: HashMap<String, Vec<String>> = prefs.get("reviewed").unwrap_or_default();
+        let review_hidden = prefs.get("reviewHidden").unwrap_or_default();
         let review_places: HashMap<String, crate::lenses::ReviewPlace> =
             prefs.get("reviewPlaces").unwrap_or_default();
         let saved_keys: HashMap<String, String> = prefs.get("shortcuts").unwrap_or_default();
@@ -478,6 +502,7 @@ impl Hooked {
         crate::perf::set_enabled(
             crate::perf::env_override().unwrap_or(prefs.get("perfDiagnostics").unwrap_or(false)),
         );
+        crate::prlog::set_enabled(prefs.get("prWindowLog").unwrap_or(false));
         let incognito = prefs.get("incognito").unwrap_or(false);
         let usage_view = api::UsageView::from_key(prefs.get::<String>("usageView").as_deref());
         // The address of the service, before anything below talks to it.
@@ -509,6 +534,8 @@ impl Hooked {
             sessions: Vec::new(),
             meta: HashMap::new(),
             tags: HashMap::new(),
+            folders: Vec::new(),
+            new_folder: None,
             tag_filter: Vec::new(),
             repo_filter: Vec::new(),
             provider_filter: None,
@@ -577,6 +604,7 @@ impl Hooked {
             media: HashMap::new(),
             drafts,
             reviewed,
+            review_hidden,
             review_places,
             places_dirty: false,
             places_saved_at: 0,
@@ -594,6 +622,8 @@ impl Hooked {
             gh_page_view: None,
             gh_dock_view: None,
             plan_quote: None,
+            reply_quote: None,
+            artifacts: Default::default(),
             usage: None,
             logo: None,
             handle: None,
@@ -693,6 +723,7 @@ impl Hooked {
         }
         s.meta = api::session_meta().unwrap_or_default();
         s.tags = api::tags().unwrap_or_default();
+        s.folders = api::folders().unwrap_or_default();
         // The layout last picked in the lens wins; the Settings default is for a lens whose
         // layout was never picked.
         let split = s
@@ -783,6 +814,7 @@ impl Hooked {
                 Some("review") => Lens::Review,
                 Some("mcp") => Lens::Mcp,
                 Some("trace") => Lens::Trace,
+                Some("artifacts") => Lens::Artifacts,
                 _ => Lens::Converse,
             };
         }
@@ -1080,6 +1112,7 @@ impl Hooked {
                 ..Default::default()
             });
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(dir) = args
             .iter()
             .position(|a| a == "--panel")
@@ -1252,7 +1285,7 @@ impl Hooked {
             {
                 let q = q.clone();
                 move || {
-                    std::thread::sleep(Duration::from_millis(250));
+                    rune::task::sleep(Duration::from_millis(250));
                     api::get(&format!("/api/search?q={}&limit=50", api::enc(&q)))
                 }
             },
@@ -1426,36 +1459,42 @@ pub fn composer_changed(&mut self) {
         };
         self.job_log = Some((task.clone(), String::new()));
         let gen_ref = self.job_gen.clone();
-        crate::app::spawn_named("hooked-job-log", move || {
+        let path = format!(
+            "/api/background/stream?id={}&taskId={}",
+            api::enc(&id),
+            api::enc(&task)
+        );
+        let on_chunk = move |d: &str| {
             use base64::Engine;
-            let path = format!(
-                "/api/background/stream?id={}&taskId={}",
-                api::enc(&id),
-                api::enc(&task)
-            );
-            let _ = api::follow(&path, |d| {
-                if gen_ref.load(Ordering::SeqCst) != generation {
-                    return false;
+            if gen_ref.load(Ordering::SeqCst) != generation {
+                return false;
+            }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(d)
+                .unwrap_or_default();
+            if bytes.is_empty() {
+                return true;
+            }
+            let chunk = fmt::strip_ansi(&String::from_utf8_lossy(&bytes));
+            let task = task.clone();
+            h.update(move |s, _| {
+                if let Some((t, text)) = s.job_log.as_mut()
+                    && *t == task
+                {
+                    text.push_str(&chunk);
+                    fmt::keep_tail(text, 65_536);
                 }
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(d)
-                    .unwrap_or_default();
-                if bytes.is_empty() {
-                    return true;
-                }
-                let chunk = fmt::strip_ansi(&String::from_utf8_lossy(&bytes));
-                let task = task.clone();
-                h.update(move |s, _| {
-                    if let Some((t, text)) = s.job_log.as_mut()
-                        && *t == task
-                    {
-                        text.push_str(&chunk);
-                        fmt::keep_tail(text, 65_536);
-                    }
-                });
-                true
             });
+            true
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::app::spawn_named("hooked-job-log", move || {
+            let _ = api::follow(&path, on_chunk);
         });
+        #[cfg(target_arch = "wasm32")]
+        if let Ok(url) = api::stream_url(&path) {
+            crate::web::follow(url, on_chunk, |_| {});
+        }
     }
 
     /// Runs a shell block Claude proposed, its output streaming under the block. The agent gets
@@ -1577,13 +1616,15 @@ pub fn composer_changed(&mut self) {
         );
     }
 
+    /// A pinned session is never archived, even when its group was: the pin keeps it in view.
     pub fn is_archived(&self, s: &Session) -> bool {
-        self.meta.get(&s.id).is_some_and(|m| m.archived)
+        !self.is_pinned(&s.id)
+            && (self.meta.get(&s.id).is_some_and(|m| m.archived)
             || fmt::finished_and_cold(
                 &s.state,
                 s.last_seen_ts.as_deref().or(s.last_activity.as_deref()),
                 self.now,
-            )
+            ))
     }
 
     pub fn waiting(&self) -> Vec<&Session> {
@@ -1673,21 +1714,24 @@ pub fn composer_changed(&mut self) {
         self.load_terms();
     }
 
-    /// Opens the most recently active session not already on screen beside the others.
-    pub fn split_with_recent(&mut self) {
+    /// The most recently active session neither archived nor already on screen.
+    fn most_recent_free(&self) -> Option<String> {
         let shown: Vec<&str> = self
             .selected
             .iter()
             .map(String::as_str)
             .chain(self.splits.iter().map(|p| p.id.as_str()))
             .collect();
-        let mut others: Vec<&Session> = self
-            .sessions
+        self.sessions
             .iter()
             .filter(|x| !shown.contains(&x.id.as_str()) && !self.is_archived(x))
-            .collect();
-        others.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
-        if let Some(id) = others.first().map(|x| x.id.clone()) {
+            .min_by(|a, b| b.last_activity.cmp(&a.last_activity))
+            .map(|x| x.id.clone())
+    }
+
+    /// Opens the most recently active session not already on screen beside the others.
+    pub fn split_with_recent(&mut self) {
+        if let Some(id) = self.most_recent_free() {
             self.open_split(id);
         }
     }
@@ -1811,6 +1855,7 @@ pub fn composer_changed(&mut self) {
 
     pub fn go_new(&mut self, project: Option<String>) {
         self.page = Page::New;
+        self.new_folder = None;
         self.ext.pending_page = None;
         self.popup = None;
         // An account added or signed in elsewhere shows up in the picker.
@@ -1879,7 +1924,7 @@ pub fn composer_changed(&mut self) {
                             return r;
                         }
                         tries += 1;
-                        std::thread::sleep(Duration::from_millis(400));
+                        rune::task::sleep(Duration::from_millis(400));
                     }
                 }
             },
@@ -2039,42 +2084,20 @@ pub fn composer_changed(&mut self) {
             return;
         };
         let gen_ref = self.detail_gen.clone();
+        #[cfg(not(target_arch = "wasm32"))]
         crate::app::spawn_named("hooked-session-stream", move || {
             let alive = || gen_ref.load(Ordering::SeqCst) == generation;
             while alive() {
                 let path = api::session_stream_path(&id);
-                let _ = api::follow(&path, |payload| {
-                    if !alive() {
-                        return false;
-                    }
-                    let snap: LiveSnapshot = serde_json::from_str(payload).unwrap_or_default();
-                    let ended = snap.ended || snap.live == Some(false);
-                    let gen_ref = gen_ref.clone();
-                    h.update(move |s, _| {
-                        if gen_ref.load(Ordering::SeqCst) != generation {
-                            return;
-                        }
-                        let prev = s.live.take();
-                        let finished = prev.as_ref().is_some_and(|p| p.busy) && !snap.busy;
-                        let needs = snap.state.as_deref() == Some("requires_action")
-                            && prev.as_ref().and_then(|p| p.state.as_deref())
-                                != Some("requires_action");
-                        if snap.busy {
-                            s.working_since.get_or_insert(fmt::now_ms());
-                        }
-                        s.live = if ended { None } else { Some(snap) };
-                        if finished || needs || ended {
-                            s.refresh_detail();
-                        }
-                    });
-                    !ended
-                });
+                let _ = api::follow(&path, |payload| on_session_event(&h, &gen_ref, generation, payload));
                 if !alive() {
                     return;
                 }
-                std::thread::sleep(Duration::from_secs(2));
+                rune::task::sleep(Duration::from_secs(2));
             }
         });
+        #[cfg(target_arch = "wasm32")]
+        follow_session_web(id, h, gen_ref, generation);
     }
 
     /// The Deck shows a plan in place; the list only says there is one, so fetch it once per change.
@@ -2358,6 +2381,91 @@ pub fn composer_changed(&mut self) {
         })
     }
 
+    /// The open side quests of the session shown, newest last, at most 3.
+    pub fn side_quests(&self) -> Vec<(String, api::SideQuest)> {
+        let Some(d) = self.detail.as_ref().filter(|_| self.extension_on("side-quests")) else {
+            return Vec::new();
+        };
+        let open: Vec<_> = d
+            .messages
+            .iter()
+            .flat_map(|m| m.side_quests())
+            .filter(|(k, _)| !d.side_quests.contains_key(k))
+            .collect();
+        open[open.len().saturating_sub(3)..].to_vec()
+    }
+
+    fn mark_side_quest(&mut self, id: String, key: String, state: String) {
+        if let Some(d) = self.detail.as_mut().filter(|d| d.session.id == id) {
+            d.side_quests.insert(key.clone(), state.clone());
+        }
+        self.spawn(
+            move || api::set_side_quest(&id, &key, &state),
+            |s, r, _| {
+                if let Err(e) = r {
+                    s.flash(format!("✗ Side quest: {e}"), true);
+                }
+            },
+        );
+    }
+
+    pub fn dismiss_side_quest(&mut self, key: String) {
+        let Some(id) = self.detail.as_ref().map(|d| d.session.id.clone()) else { return };
+        self.mark_side_quest(id, key, "dismissed".into());
+    }
+
+    pub fn start_side_quest(&mut self, key: String, q: api::SideQuest) {
+        let Some(d) = self.detail.as_ref() else { return };
+        if self.sending {
+            return;
+        }
+        let parent = d.session.id.clone();
+        let parent_for_mark = parent.clone();
+        let cwd = Some(q.cwd.clone())
+            .filter(|c| !c.is_empty())
+            .or_else(|| d.session.project.clone())
+            .unwrap_or_default();
+        let provider = d.session.provider.clone();
+        let mode = self
+            .setting("defaultMode")
+            .as_str()
+            .filter(|m| !m.is_empty())
+            .unwrap_or("default")
+            .to_string();
+        let incognito = self.incognito;
+        self.sending = true;
+        self.spawn(
+            move || {
+                api::launch(&api::Launch {
+                    cwd,
+                    prompt: q.prompt,
+                    model: None,
+                    effort: None,
+                    permission_mode: mode,
+                    incognito,
+                    worktree: false,
+                    ephemeral: false,
+                    provider,
+                    profile: None,
+                    group_with: Some(parent),
+                    folder: None,
+                })
+            },
+            move |s, r, _| {
+                s.sending = false;
+                match r {
+                    Ok(id) => {
+                        s.mark_side_quest(parent_for_mark, key, format!("started:{id}"));
+                        s.flash("✓ Side quest started", false);
+                        s.refresh_sessions();
+                        s.open_session(&id);
+                    }
+                    Err(e) => s.flash(format!("✗ Side quest: {e}"), true),
+                }
+            },
+        );
+    }
+
     pub fn use_followup(&mut self, text: String) {
         self.composer = TextEdit::new(text);
         self.composer.focused = true;
@@ -2395,18 +2503,46 @@ pub fn composer_changed(&mut self) {
     }
 
     pub fn toggle_archive(&mut self, id: &str) {
-        if self.group_of(id).is_none() {
-            let members = self.group_members(id);
-            if members.len() > 1 {
-                for m in members.iter().filter(|m| *m != id) {
-                    let archived = self.meta.get(id).is_some_and(|x| x.archived);
-                    if self.meta.get(m.as_str()).is_some_and(|x| x.archived) == archived {
-                        self.archive_one(m);
-                    }
-                }
+        let archived = self.meta.get(id).is_some_and(|x| x.archived);
+        let ids = if self.group_of(id).is_none() {
+            self.group_members(id)
+        } else {
+            vec![id.to_string()]
+        };
+        // The sidebar keeps the open session listed, so archiving it changed nothing on screen.
+        let leave_open = !archived
+            && self.page == Page::Session
+            && self.selected.as_ref().is_some_and(|x| ids.contains(x));
+        // Read before archiving: the archive moves the open row out of the list.
+        let order = leave_open.then(|| self.sidebar_order());
+        // A pin keeps a session out of Archived, so archiving the pinned row itself drops its pin.
+        if !archived && self.is_pinned(id) {
+            self.toggle_pin(id);
+        }
+        for m in ids.iter().filter(|m| *m != id) {
+            if self.meta.get(m.as_str()).is_some_and(|x| x.archived) == archived {
+                self.archive_one(m);
             }
         }
         self.archive_one(id);
+        if let Some(order) = order {
+            match self.next_after(&order, &ids) {
+                Some(next) => self.open_session(&next),
+                None => self.go_deck(),
+            }
+        }
+    }
+
+    /// Where the open session's archive leads: the row below it, else the one above, else the
+    /// most recently active session.
+    fn next_after(&self, order: &[String], archived: &[String]) -> Option<String> {
+        let open = self.selected.as_deref()?;
+        let leaving: Vec<&str> = archived
+            .iter()
+            .chain(self.splits.iter().map(|p| &p.id))
+            .map(String::as_str)
+            .collect();
+        session_after(order, open, &leaving).or_else(|| self.most_recent_free())
     }
 
     fn archive_one(&mut self, id: &str) {
@@ -2820,6 +2956,9 @@ pub fn composer_changed(&mut self) {
             self.new_ephemeral && info.can("ephemeral"),
         );
         let provider = Some(self.new_provider.clone());
+        // The main account is named: left out, the service would pick the default account instead.
+        let profile = profile.or_else(|| info.is_claude().then(|| "default".to_string()));
+        let folder = self.new_folder.clone();
         self.sending = true;
         self.spawn(
             move || {
@@ -2834,6 +2973,8 @@ pub fn composer_changed(&mut self) {
                     ephemeral,
                     provider,
                     profile,
+                    group_with: None,
+                    folder,
                 })
             },
             |s, r, _| {
@@ -2928,7 +3069,7 @@ pub fn composer_changed(&mut self) {
         }
     }
 
-    /// Whether a session lens can be shown: Trace belongs to the `trace` extension.
+    /// Whether a session lens can be shown: Trace and Artifacts belong to their extensions.
     pub fn lens_on(&self, lens: Lens) -> bool {
         lens_extension(lens).is_none_or(|id| self.extension_on(id))
     }
@@ -3218,7 +3359,7 @@ mod link_tests {
         let f = compose_plan_feedback(&[("step 1\nstep 2".into(), "merge these".into())]);
         assert_eq!(
             f,
-            "Feedback on the plan — please keep planning and revise:\n\n> step 1\n> step 2\nmerge these"
+            "Feedback on the plan — please keep planning and revise:\n\n> step 1\n> step 2\n\nmerge these"
         );
     }
 
@@ -3264,11 +3405,21 @@ mod link_tests {
 impl Hooked {
     pub fn refresh_sessions(&self) {
         self.spawn(
-            || (api::sessions_full(), api::session_meta().ok(), api::tags().ok()),
-            |s, (r, meta, tags), _| match r {
+            || {
+                (
+                    api::sessions_full(),
+                    api::session_meta().ok(),
+                    api::tags().ok(),
+                    api::folders().ok(),
+                )
+            },
+            |s, (r, meta, tags, folders), _| match r {
                 Ok((list, providers)) => {
                     if let Some(t) = tags {
                         s.tags = t;
+                    }
+                    if let Some(f) = folders {
+                        s.folders = f;
                     }
                     // A single provider enabled → no picker, new_provider is pinned on it; a
                     // provider switched off since is dropped for the first enabled one.
@@ -3295,32 +3446,112 @@ impl Hooked {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const LIST_DEBOUNCE: Duration = Duration::from_millis(250);
 const LIST_MIN_GAP: Duration = Duration::from_secs(1);
 
+/// What one event of a session's stream does; false once the stream should close (another
+/// session was opened, or this one ended).
+fn on_session_event(h: &AppHandle<Hooked>, gen_ref: &Arc<AtomicU64>, generation: u64, payload: &str) -> bool {
+    if gen_ref.load(Ordering::SeqCst) != generation {
+        return false;
+    }
+    let snap: LiveSnapshot = serde_json::from_str(payload).unwrap_or_default();
+    let ended = snap.ended || snap.live == Some(false);
+    let gen_ref = gen_ref.clone();
+    h.update(move |s, _| {
+        if gen_ref.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let prev = s.live.take();
+        let finished = prev.as_ref().is_some_and(|p| p.busy) && !snap.busy;
+        let needs = snap.state.as_deref() == Some("requires_action")
+            && prev.as_ref().and_then(|p| p.state.as_deref()) != Some("requires_action");
+        if snap.busy {
+            s.working_since.get_or_insert(fmt::now_ms());
+        }
+        s.live = if ended { None } else { Some(snap) };
+        if finished || needs || ended {
+            s.refresh_detail();
+        }
+    });
+    !ended
+}
+
+/// One round of the native `hooked-session-stream` loop: once the stream ends, another two
+/// seconds later, for as long as the session stays open.
+#[cfg(target_arch = "wasm32")]
+fn follow_session_web(id: String, h: AppHandle<Hooked>, gen_ref: Arc<AtomicU64>, generation: u64) {
+    if gen_ref.load(Ordering::SeqCst) != generation {
+        return;
+    }
+    let Ok(url) = api::stream_url(&api::session_stream_path(&id)) else {
+        return;
+    };
+    let (h2, gen2) = (h.clone(), gen_ref.clone());
+    crate::web::follow(
+        url,
+        move |payload| on_session_event(&h2, &gen2, generation, payload),
+        move |_| {
+            let _ = rune::task::spawn_after("hooked-session-stream", Duration::from_secs(2), move || {
+                follow_session_web(id, h, gen_ref, generation)
+            });
+        },
+    );
+}
+
 /// Rereads the session list after `/api/stream` ticks, like the web's `scheduleRefresh`: a burst
 /// becomes one fetch, at most one a second, and a tick that lands mid-fetch still gets one after.
+#[cfg(not(target_arch = "wasm32"))]
 fn refresh_on_ticks(h: AppHandle<Hooked>, ticks: std::sync::mpsc::Receiver<()>) {
     let mut last: Option<Instant> = None;
     while ticks.recv().is_ok() {
         let gap = last.map_or(Duration::ZERO, |t| LIST_MIN_GAP.saturating_sub(t.elapsed()));
-        std::thread::sleep(LIST_DEBOUNCE.max(gap));
+        rune::task::sleep(LIST_DEBOUNCE.max(gap));
         while ticks.try_recv().is_ok() {}
         last = Some(Instant::now());
-        if let (Ok(list), meta, tags) =
-            (api::sessions(), api::session_meta().ok(), api::tags().ok())
-        {
-            h.update(move |s, _| {
-                if let Some(t) = tags {
-                    s.tags = t;
-                }
-                s.apply_sessions(list, meta)
+        reload_list(&h);
+    }
+}
+
+/// The page can't wait on `ticks`: Rune drains it after each batch of events, and the first
+/// tick of a burst schedules the one fetch the burst gets.
+#[cfg(target_arch = "wasm32")]
+fn refresh_on_ticks(h: AppHandle<Hooked>, ticks: std::sync::mpsc::Receiver<()>) {
+    let due = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = rune::task::serve("hooked-list-refresh", ticks, move |()| {
+        if !due.swap(true, Ordering::SeqCst) {
+            let (h, due) = (h.clone(), due.clone());
+            let _ = rune::task::spawn_after("hooked-list-refresh", LIST_MIN_GAP, move || {
+                due.store(false, Ordering::SeqCst);
+                reload_list(&h);
             });
         }
+        std::ops::ControlFlow::Continue(())
+    });
+}
+
+fn reload_list(h: &AppHandle<Hooked>) {
+    if let (Ok(list), meta, tags, folders) = (
+        api::sessions(),
+        api::session_meta().ok(),
+        api::tags().ok(),
+        api::folders().ok(),
+    ) {
+        h.update(move |s, _| {
+            if let Some(t) = tags {
+                s.tags = t;
+            }
+            if let Some(f) = folders {
+                s.folders = f;
+            }
+            s.apply_sessions(list, meta)
+        });
     }
 }
 
 /// Follows `/api/stream` (a tick per hook event and transcript write, plus a heartbeat).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn start_workers(h: Option<AppHandle<Hooked>>) {
     let Some(h) = h else {
         return;
@@ -3341,66 +3572,120 @@ pub fn start_workers(h: Option<AppHandle<Hooked>>) {
             // next event closes this one, and the loop opens another on the new address.
             let epoch = api::server_epoch();
             // A (re)connection may follow a restart of the service, or point at another one: its
-            // extensions may have changed.
+            // extensions and models may have changed, or were never read if it was down at launch.
             h.update(|s, _| s.load_extensions());
+            if let Ok(caps) = api::capabilities() {
+                h.update(move |s, _| s.caps = caps);
+            }
             crate::prwin::sync();
-            let r = api::follow("/api/stream", |payload| {
-                if api::server_epoch() != epoch {
-                    return false;
-                }
-                if payload.contains("\"extensionsChanged\"") {
-                    h.update(|s, _| s.load_extensions());
-                    return true;
-                }
-                if payload.starts_with("{\"prApproval\"")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
-                {
-                    crate::prwin::on_event(&v);
-                    let _ = tick.send(());
-                    return true;
-                }
-                if payload.starts_with("{\"panel\"")
-                    && let Ok(mut v) = serde_json::from_str::<serde_json::Value>(payload)
-                    && v["panel"]["id"].is_string()
-                {
-                    let panel = v["panel"].take();
-                    if panel["closed"] == true {
-                        h.update(move |s, _| s.closed_panel(&panel));
-                    } else {
-                        h.update(move |s, _| s.show_panel(panel));
-                    }
-                    return true;
-                }
-                if payload.contains("\"spec\"")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
-                    && v["spec"]["query"].is_string()
-                {
-                    let spec = v["spec"].clone();
-                    h.update(move |s, _| s.open_query_spec(spec));
-                    return true;
-                }
-                let _ = tick.send(());
-                true
-            });
+            let r = api::follow("/api/stream", |payload| on_stream_event(&h, &tick, epoch, payload));
             if r.is_err() {
                 h.update(|s, _| {
                     s.connected = false;
                     s.tray_dirty = true;
                 });
             }
-            std::thread::sleep(Duration::from_secs(3));
+            rune::task::sleep(Duration::from_secs(3));
         }
     });
     crate::app::spawn_named("hooked-usage", move || {
         let h = h2;
-        if let Ok(caps) = api::capabilities() {
-            h.update(move |s, _| s.caps = caps);
-        }
         loop {
-            std::thread::sleep(Duration::from_secs(60));
+            rune::task::sleep(Duration::from_secs(60));
             h.update(|s, _| s.refresh_usage());
         }
     });
+}
+
+/// The web build's workers are callbacks and timers, not threads. Remote instances are left
+/// out: the page could only reach them across origins.
+#[cfg(target_arch = "wasm32")]
+pub fn start_workers(h: Option<AppHandle<Hooked>>) {
+    let Some(h) = h else {
+        return;
+    };
+    let (tick, ticks) = std::sync::mpsc::channel();
+    refresh_on_ticks(h.clone(), ticks);
+    follow_events(h.clone(), tick);
+    let caps = h.clone();
+    crate::app::spawn_named("hooked-usage", move || {
+        if let Ok(c) = api::capabilities() {
+            caps.update(move |s, _| s.caps = c);
+        }
+    });
+    crate::web::every("hooked-usage", Duration::from_secs(60), move || {
+        h.update(|s, _| s.refresh_usage());
+        true
+    });
+}
+
+/// One round of the native `hooked-events` loop: open the stream, and once it ends open another
+/// three seconds later.
+#[cfg(target_arch = "wasm32")]
+fn follow_events(h: AppHandle<Hooked>, tick: std::sync::mpsc::Sender<()>) {
+    let epoch = api::server_epoch();
+    h.update(|s, _| s.load_extensions());
+    let Ok(url) = api::stream_url("/api/stream") else {
+        return;
+    };
+    let (h2, tick2) = (h.clone(), tick.clone());
+    crate::web::follow(
+        url,
+        move |payload| on_stream_event(&h2, &tick2, epoch, payload),
+        move |r| {
+            if r.is_err() {
+                h.update(|s, _| s.connected = false);
+            }
+            let _ = rune::task::spawn_after("hooked-events", Duration::from_secs(3), move || {
+                follow_events(h, tick)
+            });
+        },
+    );
+}
+
+/// What one `/api/stream` event does; false once the address changed under the stream.
+fn on_stream_event(
+    h: &AppHandle<Hooked>,
+    tick: &std::sync::mpsc::Sender<()>,
+    epoch: u64,
+    payload: &str,
+) -> bool {
+    if api::server_epoch() != epoch {
+        return false;
+    }
+    if payload.contains("\"extensionsChanged\"") {
+        h.update(|s, _| s.load_extensions());
+        return true;
+    }
+    if payload.starts_with("{\"prApproval\"")
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
+    {
+        crate::prwin::on_event(&v);
+        let _ = tick.send(());
+        return true;
+    }
+    if payload.starts_with("{\"panel\"")
+        && let Ok(mut v) = serde_json::from_str::<serde_json::Value>(payload)
+        && v["panel"]["id"].is_string()
+    {
+        let panel = v["panel"].take();
+        if panel["closed"] == true {
+            h.update(move |s, _| s.closed_panel(&panel));
+        } else {
+            h.update(move |s, _| s.show_panel(panel));
+        }
+        return true;
+    }
+    if payload.contains("\"spec\"")
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(payload)
+        && v["spec"]["query"].is_string()
+    {
+        let spec = v["spec"].clone();
+        h.update(move |s, _| s.open_query_spec(spec));
+        return true;
+    }
+    let _ = tick.send(());
+    true
 }
 
 /// The follow-up message that carries the notes, in the web dashboard's format: one line per

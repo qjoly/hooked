@@ -1,14 +1,15 @@
 import { json } from '@sveltejs/kit';
 import { listThreads, addThread, deleteThread, editThread, replyThread, archiveThread, markThreadsSent,
-         startReview, addClaudeThread, findSessionAny } from '#lib/server/core.js';
+         startReview, addClaudeThread, findSessionAny, reviewCheckoutFor } from '#lib/server/core.js';
 import { fail, readJson } from '#lib/server/respond.js';
+import { AGENT_AUTHOR } from '#lib/reviewPrompt.js';
 
 // Threads de revue ancrés dans la diff (lentilles Ship / Branch) — la conversation GitHub-style.
 // GET ?id= → { threads } ; POST { id, action, … } :
 //   comment { thread }        → crée un thread « pending » (batché côté front)
 //   edit    { threadId, text } → réécrit le message d'ouverture — thread pending uniquement
 //   delete  { threadId }      → retire un thread (envoyé ou non ; la confirmation est côté UI)
-//   reply   { threadId, text, author? } → répond ('user' par défaut ; 'claude' via l'outil MCP)
+//   reply   { threadId, text, author? } → répond ('user' par défaut ; AGENT_AUTHOR via l'outil MCP)
 //   archive { threadId, archived }      → range / restaure (décision du relecteur : Claude n'a
 //                                         plus d'outil MCP pour clore un thread)
 //   sent    { ids }           → marque le lot parti vers Claude
@@ -38,7 +39,7 @@ export async function POST({ request }) {
       return deleteThread(id, body.threadId) ? json({ ok: true }) : fail(404, 'thread not found');
     }
     if (action === 'reply') {
-      const author = body.author === 'claude' ? 'claude' : 'user';
+      const author = body.author === AGENT_AUTHOR ? AGENT_AUTHOR : 'user';
       const thread = replyThread(id, body.threadId, author, body.text);
       // Compact, like claude-comment: Claude reads this answer once per reply, and the lens ignores it.
       return thread ? json({ ok: true, thread: { id: thread.id, status: thread.status } }) : fail(404, 'thread not found');
@@ -55,7 +56,8 @@ export async function POST({ request }) {
       return review ? json({ ok: true, review }) : fail(400, 'invalid scope');
     }
     if (action === 'claude-comment') {
-      const cwd = findSessionAny(id)?.project || null;
+      const project = findSessionAny(id)?.project || null;
+      const cwd = project && reviewCheckoutFor(id, project, body.file);
       const { thread, error } = await addClaudeThread(id, body, cwd);
       // Compact on purpose: this answer lands in Claude's context, once per finding.
       return thread ? json({ ok: true, thread: { id: thread.id, file: thread.file, start: thread.start, end: thread.end } }) : fail(400, error);

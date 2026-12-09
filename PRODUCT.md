@@ -88,10 +88,12 @@ Confirmé et fonctionnel :
 
 Contraintes techniques actuelles (faits, pas engagements) :
 
-- front **SvelteKit / Svelte 5**, back **Node stdlib** (`server/*` + `hook.cjs`), seule dépendance
-  runtime de pilotage : `@anthropic-ai/claude-agent-sdk`. Node ≥ 24 (`node:sqlite`) ;
+- interface : l'app desktop (`desktop/`, Rust sur **Rune**), native et compilée en wasm pour le
+  navigateur ; back **Node stdlib** (`server/*` + `hook.cjs`) derrière SvelteKit, qui ne route que
+  `/api/*`, seule dépendance runtime de pilotage : `@anthropic-ai/claude-agent-sdk`. Node ≥ 24
+  (`node:sqlite`) ;
 - `npm start` ne se recharge pas : toute modif back exige un rebuild + redémarrage du service ;
-- les polices sont servies localement par `sirv`, qui liste `static/` au démarrage.
+  l'app web, lue sur disque, se reconstruit sans redémarrage (`mise run build-web`).
 
 Volontairement non figé : la **densité d'information** n'est pas un engagement — un redesign peut
 aérer s'il sert mieux les trois scènes d'usage.
@@ -108,9 +110,8 @@ aérer s'il sert mieux les trois scènes d'usage.
 - README complet, en français, avec le détail fonctionnel réel (`README.md`).
 - AGENTS.md : la mémoire d'architecture du projet, qui documente les pièges et les décisions
   structurantes — source de vérité pour tout ce qui touche au pilotage des sessions.
-- Système visuel incumbent complet dans `src/app.css` : tokens clair/sombre, accent indigo
-  (`#4f46e5`), **Public Sans** + **JetBrains Mono** servies localement, couleurs d'état
-  (working / waiting / attention / background / idle / ended / past).
+- Système visuel : les thèmes rune-kit de `desktop/ui/src/theme.rs` (palettes clair/sombre,
+  couleurs d'état working / waiting / attention / background / idle / ended / past).
 - Tests de caractérisation (Vitest) sur fixtures : `npm test`.
 
 Absences à ne pas inventer : aucun témoignage, aucun client, aucun benchmark, aucun chiffre

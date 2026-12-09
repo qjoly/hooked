@@ -10,6 +10,7 @@ import com.termux.terminal.TextStyle
 import dev.qjoly.hooked.R
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** The cell grid of one font size: JetBrains Mono, rune's 1.5 line height, the glyph centred in its row. */
 class TermFont(typeface: Typeface, val sizePx: Float, val cellH: Float) {
@@ -21,6 +22,7 @@ class TermFont(typeface: Typeface, val sizePx: Float, val cellH: Float) {
 
     /** rune measures ten M's and divides. */
     val cellW = paint.measureText("MMMMMMMMMM") / 10f
+    val cell get() = CellSize(cellW.roundToInt(), cellH.roundToInt())
     val baseline: Float
     val strike: Float
 

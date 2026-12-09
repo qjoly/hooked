@@ -1,5 +1,5 @@
-//! hooked's colour schemes (`src/app.css`) as rune-kit themes. Two axes besides light / dark, as
-//! on the web: the palette (`ColorScheme`) and the corners (`Corners`).
+//! hooked's colour schemes as rune-kit themes. Two axes besides light / dark: the palette
+//! (`ColorScheme`) and the corners (`Corners`).
 
 use std::sync::atomic::{AtomicU8, Ordering};
 

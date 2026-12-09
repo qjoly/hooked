@@ -142,11 +142,27 @@ function toolSendFiles(toolName, input, cwd) {
 // work, rendered as a media card in the conversation. Same trust model as SendUserFile: the paths
 // are display hints, /api/user-file re-derives its allowlist from the transcript.
 const SHOW_TOOLS = { mcp__hooked__show_image: 'image', mcp__hooked__show_video: 'video', mcp__hooked__show_audio: 'audio' };
+// The same tools under every engine's name: Claude `mcp__hooked__show_image`, pi `hooked_show_image`,
+// ACP agents their own title (Mistral Vibe: `mcp_hooked.show_image`).
+const SHOW_TOOL_RE = /^(?:mcp__hooked__|hooked_|mcp_hooked[._]|hooked[._])show_(image|video|audio)$/;
+function showToolKind(toolName) {
+  const m = SHOW_TOOL_RE.exec(String(toolName || '').trim());
+  return m ? m[1] : null;
+}
+// Paths a show_* call hands to the user (the file allowlists of pi and ACP sessions), else [].
+function showToolPaths(toolName, input, cwd) {
+  if (!showToolKind(toolName) || !input || typeof input !== 'object') return [];
+  return [input.path, input.compare].filter((f) => typeof f === 'string' && f)
+    .map((f) => (path.isAbsolute(f) ? f : path.resolve(cwd || '', f)));
+}
+// One of hooked's own tools under Claude's name, whatever the engine calls it: hooked_<tool> (pi),
+// mcp_hooked.<tool> (Vibe).
+const hookedToolName = (name) => String(name || '').replace(/^(?:hooked_|mcp_hooked\.)/, 'mcp__hooked__');
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').slice(0, 30) : []);
 function toolShowWork(toolName, input, cwd) {
-  const kind = SHOW_TOOLS[toolName];
+  const kind = showToolKind(toolName);
   if (!kind || !input || typeof input !== 'object' || typeof input.path !== 'string' || !input.path) return null;
   const abs = (f) => (typeof f === 'string' && f ? (path.isAbsolute(f) ? f : (cwd ? path.resolve(cwd, f) : f)) : '');
   const url = str(input.url, 2000);
@@ -163,4 +179,20 @@ function toolShowWork(toolName, input, cwd) {
   };
 }
 
-export { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, chatText, toolDetail, toolResultText, toolInputText, toolDiffOps, toolSendFiles, toolShowWork, SHOW_TOOLS, toolTodos };
+// The Side quests extension's suggest_session: something the session noticed off its task, offered
+// to the user as a session to start. Claude sees it as mcp__hooked__…, pi as hooked_….
+const SIDE_QUEST_TOOL = /^(?:mcp__hooked__|mcp_hooked\.|hooked_)?suggest_session$/;
+function toolSideQuest(toolName, input, cwd) {
+  if (!SIDE_QUEST_TOOL.test(toolName || '') || !input || typeof input !== 'object') return null;
+  const prompt = str(input.prompt, 8000).trim();
+  if (!prompt) return null;
+  const qcwd = str(input.cwd, 1000).trim();
+  return {
+    title: str(input.title, 120).trim() || truncTitle(prompt.split('\n')[0], 80),
+    prompt,
+    why: str(input.why, 1000).trim(),
+    cwd: qcwd && path.isAbsolute(qcwd) ? qcwd : (cwd || ''),
+  };
+}
+
+export { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, chatText, toolDetail, toolResultText, toolInputText, toolDiffOps, toolSendFiles, toolShowWork, SHOW_TOOLS, showToolKind, showToolPaths, hookedToolName, toolTodos, toolSideQuest };

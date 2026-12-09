@@ -6,7 +6,7 @@ import path from 'node:path';
 import { statSafe, truncTitle } from './util.js';
 import { scanSessions, blankSummary } from './transcript.js';
 import { scanAllSessions } from './sessions.js';
-import { engineForSession, providerConfigs } from './providers.js';
+import { engineForSession, engineOf, providerConfigs, providerCapabilities, BUILTIN_PROVIDERS, sessionResumeCommand } from './providers.js';
 import { repoSlug, worktreeOf } from './git.js';
 import { prApprovalForSession } from './prApprovals.js';
 import { readEvents, lastEventBySession, lastActivityEventBySession, modeForSession, liveQuestionForSession, liveQuestionBySession, livePlanForSession, livePlanBySession, eventSessionMeta, rcSessionIdsFromEvents } from './events.js';
@@ -17,7 +17,7 @@ import { sessionStatus, sessionStatusRaw, accountRateLimits, freshestStatusId } 
 import { scopedLimit, accountLimit, currentUtilization, usageFreshness, accountOf } from './utilization.js';
 import { buildFileChanges } from './changes.js';
 import { todoSummary } from './todos.js';
-import { buildBackgroundJobs, jobStatus, jobLabel } from './background.js';
+import { jobStatus, jobLabel } from './background.js';
 import { readSessionMeta, groupInfo } from './sessionMeta.js';
 import { DIGEST_PROMPT_PREFIX } from './config.js';
 import { withSharedRows } from './transcriptCache.js';
@@ -142,8 +142,7 @@ function buildSessions() {
   const hiddenRc = rcSessionIdsFromEvents();
   const visible = sessions.filter((s) => {
     if (hiddenRc.has(s.id)) return false;
-    // Nos propres runs `claude -p` de génération de digest sont enregistrés comme des sessions ;
-    // on les masque de la liste (infra, pas des sessions qu'on pilote) — cf. extensions/digest/server/digests.js.
+    // Digest runs from before utility calls were traceless were recorded as sessions: hidden.
     if (typeof s.firstPrompt === 'string' && s.firstPrompt.startsWith(DIGEST_PROMPT_PREFIX)) return false;
     return true;
   });
@@ -342,24 +341,26 @@ function buildUsage(profileId = null) {
   };
 }
 
-// Usage summary per provider (everything but the Claude engine, whose header shows rate limits).
+// Usage summary per provider, for those without account rate limits (whose header shows gauges).
 function buildProviderUsage(sessions, meta = readSessionMeta()) {
   const out = {};
   for (const p of providerConfigs()) {
-    if (p.engine === 'claude') continue;
+    if (providerCapabilities(p).rateLimits) continue;
     const u = usageSummary((sessions || []).filter((s) => s && s.provider === p.id), meta);
     if (u) out[p.id] = { ...u, label: p.label };
   }
   return out;
 }
 
-// Usage pi pour l'entête (TopBar), vue « pi » : Mistral n'expose pas de rate limits compte comme
-// Anthropic, donc l'entête affiche l'usage agrégé des sessions pi — coût et tokens du jour
+// Usage pi pour l'entête (TopBar), vue « pi » : sans rate limits de compte comme ceux
+// d'Anthropic, donc l'entête affiche l'usage agrégé des sessions pi — coût et tokens du jour
 // (byDay de chaque session), coût total, nombre de sessions — plus la session la plus fraîche
 // (pilotée de préférence, son journal est live) pour le modèle et le contexte en tooltip.
 // Pureté : la liste des sessions et la meta sont passées en paramètre (testable sans env).
+// Legacy `pi` key: every session on the built-in pi provider's engine.
 function buildPiUsage(sessions, meta = readSessionMeta()) {
-  return usageSummary((sessions || []).filter((s) => s && (s.engine === 'pi' || (!s.engine && s.provider === 'pi'))), meta);
+  const engine = BUILTIN_PROVIDERS.pi.engine;
+  return usageSummary((sessions || []).filter((s) => s && (s.engine || engineOf(s.provider)?.id) === engine), meta);
 }
 
 function usageSummary(sessions, meta) {
@@ -404,7 +405,9 @@ function resolveBackgroundOutput(sessionId, taskId) {
   if (!sessionId || !taskId) return null;
   const s = scanAllSessions().find((x) => x.id === sessionId);
   if (!s || !s.file) return null;
-  const job = buildBackgroundJobs(s.file).jobs.find((j) => j.taskId === taskId);
+  const eng = engineForSession(s);
+  const jobs = typeof eng.backgroundJobs === 'function' ? eng.backgroundJobs(s) : null;
+  const job = jobs && (jobs.jobs || []).find((j) => j.taskId === taskId);
   return job && job.outputPath ? job.outputPath : null;
 }
 
@@ -451,7 +454,7 @@ function buildSessionDetail(id) {
   }
   // sessions sœurs créées / référencées par cette conversation (cartes vivantes du sous-onglet).
   const subSessions = s.file ? call('subSessions', []) : [];
-  const changes = buildFileChanges(s.file, id);
+  const changes = buildFileChanges(s);
   // Tours (prompts) de la conversation, pour filtrer les changements par prompt dans la lentille
   // Ship. On exclut les tours auto (wakeups SDK) ; l'attribution op→tour se fait par timestamp.
   const changeTurns = messages
@@ -533,8 +536,11 @@ function buildSessionDetail(id) {
     // la session est-elle pilotable depuis le dashboard ? (elle tourne dans ce processus hooked)
     live: alive,
     group: groupInfo(id),
+    sideQuests: readSessionMeta()[id]?.sideQuests || {},
     // deep-link relatif vers cette session (à émettre par un agent en markdown : `[label](/session/<id>)`).
     link: '/session/' + encodeURIComponent(id),
+    // shell line that resumes it by hand, from its engine (null: it only resumes through hooked).
+    resumeCommand: sessionResumeCommand(s),
     // mode courant : lu dans le registre quand la session est pilotée (le SDK le publie sur
     // `system/init` et `system/status`, fiable et temps-réel), sinon dernier mode vu par les hooks.
     permissionMode: agentMode(id) || modeForSession(id),

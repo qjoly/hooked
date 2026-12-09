@@ -24,6 +24,9 @@ interface TermSink {
     fun scrolled(t: Term, rows: Int)
 }
 
+/** One cell in pixels: what the emulator answers a program that asks for the window or cell size. */
+data class CellSize(val w: Int, val h: Int)
+
 /** A hit of the scrollback search: `row` as in [CellPos], columns `[a, b)`. */
 data class Hit(val row: Int, val a: Int, val b: Int)
 
@@ -32,7 +35,7 @@ data class Hit(val row: Int, val a: Int, val b: Int)
  * and the view reads its rows. `fresh` marks a shell this client just opened, whose first frame is
  * live output rather than a replay.
  */
-class Term(val id: String, cols: Int, rows: Int, private val sink: TermSink, val fresh: Boolean = false) {
+class Term(val id: String, cols: Int, rows: Int, private var cell: CellSize, private val sink: TermSink, val fresh: Boolean = false) {
     /** Bumped on every screen change; the painter reads it so a frame follows each change. */
     var version by mutableIntStateOf(0)
         private set
@@ -85,7 +88,7 @@ class Term(val id: String, cols: Int, rows: Int, private val sink: TermSink, val
     var emulator: TerminalEmulator = make(cols, rows)
         private set
 
-    private fun make(cols: Int, rows: Int) = TerminalEmulator(output, cols, rows, SCROLLBACK, Quiet)
+    private fun make(cols: Int, rows: Int) = TerminalEmulator(output, cols, rows, cell.w, cell.h, SCROLLBACK, Quiet)
 
     val cols get() = emulator.mColumns
     val rows get() = emulator.mRows
@@ -127,9 +130,13 @@ class Term(val id: String, cols: Int, rows: Int, private val sink: TermSink, val
         version++
     }
 
-    fun resize(cols: Int, rows: Int) {
-        if (cols == this.cols && rows == this.rows) return
-        emulator.resize(cols, rows)
+    fun resize(cols: Int, rows: Int, cell: CellSize) {
+        val sameGrid = cols == this.cols && rows == this.rows
+        if (sameGrid && cell == this.cell) return
+        this.cell = cell
+        emulator.resize(cols, rows, cell.w, cell.h)
+        // A zoom that keeps the grid only changes the pixel sizes the emulator reports.
+        if (sameGrid) return
         top = 0
         version++
     }

@@ -1,0 +1,27 @@
+{
+  "id": "hide-tests",
+  "label": "Hide tests",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A Hide tests button in the Review lens's toolbar: test files, fixtures and snapshots step aside while you review the code.",
+  "icon": "eye-off",
+  "default": true,
+  "contributes": {
+    "reviewFilter": [
+      {
+        "id": "tests",
+        "label": "Hide tests",
+        "title": "Hide the test files, fixtures and snapshots from the file list",
+        "match": [
+          "(^|/)(tests?|Tests?|__tests__|__mocks__|__snapshots__|testdata|e2e|cypress|[a-z]+Test)/",
+          "(^|/)[^/]+\\.(Unit|Integration|Functional|Acceptance)?Tests?/",
+          "\\.(test|spec)\\.[cm]?[jt]sx?(\\.snap)?$",
+          "_test\\.[a-z]+$",
+          "_spec\\.rb$",
+          "(^|/)(test_[^/]+|conftest)\\.py$",
+          "[a-z0-9](Tests?|IT)\\.(cs|fs|vb|java|kt|scala|groovy|php|swift)$"
+        ]
+      }
+    ]
+  }
+}

@@ -4,8 +4,8 @@
  * The package runs inside each pi session hooked drives and talks back through pi's RPC extension
  * UI protocol: its dialogs arrive here as `extension_ui_request` records, and the answer goes back
  * as an `extension_ui_response`. This module turns them into the dashboard's cards — the same
- * pendingAsk shapes as the Claude path (permission / question / plan), so Question.svelte,
- * Plan.svelte and the desktop app render them with no change — and writes the account quotas the
+ * pendingAsk shapes as the Claude path (permission / question / plan), so the apps render them
+ * with no change — and writes the account quotas the
  * package relays (pi-claude-bridge) where the header gauges read them.
  *
  *   [hooked:permission] {toolName, input}   → permission card, answered {choice, message?}
@@ -13,6 +13,7 @@
  *   [hooked:plan]       {plan}              → plan card,       answered {action, feedback?}
  *   select / confirm of any other extension → a one-question card (best effort)
  *   setStatus "hooked-ratelimit"            → STATUS_DIR snapshot (5h / 7d gauges)
+ *   setStatus "hooked-tools"                → tool catalog, answer to /hooked-tools (st.piToolWaiters)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -140,6 +141,14 @@ function handleUiRequest(st, rec, send) {
       return true;
     }
     case 'setStatus': {
+      if (rec.statusKey === 'hooked-tools' && rec.statusText) {
+        let report = null;
+        try { report = JSON.parse(rec.statusText); } catch (_) { /* malformed: ignored */ }
+        const waiters = st.piToolWaiters || [];
+        st.piToolWaiters = [];
+        for (const w of waiters) w(report);
+        return false;
+      }
       if (rec.statusKey === 'hooked-ratelimit' && rec.statusText && st.id) {
         try {
           const rl = JSON.parse(rec.statusText);

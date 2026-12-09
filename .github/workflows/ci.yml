@@ -1,0 +1,170 @@
+name: ci
+
+# Tests on every pull request, and the platform builds when what they build from changed.
+on:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      desktop: ${{ steps.filter.outputs.desktop }}
+      android: ${{ steps.filter.outputs.android }}
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            desktop:
+              - desktop/**
+              - mise.toml
+              - .github/actions/desktop-setup/**
+              - .github/workflows/build-desktop.yml
+              - .github/workflows/ci.yml
+            android:
+              - android/**
+              - .github/workflows/build-android.yml
+              - .github/workflows/ci.yml
+            ios:
+              - ios/**
+              - .github/workflows/build-ios.yml
+              - .github/workflows/ci.yml
+
+  # The back end and the web front end. 24 is what the image runs, 26 what mise.toml gives a developer.
+  server:
+    name: server (node ${{ matrix.node }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '26']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  desktop-test:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/desktop-setup
+        with:
+          key: test
+      - run: cargo test --locked --workspace
+        working-directory: desktop
+
+  desktop:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    uses: ./.github/workflows/build-desktop.yml
+
+  android-test:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '27'
+      - uses: gradle/actions/setup-gradle@v6
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - run: ./gradlew --no-daemon test
+        working-directory: android
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    uses: ./.github/workflows/build-android.yml
+
+  ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    uses: ./.github/workflows/build-ios.yml
+
+  # One comment per pull request listing the artifacts of its builds, edited in place by every run
+  # (a push, or a rerun of failed jobs: the artifacts of all attempts are listed together). Not for a
+  # fork's pull request, whose token cannot write; its artifacts are on the run page. `!cancelled()`
+  # and not `always()`: a run superseded by a newer push must not overwrite the newer comment.
+  artifacts:
+    name: comment the artifacts
+    needs: [desktop, android, ios]
+    if: >-
+      ${{ !cancelled()
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && (needs.desktop.result != 'skipped' || needs.android.result != 'skipped' || needs.ios.result != 'skipped') }}
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DESKTOP: ${{ needs.desktop.result }}
+          ANDROID: ${{ needs.android.result }}
+          IOS: ${{ needs.ios.result }}
+        run: |
+          MARKER='<!-- hooked-ci-artifacts -->'
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          arts=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" --jq '.artifacts')
+          # name | what it is | which build group made it
+          rows=(
+            'desktop-macos-arm64|macOS, Apple silicon|desktop'
+            'desktop-windows-x64|Windows, x64|desktop'
+            'desktop-linux-x64|Linux, x64|desktop'
+            'android|Android APK|android'
+            'ios|iOS IPA, unsigned|ios'
+          )
+          declare -A RESULT=([desktop]="$DESKTOP" [android]="$ANDROID" [ios]="$IOS")
+          {
+            echo "$MARKER"
+            echo "### Builds of \`${HEAD_SHA:0:7}\`"
+            echo
+            echo "| Build | Download | Size |"
+            echo "|---|---|---|"
+            for row in "${rows[@]}"; do
+              IFS='|' read -r name label group <<< "$row"
+              [ "${RESULT[$group]}" = skipped ] && continue
+              id=$(jq -r --arg n "$name" '.[] | select(.name == $n and (.expired | not)) | .id' <<< "$arts" | head -1)
+              if [ -n "$id" ]; then
+                size=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .size_in_bytes' <<< "$arts" | head -1 | numfmt --to=si --suffix=B)
+                echo "| $label | [\`$name\`](${RUN_URL}/artifacts/${id}) | $size |"
+              else
+                echo "| $label | not built: the job failed, was cancelled or has not run (see the [run](${RUN_URL})) | |"
+              fi
+            done
+            echo
+            echo "Downloads need a GitHub login and expire after 90 days. This comment is edited by every run of the builds."
+            echo "The APK is signed with a throwaway key here, so it does not install over a hooked from the pre-release: uninstall that one first."
+          } > body.md
+          cat body.md
+          ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"${MARKER}\"))) | .id" | head -1)
+          if [ -n "$ID" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${ID}" -F body=@body.md > /dev/null
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -F body=@body.md > /dev/null
+          fi

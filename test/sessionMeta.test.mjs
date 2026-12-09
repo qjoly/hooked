@@ -11,10 +11,13 @@ import path from 'node:path';
 const TMP = path.join(os.tmpdir(), 'hooked-session-meta-test-' + process.pid);
 process.env.HOOKED_DATA_DIR = TMP;
 
-let readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo;
+let readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder, readFolders, createFolder, deleteFolder,
+  attachWorktree, detachWorktree, attachedWorktrees, reviewCheckoutFor;
 beforeAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
-  ({ readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo } = await import('../server/sessionMeta.js'));
+  ({ readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder,
+    attachWorktree, detachWorktree, attachedWorktrees, reviewCheckoutFor } = await import('../server/sessionMeta.js'));
+  ({ readFolders, createFolder, deleteFolder } = await import('../server/folders.js'));
 });
 
 const inOneHour = () => Date.now() + 3600_000;
@@ -83,6 +86,19 @@ describe('setSessionMeta', () => {
   });
 });
 
+describe('side quests', () => {
+  it('records a dismissed or started quest, keyed by tool call id, keeping the others', () => {
+    setSessionMeta('sq-1', { sideQuest: { key: 'toolu_1', state: 'dismissed' } });
+    const map = setSessionMeta('sq-1', { sideQuest: { key: 'toolu_2', state: 'started:abc-123' } });
+    expect(map['sq-1']).toEqual({ sideQuests: { toolu_1: 'dismissed', toolu_2: 'started:abc-123' } });
+  });
+
+  it('drops an unknown state', () => {
+    const map = setSessionMeta('sq-2', { sideQuest: { key: 'toolu_1', state: '<script>' } });
+    expect(map['sq-2']).toBeUndefined();
+  });
+});
+
 describe('writeSessionMeta', () => {
   it('sanitizes the whole map: drops empty/expired entries, keeps real facts', () => {
     const until = inOneHour();
@@ -128,16 +144,17 @@ describe('session groups', () => {
     expect(groupMotherOf('g-c')).toBe('g-a');
   });
 
-  it('joining a child resolves to its mother (one level only)', () => {
+  it('joining a child nests under it, in the top mother group', () => {
     const map = joinGroup('g-d', 'g-b');
-    expect(map['g-d'].groupOf).toBe('g-a');
+    expect(map['g-d']).toMatchObject({ groupOf: 'g-a', groupParent: 'g-b' });
+    expect(map['g-b'].groupParent).toBeUndefined();
   });
 
   it('joining a mother merges its whole group', () => {
     joinGroup('g-y', 'g-x');
     const map = joinGroup('g-x', 'g-a');
     expect(map['g-x'].groupOf).toBe('g-a');
-    expect(map['g-y'].groupOf).toBe('g-a');
+    expect(map['g-y']).toMatchObject({ groupOf: 'g-a', groupParent: 'g-x' });
   });
 
   it('keeps other facts on a session that joins a group', () => {
@@ -193,5 +210,134 @@ describe('session groups', () => {
     expect(map.l1).toBeUndefined();
     expect(map.l2).toBeUndefined();
     expect(map.self).toBeUndefined();
+  });
+});
+
+describe('nested session groups', () => {
+  it('nests without a depth limit', () => {
+    joinGroup('n-b', 'n-a');
+    joinGroup('n-c', 'n-b');
+    const map = joinGroup('n-d', 'n-c');
+    expect(map['n-d']).toMatchObject({ groupOf: 'n-a', groupParent: 'n-c' });
+    expect(groupMotherOf('n-d')).toBe('n-a');
+  });
+
+  it('refuses to put a session under its own sub-session', () => {
+    const before = readSessionMeta();
+    expect(joinGroup('n-b', 'n-d')).toEqual(before);
+  });
+
+  it('a moved session takes its sub-sessions along', () => {
+    joinGroup('n-y', 'n-x');
+    const map = joinGroup('n-b', 'n-y');
+    expect(map['n-b']).toMatchObject({ groupOf: 'n-x', groupParent: 'n-y' });
+    expect(map['n-c']).toMatchObject({ groupOf: 'n-x', groupParent: 'n-b' });
+    expect(map['n-d']).toMatchObject({ groupOf: 'n-x', groupParent: 'n-c' });
+    expect(map['n-a']).toBeUndefined();
+  });
+
+  it('a child leaving heads a new group with its sub-sessions', () => {
+    const map = leaveGroup('n-b');
+    expect(map['n-b']).toBeUndefined();
+    expect(map['n-c']).toEqual({ groupOf: 'n-b', groupAt: expect.any(Number) });
+    expect(map['n-d']).toMatchObject({ groupOf: 'n-b', groupParent: 'n-c' });
+  });
+
+  it('a new mother keeps her sub-sessions; the rest stays under the former mother', () => {
+    joinGroup('n-e', 'n-b');
+    const map = setGroupMother('n-c');
+    expect(map['n-c']).toBeUndefined();
+    expect(map['n-d']).toEqual({ groupOf: 'n-c', groupAt: expect.any(Number) });
+    expect(map['n-b']).toEqual({ groupOf: 'n-c', groupAt: expect.any(Number) });
+    expect(map['n-e']).toMatchObject({ groupOf: 'n-c', groupParent: 'n-b' });
+  });
+
+  it('the mother leaving promotes her oldest direct child', () => {
+    const map = leaveGroup('n-c');
+    expect(map['n-b']).toBeUndefined();
+    expect(map['n-d']).toEqual({ groupOf: 'n-b', groupAt: expect.any(Number) });
+    expect(map['n-e']).toEqual({ groupOf: 'n-b', groupAt: expect.any(Number) });
+  });
+
+  it('drops parents outside the group and parent cycles on read', () => {
+    const map = writeSessionMeta({
+      p1: { groupOf: 'm', groupParent: 'other' }, other: { groupOf: 'm2' },
+      p2: { groupOf: 'm', groupParent: 'p3' }, p3: { groupOf: 'm', groupParent: 'p2' },
+      p4: { groupOf: 'm', groupParent: 'm' },
+    });
+    expect(map.p1.groupParent).toBeUndefined();
+    expect([map.p2.groupParent, map.p3.groupParent].filter(Boolean).length).toBe(1);
+    expect(map.p4.groupParent).toBeUndefined();
+  });
+});
+
+describe('folders', () => {
+  const folderOf = (id) => readSessionMeta()[id]?.folder;
+  beforeAll(() => writeSessionMeta({}));
+
+  it('files a group on its mother, which hands it over with the lead', () => {
+    joinGroup('kid', 'mum');
+    moveToFolder('mum', 'f1');
+    setGroupMother('kid');
+    expect(folderOf('kid')).toBe('f1');
+    expect(folderOf('mum')).toBeUndefined();
+    leaveGroup('kid');
+    expect(folderOf('mum')).toBe('f1');
+    expect(folderOf('kid')).toBe('f1');
+  });
+
+  it('takes a child out of its group when it is filed on its own', () => {
+    writeSessionMeta({});
+    joinGroup('kid', 'mum');
+    moveToFolder('kid', 'f2');
+    expect(groupMotherOf('kid')).toBe('kid');
+    expect(folderOf('kid')).toBe('f2');
+  });
+
+  it('follows the target when a filed session joins another group', () => {
+    writeSessionMeta({});
+    moveToFolder('a', 'f1');
+    joinGroup('a', 'b');
+    expect(folderOf('a')).toBeUndefined();
+  });
+
+  it('releases the sessions of a deleted folder', () => {
+    writeSessionMeta({});
+    const id = createFolder('  Infra ').at(-1).id;
+    expect(readFolders()).toEqual([{ id, name: 'Infra' }]);
+    moveToFolder('a', id);
+    expect(deleteFolder(id)).toEqual([]);
+    expect(folderOf('a')).toBeUndefined();
+  });
+});
+
+describe('attached worktrees', () => {
+  it('attaches a worktree once, in order, and detaching the last one drops the entry', () => {
+    attachWorktree('sess-wt', '/repo/wt-a');
+    attachWorktree('sess-wt', '/repo/wt-a');
+    expect(attachWorktree('sess-wt', '/repo/wt-b')['sess-wt']).toEqual({ worktrees: ['/repo/wt-a', '/repo/wt-b'] });
+    expect(attachedWorktrees('sess-wt')).toEqual(['/repo/wt-a', '/repo/wt-b']);
+    expect(detachWorktree('sess-wt', '/repo/wt-a')['sess-wt']).toEqual({ worktrees: ['/repo/wt-b'] });
+    expect(detachWorktree('sess-wt', '/repo/wt-b')['sess-wt']).toBeUndefined();
+    expect(attachedWorktrees('sess-wt')).toEqual([]);
+  });
+
+  it('keeps them alongside the other facts', () => {
+    attachWorktree('sess-wt2', '/repo/wt');
+    expect(setSessionMeta('sess-wt2', { archived: true })['sess-wt2']).toEqual({ archived: true, worktrees: ['/repo/wt'] });
+  });
+
+  it('reads a file from the attached worktree holding it, else from the session project', () => {
+    attachWorktree('sess-wt3', '/repo/wt');
+    expect(reviewCheckoutFor('sess-wt3', '/repo/main', '/repo/wt/src/a.js')).toBe('/repo/wt');
+    expect(reviewCheckoutFor('sess-wt3', '/repo/main', '/repo/wt')).toBe('/repo/wt');
+    expect(reviewCheckoutFor('sess-wt3', '/repo/main', '/repo/wt-other/a.js')).toBe('/repo/main');
+    expect(reviewCheckoutFor('sess-wt3', '/repo/main', 'src/a.js')).toBe('/repo/main');
+    expect(reviewCheckoutFor('sess-none', '/repo/main', '/repo/wt/a.js')).toBe('/repo/main');
+  });
+
+  it('keeps only distinct absolute paths from a payload', () => {
+    const map = writeSessionMeta({ x: { worktrees: ['/ok', 'relative', 42, '/ok', ''] } });
+    expect(map.x).toEqual({ worktrees: ['/ok'] });
   });
 });

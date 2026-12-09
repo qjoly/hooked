@@ -4,8 +4,8 @@
  * {"mcpServers":{"name":{"command","args","env"} | {"url","headers","type":"http"}}}, cf. docs/port-pi.md.
  * Même shape que server/mcp.js ({ servers: [{ name, target, transport, state, status, scope }], diagnostics }).
  *
- * Health check : les transports http passent par un POST `initialize` streamable-HTTP (timeout 4 s),
- * comme pour vibe ; stdio reste « configured ».
+ * Health check: HTTP transports get a streamable-HTTP `initialize` POST (4 s timeout); stdio ones
+ * stay "configured".
  *
  * Gestion (CRUD) : pi n'a pas de sous-commande `pi mcp add/remove`, les serveurs se gèrent en
  * éditant les mcp.json — c'est ce que font saveMcpPi/removeMcpPi, en écrivant le scope demandé
@@ -18,6 +18,8 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { parseMcpServersToml } from './piToml.js';
 import { resolvePiBin } from './piAgent.js';
+import { startPtyLogin, validCwd } from './mcp.js';
+import { loginEnv } from './agent.js';
 
 const PI_AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent');
 const PI_CONFIG_TOML = path.join(os.homedir(), '.pi', 'config.toml');
@@ -58,15 +60,54 @@ function parseMcpJson(fp, scope) {
 
 const SCOPE_LABEL = { user: 'User', project: 'Project' };
 
+// pi signs in to an HTTP server with OAuth only when the config sends no Authorization header of
+// its own (same rule as pi's `usesOAuth`), so a stdio server or one with a token gets no button.
+function hasAuthHeader(headers) {
+  return !!headers && Object.keys(headers).some((k) => k.toLowerCase() === 'authorization');
+}
+
 function decoratePi(servers) {
   return servers.map((s) => ({
     ...s,
     scopeLabel: SCOPE_LABEL[s.scope] || s.scope || '',
-    authable: false,
+    authable: s.state !== 'disabled' && s.state !== 'legacy' && s.transport !== 'stdio' && !!s.url && !hasAuthHeader(s.headers),
   }));
 }
 
-// Health check streamable-HTTP : vrai handshake MCP (initialize), comme côté vibe.
+// `pi mcp login|logout` act on the global mcp.json unless `-l` points them at the project's one,
+// so the flag follows the scope the server is defined in (project wins, as in the listing).
+function scopeFlag(cwd, name) {
+  const r = getMcpPi(cwd, name);
+  return r.ok && r.scope === 'project' ? ['-l'] : [];
+}
+
+// `pi mcp login` opens the browser itself (it has no --no-browser), prints the URL, and under a
+// TTY asks for the redirect URL when the browser cannot reach this machine. The lens shows that
+// URL as a link and the paste field, as for `claude mcp login`.
+export async function startMcpPiLogin(cwd, name) {
+  if (!name || !NAME_RE.test(String(name))) throw new Error('invalid server name');
+  const env = { ...process.env, ...(await loginEnv()) };
+  return startPtyLogin({ bin: resolvePiBin(null), args: ['mcp', 'login', name, ...scopeFlag(cwd, name)], cwd, env, name });
+}
+
+export async function logoutMcpPi(cwd, name) {
+  if (!name || !NAME_RE.test(String(name))) throw new Error('invalid server name');
+  const env = { ...process.env, ...(await loginEnv()) };
+  return new Promise((resolve) => {
+    let out = '';
+    let child;
+    try {
+      child = spawn(resolvePiBin(null), ['mcp', 'logout', name, ...scopeFlag(cwd, name)], { cwd: validCwd(cwd), env, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) { return resolve({ ok: false, error: String(e && e.message || e) }); }
+    const timer = setTimeout(() => { try { child.kill('SIGTERM'); } catch (_) {} }, 30_000);
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    child.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, error: String(e && e.message || e) }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, output: out.trim().slice(-2000) }); });
+  });
+}
+
+// Streamable-HTTP health check: a real MCP handshake (initialize).
 // pi's own view of its servers: `pi mcp list --json`, run in the session directory so the servers
 // of a trusted project count. It connects with pi's OAuth tokens (~/.pi/agent/mcp-auth.json), which
 // the bare HTTP probe below does not have: an OAuth server pi is signed in to would look failed

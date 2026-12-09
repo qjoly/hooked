@@ -108,8 +108,17 @@ struct SessionsListView: View {
                     Button { showSettings = true } label: { Label("Manage servers…", systemImage: "server.rack") }
                     Button { app.path.append(SkillsView.route) } label: { Label("Skills", systemImage: "puzzlepiece.extension") }
                     Button { app.path.append(SettingsView.route) } label: { Label("Settings", systemImage: "gearshape") }
-                } label: { Image(systemName: app.servers.count > 1 ? "server.rack" : "gearshape") }
-                    .accessibilityLabel("Servers")
+                    updateButton
+                } label: {
+                    Image(systemName: app.servers.count > 1 ? "server.rack" : "gearshape")
+                        // Discreet: a dot on the icon, never a banner. The accessibility label and the menu entry say it in words.
+                        .overlay(alignment: .topTrailing) {
+                            if app.updates.status.isAvailable {
+                                Circle().fill(StateStyle.of(.working).hue).frame(width: 8, height: 8).offset(x: 4, y: -3)
+                            }
+                        }
+                }
+                .accessibilityLabel(app.updates.status.isAvailable ? "Servers, update available" : "Servers")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { app.path.append(ScheduledView.route) } label: { Image(systemName: "clock") }
@@ -167,6 +176,13 @@ struct SessionsListView: View {
                 }
                 .foregroundStyle(Theme.muted)
             }
+        }
+    }
+
+    /// An update is out: the way to Settings, where the Updates section says what to do.
+    @ViewBuilder private var updateButton: some View {
+        if app.updates.status.isAvailable {
+            Button { app.path.append(SettingsView.route) } label: { Label("Update available", systemImage: "arrow.down.circle") }
         }
     }
 

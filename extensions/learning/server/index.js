@@ -1,6 +1,6 @@
 /*
- * The Learning extension's lifecycle: while it is on, driven Claude sessions load the learned
- * library as a plugin (`plugins`, decided at launch) and report their turns to the review loop.
+ * The Learning extension's lifecycle: while it is on, driven Claude and pi sessions load the learned
+ * library (`plugins`, decided at launch: a plugin for Claude, its skills/ through --skill for pi) and report their turns to the review loop.
  * Applies to sessions launched or resumed after the switch.
  */
 import { ensureLibrary, useLibraryDir } from './library.js';

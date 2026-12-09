@@ -95,7 +95,19 @@ pub fn group_face<'a>(members: &[&'a Session]) -> &'a Session {
         .expect("a group has at least its mother")
 }
 
-fn local(ms: i64) -> libc::tm {
+/// The session to open once `current` leaves the list (`order`: ids as the sidebar lists them):
+/// the first one below it that stays, else the nearest one above.
+pub fn session_after(order: &[String], current: &str, leaving: &[&str]) -> Option<String> {
+    let i = order.iter().position(|x| x == current)?;
+    let stays = |x: &&String| !leaving.contains(&x.as_str());
+    order[i + 1..]
+        .iter()
+        .find(stays)
+        .or_else(|| order[..i].iter().rev().find(stays))
+        .cloned()
+}
+
+fn local(ms: i64) -> fmt::Tm {
     fmt::local_tm(ms / 1000)
 }
 
@@ -180,7 +192,10 @@ impl Hooked {
                 |x| self.is_archived(x),
                 |x| self.snoozed_until(&x.id).is_some(),
             );
-            push(sec, u);
+            // folder_units lists it instead.
+            if sec == Section::Snoozed || self.folder_of(&u.mother.id).is_none() {
+                push(sec, u);
+            }
         }
         for u in self.units(archived) {
             push(Section::Archived, u);
@@ -276,6 +291,20 @@ mod tests {
         tm.tm_min = mi;
         tm.tm_isdst = -1;
         fmt::mktime(&mut tm) * 1000
+    }
+
+    #[test]
+    fn archiving_opens_the_row_below_else_the_one_above() {
+        let order: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        let after = |current: &str, leaving: &[&str]| session_after(&order, current, leaving);
+        assert_eq!(after("b", &["b"]).as_deref(), Some("c"));
+        assert_eq!(after("d", &["d"]).as_deref(), Some("c"));
+        // rows leaving with it, or already on screen, are skipped
+        assert_eq!(after("b", &["b", "c"]).as_deref(), Some("d"));
+        assert_eq!(after("c", &["b", "c", "d"]).as_deref(), Some("a"));
+        // not listed, or nothing else stays
+        assert_eq!(after("x", &["x"]), None);
+        assert_eq!(session_after(&["a".to_string()], "a", &["a"]), None);
     }
 
     #[test]

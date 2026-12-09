@@ -1,0 +1,53 @@
+name: desktop-setup
+description: The toolchain for desktop/ (Rust and Zig from its mise.toml), the Rust cache and, on Linux, the system libraries Rune links against.
+
+inputs:
+  key:
+    description: Cache key, one per build target.
+    required: true
+  native:
+    description: "'false' when the build targets another platform than the runner (the Windows cross-compile), which installs its own tools through `mise run`."
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@v5
+      with:
+        working_directory: desktop
+        install: ${{ inputs.native }}
+        install_args: rust zig
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: desktop
+        key: ${{ inputs.key }}
+    # Zig 0.17 can crash (general protection exception) while a `zig build` fetches its packages,
+    # which the one libghostty-vt-sys runs does on a cold cache. Ghostty's packages are fetched
+    # here first, with retries, into Zig's global cache, where that build then finds them all.
+    - shell: bash
+      working-directory: desktop
+      run: |
+        mise exec rust zig -- bash -euo pipefail -c '
+          cargo fetch --locked
+          rev=$(grep -A2 "^name = \"libghostty-vt-sys\"" Cargo.lock | sed -n "s/.*#\([0-9a-f]*\)\"$/\1/p")
+          build_rs=$(ls "${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/libghostty-rs-*/"${rev:0:7}"/crates/libghostty-vt-sys/build.rs)
+          commit=$(sed -n "s/^const GHOSTTY_COMMIT: &str = \"\([0-9a-f]*\)\";/\1/p" "$build_rs")
+          src="$RUNNER_TEMP/ghostty-fetch"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 https://github.com/ghostty-org/ghostty.git "$commit"
+          git -C "$src" checkout -q FETCH_HEAD
+          for attempt in 1 2 3 4 5; do
+            (cd "$src" && zig build --fetch=all) && exit 0
+            echo "zig build --fetch=all failed (attempt $attempt)"
+            sleep 5
+          done
+          exit 1
+        '
+    - if: runner.os == 'Linux' && inputs.native == 'true'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+          libxcb1-dev libfontconfig1-dev libdbus-1-dev libgtk-3-dev libvulkan-dev libudev-dev \
+          libssl-dev pkg-config

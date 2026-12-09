@@ -303,6 +303,8 @@ class SettingsModel : PageModel() {
 private data class Section(val key: String, val label: String, val icon: ImageVector)
 
 private val SECTIONS = listOf(
+    // First, so the top bar's update chip lands on it.
+    Section("set-updates", "Updates", Lucide.ArrowUp),
     Section("set-app", "This app", Lucide.Monitor),
     Section("set-sessions", "New sessions", Lucide.Plus),
     Section("set-display", "Sidebar and session", Lucide.Sidebar),
@@ -354,6 +356,7 @@ private fun SettingsBody(app: AppModel, m: SettingsModel, requestNotifications: 
     val band = with(density) { ACTIVE_BAND.toPx() }
     val active by remember { derivedStateOf { tops.indexOfLast { it <= scroll.value + band }.coerceAtLeast(0) } }
     val cards: List<@Composable () -> Unit> = listOf(
+        { UpdatesCard(app) },
         { AppCard(app, m, requestNotifications) },
         { SessionsCard(app, m) },
         { SidebarCard(app, m) },

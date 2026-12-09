@@ -18,7 +18,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use rune::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -381,7 +383,7 @@ pub fn run(tick: std::sync::mpsc::Sender<()>) {
             return;
         }
         for _ in 0..12 {
-            std::thread::sleep(Duration::from_millis(250));
+            rune::task::sleep(Duration::from_millis(250));
             if generation() != seen {
                 break;
             }

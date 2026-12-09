@@ -2,7 +2,9 @@ use rune::{Color, Cursor, El, Key, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
 use super::{Shadows, dot, modal_scrim};
+use crate::api::Session;
 use crate::app::Hooked;
+use crate::icons;
 use crate::organize::{Picker, parse_tags};
 
 fn modal(k: &Kit, key: &str, title: &str, body: El) -> El {
@@ -112,18 +114,27 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
         Some(Picker::Group { id, query }) => {
             let q = query.text.trim().to_lowercase();
             let me = id.clone();
-            let mut seen = std::collections::HashSet::new();
+            // Any session can take this one under it, a member of another group included.
+            let group_label_of = |x: &Session| {
+                let mother = s.group_of(&x.id).unwrap_or(&x.id);
+                (s.group_members(mother).len() > 1)
+                    .then(|| s.session(mother).map(|m| s.group_label(m)))
+                    .flatten()
+            };
             let targets: Vec<_> = s
                 .sessions
                 .iter()
-                .filter(|x| x.id != me && s.visible(x) && !s.is_archived(x))
-                .map(|x| s.group_of(&x.id).and_then(|m| s.session(m)).unwrap_or(x))
-                .filter(|x| x.id != me && seen.insert(x.id.clone()))
+                .filter(|x| s.visible(x) && !s.is_archived(x) && s.can_nest(&me, &x.id))
                 .filter(|x| {
                     q.is_empty()
-                        || format!("{} {}", s.group_label(x), x.project_label())
-                            .to_lowercase()
-                            .contains(&q)
+                        || format!(
+                            "{} {} {}",
+                            s.title_of(x),
+                            group_label_of(x).unwrap_or_default(),
+                            x.project_label()
+                        )
+                        .to_lowercase()
+                        .contains(&q)
                 })
                 .take(12)
                 .collect();
@@ -134,7 +145,8 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
                     .gap(2.0)
                     .children(targets.into_iter().map(|x| {
                         let (sid, target) = (me.clone(), x.id.clone());
-                        let members = s.group_members(&x.id).len();
+                        let meta = group_label_of(x)
+                            .map_or_else(|| x.project_label(), |g| format!("in {g}"));
                         k.interactive(
                             row()
                                 .key(format!("gt-{}", x.id))
@@ -148,7 +160,7 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
                                 .cursor(Cursor::Pointer)
                                 .child(dot(k, &x.state, 7.0))
                                 .child(
-                                    text(s.group_label(x))
+                                    text(s.title_of(x))
                                         .font(k.ty.ui)
                                         .color(k.c.text_base)
                                         .truncate()
@@ -156,13 +168,11 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
                                         .shrink(),
                                 )
                                 .child(
-                                    text(if members > 1 {
-                                        format!("group of {members}")
-                                    } else {
-                                        x.project_label()
-                                    })
-                                    .font(k.ty.text_xsmall)
-                                    .color(k.c.text_faint),
+                                    text(meta)
+                                        .font(k.ty.text_xsmall)
+                                        .color(k.c.text_faint)
+                                        .truncate()
+                                        .shrink(),
                                 ),
                         )
                         .on_press(move |s: &mut Hooked| {
@@ -174,7 +184,7 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
                 .gap(10.0)
                 .child(
                     TextInput::new(query)
-                        .placeholder("Join the group of…")
+                        .placeholder("Nest under…")
                         .width(None)
                         .on_edit(|s: &mut Hooked| match s.picker.as_mut() {
                             Some(Picker::Group { query, .. }) => query,
@@ -246,6 +256,57 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
                         ),
                 );
             modal(k, "rename-modal", "Rename the group", body)
+        }
+        Some(Picker::Folder { id, edit, .. }) => {
+            let mut buttons = row().w_full().gap(8.0).justify_end();
+            if let Some(id) = id.clone() {
+                buttons = buttons
+                    .child(
+                        Button::new("Delete folder")
+                            .icon(&icons::TRASH)
+                            .variant(ButtonVariant::GhostMuted)
+                            .help("Its sessions are kept, outside any folder")
+                            .on_press(move |s: &mut Hooked| {
+                                s.folder_op(serde_json::json!({ "op": "delete", "id": id }), None)
+                            })
+                            .build(k)
+                            .key("fn-delete"),
+                    )
+                    .child(el().grow(1.0));
+            }
+            let buttons = buttons
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(|s: &mut Hooked| s.picker = None)
+                        .build(k)
+                        .key("fn-cancel"),
+                )
+                .child(
+                    Button::new(if id.is_some() { "Rename" } else { "Create" })
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(|s: &mut Hooked| s.save_folder())
+                        .build(k)
+                        .key("fn-save"),
+                );
+            let body = col()
+                .w_full()
+                .gap(10.0)
+                .child(
+                    TextInput::new(edit)
+                        .placeholder("Folder name")
+                        .width(None)
+                        .on_edit(|s: &mut Hooked| match s.picker.as_mut() {
+                            Some(Picker::Folder { edit, .. }) => edit,
+                            _ => unreachable!("folder name closed while editing"),
+                        })
+                        .on_submit(|s: &mut Hooked, _| s.save_folder())
+                        .build(k)
+                        .key("folder-name"),
+                )
+                .child(buttons);
+            let title = if id.is_some() { "Folder" } else { "New folder" };
+            modal(k, "folder-modal", title, body)
         }
     }
 }

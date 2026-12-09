@@ -134,6 +134,11 @@ lucide!(
     r#"<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>"#
 );
 lucide!(ZAP, "zap", r#"<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>"#);
+lucide!(
+    LOCK,
+    "lock",
+    r#"<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>"#
+);
 lucide!(PLAY, "play", r#"<path d="m6 3 14 9-14 9V3z"/>"#);
 lucide!(
     STOP,

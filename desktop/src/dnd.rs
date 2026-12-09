@@ -1,4 +1,5 @@
-//! Dragging a session onto another to group them, as the web's `dragSession` / `dropSession`.
+//! Dragging a session onto another to group them, or onto a folder to file it, as the web's
+//! `dragSession` / `dropSession` / `dropFolder`.
 //! Rune drags only out to other apps, so the rows drag themselves: drop targets report their
 //! window rects as they lay out, and the drag hit-tests them.
 use std::collections::HashMap;
@@ -9,10 +10,18 @@ use crate::app::Hooked;
 
 pub const THRESHOLD: f32 = 4.0;
 
+/// Rect key of the sidebar's detach zone, the sidebar's stand-in for the fleet's repo headers.
+pub const DETACH_ZONE: &str = "detach";
+/// Rect key of the sidebar's zone that takes a session out of its folder.
+pub const UNFILE_ZONE: &str = "unfile";
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Drop {
     Session(String),
-    Detach,
+    /// Out of its group, through the target under this rect key: only that one lights up.
+    Detach(String),
+    /// Into this folder, or out of any.
+    Folder(Option<String>),
 }
 
 pub struct Dnd {
@@ -23,15 +32,22 @@ pub struct Dnd {
 }
 
 /// Rect keys: `sb:<id>` / `fl:<id>` for a session row or card, `repo:<name>` for a fleet repo
-/// header. The innermost (smallest) rect under the point wins.
+/// header, `dir:<id>` for a sidebar folder, [`DETACH_ZONE`] and [`UNFILE_ZONE`]. The innermost
+/// (smallest) rect under the point wins.
 pub fn hit(rects: &HashMap<String, [f32; 4]>, x: f32, y: f32, from: &str) -> Option<Drop> {
     rects
         .iter()
         .filter(|(_, r)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
         .min_by(|a, b| (a.1[2] * a.1[3]).total_cmp(&(b.1[2] * b.1[3])))
         .and_then(|(k, _)| {
-            if k.starts_with("repo:") {
-                return Some(Drop::Detach);
+            if k.starts_with("repo:") || k == DETACH_ZONE {
+                return Some(Drop::Detach(k.clone()));
+            }
+            if k == UNFILE_ZONE {
+                return Some(Drop::Folder(None));
+            }
+            if let Some(folder) = k.strip_prefix("dir:") {
+                return Some(Drop::Folder(Some(folder.to_string())));
             }
             let id = k.strip_prefix("sb:").or_else(|| k.strip_prefix("fl:"))?;
             (id != from).then(|| Drop::Session(id.to_string()))
@@ -43,15 +59,12 @@ impl Hooked {
         self.drop_rects.insert(key, r);
     }
 
-    fn lead_of(&self, id: &str) -> String {
-        self.group_of(id).unwrap_or(id).to_string()
-    }
-
     /// Whether dropping `drop` would change anything for the dragged session.
     pub fn drop_allowed(&self, id: &str, drop: &Drop) -> bool {
         match drop {
-            Drop::Session(t) => self.lead_of(t) != self.lead_of(id),
-            Drop::Detach => self.group_of(id).is_some(),
+            Drop::Session(t) => self.can_nest(id, t),
+            Drop::Detach(_) => self.group_of(id).is_some(),
+            Drop::Folder(f) => self.folder_of(id) != f.as_deref(),
         }
     }
 
@@ -94,10 +107,12 @@ impl Hooked {
                 }
                 match dnd.over {
                     Some(Drop::Session(t)) => {
-                        let target = self.lead_of(&t);
-                        self.group_op("join", dnd.id, json!({ "target": target }));
+                        self.group_op("join", dnd.id, json!({ "target": t }));
                     }
-                    Some(Drop::Detach) => self.group_op("leave", dnd.id, json!({})),
+                    Some(Drop::Detach(_)) => self.group_op("leave", dnd.id, json!({})),
+                    Some(Drop::Folder(f)) => {
+                        self.group_op("folder", dnd.id, json!({ "folder": f }))
+                    }
                     None => {}
                 }
             }
@@ -128,7 +143,9 @@ impl Hooked {
             Drop::Session(id) => {
                 key.strip_prefix("sb:").or_else(|| key.strip_prefix("fl:")) == Some(id)
             }
-            Drop::Detach => key.starts_with("repo:"),
+            Drop::Detach(target) => key == target,
+            Drop::Folder(Some(f)) => key.strip_prefix("dir:") == Some(f),
+            Drop::Folder(None) => key == UNFILE_ZONE,
         }
     }
 }
@@ -145,7 +162,33 @@ mod tests {
         r.insert("repo:hooked".to_string(), [400.0, 0.0, 600.0, 30.0]);
         assert_eq!(hit(&r, 10.0, 50.0, "a"), Some(Drop::Session("b".into())));
         assert_eq!(hit(&r, 10.0, 10.0, "a"), None);
-        assert_eq!(hit(&r, 500.0, 10.0, "a"), Some(Drop::Detach));
+        assert_eq!(
+            hit(&r, 500.0, 10.0, "a"),
+            Some(Drop::Detach("repo:hooked".into()))
+        );
         assert_eq!(hit(&r, 350.0, 10.0, "a"), None);
+    }
+
+    #[test]
+    fn a_row_inside_a_folder_wins_over_the_folder() {
+        let mut r = HashMap::new();
+        r.insert("dir:f".to_string(), [0.0, 0.0, 300.0, 70.0]);
+        r.insert("sb:b".to_string(), [0.0, 30.0, 300.0, 40.0]);
+        assert_eq!(hit(&r, 10.0, 40.0, "a"), Some(Drop::Session("b".into())));
+        assert_eq!(
+            hit(&r, 10.0, 10.0, "a"),
+            Some(Drop::Folder(Some("f".into())))
+        );
+    }
+
+    #[test]
+    fn the_sidebar_detach_zone_takes_a_session_out_of_its_group() {
+        let mut r = HashMap::new();
+        r.insert("sb:a".to_string(), [0.0, 0.0, 300.0, 40.0]);
+        r.insert(DETACH_ZONE.to_string(), [0.0, 600.0, 300.0, 40.0]);
+        assert_eq!(
+            hit(&r, 10.0, 610.0, "a"),
+            Some(Drop::Detach(DETACH_ZONE.into()))
+        );
     }
 }

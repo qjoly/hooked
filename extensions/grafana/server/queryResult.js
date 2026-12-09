@@ -1,9 +1,8 @@
 // The full result of a Grafana query tool call (Prometheus / Loki), read back from the transcript
 // to draw it in the dashboard. Nothing is re-queried: hooked has no access to the MCP server.
-import fs from 'node:fs';
-import path from 'node:path';
 
-// The core's transcript paths (ctx.sessionTranscriptPath, ctx.agentTranscriptPath, ctx.projectsDir).
+// The core's sessions (ctx.findSessionAny) and engines (ctx.engineForSession): a call is read back
+// through its engine's `toolCall` hook, whatever stores the session.
 let ctx = null;
 export function useQueryContext(c) { ctx = c; }
 
@@ -49,34 +48,17 @@ export function parseQueryResult(body) {
 
 const resultText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => b?.text || '').join('') : '');
 
-export function readQueryResult(sessionId, agentId, toolUseId, projectsDir = ctx.projectsDir) {
-  if (!/^[A-Za-z0-9_-]+$/.test(toolUseId || '')) return null;
-  const main = ctx.sessionTranscriptPath(sessionId, projectsDir);
-  const fp = agentId ? ctx.agentTranscriptPath(sessionId, agentId, projectsDir) : main;
-  if (!main || !fp) return null;
-  let use = null, result = null;
-  for (const line of fs.readFileSync(fp, 'utf8').split('\n')) {
-    if (!line.includes(toolUseId)) continue;
-    let j;
-    try { j = JSON.parse(line); } catch (_) { continue; }
-    const c = j?.message?.content;
-    if (!Array.isArray(c)) continue;
-    for (const b of c) {
-      if (b?.type === 'tool_use' && b.id === toolUseId) use = b;
-      if (b?.type === 'tool_result' && b.tool_use_id === toolUseId) result = b.content;
-    }
-  }
+// `projectsDir`: an explicit Claude store (tests).
+export function readQueryResult(sessionId, agentId, toolUseId, projectsDir) {
+  if (!/^[A-Za-z0-9_-]+$/.test(toolUseId || '') || !sessionId) return null;
+  const s = ctx.findSessionAny(sessionId, projectsDir);
+  const eng = s?.file ? ctx.engineForSession(s) : null;
+  const use = typeof eng?.toolCall === 'function' ? eng.toolCall(s, toolUseId, agentId || null) : null;
   // show_query carries only the query: the window runs it live.
   if (use?.name === 'mcp__hooked__show_query') return { tool: use.input?.tool, input: use.input || {}, data: null };
   const m = use && QUERY_TOOL.exec(use.name);
   if (!m) return null;
-  let text = resultText(result);
-  // A large result is saved next to the transcript: only the file name is taken from the message.
-  const saved = /\/tool-results\/([^\s/]+?\.(?:txt|json))/.exec(text);
-  if (saved) {
-    try { text = fs.readFileSync(path.join(path.dirname(main), sessionId, 'tool-results', saved[1]), 'utf8'); }
-    catch (_) { text = JSON.stringify({ error: 'The saved result file is gone' }); }
-  }
+  const text = use.result || '';
   let body;
   try { body = JSON.parse(text); } catch (_) { body = { error: text.trim().slice(0, 300) || 'No result yet' }; }
   // Some CLI versions save the tool's content blocks rather than their text.

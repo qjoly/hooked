@@ -1,13 +1,22 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
 use ureq::config::ConfigBuilder;
+#[cfg(not(target_arch = "wasm32"))]
 use ureq::http::Response;
+#[cfg(not(target_arch = "wasm32"))]
 use ureq::typestate::AgentScope;
+#[cfg(not(target_arch = "wasm32"))]
 use ureq::{Agent, Body};
 
+#[cfg(target_arch = "wasm32")]
+pub use crate::web::Reply;
+
+#[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_BASE: &str = "http://localhost:4123";
 
 /// The address saved in Settings → This app → Server, kept here so that every worker thread reads
@@ -23,7 +32,18 @@ pub fn base() -> String {
         .ok()
         .filter(|u| !u.is_empty())
         .or_else(|| SERVER.read().ok().and_then(|s| s.clone()))
-        .unwrap_or_else(|| DEFAULT_BASE.into())
+        .unwrap_or_else(default_base)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn default_base() -> String {
+    DEFAULT_BASE.into()
+}
+
+/// The page's origin, which serves the API too.
+#[cfg(target_arch = "wasm32")]
+fn default_base() -> String {
+    crate::web::origin()
 }
 
 /// Sets (or, with `None`, clears) the address saved in Settings.
@@ -73,15 +93,49 @@ pub fn normalize_server(raw: &str) -> Option<String> {
     })
 }
 
+/// A finished request: the status and the whole body.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Reply {
+    pub status: u16,
+    pub body: String,
+}
+
+/// GET `url`, or POST `body` as JSON to it.
+#[cfg(not(target_arch = "wasm32"))]
+fn send(url: &str, body: Option<Value>, timeout: Duration) -> Result<Reply, String> {
+    let a: Agent = config().timeout_global(Some(timeout)).build().into();
+    let resp = match body {
+        Some(b) => a.post(url).send_json(b),
+        None => a.get(url).call(),
+    }
+    .map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    // ureq caps a body it reads at 10 MB, and a long conversation or a CI log can be larger.
+    let body = resp
+        .into_body()
+        .into_with_config()
+        .limit(u64::MAX)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    Ok(Reply { status, body })
+}
+
+/// The browser has its own timeouts.
+#[cfg(target_arch = "wasm32")]
+fn send(url: &str, body: Option<Value>, _timeout: Duration) -> Result<Reply, String> {
+    crate::web::request(url, body.map(|b| b.to_string()).as_deref())
+}
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+#[cfg(not(target_arch = "wasm32"))]
 fn agent() -> Agent {
-    config()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into()
+    config().timeout_global(Some(TIMEOUT)).build().into()
 }
 
 /// hooked runs on this machine or the LAN, so a proxy from the environment stays out of the way.
 /// A 4xx/5xx comes back as a response: its JSON body says why.
+#[cfg(not(target_arch = "wasm32"))]
 fn config() -> ConfigBuilder<AgentScope> {
     Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(3)))
@@ -120,35 +174,37 @@ pub fn base_of(session: &str) -> String {
 
 pub fn get(path: &str) -> Result<Value, String> {
     let (url, _) = target(path, None)?;
-    read(agent().get(&url).call())
+    read(send(&url, None, TIMEOUT))
 }
 
 /// A read from one given service, whatever the path names: how a remote instance is polled.
 pub fn get_from(base: &str, path: &str) -> Result<Value, String> {
-    let a: Agent = config()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .build()
-        .into();
-    read(a.get(&format!("{base}{path}")).call())
+    read(send(&format!("{base}{path}"), None, Duration::from_secs(8)))
 }
 
-/// The desktop build the service holds for `platform`.
-pub fn desktop_latest(platform: &str) -> Result<Value, String> {
-    get(&format!("/api/desktop/latest?platform={}", enc(platform)))
+/// What the service says the latest pre-release build is (`GET /api/updates`, docs/updates.md).
+/// `refresh` makes the service look at GitHub again instead of answering from its hourly copy.
+pub fn updates(refresh: bool) -> Result<Value, String> {
+    get(if refresh { "/api/updates?refresh=1" } else { "/api/updates" })
 }
 
-/// Saves what the service serves at `path` into `dest`, and returns its SHA-256 as hex. The file is
-/// streamed to disk and hashed on the way: a build is tens of megabytes.
-#[cfg(windows)]
-pub fn download(path: &str, dest: &std::path::Path) -> Result<String, String> {
+/// Saves what `url` serves into `dest`, and returns its SHA-256 as hex. The file is streamed to
+/// disk and hashed on the way: a build is tens of megabytes. The caller has already checked the
+/// URL is GitHub's: this asks nothing of the hooked service.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn download(url: &str, dest: &std::path::Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
-    use std::io::{Read, Write};
-    let a: Agent = config()
+    use std::io::Write;
+    // Not `config()`: that one skips the proxy because the service is local, while GitHub may well
+    // be reachable through the proxy of the environment only.
+    let a: Agent = Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(600)))
+        .http_status_as_error(false)
         .build()
         .into();
-    let (url, _) = target(path, None)?;
-    let resp = success(a.get(&url).call())?;
+    // A release asset is a redirect to the storage behind it, which ureq follows.
+    let resp = success(a.get(url).call())?;
     let mut body = resp.into_body().into_with_config().limit(u64::MAX).reader();
     let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
     let (mut hash, mut buf) = (Sha256::new(), vec![0u8; 64 * 1024]);
@@ -164,6 +220,16 @@ pub fn download(path: &str, dest: &std::path::Path) -> Result<String, String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
+    let (url, _) = target(path, None)?;
+    match crate::web::bytes(&url)? {
+        (code @ 400.., _) => Err(format!("HTTP {code}")),
+        (_, bytes) => Ok(bytes),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
     let (url, _) = target(path, None)?;
     let resp = success(agent().get(&url).call())?;
@@ -178,28 +244,23 @@ pub fn bytes(path: &str) -> Result<Vec<u8>, String> {
 /// The JSON body whatever the status, for endpoints that explain a refusal in it.
 pub fn post_any(path: &str, body: Value) -> Result<Value, String> {
     let (url, _) = target(path, Some(&body))?;
-    json(
-        agent()
-            .post(&url)
-            .send_json(body)
-            .map_err(|e| e.to_string())?,
-    )
+    json(&send(&url, Some(body), TIMEOUT)?)
 }
 
 pub fn post(path: &str, body: Value) -> Result<Value, String> {
     let (url, remote) = target(path, Some(&body))?;
-    let r = read(agent().post(&url).send_json(body));
+    let r = read(send(&url, Some(body), TIMEOUT));
     if let (Some(base), Ok(v)) = (&remote, &r) {
         crate::remote::store_answer(base, path, v);
     }
     r
 }
 
-fn read(r: Result<Response<Body>, ureq::Error>) -> Result<Value, String> {
-    let resp = r.map_err(|e| e.to_string())?;
-    match resp.status().as_u16() {
+fn read(r: Result<Reply, String>) -> Result<Value, String> {
+    let resp = r?;
+    match resp.status {
         code @ 400.. => {
-            let v = json(resp).unwrap_or(Value::Null);
+            let v = json(&resp).unwrap_or(Value::Null);
             Err(v
                 .get("error")
                 .and_then(Value::as_str)
@@ -207,7 +268,7 @@ fn read(r: Result<Response<Body>, ureq::Error>) -> Result<Value, String> {
                 .unwrap_or_else(|| format!("HTTP {code}")))
         }
         _ => {
-            let v = json(resp)?;
+            let v = json(&resp)?;
             if v.get("ok") == Some(&Value::Bool(false)) {
                 return Err(v
                     .get("error")
@@ -221,6 +282,7 @@ fn read(r: Result<Response<Body>, ureq::Error>) -> Result<Value, String> {
 }
 
 /// The response, or its status as the error when its body is of no use to the caller.
+#[cfg(not(target_arch = "wasm32"))]
 fn success(r: Result<Response<Body>, ureq::Error>) -> Result<Response<Body>, String> {
     let resp = r.map_err(|e| e.to_string())?;
     match resp.status().as_u16() {
@@ -229,15 +291,25 @@ fn success(r: Result<Response<Body>, ureq::Error>) -> Result<Response<Body>, Str
     }
 }
 
-/// ureq caps a body it reads at 10 MB, and a long conversation or a CI log can be larger.
-fn json(resp: Response<Body>) -> Result<Value, String> {
-    resp.into_body()
-        .into_with_config()
-        .limit(u64::MAX)
-        .read_json()
-        .map_err(|e| e.to_string())
+fn json(resp: &Reply) -> Result<Value, String> {
+    serde_json::from_str(&resp.body).map_err(|e| e.to_string())
 }
 
+/// The URL a stream at `path` is read from: the web build follows it with
+/// `crate::web::follow`, which can't block like [`follow`].
+#[cfg(target_arch = "wasm32")]
+pub fn stream_url(path: &str) -> Result<String, String> {
+    target(path, None).map(|(url, _)| url)
+}
+
+/// Only the terminal still calls this blocking form on the web, and no terminal opens there
+/// (`crate::ghostty`): the other streams go through `crate::web::follow`.
+#[cfg(target_arch = "wasm32")]
+pub fn follow(_path: &str, _on_data: impl FnMut(&str) -> bool) -> Result<(), String> {
+    Err("no blocking stream on the web".into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn follow(path: &str, mut on_data: impl FnMut(&str) -> bool) -> Result<(), String> {
     let a: Agent = config()
         .timeout_per_read(Some(Duration::from_secs(45)))
@@ -380,6 +452,10 @@ pub struct ProviderInfo {
     pub mcp_kind: Option<String>,
     pub hidden_models: Option<Vec<String>>,
     pub capabilities: std::collections::HashMap<String, bool>,
+    /// The settings switch: "auto", "on" or "off" (hidden). None from an older server.
+    pub mode: Option<String>,
+    /// Its engine can run hooked's utility calls (digest, auto-tags…; server/oneShot.js).
+    pub one_shot: bool,
 }
 
 // Capabilities of the built-in engines, used before the server's list arrives (or with an
@@ -598,9 +674,28 @@ pub struct Meta {
     pub archived: bool,
     pub incognito: bool,
     pub group_of: Option<String>,
+    pub group_parent: Option<String>,
     pub group_at: Option<Value>,
     pub group_name: Option<String>,
     pub snooze_until: Option<f64>,
+    pub folder: Option<String>,
+    /// Worktrees attached to the session, reviewed in its Review lens's Worktree scope.
+    pub worktrees: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+}
+
+pub fn folders() -> Result<Vec<Folder>, String> {
+    decode(get("/api/folders")?.get("folders").cloned().unwrap_or(json!([])))
+}
+
+/// `create`, `rename` or `delete`; answers the folders left.
+pub fn folder_op(body: Value) -> Result<Vec<Folder>, String> {
+    decode(post("/api/folders", body)?["folders"].clone())
 }
 
 pub fn session_meta() -> Result<std::collections::HashMap<String, Meta>, String> {
@@ -618,7 +713,9 @@ pub fn patch_meta(id: &str, mut patch: Value) -> Result<(), String> {
     post("/api/session-meta", patch).map(|_| ())
 }
 
-pub fn group_op(op: &str, id: &str, extra: Value) -> Result<(), String> {
+/// A session-meta op: groups (`join`, `leave`, `mother`, `rename`), its sidebar folder
+/// (`folder`) and the worktrees attached to the session (`attach-worktree`, `detach-worktree`).
+pub fn meta_op(op: &str, id: &str, extra: Value) -> Result<(), String> {
     let mut body = json!({ "op": op, "id": id });
     if let (Some(b), Some(e)) = (body.as_object_mut(), extra.as_object()) {
         b.extend(e.clone());
@@ -710,6 +807,16 @@ impl Tool {
     }
 }
 
+/// A `suggest_session` call of the Side quests extension: an off-task finding offered as a session.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SideQuest {
+    pub title: String,
+    pub prompt: String,
+    pub why: String,
+    pub cwd: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Part {
     Text(String),
@@ -730,6 +837,7 @@ struct RawPart {
     diff: Option<Value>,
     todos: Option<Vec<Todo>>,
     ask: Option<Vec<Question>>,
+    quest: Option<SideQuest>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -747,6 +855,14 @@ pub struct Message {
 }
 
 impl Message {
+    /// The side quests suggested in this message, keyed by tool call id.
+    pub fn side_quests(&self) -> impl Iterator<Item = (String, SideQuest)> + '_ {
+        self.parts.iter().filter_map(|p| {
+            let id = p.tool.as_ref()?.id.clone()?;
+            Some((id, p.quest.clone()?))
+        })
+    }
+
     pub fn render_parts(&self) -> Vec<Part> {
         let parts: Vec<Part> = self
             .parts
@@ -989,6 +1105,8 @@ pub struct Detail {
     pub permission_mode: Option<String>,
     pub auto_approve: bool,
     pub followup_suggestion: Option<String>,
+    /// Side quests already handled: tool call id → `dismissed` | `started[:<session id>]`.
+    pub side_quests: std::collections::HashMap<String, String>,
     pub todos: Vec<Todo>,
     pub changes: Vec<Change>,
     pub change_turns: Vec<ChangeTurn>,
@@ -1222,11 +1340,8 @@ pub fn reply(id: &str, text: &str) -> Result<(), String> {
 
 /// Runs a shell block Claude proposed: `on_output` gets the output while the command runs, and
 /// the result is the closing line, which carries `localCommand` when hooked ran it itself.
-pub fn run_command(
-    id: &str,
-    command: &str,
-    mut on_output: impl FnMut(&str),
-) -> Result<Value, String> {
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_command(id: &str, command: &str, on_output: impl FnMut(&str)) -> Result<Value, String> {
     // The service stops a command after 120 s, and a quiet one sends nothing until then.
     let a: Agent = config()
         .timeout_per_read(Some(Duration::from_secs(150)))
@@ -1236,10 +1351,40 @@ pub fn run_command(
     let (url, _) = target("/api/run-command", Some(&body))?;
     let resp = a.post(&url).send_json(body).map_err(|e| e.to_string())?;
     if resp.status().as_u16() >= 400 {
+        return read(send_failed(resp));
+    }
+    let lines = BufReader::new(resp.into_body().into_reader()).lines();
+    command_result(lines.map(|l| l.map_err(|e| e.to_string())), on_output)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn send_failed(resp: Response<Body>) -> Result<Reply, String> {
+    let status = resp.status().as_u16();
+    let body = resp.into_body().read_to_string().unwrap_or_default();
+    Ok(Reply { status, body })
+}
+
+/// The web build gets the output in one piece, once the command is over: a synchronous request
+/// can't stream.
+#[cfg(target_arch = "wasm32")]
+pub fn run_command(id: &str, command: &str, on_output: impl FnMut(&str)) -> Result<Value, String> {
+    let body = json!({ "id": id, "command": command });
+    let (url, _) = target("/api/run-command", Some(&body))?;
+    let resp = send(&url, Some(body), Duration::from_secs(150))?;
+    if resp.status >= 400 {
         return read(Ok(resp));
     }
-    for line in BufReader::new(resp.into_body().into_reader()).lines() {
-        let line = line.map_err(|e| e.to_string())?;
+    let lines = resp.body.lines().map(|l| Ok(l.to_string()));
+    command_result(lines, on_output)
+}
+
+/// Reads `/api/run-command`'s NDJSON lines: output chunks, then a closing `done` line.
+fn command_result(
+    lines: impl Iterator<Item = Result<String, String>>,
+    mut on_output: impl FnMut(&str),
+) -> Result<Value, String> {
+    for line in lines {
+        let line = line?;
         if line.is_empty() {
             continue;
         }
@@ -1349,9 +1494,24 @@ pub struct Launch {
     /// Provider id ("claude", "pi", or a custom one). None = the settings' default provider.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    /// The connection profile to run on; none is the main account.
+    /// The connection profile to run on ("default": the main account); none lets the service
+    /// pick the parent session's account, else the default one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Joins the group of this session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_with: Option<String>,
+    /// The sidebar folder the session goes into.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+}
+
+pub fn set_side_quest(id: &str, key: &str, state: &str) -> Result<(), String> {
+    post(
+        "/api/session-meta",
+        json!({ "id": id, "sideQuest": { "key": key, "state": state } }),
+    )
+    .map(|_| ())
 }
 
 pub fn launch(req: &Launch) -> Result<String, String> {
@@ -1472,10 +1632,90 @@ pub struct BaseDiff {
     pub commits: u32,
     pub changes: Vec<Change>,
     pub truncated: bool,
+    /// The service's ETag for this diff: the state of the checkout it was built from. Sent back
+    /// on the next read, it gets a 304 while that state holds.
+    #[serde(skip)]
+    pub etag: Option<String>,
 }
 
-pub fn vcs_base_diff(id: &str) -> Result<BaseDiff, String> {
-    decode(get(&format!("/api/session/vcs-base-diff?id={}", enc(id)))?)
+/// What a read of the Worktree scope brought back.
+#[derive(Debug)]
+pub enum BaseDiffRead {
+    Fresh(BaseDiff),
+    /// The checkout is still in the state `etag` named: the diff read with it stands.
+    Unchanged,
+}
+
+/// The session's own worktree vs its base, or `root`, a worktree attached to the session.
+/// `etag` is the one of the diff already in hand for the same worktree, if any.
+pub fn vcs_base_diff(
+    id: &str,
+    root: Option<&str>,
+    etag: Option<&str>,
+) -> Result<BaseDiffRead, String> {
+    let root = root.map_or(String::new(), |r| format!("&root={}", enc(r)));
+    let (url, _) = target(
+        &format!("/api/session/vcs-base-diff?id={}{root}", enc(id)),
+        None,
+    )?;
+    let (reply, tag) = get_tagged(&url, etag)?;
+    if reply.status == 304 && etag.is_some() {
+        return Ok(BaseDiffRead::Unchanged);
+    }
+    let mut diff: BaseDiff = decode(read(Ok(reply))?)?;
+    diff.etag = tag;
+    Ok(BaseDiffRead::Fresh(diff))
+}
+
+/// GET `url` as a conditional request on `etag`, with the ETag of the answer. A 304 comes
+/// back as such, with an empty body.
+#[cfg(not(target_arch = "wasm32"))]
+fn get_tagged(url: &str, etag: Option<&str>) -> Result<(Reply, Option<String>), String> {
+    let mut req = agent().get(url);
+    if let Some(e) = etag {
+        req = req.header("If-None-Match", e);
+    }
+    let resp = req.call().map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let tag = resp
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let body = if status == 304 {
+        String::new()
+    } else {
+        resp.into_body()
+            .into_with_config()
+            .limit(u64::MAX)
+            .read_to_string()
+            .map_err(|e| e.to_string())?
+    };
+    Ok((Reply { status, body }, tag))
+}
+
+/// The browser revalidates on its own (the service answers `Cache-Control: no-cache`) and hands
+/// a 304 over as the 200 it kept, so the web build never asks conditionally itself.
+#[cfg(target_arch = "wasm32")]
+fn get_tagged(url: &str, _etag: Option<&str>) -> Result<(Reply, Option<String>), String> {
+    Ok((send(url, None, TIMEOUT)?, None))
+}
+
+/// A linked worktree of a repository hooked knows of.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KnownWorktree {
+    pub path: String,
+    /// The main checkout it belongs to.
+    pub root: String,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+}
+
+/// The worktrees that can be attached to session `id`, read from the instance it runs on.
+pub fn worktrees(id: &str) -> Result<Vec<KnownWorktree>, String> {
+    let v = get(&format!("/api/worktrees?pr=0&id={}", enc(id)))?;
+    decode(v.get("worktrees").cloned().unwrap_or_default())
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -1606,6 +1846,20 @@ pub fn trace(id: &str) -> Result<Vec<TraceTurn>, String> {
     decode(v.get("turns").cloned().unwrap_or(Value::Array(Vec::new())))
 }
 
+/// A claude.ai artifact a session handed to the user (the `artifacts` extension).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ArtifactLink {
+    pub url: String,
+    pub title: Option<String>,
+}
+
+/// Oldest first.
+pub fn artifacts(id: &str) -> Result<Vec<ArtifactLink>, String> {
+    let v = get(&format!("/api/artifacts?id={}", enc(id)))?;
+    decode(v.get("artifacts").cloned().unwrap_or(Value::Array(Vec::new())))
+}
+
 pub fn trace_tool(id: &str, tool: &str) -> Result<(String, String), String> {
     let v = get(&format!(
         "/api/session/trace?id={}&tool={}",
@@ -1700,6 +1954,27 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert!(matches!(&parts[0], Part::Thinking(t) if t == "I should list the files"));
         assert!(matches!(&parts[1], Part::Tool(t) if t.name == "bash"));
+    }
+
+    #[test]
+    fn side_quests_are_read_from_their_tool_parts() {
+        let d: Detail = decode(json!({
+            "id": "a",
+            "sideQuests": { "t1": "dismissed" },
+            "messages": [{ "role": "assistant", "text": "", "parts": [
+                { "type": "tool", "tool": { "id": "t1", "name": "mcp__hooked__suggest_session" },
+                  "quest": { "title": "Old", "prompt": "p1", "why": "", "cwd": "/r" } },
+                { "type": "tool", "tool": { "id": "t2", "name": "mcp__hooked__suggest_session" },
+                  "quest": { "title": "Flaky", "prompt": "p2", "why": "w", "cwd": "/r" } },
+                { "type": "tool", "tool": { "name": "bash" }, "quest": null }
+            ] }]
+        }))
+        .unwrap();
+        let quests: Vec<_> = d.messages[0].side_quests().collect();
+        assert_eq!(quests.len(), 2);
+        assert_eq!(quests[1].0, "t2");
+        assert_eq!(quests[1].1.title, "Flaky");
+        assert_eq!(d.side_quests.get("t1").map(String::as_str), Some("dismissed"));
     }
 
     #[test]
@@ -1868,7 +2143,8 @@ mod tests {
             "providers": { "claude": false, "pi": true, "gemini": true },
             "providerList": [
                 { "id": "claude", "engine": "claude", "label": "Claude", "short": "cc" },
-                { "id": "pi", "engine": "pi", "label": "Pi", "short": "pi", "capabilities": { "plan": false, "fork": true } },
+                { "id": "pi", "engine": "pi", "label": "Pi", "short": "pi", "capabilities": { "plan": false, "fork": true },
+                  "mode": "on", "oneShot": true },
                 { "id": "gemini", "engine": "acp", "label": "Gemini", "short": "gm", "color": "#4285f4",
                   "mcpKind": null, "capabilities": { "permissions": true, "modes": true } }
             ]
@@ -1884,6 +2160,9 @@ mod tests {
         assert!(g.can("permissions") && !g.can("plan"));
         assert!(ps.info("claude").can("plan")); // Claude Code has every capability
         assert!(!ps.info("pi").can("plan"));
+        // who can run utility calls (the digest's provider picker)
+        assert!(ps.info("pi").one_shot && !g.one_shot);
+        assert_eq!((ps.info("pi").mode.as_deref(), g.mode.as_deref()), (Some("on"), None));
         // a provider the server never described still gets a usable descriptor
         let unknown = ps.info("my-agent");
         assert_eq!((unknown.label.as_str(), unknown.short.as_str()), ("My Agent", "my"));

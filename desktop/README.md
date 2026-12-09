@@ -1,9 +1,9 @@
 # hooked desktop
 
 The dashboard as a native app, built with [Rune](https://github.com/anomalyco/rune), a GPU-rendered
-Rust UI framework, with no webview and no Svelte build behind it. It ships its own UI and talks to
-the hooked service on `localhost:4123` (`HOOKED_URL` overrides it) through the same HTTP API and
-event streams the web dashboard, the iOS app and the Android app use.
+Rust UI framework, with no webview behind it. It ships its own UI and talks to the hooked service
+on `localhost:4123` (`HOOKED_URL` overrides it) through the same HTTP API and event streams the iOS
+app and the Android app use. Compiled to wasm, it is also the web dashboard (see *In the browser*).
 
 ```sh
 mise run desktop-dev   # run from source with live editing
@@ -16,6 +16,15 @@ mise run desktop-windows   # cross-compile a Windows .exe, from macOS or Linux
 lags behind the checkout, so the new app never starts against a back end that lacks its endpoints.
 That restart cuts the turn of every driven session, the one running the task included.
 
+## In the browser
+
+`scripts/web` (`mise run build-web` from the repository root) compiles the app to wasm into
+`target/web`, and the hooked service serves that folder at `/`, on the API's own origin
+(`server/webApp.js`). `mise run build`, and so `mise run deploy`, builds it too. The service reads
+it from disk, so a rebuild shows on the next page load, with no restart. The script installs the
+wasm target and the `wasm-bindgen` CLI of `Cargo.lock`'s version when they are missing. The
+terminal, Luau panels, the tray, extra windows and remote instances are native only.
+
 The launcher (`launcher/`) runs the same recipe (`scripts/install-app`) after it switches the
 service to a branch: it rebuilds and reinstalls the app from that branch, and reopens it only if it
 was running.
@@ -23,8 +32,8 @@ was running.
 When a session asks to open a pull request (the `request_pr_approval` tool, with the `prGate`
 setting on), the app opens the pull request approval window (`src/prwin.rs`). The window stays on
 top and queues the requests of every session. It shows the changes of the branch and lets you edit
-the title and the description. The web dashboard shows the same request as a card, and the first
-answer wins.
+the title and the description. Every app connected to the service gets the same request, and the
+first answer wins.
 
 Ghostty's terminal core (`libghostty-vt`) is built from source with Zig; the mise tasks pull Zig
 0.17.1 along with Rust.
@@ -45,8 +54,7 @@ folder and cost the app its preferences and its local-network permission.
 
 ## What is there
 
-The layout follows the web dashboard; the look is the web's colour schemes as rune-kit themes
-(`ui/src/theme.rs`): Coffee (the default), Indigo, Legacy, Datadog, Gruvbox and Claude, each in light
+The look is a set of colour schemes as rune-kit themes (`ui/src/theme.rs`): Coffee (the default), Indigo, Legacy, Datadog, Gruvbox and Claude, each in light
 and dark, with rounded or square corners, picked in Settings or the palette.
 
 The theme, the icons, the knobs and the pieces of the window both native apps draw (top bar,
@@ -59,7 +67,8 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   over transcripts, 5H / 7D / Fable gauges, trash (restore deleted sessions), notifications,
   theme, settings (⌘,), `+ Session`, and a connection dot.
 - **Shortcuts**: ⌥1 Deck, ⌥2 Sessions, ⌥4–8 Stats / Digest / Memory / GitHub / Incidents, ⌘J terminal,
-  ⌘⇧J new terminal, ⌘⇧D context panel, ⌘⇧F focus mode, ⌘⇧T theme, ⌘⇧S split, ⌘B sidebar.
+  ⌘⇧J new terminal, ⌘⇧D context panel, ⌘⇧F focus mode, ⌘⇧T theme, ⌘⇧S split, ⌘B sidebar. On
+  New session, ⌘O opens the project picker and ⌘1–⌘9 pick the n-th project (pinned first).
 - **Sidebar**: sessions by status (Waiting, Working, Idle; Snoozed and Archived at the bottom,
   opening upward), by project (collapsible sections with a `+` each) or flat; last-24h filter, a
   repo and tag filter, cache countdown or age per row (wake time when snoozed), hover actions
@@ -78,12 +87,16 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
     session) with the follow-up suggestion.
   - **Review (3)**: Claude's edits, the worktree since it forked from its base, the working tree or
     a branch as a diff, unified or split (unified in a narrow pane), compact or with its context,
-    reloaded on demand, j/k between hunks and [ / ] between files; + on a line opens a comment
+    reloaded on demand, the extensions' review filters (Hide tests takes the test files out), j/k
+    between hunks and [ / ] between files; + on a line opens a comment
     thread, the pending ones go to Claude in one message and a reply in a thread goes to it at
-    once. Threads are shared with the web lens, follow their code when it moves and say when it is
+    once. Threads are shared with the other apps, follow their code when it moves and say when it is
     gone. Each session comes back to the scope, prompts, branch pair and commits it was left on.
   - **MCP (4)**: the project's servers with their health, details, re-authenticate, log out.
   - **Trace (5)**: each turn's tool calls as a timed waterfall, input and output on click.
+  - **Artifacts (6)**, once the session has produced one: the claude.ai artifact, slides or design
+    in a native web view, a pick among them, and "Comment a zone" to send Claude a screenshot of
+    a dragged zone with a comment (macOS; elsewhere the page opens in the browser).
   - **Terminal (2)**: the session's shells over hooked's PTYs, one tab each, sized to the panel,
     emulated by Ghostty's VT core: its colours and styles, cursor shapes, window title, query
     replies, key encoding (application cursor keys, the kitty keyboard protocol with repeats and releases), bracketed paste,
@@ -123,8 +136,8 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   merge to review; merged incidents can be unmerged, one or several at a time. Each action
   needs its tool on the server and a connection that may write, else it is not shown.
 - **Organizing**: drag a session (sidebar row or fleet card) onto another to group them, or onto
-  a fleet repo header to take it out of its group; tags on rows and in the header, groups under their
-  lead session (move, leave and rename from the session menu),
+  a fleet repo header or the sidebar's detach zone to take it out of its group; tags on rows and
+  in the header, groups under their lead session (move, leave and rename from the session menu),
   incognito mode for screen sharing, Fork from any message with model, effort, mode and a first
   message, cost breakdown, copy as Markdown, focus mode, and up to four split panes.
 - **Review**: selecting text in the diff paints its other occurrences in the accent; go to
@@ -138,7 +151,10 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   written on), blame for the clicked line in every scope, rendered Markdown with added and removed blocks tinted (a
   resizable column: a click on a block selects its lines in the diff, a click on a line number
   scrolls to its block),
-  and the full diff of a truncated change.
+  the full diff of a truncated change, and hand edits in the working tree and worktree scopes:
+  Edit in the file header puts a caret in the diff, a click moves it to any new line, and what
+  is typed is written to the file a moment later (refused when the lines changed on disk
+  meanwhile). Done or Esc stops editing.
 - **Outside the window**: a menu bar item with the waiting count and sessions; closing the window
   keeps the app running; ⌘⇧H (Ctrl+Shift+H on Windows; `HOOKED_QUICK_SHORTCUT` overrides it) opens a quick-reply panel on
   the sessions waiting on you; system notifications when one starts waiting (bundled app only).
@@ -180,23 +196,62 @@ connection dot, list rows, step marks) live in the `hooked-ui` crate (`ui/`), wh
   unreachable service. When `localhost:4123` is not where the service answers (WSL2 without localhost forwarding, or another machine), Settings → This app → Server takes its address (`HOOKED_URL` overrides it); the service must listen there, `HOST=0.0.0.0`. The session paths the service reports are WSL's (open in editor), and the
   incident.io binary is looked up at its macOS paths only.
 
-## Updating the app from the service (Windows)
+## Updating the app (macOS, Windows, Linux)
 
-The hooked service can hold a Windows build of this app and the app offers it when it is newer.
-`mise run desktop-windows-publish` builds the exe and writes it to the service's
-`desktop-builds/windows-x64/` folder (under the data dir, or `HOOKED_DESKTOP_BUILDS_DIR`): the exe, its
-`.sha256` and a `manifest.json` (`commit`, `builtAt`, `date`). `GET /api/desktop/latest?platform=windows-x64`
-describes it and `GET /api/desktop/download?platform=windows-x64[&part=sha256]` serves the files; nothing is
-served for a platform with no manifest and binary, and the checksum only when its file is there.
+Every merge to `main` is built and published to a rolling GitHub pre-release, `edge` (see
+`docs/updates.md`). The app asks its own service, not GitHub, what the latest build is
+(`GET /api/updates`, which relays the pre-release's `manifest.json`) and reads the asset for its
+platform: `macos-arm64`, `windows-x64` or `linux-x64`. A platform with no build (macOS on Intel) has no
+Updates line and no button.
 
-The app asks 8 s after it starts and every 6 h (Settings → This app → Updates has "Check now"). It offers
-a build whose commit differs and was made later than its own (`HOOKED_BUILD_TIME`), through a button in the
-top bar and the Updates line. "Update and restart" downloads to `hooked-rune.exe.new` beside the running
-exe, checks the SHA-256 against the one the service published (a build with no checksum is refused),
-renames the running exe to `.old`, puts the new one in its place and starts it. The new app waits for the
-old one to exit before it takes the single-instance name (`HOOKED_UPDATE_FROM`) and removes the leftovers.
-The checksum guards against a corrupt or truncated download; the service is trusted for what it serves, and
-hooked has no authentication, so only point the app at a service you trust.
+The app asks 8 s after it starts and every 6 h (Settings → This app → Updates has "Check now", which also
+makes the service look at GitHub again). It offers a build whose commit differs and was made later than
+its own (`HOOKED_BUILD_TIME`), through a button in the top bar and the Updates line. "Update and restart"
+downloads the asset from GitHub only (a URL that is not `https://github.com/…/releases/download/…` is
+refused, and nothing goes through the service), checks its SHA-256 against the one the pre-release lists
+(a build with no checksum is refused), puts it in place of the running app and starts it:
+
+- Windows: the bare exe is downloaded to `hooked-rune.exe.new` beside the running exe, which is renamed to
+  `.old`; the new one takes its place. The new app waits for the old one to exit before it takes the
+  single-instance name (`HOOKED_UPDATE_FROM`) and removes the leftovers.
+- macOS: the zip (`hooked.app`, signed ad hoc) is downloaded beside the running `.app`, unpacked with
+  `ditto -xk`, and swapped in with two renames (the old app is put back if the second fails), as
+  `scripts/install-app` does. The old bundle is removed on the next start. The app is opened again with
+  `open` once this one has quit. No `codesign` step, and no quarantine attribute, since this app did the
+  download. It has to run from an `.app` bundle: a `cargo run` build says so and refuses. The folder
+  holding the app must be writable (and macOS App Management must allow the change).
+- Linux: the `.tar.gz` holding `hooked-rune` is downloaded and unpacked (with `tar`) in a hidden folder
+  beside the running binary, which is replaced by a rename (mode 755) before the app starts again. The
+  binary's folder must be writable.
+
+When the service is older than the build on offer (`serverBehind` in the answer), the update is still
+offered, with a warning next to it in Settings and in the top-bar button's tooltip: "Your hooked service is
+behind this build (it runs …, this build is …). The app may rely on features the service does not have yet:
+update the service first."
+
+### Choosing a build
+
+Next to the offer, Settings → This app → Updates lists the builds the pre-release keeps (`releases` in the
+`/api/updates` answer: the last 20, each its own never-modified `build-<N>` release), newest first, as
+`build 1234 · 2026-11-30 · 76aa759`, with a mark on the one this app is and on the newest. Pick one and
+"Install this build" puts it in place of the running app, through the same path as an update (GitHub
+download only, SHA-256 required, replace, restart). The automatic "newer only" rule does not apply to a
+pick, and a pick leaves the offer above alone (its errors are told under the list).
+
+- Only a build with an asset for this platform (a GitHub release download with a checksum) can be picked;
+  the others are listed greyed out, and so is the build this app is (same commit).
+- A build is older than this app when it was made no later than `HOOKED_BUILD_TIME` (this app has no build
+  counter). Going back asks first: the button turns into "Confirm: go back to build N" next to a Cancel,
+  and picking another build cancels it. A newer build installs on the first click.
+- A build made after the service's own (`server.builtAt` of the answer, another commit than
+  `server.commit`) shows the update warning next to the button; a service whose build is unknown shows none.
+
+The checksum guards against a corrupt or truncated download. The manifest comes from the repository the
+service reads (`HOOKED_UPDATES_REPO`), through the service, so only point the app at a service you trust.
+
+`mise run desktop-windows-publish` and the service's `/api/desktop/latest` and `/api/desktop/download`
+(a build the service itself holds, `server/desktopUpdates.js`) are still served for apps that predate
+this; this app no longer uses them.
 
 ## Terminal: what is still missing
 

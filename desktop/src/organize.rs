@@ -1,10 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use rune::TextEdit;
 use serde_json::json;
 
 use crate::api::{self, Session};
 use crate::app::Hooked;
+use crate::fmt;
 
 pub enum Picker {
     Tags {
@@ -21,6 +22,12 @@ pub enum Picker {
     },
     RenameGroup {
         id: String,
+        edit: TextEdit,
+    },
+    /// Names a new folder (`id` none), `session` going into it, or renames one.
+    Folder {
+        id: Option<String>,
+        session: Option<String>,
         edit: TextEdit,
     },
     Trash {
@@ -50,7 +57,10 @@ pub enum Picker {
 /// A sidebar entry: a session, and the sessions grouped under it when it leads a group.
 pub struct Unit<'a> {
     pub mother: &'a Session,
+    /// Depth-first: each child follows the member it nests under.
     pub children: Vec<&'a Session>,
+    /// Nesting level of each child, counting only the ancestors in the list.
+    pub depth: HashMap<String, u8>,
 }
 
 /// An agent's cut points are its own transcript's; forking the session at one would be wrong.
@@ -103,6 +113,114 @@ impl Hooked {
         self.meta.get(id).and_then(|m| m.group_of.as_deref())
     }
 
+    /// The member `id` nests under: its `groupParent`, else its mother.
+    pub fn parent_of(&self, id: &str) -> Option<&str> {
+        let m = self.meta.get(id)?;
+        m.group_parent.as_deref().or(m.group_of.as_deref())
+    }
+
+    /// Whether nesting `id` under `target` changes anything: not its parent already, and not
+    /// into its own sub-tree (the server refuses that cycle).
+    pub fn can_nest(&self, id: &str, target: &str) -> bool {
+        id != target && self.parent_of(id) != Some(target) && !self.is_under(target, id)
+    }
+
+    /// Whether `id` sits somewhere below `ancestor`.
+    pub fn is_under(&self, id: &str, ancestor: &str) -> bool {
+        let mut p = self.parent_of(id);
+        for _ in 0..self.meta.len() {
+            match p {
+                Some(x) if x == ancestor => return true,
+                Some(x) => p = self.parent_of(x),
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// The folder holding `id`'s group.
+    pub fn folder_of(&self, id: &str) -> Option<&str> {
+        let lead = self.group_of(id).unwrap_or(id);
+        let folder = self.meta.get(lead)?.folder.as_deref()?;
+        self.folders.iter().any(|f| f.id == folder).then_some(folder)
+    }
+
+    /// The folders above the sidebar's list, with their groups among `live`. By status, a snoozed
+    /// group stays in Snoozed. An empty folder stays listed, except while filtering, and in
+    /// incognito where its name could leak.
+    pub fn folder_units<'a>(&self, live: &[&'a Session]) -> Vec<(api::Folder, Vec<Unit<'a>>)> {
+        let filtering = self.incognito
+            || !self.tag_filter.is_empty()
+            || !self.repo_filter.is_empty()
+            || self.provider_filter.is_some();
+        self.folders
+            .iter()
+            .map(|f| {
+                let units: Vec<Unit<'a>> = self
+                    .units(live)
+                    .into_iter()
+                    .filter(|u| self.folder_of(&u.mother.id) == Some(f.id.as_str()))
+                    .filter(|u| !self.by_status() || !self.all_snoozed(u))
+                    .collect();
+                (f.clone(), units)
+            })
+            .filter(|(_, units)| !units.is_empty() || !filtering)
+            .collect()
+    }
+
+    fn all_snoozed(&self, u: &Unit) -> bool {
+        std::iter::once(u.mother)
+            .chain(u.children.iter().copied())
+            .filter(|x| !self.is_archived(x))
+            .all(|x| self.snoozed_until(&x.id).is_some())
+    }
+
+    pub fn open_folder_name(&mut self, id: Option<String>, session: Option<String>) {
+        let name = self
+            .folders
+            .iter()
+            .find(|f| Some(&f.id) == id.as_ref())
+            .map(|f| f.name.clone())
+            .unwrap_or_default();
+        let mut edit = TextEdit::new(name);
+        edit.focused = true;
+        self.popup = None;
+        self.picker = Some(Picker::Folder { id, session, edit });
+    }
+
+    pub fn save_folder(&mut self) {
+        let Some(Picker::Folder { id, session, edit }) = self.picker.take() else {
+            return;
+        };
+        let name = edit.text.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let body = match &id {
+            Some(id) => json!({ "op": "rename", "id": id, "name": name }),
+            None => json!({ "op": "create", "name": name }),
+        };
+        self.folder_op(body, session);
+    }
+
+    /// `session` goes into the folder just created.
+    pub fn folder_op(&mut self, body: serde_json::Value, session: Option<String>) {
+        self.picker = None;
+        self.spawn(
+            move || api::folder_op(body),
+            move |s, r, _| match r {
+                Ok(folders) => {
+                    if let (Some(id), Some(made)) = (session, folders.last()) {
+                        s.group_op("folder", id, json!({ "folder": made.id }));
+                    }
+                    s.folders = folders;
+                    s.refresh_sessions();
+                }
+                Err(e) => s.flash(format!("✗ Folder: {e}"), true),
+            },
+        );
+    }
+
     pub fn group_members(&self, mother: &str) -> Vec<String> {
         let mut out = vec![mother.to_string()];
         out.extend(
@@ -132,6 +250,7 @@ impl Hooked {
                 _ => out.push(Unit {
                     mother: s,
                     children: Vec::new(),
+                    depth: HashMap::new(),
                 }),
             }
         }
@@ -142,7 +261,131 @@ impl Hooked {
                 u.children.push(s);
             }
         }
+        for u in &mut out {
+            self.nest(u);
+        }
         out
+    }
+
+    /// Orders `u`'s children depth-first under the nearest ancestor present in the unit.
+    fn nest(&self, u: &mut Unit<'_>) {
+        if u.children.is_empty() {
+            return;
+        }
+        let mother = u.mother.id.as_str();
+        let present: std::collections::HashSet<&str> =
+            u.children.iter().map(|c| c.id.as_str()).collect();
+        let shown_parent = |id: &str| {
+            let mut p = self.parent_of(id);
+            for _ in 0..self.meta.len() {
+                match p {
+                    Some(x) if x == mother || present.contains(x) => return x.to_string(),
+                    Some(x) => p = self.parent_of(x),
+                    None => break,
+                }
+            }
+            mother.to_string()
+        };
+        let parents: Vec<String> = u.children.iter().map(|c| shown_parent(&c.id)).collect();
+        let mut ordered = Vec::with_capacity(u.children.len());
+        let mut depth = HashMap::new();
+        let mut stack: Vec<(usize, u8)> = Vec::new();
+        let push_kids = |stack: &mut Vec<(usize, u8)>, parent: &str, d: u8| {
+            stack.extend(
+                (0..parents.len())
+                    .rev()
+                    .filter(|&i| parents[i] == parent)
+                    .map(|i| (i, d)),
+            );
+        };
+        push_kids(&mut stack, mother, 1);
+        while let Some((i, d)) = stack.pop() {
+            let c = u.children[i];
+            depth.insert(c.id.clone(), d);
+            ordered.push(c);
+            push_kids(&mut stack, &c.id, d + 1);
+        }
+        u.children = ordered;
+        u.depth = depth;
+    }
+
+    /// Whether the sidebar's tag and repo filters keep `x`.
+    pub fn passes_filters(&self, x: &Session) -> bool {
+        self.tag_filter
+            .iter()
+            .all(|t| self.session_tags(&x.id).contains(t))
+            && (self.repo_filter.is_empty() || self.repo_filter.contains(&x.project_label()))
+    }
+
+    /// The live sessions the sidebar lists, sorted and before its window.
+    pub fn sidebar_live(&self) -> Vec<&Session> {
+        // "Hide old" never hides what you would look for anyway.
+        let recent = |x: &Session| {
+            x.needs_you()
+                || x.state == "working"
+                || self.selected.as_deref() == Some(x.id.as_str())
+                || fmt::age_ms(x.last_activity.as_deref(), self.now).is_none_or(|a| a < 86_400_000)
+        };
+        self.sorted(
+            self.sessions
+                .iter()
+                .filter(|x| self.visible(x) && !self.is_archived(x))
+                .filter(|x| !self.hide_old || recent(x))
+                .filter(|x| self.passes_filters(x))
+                .collect(),
+        )
+    }
+
+    /// The project folders of the "By project" layout, in order: as first met in `list` (dynamic
+    /// sort), else A→Z.
+    pub fn project_groups<'a>(&self, list: &[&'a Session]) -> Vec<(String, Vec<&'a Session>)> {
+        let mut groups: Vec<(String, Vec<&Session>)> = Vec::new();
+        for x in list {
+            let g = x.project_label();
+            match groups.iter_mut().find(|(k, _)| *k == g) {
+                Some((_, rows)) => rows.push(x),
+                None => groups.push((g, vec![x])),
+            }
+        }
+        if self.sort_mode != "dynamic" {
+            groups.sort_by_key(|(g, _)| g.to_lowercase());
+        }
+        groups
+    }
+
+    /// Every live row of the sidebar in its order, folds and the window included: archiving the
+    /// open session opens the one listed below it. Snoozed rows are left out.
+    pub fn sidebar_order(&self) -> Vec<String> {
+        let live = self.sidebar_live();
+        let mut units: Vec<Unit> = self
+            .folder_units(&live)
+            .into_iter()
+            .flat_map(|(_, units)| units)
+            .collect();
+        let loose: Vec<&Session> = live
+            .iter()
+            .copied()
+            .filter(|x| self.folder_of(&x.id).is_none())
+            .collect();
+        units.extend::<Vec<Unit>>(if self.by_status() {
+            self.status_sections(&live, &[])
+                .into_iter()
+                .filter(|(x, _)| !x.docked())
+                .flat_map(|(_, units)| units)
+                .collect()
+        } else if self.layout == "project" {
+            self.project_groups(&loose)
+                .iter()
+                .flat_map(|(_, rows)| self.units(rows))
+                .collect()
+        } else {
+            self.units(&loose)
+        });
+        units
+            .iter()
+            .flat_map(|u| std::iter::once(u.mother).chain(u.children.iter().copied()))
+            .map(|x| x.id.clone())
+            .collect()
     }
 
     pub fn toggle_incognito_mode(&mut self) {
@@ -340,7 +583,7 @@ impl Hooked {
         self.picker = None;
         self.popup = None;
         self.spawn(
-            move || api::group_op(op, &id, extra),
+            move || api::meta_op(op, &id, extra),
             move |s, r, _| {
                 match r {
                     Ok(()) => s.flash(
@@ -348,6 +591,7 @@ impl Hooked {
                             "join" => "✓ Moved to the group",
                             "leave" => "✓ Left the group",
                             "rename" => "✓ Group renamed",
+                            "folder" => "✓ Moved",
                             _ => "✓ Done",
                         },
                         false,

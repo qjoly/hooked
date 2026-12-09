@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 use crate::api;
 use crate::app::Hooked;
 use crate::ghostty::Vt;
+// The web build's stand-ins for the few Ghostty types named here.
+#[cfg(target_arch = "wasm32")]
+use crate::ghostty as libghostty_vt;
 use rune::AppHandle;
 
 pub const COLS: u16 = 120;
@@ -182,7 +185,7 @@ fn follow(id: String, alive: Arc<AtomicBool>, h: Option<AppHandle<Hooked>>, repl
                 });
                 return;
             }
-            std::thread::sleep(Duration::from_secs(2));
+            rune::task::sleep(Duration::from_secs(2));
         }
     });
 }
@@ -378,6 +381,11 @@ impl Hooked {
             return;
         };
         if self.term.busy {
+            return;
+        }
+        // Checked before the service starts a shell that nothing here could show.
+        if cfg!(target_arch = "wasm32") {
+            self.flash("✗ No terminal in the web build: Ghostty is a native library", true);
             return;
         }
         self.term.busy = true;

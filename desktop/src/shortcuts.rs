@@ -82,6 +82,12 @@ fn matches(sc: &Shortcut, ev: &KeyEvent, tx: &Tx) -> bool {
         && (tx.physical_key() == Some(sc.physical_key()) || typed_punctuation(sc, tx))
 }
 
+/// Whether `ev` is the fixed chord `chord` (`"mod+o"`), matched by key position like the
+/// configurable shortcuts: ⌘1 is the 1 key on AZERTY too, where it types `&`.
+pub fn chord_hit(chord: &str, ev: &KeyEvent, tx: &Tx) -> bool {
+    chord.parse::<Shortcut>().is_ok_and(|sc| matches(&sc, ev, tx))
+}
+
 /// A punctuation shortcut is also hit by the key that types that character on the active layout:
 /// `mod+comma` sits where QWERTY has the comma, which on AZERTY types `;`, so Ctrl+, would
 /// otherwise do nothing there. Letters and digits keep matching by position only.

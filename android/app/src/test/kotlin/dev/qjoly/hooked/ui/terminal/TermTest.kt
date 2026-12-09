@@ -30,10 +30,12 @@ class TermTest {
 
     private fun term(cols: Int = 20, rows: Int = 3, fresh: Boolean = true): Pair<Term, Recorder> {
         val r = Recorder()
-        return Term("term_abc", cols, rows, r, fresh) to r
+        return Term("term_abc", cols, rows, cell, r, fresh) to r
     }
 
     private fun Term.write(s: String) = feed(s.toByteArray())
+
+    private val cell = CellSize(8, 18)
 
     private fun Term.line(row: Int) = rowText(row).text.trimEnd()
 
@@ -157,8 +159,28 @@ class TermTest {
     fun resizeKeepsTheText() {
         val (t, _) = term()
         t.write("hello")
-        t.resize(40, 10)
+        t.resize(40, 10, cell)
         assertEquals(40 to 10, t.cols to t.rows)
         assertEquals("hello", t.line(0))
+    }
+
+    @Test
+    fun pixelSizeQueriesFollowTheCell() {
+        val (t, r) = term(cols = 20, rows = 3)
+        t.write("\u001b[16t\u001b[14t")
+        assertEquals("\u001b[6;18;8t\u001b[4;54;160t", r.sent.toString())
+    }
+
+    @Test
+    fun aZoomThatKeepsTheGridKeepsTheViewAndUpdatesTheCell() {
+        val (t, r) = term()
+        repeat(10) { t.write("line $it\r\n") }
+        assertTrue(t.scrollBy(-2))
+        val version = t.version
+        t.resize(20, 3, CellSize(10, 20))
+        assertEquals(-2, t.top)
+        assertEquals(version, t.version)
+        t.write("\u001b[16t")
+        assertEquals("\u001b[6;20;10t", r.sent.toString())
     }
 }

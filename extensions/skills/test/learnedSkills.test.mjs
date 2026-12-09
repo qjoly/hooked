@@ -8,8 +8,8 @@ const LIB = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-learned-'));
 process.env.HOOKED_LEARNED_DIR = LIB;
 let learningOn = true;
 useSkillsContext({
-  home: os.homedir(), hookedDir: os.tmpdir(), piAgentDir: path.join(os.homedir(), '.pi', 'agent'),
-  engineOf: () => null, extensionActive: (id) => id === 'learning' && learningOn,
+  hookedDir: os.tmpdir(), skillRoots: () => ({ roots: [], plugins: true }),
+  extensionActive: (id) => id === 'learning' && learningOn,
 });
 afterAll(() => fs.rmSync(LIB, { recursive: true, force: true }));
 

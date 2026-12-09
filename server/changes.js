@@ -34,6 +34,10 @@
  * dans des transcripts séparés (<pdir>/<sessionId>/subagents/agent-*.jsonl — les agents imbriqués
  * y sont à plat aussi), scannés et fusionnés ici avec un tag `agent:<id>` par op. Le tri
  * chronologique (ts ISO) interleave les trois sources ; le filtre par prompt marche tel quel.
+ *
+ * Other engines bring their own ops through the `fileOps(s)` hook (same Map shape as scanOps);
+ * buildFileChanges(s) dispatches on the session's engine. The Claude transcript reader below is
+ * claudeEngine's.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,7 +46,7 @@ import { HOOKED_DIR } from './config.js';
 import { agentTranscriptPath } from './transcript.js';
 import { buildSubagents } from './subagents.js';
 import { transcriptRows } from './transcriptCache.js';
-import { scanPiOps } from './pi.js';
+import { engineForSession } from './providers.js';
 
 // Default caps keep the session-detail payload lean. A file that overflows them is flagged
 // `truncated` and the Ship lens offers to load the FULL diff on demand (buildFileChangeFull).
@@ -120,32 +124,9 @@ function writeOriginals(rows) {
   return out;
 }
 
-// pi format detection: the first line of a pi journal is a header
-// {type:"session", version:N, …} (see server/pi.js). One block is read: the Claude scan must
-// not load the whole transcript just to recognise the format.
-function isPiTranscript(fp) {
-  let fd;
-  try {
-    fd = fs.openSync(fp, 'r');
-    const buf = Buffer.alloc(8192);
-    const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    const nl = buf.indexOf(0x0a, 0, n);
-    const line = buf.toString('utf8', 0, nl < 0 ? n : nl).trim();
-    if (!line) return false;
-    const j = JSON.parse(line);
-    return !!(j && j.type === 'session' && typeof j.version === 'number');
-  } catch (_) {
-    return false;
-  } finally {
-    if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) {} }
-  }
-}
-
 // Scan a transcript into per-file ops (full, untruncated). One place both the capped list and the
-// on-demand full builder go through. pi provider: the journal has another format, so scanPiOps
-// builds the same map (write/edit of the pi CLI).
+// on-demand full builder go through.
 function scanOps(fp) {
-  if (isPiTranscript(fp)) return scanPiOps(fp);
   const rows = transcriptRows(fp);
   if (!rows) return new Map();
   const originals = writeOriginals(rows);
@@ -224,9 +205,6 @@ function agentTranscripts(fp, sessionId) {
 // (les maps issues du cache sont partagées) ; tri chronologique dès qu'un fichier mélange les
 // sources — les ops mono-source gardent l'ordre du transcript (dont celles sans ts).
 function collect(fp, sessionId) {
-  // pi journal: no native subagents and no bash hook (hook.cjs is a Claude hook), so
-  // only the journal's ops count.
-  if (isPiTranscript(fp)) return scanOpsCached(fp);
   const byFile = new Map();
   const mergeFrom = (src, agentId) => {
     for (const [file, e] of src) {
@@ -378,32 +356,19 @@ function buildEntry(e, editMax, writeMax, mergeMax) {
 
 // Mémo du résultat complet : sessionDetail tourne à chaque tick de poll et reconstruisait à chaque
 // fois les mêmes mégaoctets de diffs. La signature couvre TOUTES les entrées du calcul :
-//   - les sources d'ops (transcript principal, journal bash, transcripts de sous-agents) ;
+//   - les sources d'ops (`sig`, cf. transcriptOpsSig / fileOpsSig) ;
 //   - l'état sur disque des fichiers touchés — reconstructOriginal les relit, donc une édition
 //     hors-session (ou un `git checkout`) doit invalider l'entrée.
 // Le tableau rendu est PARTAGÉ : les appelants le sérialisent (payload d'API), ils ne le mutent pas.
 const CHANGES_MEMO_MAX = 8;
-const changesMemo = new Map(); // `${fp}|${sessionId}` -> { sig, files, diskSig, out }
+const changesMemo = new Map(); // key -> { sig, files, diskSig, out }
 
-function inputSig(fp, sessionId) {
-  const parts = [sigOf(fp)];
-  if (sessionId) {
-    parts.push(sigOf(bashChangesPath(sessionId)));
-    for (const a of agentTranscripts(fp, sessionId)) parts.push(a.agentId + '=' + sigOf(a.fp));
-  }
-  return parts.join('|');
-}
 const diskSig = (files) => files.map(sigOf).join('|');
 
-// `sessionId` (optionnel) : fusionne aussi les modifs des sous-agents et celles capturées sur les
-// commandes Bash de la session (hook.cjs) — absent pour le drill-in d'UN transcript de sous-agent
-// (/api/agent), qui ne montre que les ops de cet agent.
-function buildFileChanges(fp, sessionId) {
-  const key = fp + '|' + (sessionId || '');
-  const sig = inputSig(fp, sessionId);
+function memoChanges(key, sig, opsOf) {
   const hit = changesMemo.get(key);
-  if (hit && hit.sig === sig && hit.diskSig === diskSig(hit.files)) return hit.out;
-  const byFile = sessionId ? collect(fp, sessionId) : scanOps(fp);
+  if (sig != null && hit && hit.sig === sig && hit.diskSig === diskSig(hit.files)) return hit.out;
+  const byFile = opsOf() || new Map();
   const out = [...byFile.values()].map((e) => buildEntry(e, EDIT_MAX, WRITE_MAX, MERGE_MAX));
   out.sort((a, b) => String(b.lastTs || '').localeCompare(String(a.lastTs || '')));
   const files = [...byFile.keys()];
@@ -414,14 +379,47 @@ function buildFileChanges(fp, sessionId) {
   return out;
 }
 
-// Full (uncapped) change entry for ONE file, loaded on demand by the Ship lens when a file was
-// flagged `truncated`. Infinity caps → no slicing, no size bail on reconstruction. null if the file
-// wasn't touched in this transcript.
-function buildFileChangeFull(fp, filePath, sessionId) {
-  const byFile = sessionId ? collect(fp, sessionId) : scanOps(fp);
-  const e = byFile.get(filePath);
-  if (!e) return null;
-  return buildEntry(e, Infinity, Infinity, Infinity);
+// ── Claude transcripts (claudeEngine's fileOps) ─────────────────────────────────────────────────
+
+// `sessionId` (optionnel) : fusionne aussi les modifs des sous-agents et celles capturées sur les
+// commandes Bash de la session (hook.cjs) — absent pour le drill-in d'UN transcript de sous-agent
+// (/api/agent), qui ne montre que les ops de cet agent.
+function transcriptFileOps(fp, sessionId) {
+  return sessionId ? collect(fp, sessionId) : scanOps(fp);
 }
 
-export { buildFileChanges, buildFileChangeFull };
+function transcriptOpsSig(fp, sessionId) {
+  const parts = [sigOf(fp)];
+  if (sessionId) {
+    parts.push(sigOf(bashChangesPath(sessionId)));
+    for (const a of agentTranscripts(fp, sessionId)) parts.push(a.agentId + '=' + sigOf(a.fp));
+  }
+  return parts.join('|');
+}
+
+function buildTranscriptChanges(fp, sessionId) {
+  return memoChanges('transcript|' + fp + '|' + (sessionId || ''), transcriptOpsSig(fp, sessionId), () => transcriptFileOps(fp, sessionId));
+}
+
+// ── Any session, through its engine ─────────────────────────────────────────────────────────────
+
+// The session's changed files (capped), from its engine's `fileOps(s)`; [] for an engine without.
+// The memo signature is the engine's `fileOpsSig(s)`, else the session file's mtime and size.
+function buildFileChanges(s) {
+  const eng = s ? engineForSession(s) : null;
+  if (!eng || typeof eng.fileOps !== 'function') return [];
+  const sig = typeof eng.fileOpsSig === 'function' ? eng.fileOpsSig(s) : (s.file ? sigOf(s.file) : null);
+  return memoChanges(eng.id + '|' + (s.file || '') + '|' + (s.id || ''), sig, () => eng.fileOps(s));
+}
+
+// Full (uncapped) change entry for ONE file, loaded on demand by the Ship lens when a file was
+// flagged `truncated`. Infinity caps → no slicing, no size bail on reconstruction. null if the
+// session did not touch the file.
+function buildFileChangeFull(s, filePath) {
+  const eng = s ? engineForSession(s) : null;
+  const byFile = eng && typeof eng.fileOps === 'function' ? eng.fileOps(s) : null;
+  const e = byFile && byFile.get(filePath);
+  return e ? buildEntry(e, Infinity, Infinity, Infinity) : null;
+}
+
+export { buildFileChanges, buildFileChangeFull, buildTranscriptChanges, transcriptFileOps, transcriptOpsSig };

@@ -30,8 +30,11 @@ knobs! {
 
 pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(d) = s.detail.as_ref() else {
-        let msg = if s.detail_loading || s.selected.is_some() {
+        // A failed load (the error went out as a flash) must not read as a load that never ends.
+        let msg = if s.detail_loading {
             "Loading…"
+        } else if s.selected.is_some() {
+            "Could not load this session."
         } else {
             "Pick a session in the sidebar."
         };
@@ -55,6 +58,8 @@ pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         // Until `ensure_lens` falls back, an extension switched off shows Converse.
         Lens::Trace if !s.lens_on(Lens::Trace) => converse(s, d, k, layer),
         Lens::Trace => super::lenses::trace(s, k),
+        Lens::Artifacts if !s.lens_on(Lens::Artifacts) => converse(s, d, k, layer),
+        Lens::Artifacts => super::artifacts::view(s, k, layer),
     };
     // No shell for a session of a remote hooked instance: it would open on this machine.
     let shell = d.session.remote.is_none();
@@ -818,6 +823,12 @@ fn lenses(s: &Hooked, d: &Detail, k: &Kit) -> El {
             s.lens_on(Lens::Trace)
                 .then(|| tab("lens-trace", &icons::ACTIVITY, "Trace", "5", 0, Lens::Trace)),
         )
+        // Only once the session has produced one: most never do.
+        .children({
+            let n = s.session_artifacts().len();
+            (s.lens_on(Lens::Artifacts) && n > 0)
+                .then(|| tab("lens-artifacts", &icons::IMAGE, "Artifacts", "6", n, Lens::Artifacts))
+        })
 }
 
 pub(super) fn hash_of(v: impl Hash) -> u64 {
@@ -941,7 +952,9 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         chat = chat.child(w);
     }
-    let chat = chat.on_layout_tx(|s: &mut Hooked, r, tx| s.chat_moved(0, r[1] + r[3], tx));
+    let chat = chat
+        .on_selection_change(|s: &mut Hooked, change, tx| s.reply_selection_changed(change, tx))
+        .on_layout_tx(|s: &mut Hooked, r, tx| s.chat_moved(0, r[1] + r[3], tx));
     let scroller = col()
         .key("transcript")
         .w_full()
@@ -993,6 +1006,40 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         );
     }
     out
+}
+
+/// The "Comment" button floating over the passage selected in a reply, `None` while that
+/// passage is scrolled out of the conversation (`transcript`, its viewport). `rects` are the
+/// selection's line boxes, in window points.
+pub(super) fn comment_button(k: &Kit, rects: &[[f32; 4]], transcript: [f32; 4]) -> Option<El> {
+    const H: f32 = 26.0;
+    const GAP: f32 = 6.0;
+    let [x, y, w, _] = *rects.first()?;
+    let [tx, ty, tw, th] = transcript;
+    if y < ty || y > ty + th {
+        return None;
+    }
+    // Above the first line; below it when that would cover the header.
+    let top = if y - H - GAP >= ty { y - H - GAP } else { y + rects[0][3] + GAP };
+    let left = (x + w / 2.0 - 48.0).clamp(tx, (tx + tw - 96.0).max(tx));
+    Some(
+        row()
+            .key("reply-comment")
+            .absolute(left, top)
+            // A press must leave the selection alone: it is what the button quotes.
+            .keeps_text_selection()
+            .radius(k.radius.md)
+            .box_shadows(&k.elevation.overlay)
+            .child(
+                Button::new("Comment")
+                    .icon(&icons::CONVERSE)
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .help("Quote this passage in your reply")
+                    .on_press_tx(|s: &mut Hooked, tx| s.comment_on_reply(tx))
+                    .build(k),
+            ),
+    )
 }
 
 fn bubble_corners(user: bool) -> [f32; 4] {
@@ -2021,7 +2068,8 @@ fn tool_chip(s: &Hooked, session: &str, t: &Tool, k: &Kit, key: String) -> El {
                         .color(k.c.text_muted),
                 )
                 .child(
-                    text(detail)
+                    // One line, as the web chip: a multi-line command would spill out of the 28 px row.
+                    text(detail.split_whitespace().collect::<Vec<_>>().join(" "))
                         .font(k.ty.mono)
                         .color(k.c.text_faint)
                         .truncate()
@@ -2827,21 +2875,26 @@ pub fn attachments_row(s: &Hooked, k: &Kit) -> El {
                 (None, _) => ("uploading…", k.c.text_faint),
             };
             // The uploaded image's thumbnail once it is in the media cache, else the icon.
-            let thumb = a
-                .path
-                .as_ref()
-                .and_then(|p| s.media.get(p).and_then(Option::as_ref))
-                .and_then(|img| {
-                    let [w, h] = img.size()?;
-                    let (w, h) = (w.max(1) as f32 / 2.0, h.max(1) as f32 / 2.0);
-                    let scale = (96.0 / w).min(64.0 / h).min(1.0);
-                    Some(
+            let thumb = a.path.as_ref().and_then(|p| {
+                let img = s.media.get(p).and_then(Option::as_ref)?;
+                let [w, h] = img.size()?;
+                let (w, h) = (w.max(1) as f32 / 2.0, h.max(1) as f32 / 2.0);
+                let scale = (96.0 / w).min(64.0 / h).min(1.0);
+                let path = p.clone();
+                Some(
+                    k.interactive(
                         el().size(w * scale, h * scale)
                             .pixels(img.pixels())
                             .radius(k.radius.sm)
-                            .clip_rounded(k.radius.sm),
+                            .clip_rounded(k.radius.sm)
+                            .role("link")
+                            .label(a.name.clone())
+                            .help(format!("{} · click to enlarge", a.name))
+                            .cursor(Cursor::Pointer),
                     )
-                });
+                    .on_press(move |s: &mut Hooked| s.open_image(vec![path.clone()], 0)),
+                )
+            });
             let has_thumb = thumb.is_some();
             let chip = row()
                 .key(format!("att-{id}"))
@@ -2923,6 +2976,58 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) ->
         .pb(14.0)
         .pt(6.0)
         .gap(8.0);
+    for (key, q) in s.side_quests() {
+        let (start_key, start_q, dismiss_key) = (key.clone(), q.clone(), key.clone());
+        let mut info = col()
+            .gap(2.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .child(
+                text(format!("Side quest: {}", q.title))
+                    .font(k.ty.ui)
+                    .color(k.c.text_base)
+                    .truncate(),
+            );
+        if !q.why.is_empty() {
+            info = info.child(
+                text(fmt::first_line(&q.why, 200))
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_faint)
+                    .truncate(),
+            );
+        }
+        c = c.child(
+            row()
+                .key(format!("quest-{key}"))
+                .w_full()
+                .px(10.0)
+                .py(6.0)
+                .gap(8.0)
+                .center_y()
+                .radius(k.radius.md)
+                .border(1.0, k.c.border_weak)
+                .child(glyph(&icons::ZAP, 12.0, k.c.icon_muted))
+                .child(info)
+                .child(
+                    Button::new("Start session")
+                        .icon(&icons::PLUS)
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .disabled(s.sending)
+                        .help(fmt::first_line(&q.prompt, 400))
+                        .on_press(move |s: &mut Hooked| s.start_side_quest(start_key.clone(), start_q.clone()))
+                        .build(k),
+                )
+                .child(
+                    IconButton::new(&icons::CLOSE)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .label("Dismiss")
+                        .on_press(move |s: &mut Hooked| s.dismiss_side_quest(dismiss_key.clone()))
+                        .build(k),
+                ),
+        );
+    }
     if let Some(f) = s.followup() {
         let use_it = f.clone();
         c = c.child(

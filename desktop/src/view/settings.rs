@@ -248,6 +248,103 @@ fn stepper(
         .child(b(&icons::PLUS, "More", Box::new(plus)))
 }
 
+/// The providers that can write the digest: those able to run a utility call (server/oneShot.js),
+/// not hidden, plus the current choice so it stays on screen.
+fn digest_providers(s: &Hooked, current: &str) -> Vec<crate::api::ProviderInfo> {
+    s.providers
+        .list
+        .iter()
+        .filter(|p| p.one_shot && (p.mode.as_deref() != Some("off") || p.id == current))
+        .cloned()
+        .collect()
+}
+
+/// The provider that runs the digest: its own choice, else the utility provider, else the first
+/// that can (the server's order).
+fn digest_provider(s: &Hooked, current: &str, list: &[crate::api::ProviderInfo]) -> Option<String> {
+    let utility = s.setting("utilityProvider").as_str().unwrap_or("");
+    [current, utility]
+        .into_iter()
+        .find(|id| !id.is_empty())
+        .map(str::to_string)
+        .or_else(|| list.iter().find(|p| p.mode.as_deref() != Some("off")).map(|p| p.id.clone()))
+}
+
+/// The models of `provider` as (id, label): Claude Code's list, or the provider's catalogue.
+fn digest_models(s: &Hooked, provider: &str) -> Vec<(String, String)> {
+    if s.providers.info(provider).is_claude() {
+        return s.visible_models();
+    }
+    s.visible_provider_models(provider)
+        .iter()
+        .map(|m| {
+            let alias = m["alias"].as_str().or(m["name"].as_str()).unwrap_or("").to_string();
+            let label = fmt::model_choice_label(m["label"].as_str(), &alias);
+            (alias, label)
+        })
+        .collect()
+}
+
+/// Digest → Provider and Model. A new provider clears the model: the old one is another
+/// provider's id.
+fn digest_model_lines(s: &Hooked, k: &Kit, dg: &Value) -> Vec<El> {
+    let current = dg["provider"].as_str().unwrap_or("").to_string();
+    let model = dg["model"].as_str().unwrap_or("").to_string();
+    let list = digest_providers(s, &current);
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let effective = digest_provider(s, &current, &list);
+    let pick = |id: String| {
+        move |s: &mut Hooked| {
+            let mut obj = s.setting("digest").clone();
+            if !obj.is_object() {
+                obj = json!({});
+            }
+            obj["provider"] = json!(id);
+            obj["model"] = json!("");
+            s.save_setting("digest", obj);
+        }
+    };
+    let utility_hint = match (&effective, current.is_empty()) {
+        (Some(id), true) => format!("Utility = the one set in Providers, now {}.", s.providers.info(id).label),
+        _ => "Utility = the one set in Providers.".to_string(),
+    };
+    let providers = chips(
+        std::iter::once(chip(k, "dg-prov-utility".into(), "Utility".into(), current.is_empty(), pick(String::new())))
+            .chain(list.iter().map(|p| {
+                let label = if p.mode.as_deref() == Some("off") { format!("{} (hidden)", p.label) } else { p.label.clone() };
+                chip(k, format!("dg-prov-{}", p.id), label, current == p.id, pick(p.id.clone()))
+            }))
+            .collect(),
+    );
+    let mut models = effective.as_deref().map(|id| digest_models(s, id)).unwrap_or_default();
+    // The saved model stays shown, even when the list is not loaded or no longer holds it.
+    if !model.is_empty() && !models.iter().any(|(id, _)| *id == model) {
+        models.insert(0, (model.clone(), model.clone()));
+    }
+    let model_chips = chips(
+        std::iter::once(chip(k, "dg-model-default".into(), "Provider default".into(), model.is_empty(), |s| {
+            s.save_nested("digest", "model", json!(""))
+        }))
+        .chain(models.into_iter().map(|(id, label)| {
+            let on = model == id;
+            let label = if label.is_empty() { id.clone() } else { label };
+            chip(k, format!("dg-model-{id}"), label, on, move |s| s.save_nested("digest", "model", json!(id)))
+        }))
+        .collect(),
+    );
+    vec![
+        block(
+            k,
+            "Digest provider",
+            &format!("Who writes the digest. {utility_hint} If it cannot run the call, the next one that can takes over."),
+            providers,
+        ),
+        block(k, "Digest model", "A cheaper model keeps the daily cost low on busy days.", model_chips),
+    ]
+}
+
 fn flag(v: &Value, key: &str) -> bool {
     v[key].as_bool().unwrap_or(false)
 }
@@ -332,7 +429,7 @@ fn build_line(k: &Kit) -> El {
     )
 }
 
-/// The build the service holds for this app, when it is newer: the way to update from it.
+/// The latest pre-release build of this app, when it is newer: the way to update from it.
 fn update_line(s: &Hooked, k: &Kit) -> El {
     use crate::update::{Busy, PLATFORM};
     if PLATFORM.is_none() {
@@ -340,24 +437,34 @@ fn update_line(s: &Hooked, k: &Kit) -> El {
     }
     let u = &s.upd;
     let pending = u.pending();
-    let status = match (u.busy, pending, &u.error, &u.latest) {
+    let status = match (u.busy, pending, &u.error, u.checked) {
         (Busy::Installing, ..) => "Downloading and checking the update; the app restarts when it is done.".to_string(),
         (_, Some(o), ..) if o.sha256.is_none() => format!(
-            "Update available: {} · {}. The service holds no checksum for it, so it cannot be installed.",
+            "Update available: {} · {}. The pre-release lists no checksum for it, so it cannot be installed.",
             o.commit, o.date
         ),
         (_, Some(o), ..) => format!("Update available: {} · {}", o.commit, o.date),
         (_, None, Some(e), _) => format!("Could not check: {e}"),
         (Busy::Checking, ..) => "Checking…".to_string(),
-        (_, None, None, Some(_)) => "Up to date.".to_string(),
+        (_, None, None, true) => "Up to date.".to_string(),
         _ => "Not checked yet.".to_string(),
     };
     let idle = u.busy == Busy::Idle;
     let install = pending.is_some_and(|o| o.sha256.is_some()) && idle;
-    line(
+    // The update is still allowed: the app may well work against an older service.
+    let warning = pending.and_then(|o| o.warning()).map(|w| {
+        col().w_full().pb(10.0).child(
+            text(w)
+                .key("set-update-warning")
+                .font(k.ty.text_xsmall)
+                .color(k.c.warning.fg)
+                .wrap(),
+        )
+    });
+    let control = line(
         k,
         "Updates",
-        "The hooked service can hold a newer build of this app. The download is checked against the checksum the service published before it replaces this app, which then restarts.",
+        "The latest pre-release build of this app, as the hooked service reports it. The download comes from GitHub and is checked against the checksum the pre-release lists before it replaces this app, which then restarts.",
         row()
             .gap(8.0)
             .center_y()
@@ -384,7 +491,119 @@ fn update_line(s: &Hooked, k: &Kit) -> El {
                     .build(k)
                     .key("set-update-check"),
             ),
-    )
+    );
+    col().w_full().child(control).children(warning).children(builds_block(s, k))
+}
+
+/// A build of the list that cannot be picked: the app itself, or one with no build for this platform.
+fn inert_chip(k: &Kit, key: String, label: String) -> El {
+    row()
+        .key(key)
+        .h(26.0)
+        .px(10.0)
+        .center_y()
+        .radius(k.radius.sm)
+        .border(1.0, k.c.border_weak)
+        .child(text(label).font(k.ty.text_small_medium).color(k.c.text_faint))
+}
+
+/// The builds kept as releases of their own, to put one in place of this app. Unlike the automatic
+/// update it can go back, which asks for a second click first.
+fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
+    use crate::update::{Busy, PLATFORM, Relation, build_label, relation_to_app, selectable};
+    let platform = PLATFORM?;
+    let u = &s.upd;
+    if u.releases.is_empty() {
+        return None;
+    }
+    let idle = u.busy == Busy::Idle;
+    let list = chips(
+        u.releases
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let relation = relation_to_app(r);
+                let label = build_label(r, relation, i == 0, platform);
+                let key = format!("set-build-{}", r.tag);
+                if !selectable(r, relation) {
+                    return inert_chip(k, key, label);
+                }
+                let tag = r.tag.clone();
+                chip(k, key, label, u.pick.as_deref() == Some(r.tag.as_str()), move |s| s.pick_build(&tag))
+            })
+            .collect(),
+    );
+    let mut actions = col().w_full().gap(8.0);
+    if let Some(c) = u.choice() {
+        if let Some(w) = c.offer.warning() {
+            actions = actions.child(
+                text(w)
+                    .key("set-build-warning")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.warning.fg)
+                    .wrap(),
+            );
+        }
+        if c.relation == Relation::Older && u.confirming && idle {
+            actions = actions
+                .child(
+                    text(format!(
+                        "Build {} is older than this app. This replaces the app with it, and the app restarts on it.",
+                        c.build
+                    ))
+                    .font(k.ty.text_small)
+                    .color(k.c.text_base)
+                    .wrap(),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            Button::new(format!("Confirm: go back to build {}", c.build))
+                                .variant(ButtonVariant::Danger)
+                                .control_size(ControlSize::Regular)
+                                .on_press(|s: &mut Hooked| s.install_build(true))
+                                .build(k)
+                                .key("set-build-confirm"),
+                        )
+                        .child(
+                            Button::new("Cancel")
+                                .variant(ButtonVariant::GhostMuted)
+                                .control_size(ControlSize::Regular)
+                                .on_press(|s: &mut Hooked| s.cancel_build_confirm())
+                                .build(k)
+                                .key("set-build-cancel"),
+                        ),
+                );
+        } else {
+            actions = actions.child(
+                row().child(
+                    Button::new("Install this build")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Regular)
+                        .disabled(!idle)
+                        .on_press(|s: &mut Hooked| s.install_build(false))
+                        .build(k)
+                        .key("set-build-install"),
+                ),
+            );
+        }
+    }
+    if let Some(e) = &u.pick_error {
+        actions = actions.child(
+            text(e.clone())
+                .key("set-build-error")
+                .font(k.ty.text_xsmall)
+                .color(k.c.danger.fg)
+                .wrap(),
+        );
+    }
+    Some(block(
+        k,
+        "Builds",
+        "Every merge to main is kept as a build of its own. Pick one to put it in place of this app, newer or older: it is downloaded from GitHub and checked like an update, and the app restarts on it.",
+        col().w_full().gap(8.0).child(list).child(actions),
+    ))
 }
 
 /// Where this app finds the hooked service. A pref of this app alone, and the way out when
@@ -648,6 +867,19 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
                 let on = !crate::perf::enabled();
                 crate::perf::set_enabled(on);
                 s.save_pref("perfDiagnostics", &on);
+            }),
+        ))
+        .child(line(
+            k,
+            "PR window log",
+            &format!(
+                "Records what the pull request approval window does (requests, open, close, clicks, answers) to {}. For a window that stops answering.",
+                crate::prlog::path().display()
+            ),
+            toggle(k, "set-prlog", crate::prlog::enabled(), |s| {
+                let on = !crate::prlog::enabled();
+                crate::prlog::set_enabled(on);
+                s.save_pref("prWindowLog", &on);
             }),
         ))
         .child(block(
@@ -1048,6 +1280,9 @@ fn service_card(s: &Hooked, k: &Kit, v: &Value) -> El {
                     ),
                 ),
             ]
+            .into_iter()
+            .chain(digest_model_lines(s, k, dg))
+            .collect()
         } else {
             Vec::new()
         })

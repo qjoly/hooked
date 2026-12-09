@@ -43,7 +43,8 @@ waiting for you, working, background, paused, ended.
 
 - The full conversation, rebuilt from the transcript: Markdown, Mermaid diagrams, inline diffs
   for every edit, images, subagent calls and background jobs.
-- A composer that talks straight to the session: `@` to attach a file, paste an image, `/`
+- A composer that talks straight to the session: `@` to reference a project file, paste, drop or
+  attach any file (uploaded to the server, so it works when hooked runs remotely), `/`
   commands, voice dictation, `!cmd` to run a shell command in the chat. Messages sent while Claude
   works are queued, like in the CLI.
 - **Questions, plans and tool permissions** show up as cards: *Allow once* / *Allow always* /
@@ -64,6 +65,8 @@ waiting for you, working, background, paused, ended.
   thread, and threads follow the code when it moves (or get marked outdated).
 - Mark files as reviewed (`V`), jump to a symbol's definition with `⌘`-click, see who wrote the
   line under the cursor.
+- Fix a line yourself: in the working tree and worktree scopes, the pencil by a line (drag it over
+  several) rewrites them right in the diff, and `⌘S` saves them to the file.
 - A **MCP** lens next to it lists the project's MCP servers, their health, and lets you log in to
   the ones that need authentication.
 
@@ -128,14 +131,16 @@ checks fail or pass, a conflict appears or someone comments; Cron and Flows add 
 ### 🎨 And also
 
 Split view for several sessions side by side, focus mode, several themes (including a Datadog-like
-one), installable as a PWA, and `claude --remote-control` daemons managed per project.
+one), and `claude --remote-control` daemons managed per project.
 
 ---
 
 ## Requirements
 
 - **[mise](https://mise.jdx.dev)**: it installs the right Node version (≥ 24, needed for
-  `node:sqlite`) and runs every project task.
+  `node:sqlite`) and Rust, and runs every project task. The page you open in the browser is the
+  desktop app compiled to WebAssembly: the first build fetches its toolchain (the wasm target, the
+  `wasm-bindgen` CLI) and takes a few minutes.
 - **Claude Code**, installed and logged in.
 
 That's all: sessions are driven through `@anthropic-ai/claude-agent-sdk`, installed with the
@@ -189,7 +194,7 @@ Open **http://localhost:4123**.
 <details>
 <summary><strong>Without mise</strong></summary>
 
-With Node.js ≥ 24 already installed:
+With Node.js ≥ 24 and Rust ([rustup](https://rustup.rs)) already installed:
 
 ```bash
 npm install
@@ -208,6 +213,28 @@ pod with a persistent home. See [docs/kubernetes.md](docs/kubernetes.md).
 
 </details>
 
+## Pre-releases
+
+Every merge to `main` is built for every platform and published to the
+[`edge` pre-release](https://github.com/qjoly/hooked/releases/tag/edge): the desktop app (macOS on
+Apple silicon, Windows x64, Linux x64), the Android APK and an unsigned iOS IPA, which has to be signed
+again on install (see [ios/README.md](ios/README.md)). The container image `ghcr.io/qjoly/hooked:latest`
+follows `main` too.
+
+The last 20 builds are also kept, each as its own `build-<N>` release, so an app can go back to one.
+
+The apps ask the service whether a newer build exists and offer it, with a warning when the service
+itself is older than the build offered. Details in [docs/updates.md](docs/updates.md).
+
+On macOS, install the desktop app from a terminal: a download made in a browser is quarantined and
+Gatekeeper refuses an app that is only signed ad hoc, while `curl` leaves no such mark (the app then
+updates itself the same way).
+
+```sh
+curl -fsSL -o /tmp/hooked.zip https://github.com/qjoly/hooked/releases/download/edge/hooked-desktop-macos-arm64.zip
+ditto -xk /tmp/hooked.zip /Applications
+```
+
 ## Configuration
 
 Most settings live in the dashboard (`⌘,`): default model, effort and mode, shortcuts, theme,
@@ -219,6 +246,7 @@ notifications, auto-compact, which models appear in the pickers…
 | `HOST` | Listen address (default `127.0.0.1`; `0.0.0.0` exposes hooked on your network) |
 | `HOOKED_NO_RESUME=1` | Don't relaunch the driven sessions at startup |
 | `HOOKED_NO_CONTINUE=1` | Relaunch them, but don't send "Continue" to the ones cut off mid-turn |
+| `HOOKED_NO_UPDATE_CHECK=1` | Don't look for newer pre-release builds on GitHub (the apps then get no update offer) |
 
 Costs are estimates computed from the token counts in the transcripts. Prices live in
 `server/pricing.js`.
@@ -364,24 +392,25 @@ flowchart LR
   E --> S[hooked server]
   T --> S
   S -- Agent SDK --> D[Driven sessions]
-  S -- SSE --> UI[Browser]
+  S -- SSE --> UI[Apps: browser, desktop, mobile]
 ```
 
 1. **`hook.cjs`** is wired into every Claude Code hook and appends one line per event to
    `~/.claude/hooked/events.jsonl`. That gives the live state of *every* session, even one
    opened in a terminal.
 2. The **server** also reads the transcripts in `~/.claude/projects` for the conversation, files,
-   tokens and costs, and pushes updates to the browser over SSE.
+   tokens and costs, and pushes updates to the apps over SSE. The page it serves is the desktop app
+   (`desktop/`) compiled to WebAssembly.
 3. Sessions launched from hooked run **inside the hooked process** through the Agent SDK. That is
    what makes replying, approving and switching modes possible from the browser.
 
 ## Development
 
 ```bash
-mise run dev       # Vite with HMR, front end and API in one process (:5173)
+mise run dev       # the server under Vite, reloaded on every back-end change (:5173)
 mise run test      # Vitest suite
+mise run build-web # rebuild the web app (wasm): a page reload picks it up, no restart
 mise run deploy    # rebuild and restart the installed service
-mise run screenshots  # regenerate docs/screenshots from fictional data (needs Google Chrome)
 mise tasks         # every available task
 ```
 
@@ -398,4 +427,6 @@ service.
 
 Nothing leaves your machine. `events.jsonl` only stores metadata (event, session, folder, tool
 name), never the content of your messages. The only outbound calls are the ones Claude Code itself
-makes, plus `gh` for the GitHub page and Anthropic's usage endpoint for the rate-limit gauges.
+makes, plus `gh` for the GitHub page, Anthropic's usage endpoint for the rate-limit gauges and, once
+an hour, a download of the pre-release manifest from github.com so the apps can offer updates
+(`HOOKED_NO_UPDATE_CHECK=1` turns it off).

@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.qjoly.hooked.data.Gauge
+import dev.qjoly.hooked.data.UpdateStatus
 import dev.qjoly.hooked.state.AppModel
 import dev.qjoly.hooked.state.Page
 import dev.qjoly.hooked.ui.kit.Appearance
@@ -76,6 +77,7 @@ fun TopBar(app: AppModel, wide: Boolean, onPalette: () -> Unit, onAccount: () ->
         app.flash?.let { FlashToast(it, Modifier.weight(1f, fill = false)) }
         if (wide) Gauges(app.gauges)
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            UpdateChip(app, wide)
             if (app.prefs.incognito) {
                 KButton("Incognito", { app.toggleIncognitoMode() }, variant = Variant.WARNING, size = Size.SMALL, icon = Lucide.EyeOff)
             } else {
@@ -106,6 +108,19 @@ fun TopBar(app: AppModel, wide: Boolean, onPalette: () -> Unit, onAccount: () ->
         }
         KButton("Session", { app.openNew() }, variant = Variant.CONTRAST, size = Size.REGULAR, icon = Lucide.Plus)
         Dot(if (app.connected) c.success.icon else c.danger.icon, 8.dp)
+    }
+}
+
+/** Offered while the service knows a newer build; the Updates card in Settings holds the download and the details. */
+@Composable
+private fun UpdateChip(app: AppModel, wide: Boolean) {
+    val status = app.updateStatus as? UpdateStatus.Available ?: return
+    // The warning ink says the service lags behind this build, before the card is even opened.
+    val variant = if (status.warning != null) Variant.WARNING else Variant.OUTLINE
+    if (wide) {
+        KButton("Update", { app.openSettings() }, variant = variant, size = Size.SMALL, icon = Lucide.ArrowUp)
+    } else {
+        KIconButton(Lucide.ArrowUp, "Update available", { app.openSettings() }, variant = variant)
     }
 }
 

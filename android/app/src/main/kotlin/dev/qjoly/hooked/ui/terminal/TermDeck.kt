@@ -80,6 +80,7 @@ class TermDeck internal constructor(val sessionId: String, private val client: H
     /** The grid every shell of the panel shares, once the screen was measured. */
     var size: Pair<Int, Int>? = null
         private set
+    private var cell = CELL
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var started = 0
     private var loading = false
@@ -152,7 +153,7 @@ class TermDeck internal constructor(val sessionId: String, private val client: H
 
     private fun attach(id: String, fresh: Boolean): Term {
         val (cols, rows) = size ?: (COLS to ROWS)
-        val t = Term(id, cols, rows, this, fresh)
+        val t = Term(id, cols, rows, cell, this, fresh)
         terms += t
         if (started > 0) follow(t)
         return t
@@ -251,11 +252,14 @@ class TermDeck internal constructor(val sessionId: String, private val client: H
     // ── Size ───────────────────────────────────────────────────────────────────────────────────
 
     /** The grid changed: every emulator follows at once, the PTYs 150 ms after the last change. */
-    fun fit(cols: Int, rows: Int) {
+    fun fit(cols: Int, rows: Int, cell: CellSize) {
         val s = cols to rows
-        if (size == s) return
+        val sameGrid = size == s
+        if (sameGrid && this.cell == cell) return
         size = s
-        terms.forEach { it.resize(cols, rows) }
+        this.cell = cell
+        terms.forEach { it.resize(cols, rows, cell) }
+        if (sameGrid) return
         clearSel()
         resizeJob?.cancel()
         resizeJob = scope.launch {
@@ -415,6 +419,9 @@ class TermDeck internal constructor(val sessionId: String, private val client: H
     companion object {
         const val COLS = 120
         const val ROWS = 28
+
+        /** Until the screen is measured: the 12 px square Termux answered with before it was told. */
+        val CELL = CellSize(12, 12)
         const val FONT = 12f
         const val FONT_MIN = 8f
         const val FONT_MAX = 28f

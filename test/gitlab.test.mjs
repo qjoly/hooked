@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import { parseGitlabUrl, filesFromPatches, toNotes, toJob, glabView } from '../server/gitlab.js';
-import { prLabel } from '../src/lib/format.js';
 
 const MR = 'https://gitlab.com/group/sub/repo/-/merge_requests/389';
 
@@ -13,12 +12,6 @@ describe('GitLab links', () => {
 
   it('returns null for non-GitLab URLs without spawning glab', async () => {
     await expect(glabView('https://example.com/a/b')).resolves.toBeNull();
-  });
-
-  it('labels MRs with ! and issues with #', () => {
-    expect(prLabel(MR)).toBe('repo !389');
-    expect(prLabel('https://gitlab.com/a/repo/-/issues/7')).toBe('repo #7');
-    expect(prLabel('https://github.com/o/repo/pull/12')).toBe('repo #12');
   });
 
   it('counts hunk lines only, not the ---/+++ headers', () => {

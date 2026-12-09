@@ -8,7 +8,7 @@ import { fail, readJson } from '#lib/server/respond.js';
 //
 // Output is batched every FLUSH_MS and only the tail of a batch is kept: a command that floods
 // (`yes`, a verbose build) must not pile megabytes into the response faster than the page reads it.
-// What Claude receives is unaffected; it comes from the capture in runLocalCommand.
+// What Claude receives is unaffected; it comes from the capture in runDriverCommand.
 const FLUSH_MS = 100;
 const MAX_BATCH_CHARS = 16000;
 

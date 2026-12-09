@@ -1,34 +1,50 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::color::{Palette, Rgb};
-use libghostty_vt::effect::ClipboardWrite;
+#[cfg(not(target_arch = "wasm32"))]
+use libghostty_vt::effect::{self, ClipboardWrite};
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::key::{self, Key as GKey, Mods};
-use libghostty_vt::kitty::graphics::{self, ImageFormat};
+#[cfg(not(target_arch = "wasm32"))]
+use libghostty_vt::kitty::graphics::ImageFormat;
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::mode::Mode;
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::point::{Coordinate, Point};
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::render::{
-    CellIterator, CursorVisualStyle, Dirty, ImageIterator, ImageLayer, ImageProtocol, RowIterator,
+    CellIterator, Dirty, ImageIterator, ImageLayer, ImageProtocol, RowIterator,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::screen::CellWide;
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::search::Search;
+#[cfg(not(target_arch = "wasm32"))]
 use libghostty_vt::style::{StyleColor, Underline};
-use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{RenderState, Terminal, mouse, paste};
-use rune::{Color, Key, KeyEvent, PhysicalKeyCode, Span};
+#[cfg(not(target_arch = "wasm32"))]
+use libghostty_vt::terminal::{CursorStyle, ScrollViewport};
+#[cfg(not(target_arch = "wasm32"))]
+use libghostty_vt::{RenderState, Terminal, mouse, paste, sys};
+use rune::{Color, Span};
+#[cfg(not(target_arch = "wasm32"))]
+use rune::{Key, KeyEvent, PhysicalKeyCode};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub const FG: Rgb = Rgb {
     r: 0xe9,
     g: 0xe9,
     b: 0xf0,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub const BG: Rgb = Rgb {
     r: 0x0d,
     g: 0x0d,
     b: 0x13,
 };
+#[cfg(not(target_arch = "wasm32"))]
 const SCROLLBACK: usize = 10_000;
+#[cfg(not(target_arch = "wasm32"))]
 const IMAGE_STORAGE: u64 = 64 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
 const CELL_PX: (u32, u32) = (7, 18);
 
 pub type ImageKey = (u32, u64, [u32; 4]);
@@ -49,6 +65,7 @@ pub struct Placement {
     pub rgba: std::sync::Arc<[u8]>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn to_rgba(format: ImageFormat, w: u32, h: u32, data: &[u8]) -> Option<Vec<u8>> {
     let n = (w as usize) * (h as usize);
     let px: Vec<u8> = match format {
@@ -73,6 +90,7 @@ fn to_rgba(format: ImageFormat, w: u32, h: u32, data: &[u8]) -> Option<Vec<u8>> 
     Some(px)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn crop(rgba: &[u8], w: u32, [x, y, cw, ch]: [u32; 4]) -> Vec<u8> {
     let (w, x, cw) = (w as usize, x as usize, cw as usize);
     (y as usize..(y + ch) as usize)
@@ -84,8 +102,7 @@ fn crop(rgba: &[u8], w: u32, [x, y, cw, ch]: [u32; 4]) -> Vec<u8> {
         .collect()
 }
 
-static PNG_DECODER: std::sync::Once = std::sync::Once::new();
-
+#[cfg(not(target_arch = "wasm32"))]
 const fn rgb(v: u32) -> Rgb {
     Rgb {
         r: (v >> 16) as u8,
@@ -94,8 +111,11 @@ const fn rgb(v: u32) -> Rgb {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub const FG_LIGHT: Rgb = rgb(0x1f2328);
+#[cfg(not(target_arch = "wasm32"))]
 pub const BG_LIGHT: Rgb = rgb(0xffffff);
+#[cfg(not(target_arch = "wasm32"))]
 const LIGHT_ANSI: [u32; 16] = [
     0x24292f, 0xcf222e, 0x116329, 0x4d2d00, 0x0969da, 0x8250df, 0x1b7c83, 0x6e7781, 0x57606a,
     0xa40e26, 0x1a7f37, 0x633c01, 0x218bff, 0xa475f9, 0x3192aa, 0x8c959f,
@@ -251,16 +271,53 @@ pub struct CursorAt {
     pub blinking: bool,
 }
 
+/// What the terminal hands over while it parses output, kept until the owner takes it.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Effects {
+    /// Answers to the program's queries, which belong on the shell's input.
+    replies: Vec<u8>,
+    bells: u32,
+    /// Texts a program put on the clipboard (OSC 52).
+    clips: Vec<String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl effect::OnPtyWrite for Effects {
+    fn on_pty_write(&mut self, _: &Terminal<'_>, data: &[u8]) {
+        self.replies.extend_from_slice(data);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl effect::OnBell for Effects {
+    fn on_bell(&mut self, _: &Terminal<'_>) {
+        self.bells += 1;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl effect::OnClipboardWrite for Effects {
+    fn on_clipboard_write<'t>(
+        &mut self,
+        _: &'t Terminal<'_>,
+        write: ClipboardWrite<'t>,
+    ) -> effect::Replied {
+        if let Some(text) = clipboard_text(&write) {
+            self.clips.push(text);
+        }
+        write.reply(Ok(())).finish()
+    }
+}
+
 /// One shell's screen, parsed by Ghostty's VT core and kept as styled lines for Rune.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Vt {
-    search: Option<Search<'static, 'static>>,
-    terminal: Terminal<'static, 'static>,
+    search: Option<Search<'static>>,
+    terminal: Terminal<'static>,
     render: RenderState<'static>,
     row_iter: RowIterator<'static>,
     cell_iter: CellIterator<'static>,
-    replies: Rc<RefCell<Vec<u8>>>,
-    bells: Rc<std::cell::Cell<u32>>,
-    clips: Rc<RefCell<Vec<String>>>,
     keys: key::Encoder<'static>,
     pub lines: Vec<Line>,
     pub images: Vec<Placement>,
@@ -277,46 +334,29 @@ pub struct Vt {
     dark_palette: Option<Palette>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn color(c: Rgb) -> Color {
     rune::color::hex(&format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)).unwrap_or(Color::WHITE)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Vt {
     pub fn new(cols: u16, rows: u16) -> Option<Vt> {
-        let replies = Rc::new(RefCell::new(Vec::new()));
-        let bells = Rc::new(std::cell::Cell::new(0));
-        let clips = Rc::new(RefCell::new(Vec::new()));
-        PNG_DECODER.call_once(|| {
-            // SAFETY: set once, before any terminal decodes an image.
-            let _ = unsafe {
-                graphics::set_png_decoder(Some(Box::new(graphics::RustPngDecoder::new())))
-            };
-        });
+        // Process-wide: the first terminal installs the decoder, the next ones find it there.
+        let _ = sys::PNG_DECODER.install_with(|| Box::leak(Box::new(sys::RustPngDecoder::new())));
         let mut terminal = Terminal::new(cols, rows).ok()?;
         terminal.resize(cols, rows, CELL_PX.0, CELL_PX.1).ok()?;
-        terminal.set_kitty_image_storage_limit(IMAGE_STORAGE).ok()?;
         terminal
-            .on_clipboard_write({
-                let clips = Rc::clone(&clips);
-                move |_, w| {
-                    if let Some(text) = clipboard_text(&w) {
-                        clips.borrow_mut().push(text);
-                    }
-                    w.reply(Ok(()), false);
-                }
-            })
+            .set_kitty_image_storage_limit(Some(IMAGE_STORAGE))
             .ok()?;
         terminal
-            .on_bell({
-                let bells = Rc::clone(&bells);
-                move |_| bells.set(bells.get() + 1)
-            })
-            .ok()?;
-        terminal
-            .on_pty_write({
-                let replies = Rc::clone(&replies);
-                move |_, bytes| replies.borrow_mut().extend_from_slice(bytes)
-            })
+            .register_effects(Effects::default())
+            .ok()?
+            .with_on_clipboard_write()
+            .ok()?
+            .with_on_bell()
+            .ok()?
+            .with_on_pty_write()
             .ok()?;
         terminal.set_scrollback_max_lines(Some(SCROLLBACK)).ok()?;
         terminal.set_default_fg_color(Some(FG)).ok()?;
@@ -327,9 +367,6 @@ impl Vt {
             render: RenderState::new().ok()?,
             row_iter: RowIterator::new().ok()?,
             cell_iter: CellIterator::new().ok()?,
-            replies,
-            bells,
-            clips,
             keys: key::Encoder::new().ok()?,
             lines: Vec::new(),
             images: Vec::new(),
@@ -354,7 +391,13 @@ impl Vt {
     pub fn write(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.terminal.vt_write(bytes);
         self.refresh();
-        std::mem::take(&mut *self.replies.borrow_mut())
+        self.effects()
+            .map(|e| std::mem::take(&mut e.replies))
+            .unwrap_or_default()
+    }
+
+    fn effects(&mut self) -> Option<&mut Effects> {
+        self.terminal.effect_handler_mut().ok()
     }
 
     /// Looks for `needle` across the scrollback and selects the newest match; returns
@@ -365,37 +408,33 @@ impl Vt {
             return (0, None);
         }
         if self.search.is_none() {
-            self.search = Search::new(&mut self.terminal).ok();
+            self.search = Search::new(&self.terminal).ok();
         }
         let Some(search) = self.search.as_mut() else {
             return (0, None);
         };
         let _ = search.set_needle(&mut self.terminal, needle.as_bytes());
-        let _ = search.run(&mut self.terminal);
-        let _ = search.select_next(&mut self.terminal);
-        let found = (
-            search.total_matches().unwrap_or(0),
-            search.selected_index().ok().flatten(),
-        );
-        self.refresh();
-        found
+        self.select_match(true)
     }
 
     /// The next match toward older output (`older`) or newer, scrolling to it.
     pub fn search_step(&mut self, older: bool) -> (usize, Option<usize>) {
+        self.select_match(older)
+    }
+
+    /// Catches the search up with the screen and moves the selection one match.
+    fn select_match(&mut self, older: bool) -> (usize, Option<usize>) {
         let Some(search) = self.search.as_mut() else {
             return (0, None);
         };
-        let _ = search.run(&mut self.terminal);
-        let _ = if older {
-            search.select_next(&mut self.terminal)
+        let _ = search.run(&self.terminal);
+        let selected = if older {
+            search.select_next(&self.terminal)
         } else {
-            search.select_prev(&mut self.terminal)
+            search.select_prev(&self.terminal)
         };
-        let found = (
-            search.total_matches().unwrap_or(0),
-            search.selected_index().ok().flatten(),
-        );
+        let index = selected.ok().flatten().and_then(|m| m.index().ok());
+        let found = (search.total_matches().unwrap_or(0), index);
         self.refresh();
         found
     }
@@ -407,7 +446,7 @@ impl Vt {
     /// Bells rung since the last call.
     /// The last text a program put on the clipboard (OSC 52) since the previous call.
     pub fn take_clipboard(&mut self) -> Option<String> {
-        let mut clips = self.clips.borrow_mut();
+        let clips = &mut self.effects()?.clips;
         let last = clips.pop();
         clips.clear();
         last
@@ -432,23 +471,18 @@ impl Vt {
                 y: u32::try_from(y).unwrap_or(u32::MAX),
             }))
         };
-        let sel = Selection::new(at(a).ok()?, at(b).ok()?, false);
-        self.terminal.set_selection(Some(&sel)).ok()?;
-        let text = Formatter::new_selection(&self.terminal)
-            .ok()
-            .flatten()
-            .and_then(|mut f| {
-                f.set_format(Format::Plain)
-                    .ok()?
-                    .set_unwrap(true)
-                    .ok()?
-                    .set_trim(true)
-                    .ok()?;
-                let bytes = f.format_alloc(None).ok()?;
-                Some(String::from_utf8_lossy(&bytes).into_owned())
-            });
-        let _ = self.terminal.set_selection(None);
-        text
+        let sel = Selection::new(&self.terminal, at(a).ok()?, at(b).ok()?, false);
+        let mut f = Formatter::new(&self.terminal).ok()?;
+        f.set_format(Format::Plain)
+            .ok()?
+            .set_unwrap(true)
+            .ok()?
+            .set_trim(true)
+            .ok()?
+            .set_selection(Some(sel))
+            .ok()?;
+        let bytes = f.format_alloc(None).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// The OSC 8 target under a viewport cell.
@@ -505,7 +539,7 @@ impl Vt {
     }
 
     pub fn take_bells(&mut self) -> u32 {
-        self.bells.replace(0)
+        self.effects().map_or(0, |e| std::mem::take(&mut e.bells))
     }
 
     /// `(rows above the viewport, viewport rows, total rows)` when there is scrollback.
@@ -533,12 +567,12 @@ impl Vt {
     }
 
     pub fn scroll(&mut self, rows: isize) {
-        self.terminal.scroll_viewport(ScrollViewport::Delta(rows));
+        let _ = self.terminal.scroll_viewport(ScrollViewport::Delta(rows));
         self.refresh();
     }
 
     pub fn scroll_to_bottom(&mut self) {
-        self.terminal.scroll_viewport(ScrollViewport::Bottom);
+        let _ = self.terminal.scroll_viewport(ScrollViewport::Bottom);
         self.refresh();
     }
 
@@ -570,11 +604,11 @@ impl Vt {
         {
             let shape = match snapshot
                 .cursor_visual_style()
-                .unwrap_or(CursorVisualStyle::Block)
+                .unwrap_or(CursorStyle::Block)
             {
-                CursorVisualStyle::Bar => CursorShape::Bar,
-                CursorVisualStyle::Underline => CursorShape::Underline,
-                CursorVisualStyle::BlockHollow => CursorShape::Hollow,
+                CursorStyle::Bar => CursorShape::Bar,
+                CursorStyle::Underline => CursorShape::Underline,
+                CursorStyle::BlockHollow => CursorShape::Hollow,
                 _ => CursorShape::Block,
             };
             let c = colors.as_ref().and_then(|c| c.cursor).unwrap_or(fg);
@@ -591,7 +625,7 @@ impl Vt {
             self.image_gen = image_gen;
             let mut images = Vec::new();
             let mut keep = std::collections::HashSet::new();
-            if let (Ok(mut list), Ok(Some(store))) = (
+            if let (Ok(mut list), Ok(store)) = (
                 self.image_iter.update(&snapshot),
                 self.terminal.kitty_graphics(),
             ) {
@@ -997,6 +1031,7 @@ impl Vt {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn clipboard_text(w: &ClipboardWrite<'_>) -> Option<String> {
     w.contents()
         .find(|c| c.mime.starts_with(b"text/plain"))
@@ -1004,14 +1039,17 @@ fn clipboard_text(w: &ClipboardWrite<'_>) -> Option<String> {
         .map(|c| String::from_utf8_lossy(c.data).into_owned())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn same_look(a: &Span, b: &Span) -> bool {
     a.underline == b.underline && same_ink(a, b)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn same_ink(a: &Span, b: &Span) -> bool {
     a.color == b.color && a.bg == b.bg && a.weight == b.weight && a.italic == b.italic
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn unshifted(k: GKey) -> Option<char> {
     Some(match k {
         GKey::Space => ' ',
@@ -1022,6 +1060,7 @@ fn unshifted(k: GKey) -> Option<char> {
 }
 
 /// The key of an ASCII letter typed on the active layout, whatever its physical position.
+#[cfg(not(target_arch = "wasm32"))]
 fn ascii_letter_key(c: char) -> Option<GKey> {
     let c = c.to_ascii_lowercase();
     Some(match c {
@@ -1055,6 +1094,7 @@ fn ascii_letter_key(c: char) -> Option<GKey> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn logical_to_ghostty(k: &Key) -> GKey {
     match k {
         Key::Enter => GKey::Enter,
@@ -1075,6 +1115,7 @@ fn logical_to_ghostty(k: &Key) -> GKey {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn physical_to_ghostty(code: PhysicalKeyCode) -> GKey {
     use PhysicalKeyCode as P;
     match code {
@@ -1478,3 +1519,136 @@ pub fn matches(line: &Line, needle: &str) -> Vec<(u16, u16)> {
         .map(|(i, m)| (col_of(line, i), col_of(line, i + m.len())))
         .collect()
 }
+
+/// The web build has no Ghostty, a native library: [`Vt::new`] opens no terminal there, so
+/// nothing else on it is ever called.
+#[cfg(target_arch = "wasm32")]
+mod no_vt {
+    use super::{CursorAt, Line, Placement};
+    use rune::{Color, KeyEvent, PhysicalKeyCode};
+
+    /// Stands in for `libghostty_vt::key`.
+    pub mod key {
+        pub enum Action {
+            Press,
+            Repeat,
+            Release,
+        }
+    }
+
+    /// Stands in for `libghostty_vt::mouse`.
+    pub mod mouse {
+        pub enum Action {
+            Press,
+            Release,
+            Motion,
+        }
+        pub enum Button {
+            Left,
+            Right,
+            Middle,
+        }
+    }
+
+    pub struct Vt {
+        never: std::convert::Infallible,
+        pub lines: Vec<Line>,
+        pub images: Vec<Placement>,
+        pub cursor: Option<CursorAt>,
+        pub background: Color,
+        pub foreground: Color,
+        pub title: String,
+        pub cell: (f32, f32),
+    }
+
+    impl Vt {
+        pub fn new(_cols: u16, _rows: u16) -> Option<Vt> {
+            None
+        }
+        pub fn write(&mut self, _bytes: &[u8]) -> Vec<u8> {
+            match self.never {}
+        }
+        pub fn search(&mut self, _needle: &str) -> (usize, Option<usize>) {
+            match self.never {}
+        }
+        pub fn search_step(&mut self, _older: bool) -> (usize, Option<usize>) {
+            match self.never {}
+        }
+        pub fn end_search(&mut self) {
+            match self.never {}
+        }
+        pub fn take_clipboard(&mut self) -> Option<String> {
+            match self.never {}
+        }
+        pub fn image_generation(&self) -> u64 {
+            match self.never {}
+        }
+        pub fn viewport_top(&self) -> u64 {
+            match self.never {}
+        }
+        pub fn text_between(&self, _a: (u16, u64), _b: (u16, u64)) -> Option<String> {
+            match self.never {}
+        }
+        pub fn hyperlink_at(&self, _x: u16, _y: u16) -> Option<String> {
+            match self.never {}
+        }
+        pub fn focus_report(&self, _gained: bool) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+        pub fn set_dark(&mut self, _dark: bool) {
+            match self.never {}
+        }
+        pub fn take_bells(&mut self) -> u32 {
+            match self.never {}
+        }
+        pub fn scroll_position(&self) -> Option<(u64, u64, u64)> {
+            match self.never {}
+        }
+        pub fn size(&self) -> (u16, u16) {
+            match self.never {}
+        }
+        pub fn resize(&mut self, _cols: u16, _rows: u16, _cell: (f32, f32)) {
+            match self.never {}
+        }
+        pub fn scroll(&mut self, _rows: isize) {
+            match self.never {}
+        }
+        pub fn scroll_to_bottom(&mut self) {
+            match self.never {}
+        }
+        pub fn mouse_tracking(&self) -> bool {
+            match self.never {}
+        }
+        pub fn encode_key(&mut self, _ev: &KeyEvent, _physical: Option<PhysicalKeyCode>) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+        pub fn encode_key_action(
+            &mut self,
+            _ev: &KeyEvent,
+            _physical: Option<PhysicalKeyCode>,
+            _action: key::Action,
+        ) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+        pub fn encode_paste(&self, _text: &str) -> Vec<u8> {
+            match self.never {}
+        }
+        pub fn encode_mouse(
+            &self,
+            _action: mouse::Action,
+            _button: Option<mouse::Button>,
+            _x: f32,
+            _y: f32,
+            _shift: bool,
+        ) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+        pub fn encode_wheel(&self, _up: bool, _x: f32, _y: f32) -> Option<Vec<u8>> {
+            match self.never {}
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use no_vt::{Vt, key, mouse};
+

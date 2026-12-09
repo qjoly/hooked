@@ -2,16 +2,24 @@
  * Per-session Deck metadata persisted server-side (session-meta.json in HOOKED_DIR), shared
  * across browsers — the data model behind the redesign's decision queue (PR #74). Previously
  * this state lived per-browser in localStorage ('hooked.ui'.archived + 'hooked.snooze').
- * Shape: { [sessionId]: { archived?: true, snoozeUntil?: epochMs, groupOf?: id, groupAt?: epochMs,
- * groupName?: string, incognito?: true } }. The server always re-normalizes: expired snoozes are
- * pruned, empty entries dropped — the file only keeps meaningful facts, and this layer is the
- * source of truth.
+ * Shape: { [sessionId]: { archived?: true, snoozeUntil?: epochMs, groupOf?: id, groupParent?: id,
+ * groupAt?: epochMs, groupName?: string, folder?: id, incognito?: true, sideQuests?: { [toolUseId]: state },
+ * worktrees?: [absolute path] } }. The server always re-normalizes:
+ * expired snoozes are pruned, empty entries dropped — the file only keeps meaningful facts, and
+ * this layer is the source of truth.
  *
  * Session groups: every session belongs to exactly one group. A lone session is an IMPLICIT
  * one-member group (nothing stored). A group is identified by its MOTHER session: each child
  * carries `groupOf: <motherId>` (+ `groupAt`, its join time, which orders the children), and the
- * mother may carry a custom `groupName`. One level only — `groupOf` always points at a session
- * that is not itself a child (chains are flattened on read, cycles dropped).
+ * mother may carry a custom `groupName`. `groupOf` always points at the top mother (chains are
+ * flattened on read, cycles dropped), so clients that only know `groupOf` see a flat group.
+ * Groups nest without a depth limit through `groupParent`: a child's direct parent, set only when
+ * it is another member of the group (absent = child of the mother).
+ * Sidebar folders (folders.js) hold whole groups: only the mother carries `folder`.
+ *
+ * Attached worktrees: linked git worktrees the user attached to a session from the Review lens, to
+ * review them in its Worktree scope next to (or instead of) the one the session runs in. The route
+ * checks that a path is a linked worktree before attaching it; this layer only keeps the shape.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,6 +29,26 @@ const SESSION_META_FILE = path.join(HOOKED_DIR, 'session-meta.json');
 // A snooze can't be pushed further than this (anti-abuse bound on client payloads).
 const MAX_SNOOZE_MS = 30 * 24 * 3600_000; // 30 days
 const MAX_GROUP_NAME = 120;
+const MAX_SIDE_QUESTS = 100;
+const SIDE_QUEST_STATE = /^(dismissed|started(:[\w-]{1,100})?)$/;
+const MAX_WORKTREES = 20;
+const MAX_PATH = 4096;
+
+// { [tool call id]: 'dismissed' | 'started' | 'started:<session id>' } of the Side quests extension.
+function cleanSideQuests(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = Object.entries(raw)
+    .filter(([k, v]) => k && k.length <= 200 && typeof v === 'string' && SIDE_QUEST_STATE.test(v))
+    .slice(-MAX_SIDE_QUESTS);
+  return out.length ? Object.fromEntries(out) : null;
+}
+
+function cleanWorktrees(raw) {
+  if (!Array.isArray(raw)) return null;
+  const paths = raw.filter((p) => typeof p === 'string' && p.length <= MAX_PATH && path.isAbsolute(p));
+  const out = [...new Set(paths)].slice(-MAX_WORKTREES);
+  return out.length ? out : null;
+}
 
 // Normalizes one session's metadata. Returns null when nothing meaningful remains
 // (not archived, snooze absent/expired) so the entry gets dropped from the file.
@@ -38,8 +66,14 @@ function cleanEntry(raw, now) {
     out.groupOf = o.groupOf;
     const at = Number(o.groupAt);
     out.groupAt = Number.isFinite(at) ? at : 0;
+    if (typeof o.groupParent === 'string' && o.groupParent) out.groupParent = o.groupParent;
   }
   if (typeof o.groupName === 'string' && o.groupName.trim()) out.groupName = o.groupName.trim().slice(0, MAX_GROUP_NAME);
+  if (typeof o.folder === 'string' && o.folder) out.folder = o.folder;
+  const quests = cleanSideQuests(o.sideQuests);
+  if (quests) out.sideQuests = quests;
+  const worktrees = cleanWorktrees(o.worktrees);
+  if (worktrees) out.worktrees = worktrees;
   return Object.keys(out).length ? out : null;
 }
 
@@ -55,15 +89,40 @@ function rootOf(map, id) {
   return cur;
 }
 
-// Flattens chains (a child of a child joins the top mother) and drops self-links / cycles.
+const parentOf = (map, id) => map[id] && (map[id].groupParent || map[id].groupOf);
+
+// True when `id` sits under `ancestor` (or is it).
+function isUnder(map, id, ancestor) {
+  const seen = new Set();
+  for (let cur = id; cur && !seen.has(cur); cur = parentOf(map, cur)) {
+    if (cur === ancestor) return true;
+    seen.add(cur);
+  }
+  return false;
+}
+
+// Flattens chains (a child of a child joins the top mother, its link kept as `groupParent`) and
+// drops self-links, cycles and parents outside the group.
 function flattenGroups(map) {
   const roots = {};
   for (const id of Object.keys(map)) if (map[id].groupOf) roots[id] = rootOf(map, id);
   for (const [id, root] of Object.entries(roots)) {
     const e = map[id];
-    if (!root || root === id) { delete e.groupOf; delete e.groupAt; }
-    else e.groupOf = root;
+    if (!root || root === id) { delete e.groupOf; delete e.groupAt; delete e.groupParent; }
+    else {
+      if (!e.groupParent && e.groupOf !== root) e.groupParent = e.groupOf;
+      e.groupOf = root;
+    }
     if (!Object.keys(e).length) delete map[id];
+  }
+  for (const e of Object.values(map)) {
+    const p = e.groupParent;
+    if (!p) continue;
+    if (p === e.groupOf || map[p]?.groupOf !== e.groupOf) delete e.groupParent;
+  }
+  // A parent cycle never reaches the mother: cutting one link per loop re-roots it under her.
+  for (const e of Object.values(map)) {
+    if (e.groupParent && !isUnder(map, e.groupParent, e.groupOf)) delete e.groupParent;
   }
   return map;
 }
@@ -137,6 +196,9 @@ function setSessionMeta(id, patch) {
     if (p.snoozeUntil == null) delete merged.snoozeUntil;
     else merged.snoozeUntil = p.snoozeUntil;
   }
+  if (p.sideQuest && typeof p.sideQuest.key === 'string') {
+    merged.sideQuests = { ...merged.sideQuests, [p.sideQuest.key]: p.sideQuest.state };
+  }
   const clean = cleanEntry(merged, Date.now());
   if (clean) map[id] = clean;
   else delete map[id];
@@ -153,6 +215,7 @@ const entryOf = (map, id) => (map[id] = map[id] || {});
 const childrenOf = (map, motherId) => Object.keys(map)
   .filter((k) => map[k].groupOf === motherId)
   .sort((a, b) => (map[a].groupAt || 0) - (map[b].groupAt || 0));
+const descendantsOf = (map, id) => Object.keys(map).filter((k) => k !== id && isUnder(map, k, id));
 const checkId = (id) => { if (typeof id !== 'string' || !id) throw new Error('invalid session id'); };
 
 const isIncognitoSession = (id, map = readSessionMeta()) => !!(map[id] && map[id].incognito);
@@ -169,46 +232,62 @@ function groupInfo(id, map = readSessionMeta()) {
   return { mother, name: (map[mother] && map[mother].groupName) || null, members: [mother, ...kids] };
 }
 
-// Puts `id` in the group of `targetId` (whose mother stays the mother). When `id` is itself a
-// mother, its whole group follows: dragging a group onto another merges them.
+// Re-homes `id`'s sub-sessions in group `root`, still under `id`, after the members already there.
+function carryDescendants(map, id, root, now) {
+  descendantsOf(map, id)
+    .sort((a, b) => (map[a].groupAt || 0) - (map[b].groupAt || 0))
+    .forEach((k, i) => {
+      if (!map[k].groupParent) map[k].groupParent = id;
+      map[k].groupOf = root;
+      map[k].groupAt = now + 1 + i;
+    });
+}
+
+// Puts `id` under `targetId`, in `targetId`'s group (whose mother stays the mother). `id`'s own
+// sub-sessions follow it, so dragging a group onto another merges them. Refused when `targetId`
+// is under `id` (that would be a cycle).
 function joinGroup(id, targetId) {
   checkId(id); checkId(targetId);
   const map = readSessionMeta();
+  if (isUnder(map, targetId, id) || parentOf(map, id) === targetId) return map;
   const mother = rootOf(map, targetId) || targetId;
-  const self = rootOf(map, id) || id;
-  if (self === mother && (id === mother || map[id]?.groupOf === mother)) return map;
-  const moving = [id, ...(self === id ? childrenOf(map, id) : [])];
   const now = Date.now();
-  moving.forEach((m, i) => {
-    const e = entryOf(map, m);
-    e.groupOf = mother;
-    e.groupAt = now + i;
-    delete e.groupName;
-  });
+  carryDescendants(map, id, mother, now);
+  const e = entryOf(map, id);
+  e.groupOf = mother;
+  e.groupParent = targetId;
+  e.groupAt = now;
+  delete e.groupName;
+  delete e.folder;
   return writeSessionMeta(map);
 }
 
-// Takes `id` out of its group (it becomes a lone session). When `id` is the mother, the oldest
-// child is promoted and inherits the group name.
+// Takes `id` out of its group, with its sub-sessions: it becomes a mother, or a lone session.
+// When `id` is the mother, the oldest child is promoted and inherits the group name.
 function leaveGroup(id) {
   checkId(id);
   const map = readSessionMeta();
   const e = map[id];
   if (e && e.groupOf) {
-    delete e.groupOf; delete e.groupAt;
+    const folder = map[e.groupOf]?.folder;
+    if (folder) e.folder = folder;
+    carryDescendants(map, id, id, Date.now());
+    delete e.groupOf; delete e.groupAt; delete e.groupParent;
     return writeSessionMeta(map);
   }
   const kids = childrenOf(map, id);
   if (!kids.length) return map;
-  const [heir, ...rest] = kids;
+  const heir = kids.find((k) => !map[k].groupParent);
   const h = entryOf(map, heir);
-  delete h.groupOf; delete h.groupAt;
+  delete h.groupOf; delete h.groupAt; delete h.groupParent;
   if (e && e.groupName) { h.groupName = e.groupName; delete e.groupName; }
-  for (const k of rest) map[k].groupOf = heir;
+  if (e && e.folder) h.folder = e.folder;
+  for (const k of kids) if (k !== heir) map[k].groupOf = heir;
   return writeSessionMeta(map);
 }
 
-// Makes `id` the mother of its group; the former mother becomes the first child.
+// Makes `id` the mother of its group, with its sub-sessions still under it; the former mother
+// becomes its first child and keeps the rest of the tree.
 function setGroupMother(id) {
   checkId(id);
   const map = readSessionMeta();
@@ -216,13 +295,17 @@ function setGroupMother(id) {
   if (!old) return map;
   const kids = childrenOf(map, old);
   const first = Math.min(...kids.map((k) => map[k].groupAt || 0));
+  for (const k of kids) {
+    if (k !== id && !map[k].groupParent) map[k].groupParent = old;
+    map[k].groupOf = id;
+  }
   const e = map[id];
-  delete e.groupOf; delete e.groupAt;
+  delete e.groupOf; delete e.groupAt; delete e.groupParent;
   const o = entryOf(map, old);
   if (o.groupName) { e.groupName = o.groupName; delete o.groupName; }
+  if (o.folder) { e.folder = o.folder; delete o.folder; }
   o.groupOf = id;
   o.groupAt = first - 1;
-  for (const k of kids) if (k !== id) map[k].groupOf = id;
   return writeSessionMeta(map);
 }
 
@@ -237,7 +320,52 @@ function renameGroup(id, name) {
   return writeSessionMeta(map);
 }
 
+// Puts `id`'s group in a folder, or takes it out (null). A child leaves its group first.
+function moveToFolder(id, folderId) {
+  checkId(id);
+  if (readSessionMeta()[id]?.groupOf) leaveGroup(id);
+  const map = readSessionMeta();
+  const e = entryOf(map, id);
+  if (folderId) e.folder = folderId;
+  else delete e.folder;
+  return writeSessionMeta(map);
+}
+
+function clearFolder(folderId) {
+  const map = readSessionMeta();
+  for (const e of Object.values(map)) if (e.folder === folderId) delete e.folder;
+  return writeSessionMeta(map);
+}
+
+// ─── Attached worktrees ───────────────────────────────────────────────────────────────────────
+
+const attachedWorktrees = (id, map = readSessionMeta()) => (map[id] && map[id].worktrees) || [];
+
+// The checkout a review of session `id` reads `file` from (blame, definitions, Claude's threads):
+// the attached worktree holding it, else the session's own project.
+function reviewCheckoutFor(id, project, file) {
+  if (typeof file !== 'string' || !path.isAbsolute(file)) return project;
+  return attachedWorktrees(id).find((w) => file === w || file.startsWith(w + path.sep)) || project;
+}
+
+function attachWorktree(id, wtPath) {
+  checkId(id);
+  const map = readSessionMeta();
+  const e = entryOf(map, id);
+  e.worktrees = [...(e.worktrees || []), wtPath];
+  return writeSessionMeta(map);
+}
+
+function detachWorktree(id, wtPath) {
+  checkId(id);
+  const map = readSessionMeta();
+  if (!map[id]) return map;
+  map[id].worktrees = attachedWorktrees(id, map).filter((p) => p !== wtPath);
+  return writeSessionMeta(map);
+}
+
 export {
   SESSION_META_FILE, readSessionMeta, writeSessionMeta, setSessionMeta, onSessionArchived, isIncognitoSession,
   groupMotherOf, groupInfo, joinGroup, leaveGroup, setGroupMother, renameGroup,
+  moveToFolder, clearFolder, attachedWorktrees, attachWorktree, detachWorktree, reviewCheckoutFor,
 };

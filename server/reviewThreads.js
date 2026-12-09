@@ -2,7 +2,7 @@
  * Threads de revue — la conversation GitHub-style ancrée dans la diff (lentilles Ship / Branch).
  *
  * Un thread = une ancre (file, side, start–end, snippet) + une suite de messages
- * { author: 'user'|'claude', text, ts }. Il naît d'un commentaire utilisateur (état « pending »,
+ * { author: 'user' | AGENT_AUTHOR, text, ts }. Il naît d'un commentaire utilisateur (état « pending »,
  * batché), part vers Claude en lot (`sent`), puis la conversation continue dans le thread :
  * l'utilisateur répond depuis la diff (envoi immédiat), Claude répond via l'outil MCP
  * `reply_review_comment`.
@@ -40,6 +40,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { HOOKED_DIR } from './config.js';
 import { readSlice } from './symbols.js';
+import { AGENT_AUTHOR } from '../src/lib/reviewPrompt.js';
 
 const REVIEWS_DIR = path.join(HOOKED_DIR, 'reviews');
 const MAX_THREADS = 200;    // par session
@@ -139,12 +140,12 @@ function deleteThread(sessionId, threadId) {
   return true;
 }
 
-// Réponse dans un thread. `author` est borné à user/claude. Une réponse de l'UTILISATEUR
+// Réponse dans un thread. `author` est borné à user / AGENT_AUTHOR. Une réponse de l'UTILISATEUR
 // désarchive (comme GitHub : relancer la discussion la remet à l'écran) ; une réponse de Claude
 // ne ressort JAMAIS un thread rangé — c'est tout l'objet du changement.
 function replyThread(sessionId, threadId, author, text) {
   const clean = cleanText(text);
-  if (!clean || (author !== 'user' && author !== 'claude')) return null;
+  if (!clean || (author !== 'user' && author !== AGENT_AUTHOR)) return null;
   const threads = readThreads(sessionId);
   const t = threads.find((x) => x.id === threadId);
   if (!t || t.messages.length >= MAX_MESSAGES) return null;
@@ -242,7 +243,7 @@ async function addClaudeThread(sessionId, input, cwd) {
     snippet: snippet.length <= MAX_SNIPPET ? snippet : '',
     status: 'open',
     sent: true,
-    messages: [{ author: 'claude', text, ts: new Date().toISOString() }],
+    messages: [{ author: AGENT_AUTHOR, text, ts: new Date().toISOString() }],
   };
   writeDoc(sessionId, { ...doc, threads: [...doc.threads, thread] });
   return { thread };

@@ -1,7 +1,7 @@
 import { promisify } from 'node:util';
 import { gzip as gzipCb } from 'node:zlib';
 import { dev } from '$app/env';
-import { readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startAutoCompactScheduler, applyGitSyncSetting, loadExternalEngines, bootExtensions, extensionsAfterResume, setExtensionsNotifier, startSessionSchedules } from '#lib/server/core.js';
+import { readSettings, resumeDrivenSessions, startDrivenSnapshot, installShutdownHook, startAutoCompactScheduler, applyGitSyncSetting, loadExternalEngines, bootExtensions, extensionsAfterResume, setExtensionsNotifier, startSessionSchedules, webAppResponse } from '#lib/server/core.js';
 import { broadcastEvent } from '#lib/server/live.js';
 
 const gzip = promisify(gzipCb);
@@ -17,7 +17,7 @@ const enginesReady = loadExternalEngines().catch(() => {});
 
 // Server-init side effects. Skipped for an AD HOC `npm run live`/`npm run dev` (a developer
 // hacking on hooked itself) — we don't want that boot spawning claude processes against the live
-// environment: the daily-digest scheduler (`claude -p`), the remote-control daemons, or resuming
+// environment: the daily-digest scheduler (a model call), the remote-control daemons, or resuming
 // driven sessions. But NOT skipped for the actual installed service running in dev mode
 // (`service-install --dev` — e.g. a stopgap while the prod build is broken on some machine): that
 // IS the real, persistent hooked instance, and its driven sessions still need to survive a restart
@@ -69,8 +69,9 @@ startSessionSchedules({ service: !dev || !!process.env.HOOKED_MODE });
 // matters as soon as hooked is viewed over Wi-Fi. SSE streams are left alone (they must flush).
 const MIN_COMPRESS = 1024;
 export async function handle({ event, resolve }) {
+  // Every page is the web app (server/webApp.js); SvelteKit only routes the API.
+  if (!event.url.pathname.startsWith('/api/')) return (await webAppResponse(event.request, event.url.pathname)) ?? resolve(event);
   const response = await resolve(event);
-  if (!event.url.pathname.startsWith('/api/')) return response;
   if (response.status === 304 || !response.body || response.headers.has('content-encoding')) return response;
   if (!/\bgzip\b/.test(event.request.headers.get('accept-encoding') || '')) return response;
   if (!/^application\/json/.test(response.headers.get('content-type') || '')) return response;

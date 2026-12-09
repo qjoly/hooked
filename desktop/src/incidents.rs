@@ -1245,7 +1245,7 @@ impl Hooked {
         self.spawn(
             move || {
                 // A short pause lets the typing settle; a stale answer is dropped anyway.
-                std::thread::sleep(std::time::Duration::from_millis(300));
+                rune::task::sleep(std::time::Duration::from_millis(300));
                 let out = fetch_detail(&c, &r, false).and_then(|v| {
                     serde_json::from_value::<Inc>(v)
                         .ok()

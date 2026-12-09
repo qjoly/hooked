@@ -188,6 +188,9 @@ répondent 200 ; `plan` est POST-only (405 en GET, le front lit le plan via `/ap
 - Coût : tarifs Mistral ajoutés dans `server/pricing.js` (tier `mistral`), ajustables.
 - **vibe-acp 3.1.3** : `session/fork` crée une branche non promptable via ACP (voir M5) — le fork
   par bulle vibe reste donc "branche créée + visible", sans tour initial garanti.
+  Rechecked on 2026-12-05 (3.1.3, generic `acp` engine): the fork answers, in the source process
+  and after `session/load` in a new one. `messageId` is ignored though (the fork copies the whole
+  session), so hooked keeps `forkAtMessage` off for ACP.
 
 ## 8. Installation des hooks Vibe (manuel, une fois)
 
