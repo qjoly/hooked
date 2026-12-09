@@ -19,6 +19,11 @@ const state = (g.__hookedLive ??= { clients: new Set(), started: false, debounce
 // desktop app past its panel/spec payloads, Android), so nothing breaks; a client that cares can read
 // the id. Coalesced per node like the local ticks. Re-subscribed on a Vite re-execution.
 state.nodeTicks ??= new Map();
+// A re-execution of this module (Vite HMR, or a deploy reloading it in a live process) finds the
+// previous generation's producers still running (heartbeat, fs watchers, debounce) and `started`
+// already true, so ensureStarted() would never recreate them. Stop them: the next addClient()
+// restarts them with this generation's code.
+if (state.started) stopLive();
 state.offSourceTick?.();
 state.offSourceTick = onSourceTick((id) => {
   if (state.nodeTicks.has(id)) return;
@@ -59,7 +64,8 @@ function ensureStarted() {
   // temps réel sur les updates de Claude : on observe l'arborescence des transcripts
   // (récursif — macOS/Windows) pour pousser dès qu'un message est écrit.
   watch(PROJECTS_DIR, { recursive: true });
-  setInterval(broadcast, 4000).unref();
+  state.beat = setInterval(broadcast, 4000);
+  state.beat.unref?.();
   // Pull request approvals: the apps open or close their PR window on the event, and read the
   // session's card again on the tick.
   state.offPr?.();
@@ -88,6 +94,13 @@ function watch(dir, opts) {
 export function stopLive() {
   for (const w of state.watchers.splice(0)) { try { w.close(); } catch (_) {} }
   clearTimeout(state.debounce);
+  state.debounce = null;
+  clearInterval(state.beat);
+  state.beat = null;
+  for (const t of state.nodeTicks.values()) clearTimeout(t);
+  state.nodeTicks.clear();
+  state.offPr?.();
+  state.offPr = null;
   for (const c of [...state.clients]) { try { c.close(); } catch (_) {} }
   state.clients.clear();
   state.started = false;
