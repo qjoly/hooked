@@ -845,12 +845,14 @@ impl Hooked {
             match s.lens {
                 Lens::Mcp => {
                     s.lens_data.mcp_cwd = Some(cwd.clone());
+                    s.lens_data.mcp_node = d.session.node.clone();
                     s.lens_data.mcp_provider = api::mcp_param(d.session.provider.as_deref());
                     s.lens_data.mcp = api::mcp_list(
                         &cwd,
                         true,
                         s.lens_data.mcp_provider.as_deref(),
                         s.lens_data.mcp_profile.as_deref(),
+                        s.lens_data.mcp_node.as_deref(),
                     )
                     .unwrap_or_default();
                 }

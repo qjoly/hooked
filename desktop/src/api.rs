@@ -1919,6 +1919,7 @@ pub fn mcp_list(
     cached: bool,
     provider: Option<&str>,
     profile: Option<&str>,
+    node: Option<&str>,
 ) -> Result<Vec<McpServer>, String> {
     // provider=pi : liste lue dans la config Pi ; `cached` n'existe pas côté pi, le
     // health-check (`check=1`) est l'appel complet. Any other non-Claude id is sent as is: the
@@ -1939,7 +1940,8 @@ pub fn mcp_list(
     if !q.is_empty() && provider.is_none_or(|p| p == "claude") {
         url.push_str(&format!("&{q}"));
     }
-    let v = get(&url)?;
+    // A session of another machine (hub): that machine's servers, through /n/<node>.
+    let v = get(&crate::hub::on_machine(node, &url))?;
     decode(
         v.get("servers")
             .cloned()
@@ -1962,6 +1964,11 @@ pub struct McpLogin {
 
 pub fn mcp_action(body: Value) -> Result<Value, String> {
     post("/api/mcp", body)
+}
+
+/// A read through `/api/mcp` (a server's details) on the machine the session runs on.
+pub fn mcp_read_on(node: Option<&str>, body: Value) -> Result<Value, String> {
+    post(&crate::hub::on_machine(node, "/api/mcp"), body)
 }
 
 pub fn mcp_login(body: Value) -> Result<McpLogin, String> {

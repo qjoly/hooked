@@ -210,9 +210,18 @@ impl PrWin {
         }
         it.diff = Diff::Loading;
         let id = it.id().to_string();
+        // The session routes the request to its machine (a hub, a remote instance): the approval
+        // id alone names none, and the wait lives where the session runs.
+        let session = match it.field("session") {
+            "" => String::new(),
+            sid => format!("&session={}", urlencoding(sid)),
+        };
         crate::app::spawn_named("hooked-pr-diff", move || {
             log(|| format!("diff {id}: GET"));
-            let r = api::get(&format!("/api/pr-approval/changes?id={}", urlencoding(&id)));
+            let r = api::get(&format!(
+                "/api/pr-approval/changes?id={}{session}",
+                urlencoding(&id)
+            ));
             log(|| match &r {
                 Ok(v) => format!(
                     "diff {id}: {} file(s)",
@@ -263,7 +272,7 @@ impl PrWin {
         it.busy = true;
         it.err.clear();
         let id = it.id().to_string();
-        let body = json!({
+        let mut body = json!({
             "op": "answer",
             "id": id,
             "decision": decision,
@@ -271,6 +280,9 @@ impl PrWin {
             "body": it.body.text,
             "note": it.note.text.trim(),
         });
+        if !it.field("session").is_empty() {
+            body["session"] = json!(it.field("session"));
+        }
         log(|| format!("decide {decision} {id}: POST"));
         crate::app::spawn_named("hooked-pr-answer", move || {
             let r = api::post_any("/api/pr-approval", body);
