@@ -282,6 +282,44 @@ pub(crate) fn nav_pages(s: &Hooked) -> Vec<NavPage> {
         .collect()
 }
 
+/// A hub's machines, once it has one: how many are online, a click away from the Machines page.
+fn machines_indicator(s: &Hooked, k: &Kit) -> Option<El> {
+    let nodes = crate::hub::nodes();
+    if nodes.is_empty() || !s.extension_on("hub") {
+        return None;
+    }
+    let online = nodes.iter().filter(|n| n.status == "online").count();
+    let color = match online {
+        0 => k.c.text_faint,
+        n if n == nodes.len() => k.c.success.fg,
+        _ => k.c.warning.fg,
+    };
+    let help = format!("Machines: {online} of {} online", nodes.len());
+    Some(
+        row()
+            .key("tb-machines")
+            .center_y()
+            .child(
+                IconButton::new(&icons::MONITOR)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .label(help.clone())
+                    .help(help)
+                    .on_press(|s: &mut Hooked| s.open_extension_page("machines", ""))
+                    .build(k),
+            )
+            // The dot sits on the icon's corner, as the web's did.
+            .child(
+                el().w(0.0).child(
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(color)
+                        .ml(-12.0)
+                        .mt(10.0),
+                ),
+            ),
+    )
+}
+
 fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
     let space = |key: &'static str,
                  label: &'static str,
@@ -452,6 +490,7 @@ fn topbar(s: &Hooked, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
                 .build(k)
                 .key("tb-incognito")
         })
+        .children(machines_indicator(s, k))
         .child(
             IconButton::new(&icons::TRASH)
                 .variant(IconButtonVariant::GhostMuted)
