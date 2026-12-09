@@ -10,12 +10,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { scanSessions, agentTranscriptPath } from '../transcript.js';
+import { scanSessions, getSummary, agentTranscriptPath } from '../transcript.js';
 import { buildConversation, readMessageText } from '../conversation.js';
 import { buildTranscriptChanges, transcriptFileOps, transcriptOpsSig } from '../changes.js';
 import { findProfile, isValidModelForProfile } from '../profiles.js';
 import { isValidEffort, fetchModelGroups, fetchEfforts } from '../capabilities.js';
-import { HOME, readClaudeDefaults, LAUNCH_PERMISSION_MODES } from '../config.js';
+import { HOME, PROJECTS_DIR, readClaudeDefaults, LAUNCH_PERMISSION_MODES } from '../config.js';
 import { slashCommands, rememberSdkCommands, persistedSdkCommands } from '../commands.js';
 import {
   claudeStart, claudeReady, claudePrompt, claudeCancel, claudeKill, claudeSetMode, claudeSetConfig, claudeCompact,
@@ -33,7 +33,7 @@ import { buildTrace, readToolDetail, readToolCall } from '../trace.js';
 import { transcriptSentFiles } from '../userFiles.js';
 import { trashTranscript, restoreTranscript, listTrashedTranscripts } from './claudeTrash.js';
 import { memoByFile } from '../transcriptCache.js';
-import { withoutBridgeShadows } from '../bridgeShadows.js';
+import { withoutBridgeShadows, bridgeShadowIds, isBridgeShadow } from '../bridgeShadows.js';
 import { cancelAllAccountLogins } from '../account.js';
 import { listMcp, getMcp, logoutMcp, startLogin } from '../mcp.js';
 import { isHideableModel } from '../../src/lib/models.js';
@@ -43,6 +43,48 @@ const subSessionsOf = memoByFile(buildSubSessions);
 
 // The projects folder a transcript lives in (<projects>/<project>/<id>.jsonl).
 const projectsDirOf = (s) => path.dirname(path.dirname(s.file));
+
+// ── One session by id, without the full scan (the `find` hook) ─────────────────────────────────
+// The scan lists every project folder (~70 readdirs) to find one id. Its answer only depends on
+// (a) which project folders exist, and (b) whether `<folder>/<id>.jsonl` exists in each, plus the
+// file's content. (a) changes the projects root's mtime, so the folder list is cached on it; (b)
+// is one stat per folder, done on every call (a transcript created, trashed, restored or moved
+// shows up at once); the content goes through the same incremental reader as the scan, so a
+// growing transcript is re-folded and nothing read from it is frozen. Folders are tried in the
+// scan's readdir order, so a duplicated id resolves to the same file the scan would pick.
+const PROJECT_DIRS = globalThis[Symbol.for('hooked.claude.projectDirs')] ||= new Map(); // root -> { ino, mtimeMs, dirs }
+
+function projectDirs(root) {
+  let st;
+  try { st = fs.statSync(root); } catch (_) { PROJECT_DIRS.delete(root); return []; }
+  const hit = PROJECT_DIRS.get(root);
+  if (hit && hit.ino === st.ino && hit.mtimeMs === st.mtimeMs) return hit.dirs;
+  // The stat is taken BEFORE the listing: an entry added after it bumps the mtime past the one
+  // recorded, so the next call lists again. Non-folders are kept (cheap ENOTDIR below), so a
+  // symlink retargeted under an unchanged root cannot hide a folder.
+  let names = [];
+  try { names = fs.readdirSync(root); } catch (_) { return []; }
+  const dirs = names.map((n) => path.join(root, n));
+  PROJECT_DIRS.set(root, { ino: st.ino, mtimeMs: st.mtimeMs, dirs });
+  return dirs;
+}
+
+// The summary scanSessions() + withoutBridgeShadows() would list for `id`, or null.
+function findTranscriptSession(id, root = PROJECTS_DIR) {
+  // A scanned id is a file name minus `.jsonl`: never a path, never `.` / `..`.
+  if (typeof id !== 'string' || !id || id.includes('/') || id.includes('\\') || id === '.' || id === '..') return null;
+  for (const dir of projectDirs(root)) {
+    const file = path.join(dir, id + '.jsonl');
+    let st;
+    try { st = fs.statSync(file); } catch (_) { continue; }
+    if (!st.isFile()) continue;
+    const sum = getSummary(file, id);
+    if (!sum || sum.agentId) continue; // flat sub-agent transcripts are not sessions (scanSessions)
+    if (isBridgeShadow(sum, bridgeShadowIds())) continue; // withoutBridgeShadows drops it too
+    return sum;
+  }
+  return null;
+}
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
@@ -93,6 +135,7 @@ const claudeEngine = {
   // ── Store ──────────────────────────────────────────────────────────────────────────────────
   // Without pi-claude-bridge's shadow transcripts: they are the model side of a pi session.
   scan() { return withoutBridgeShadows(scanSessions()); },
+  find(provider, id) { return findTranscriptSession(id); },
   conversation(s) { return conversationOf(s.file); },
   // `agentId`: a line of one of its sub-agents' transcripts.
   messageText(s, uuid, agentId) {
@@ -214,4 +257,4 @@ const claudeEngine = {
   },
 };
 
-export { claudeEngine };
+export { claudeEngine, findTranscriptSession };

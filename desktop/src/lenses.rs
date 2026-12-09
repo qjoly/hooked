@@ -652,6 +652,30 @@ fn worktree_key(root: Option<&str>, wt: Option<&api::BaseDiff>) -> String {
     }
 }
 
+/// The ETag of the Worktree diff kept in `ld`, when it is the diff of `root` (none: the
+/// session's own worktree): what a read of that same worktree may send back.
+fn kept_etag(ld: &LensData, root: Option<&String>) -> Option<String> {
+    if ld.worktree_root.as_ref() != root {
+        return None;
+    }
+    ld.worktree.as_ref().and_then(|w| w.etag.clone())
+}
+
+/// The kept diff a 304 vouches for, taken out of `ld` (the caller stores it back, as it does a
+/// fresh one). Only the diff the request named: same worktree, same ETag. Anything else (it was
+/// dropped or replaced while the request ran) is left in place, and None asks for a full read.
+fn unchanged_diff(
+    ld: &mut LensData,
+    root: Option<&String>,
+    sent: Option<&str>,
+) -> Option<api::BaseDiff> {
+    let tag = kept_etag(ld, root)?;
+    if Some(tag.as_str()) != sent {
+        return None;
+    }
+    ld.worktree.take()
+}
+
 /// The worktrees the Worktree scope offers, in the picker's order: the session's own checkout
 /// `own` when it runs in a linked worktree (as `None`: the server diffs the session's
 /// directory), then those attached to it.
@@ -2057,14 +2081,36 @@ impl Hooked {
                         self.lens_data.diff_loading = true;
                         self.lens_data.no_worktree = false;
                         let asked = root.clone();
+                        // The diff in hand, if it is this worktree's: the service answers 304
+                        // while the checkout still is in the state it was built from.
+                        let etag = kept_etag(&self.lens_data, root.as_ref());
+                        let sent = etag.clone();
                         self.spawn(
-                            move || api::vcs_base_diff(&id, asked.as_deref()),
+                            move || api::vcs_base_diff(&id, asked.as_deref(), etag.as_deref()),
                             move |s, r, _| {
                                 s.lens_data.diff_loading = false;
                                 // Another worktree was picked meanwhile: the next pass reads it.
                                 if s.review_worktree() != Some(root.clone()) {
                                     return;
                                 }
+                                let r = match r {
+                                    Ok(api::BaseDiffRead::Fresh(wt)) => Ok(wt),
+                                    // Unchanged: the kept diff goes through the same path as a
+                                    // 200 with that body would, and `show_diff` leaves an
+                                    // identical screen alone. Only transfer and parsing go.
+                                    Ok(api::BaseDiffRead::Unchanged) => {
+                                        let ld = &mut s.lens_data;
+                                        match unchanged_diff(ld, root.as_ref(), sent.as_deref()) {
+                                            Some(wt) => Ok(wt),
+                                            // The kept diff went meanwhile: read it in full.
+                                            None => {
+                                                ld.diff_sig = None;
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    Err(e) => Err(e),
+                                };
                                 s.lens_data.diff_sig = Some(sig);
                                 match r {
                                     Ok(wt) => {
@@ -3691,6 +3737,46 @@ mod tests {
         let outside = offered_worktrees(None, &attached);
         assert_eq!(chosen_worktree(&outside, None), Some(Some("/wt/a".into())));
         assert_eq!(chosen_worktree(&offered_worktrees(None, &[]), None), None);
+    }
+
+    #[test]
+    fn a_304_only_vouches_for_the_diff_it_was_asked_with() {
+        let kept = |root: Option<&str>, etag: Option<&str>| LensData {
+            worktree_root: root.map(str::to_string),
+            worktree: Some(api::BaseDiff {
+                commits: 3,
+                etag: etag.map(str::to_string),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let wt = Some("/wt/a".to_string());
+        // Nothing kept, a diff without ETag, or another worktree's: nothing to send.
+        assert_eq!(kept_etag(&LensData::default(), None), None);
+        assert_eq!(kept_etag(&kept(None, None), None), None);
+        assert_eq!(kept_etag(&kept(None, Some("\"e\"")), wt.as_ref()), None);
+        assert_eq!(kept_etag(&kept(Some("/wt/a"), Some("\"e\"")), None), None);
+        assert_eq!(
+            kept_etag(&kept(Some("/wt/a"), Some("\"e\"")), wt.as_ref()).as_deref(),
+            Some("\"e\"")
+        );
+
+        // The diff the request named comes out, for the caller to store back.
+        let mut ld = kept(Some("/wt/a"), Some("\"e\""));
+        let got = unchanged_diff(&mut ld, wt.as_ref(), Some("\"e\"")).unwrap();
+        assert_eq!(got.commits, 3);
+        assert!(ld.worktree.is_none());
+        // Replaced while the request ran (another ETag), dropped, or another worktree's: left
+        // alone, and the caller reads again in full.
+        let mut ld = kept(Some("/wt/a"), Some("\"new\""));
+        assert!(unchanged_diff(&mut ld, wt.as_ref(), Some("\"e\"")).is_none());
+        assert_eq!(ld.worktree.as_ref().unwrap().etag.as_deref(), Some("\"new\""));
+        let mut ld = LensData::default();
+        assert!(unchanged_diff(&mut ld, None, Some("\"e\"")).is_none());
+        let mut ld = kept(None, Some("\"e\""));
+        assert!(unchanged_diff(&mut ld, wt.as_ref(), Some("\"e\"")).is_none());
+        assert!(ld.worktree.is_some());
+        assert!(unchanged_diff(&mut ld, None, None).is_none());
     }
 
     #[test]

@@ -157,7 +157,9 @@ Write an engine when the agent has its own protocol. An engine is a module in
 2. Pick the session store:
    - The journal store (`api.journal`): hooked writes what you send it, and the session list,
      conversation, Trace, todos, search and trash work at once.
-   - Your own store: implement `scan`, `conversation` and `trace` on the agent's files.
+   - Your own store: implement `scan`, `conversation` and `trace` on the agent's files. If the
+     scan is slow, add `find(provider, id)` (one session without the full scan, see
+     `docs/providers.md`).
 3. Implement the driver: `start`, `prompt`, `cancel` and `kill` at least. Call `ctx.setLive(id, st)`
    when the session id is known, and `ctx.done(st)` once the launch succeeded. Keep `st.busy` and
    `st.sdkState` current, and call `st.onTurnEnd()` at the end of a turn.

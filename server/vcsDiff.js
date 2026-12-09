@@ -23,7 +23,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { statSafe } from './util.js';
 import { FILE_IGNORE } from './files.js';
 
@@ -165,6 +166,66 @@ async function gitShowAt(root, ref, relPath) {
   const r = await run('git', ['-C', root, 'show', `${ref}:${relPath}`], root);
   return r.failed ? Buffer.alloc(0) : r.stdout;
 }
+
+// The contents of many files at one revision with a single `git cat-file --batch`, in input
+// order, each cut at FILE_MAX bytes (all textOrNull looks at) and empty when absent, exactly as
+// gitShowAt would return them: cat-file and show both stream the raw blob, no textconv, no
+// filter. One spawn instead of one per file. Measured in the service on a 268-file worktree:
+// the 60 `git show` of the Worktree scope cost ~790 ms of its ~900 ms, because each spawn from
+// the large server process is slow. A path the batch protocol cannot carry (a newline in it),
+// or a batch that fails, falls back to gitShowAt.
+async function gitShowManyAt(root, ref, relPaths) {
+  if (!relPaths.length) return [];
+  const batchable = relPaths.filter((p) => !p.includes('\n'));
+  const got = batchable.length ? await catFileBatch(root, batchable.map((p) => `${ref}:${p}`)) : [];
+  const byPath = got ? new Map(batchable.map((p, i) => [p, got[i]])) : new Map();
+  return Promise.all(relPaths.map((p) => byPath.get(p) || gitShowAt(root, ref, p)));
+}
+
+// [Buffer] in input order, or null when the batch failed as a whole. A `missing` / `ambiguous`
+// object yields an empty buffer, as a failed `git show` does.
+function catFileBatch(root, objects) {
+  return new Promise((resolve) => {
+    const child = spawn('git', ['-C', root, 'cat-file', '--batch'], { cwd: root, stdio: ['pipe', 'pipe', 'ignore'] });
+    const out = [];
+    let pending = Buffer.alloc(0);
+    let need = -1;    // bytes of the current object still to consume, -1 while reading a header
+    let kept = [];    // chunks kept of the current object (FILE_MAX at most)
+    let keptLen = 0;
+    let done = false;
+    const finish = (value) => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
+    const timer = setTimeout(() => { child.kill(); finish(null); }, TIMEOUT);
+    child.on('error', () => finish(null));
+    child.stdin.on('error', () => {}); // EPIPE if git dies early: 'close' reports it
+    child.stdout.on('data', (chunk) => {
+      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+      for (;;) {
+        if (need < 0) {
+          const nl = pending.indexOf(10);
+          if (nl < 0) return;
+          const header = pending.subarray(0, nl).toString('utf8');
+          pending = pending.subarray(nl + 1);
+          if (/ (missing|ambiguous)$/.test(header)) { out.push(Buffer.alloc(0)); continue; }
+          need = Number(header.slice(header.lastIndexOf(' ') + 1)) + 1; // + the trailing LF
+          kept = []; keptLen = 0;
+          if (!Number.isFinite(need)) { child.kill(); finish(null); return; }
+        }
+        if (!pending.length) return;
+        const take = Math.min(need, pending.length);
+        const room = Math.min(take, FILE_MAX - keptLen, need - 1);
+        if (room > 0) { kept.push(pending.subarray(0, room)); keptLen += room; }
+        pending = pending.subarray(take);
+        need -= take;
+        if (need > 0) return;
+        out.push(Buffer.concat(kept));
+        need = -1;
+      }
+    });
+    child.on('close', (code) => finish(code === 0 && out.length === objects.length ? out : null));
+    child.stdin.end(objects.map((o) => o + '\n').join(''));
+  });
+}
+
 function readDisk(abs) {
   try { return fs.readFileSync(abs); } catch (_) { return Buffer.alloc(0); }
 }
@@ -211,12 +272,16 @@ async function gitChangeSpecs(root, from = 'HEAD') {
 }
 
 // gitChangeSpecs entries → change entries, `from` side vs disk side.
-function gitReadChanges(root, specs, from = 'HEAD') {
-  return Promise.all(specs.map(async ({ code, oldp, newp }) => {
-    const oldBuf = code === 'A' || code === '?' ? Buffer.alloc(0) : await gitShowAt(root, from, oldp);
+async function gitReadChanges(root, specs, from = 'HEAD') {
+  const hasOld = ({ code }) => code !== 'A' && code !== '?';
+  const olds = await gitShowManyAt(root, from, specs.filter(hasOld).map((s) => s.oldp));
+  let k = 0;
+  return specs.map((spec) => {
+    const { code, oldp, newp } = spec;
+    const oldBuf = hasOld(spec) ? olds[k++] : Buffer.alloc(0);
     const newBuf = code === 'D' ? Buffer.alloc(0) : readDisk(path.join(root, newp));
     return makeEntry(root, code === 'D' ? oldp : newp, GIT_STATUS[code] || 'changed', textOrNull(oldBuf), textOrNull(newBuf));
-  }));
+  });
 }
 
 // Arbre vide canonique de git — parent de substitution pour diff-er un commit racine.
@@ -587,4 +652,124 @@ async function buildVcsBaseChanges(cwd, base) {
   };
 }
 
-export { detectVcs, detectRepos, scanSubRepos, buildVcsChanges, listVcsBranches, buildVcsBranchChanges, buildVcsBaseChanges };
+// ── Worktree scope cache ────────────────────────────────────────────────────────────────────
+//
+// The desktop app reads the Worktree scope again on every session activity (every 5 s at most
+// while Claude works), and almost every read returns the same diff. buildVcsBaseChanges's output
+// is a function of:
+//   - the repo root and the base name (the key);
+//   - the commit the base points at, and HEAD: together they fix the merge-base, the commit
+//     count and the old side of every file;
+//   - the branch name (`git branch -m` renames it under the running agent, HEAD unchanged);
+//   - the index and the working tree.
+// `git status --porcelain=v2 --branch -uall` covers the last three in one spawn: its header
+// carries HEAD's commit and the branch, and it lists every path whose index or disk state
+// differs from HEAD, with the HEAD and index object ids (so a `git add` shows, not just an
+// index mtime) and every untracked file. Any path it leaves out is identical on disk, in the
+// index and in HEAD, so already covered by HEAD's commit. What status cannot see is a second
+// edit of a path that was already dirty: each listed path is therefore stat'ed, and its size,
+// mtime, ctime and inode go into the fingerprint (ctime cannot be set back by hand, and an
+// atomic rename changes the inode).
+// The fingerprint is taken BEFORE the build: a file written during the build can only make the
+// cached entry older than its fingerprint says, which the next read catches. Any failure to
+// take the fingerprint means no caching at all.
+const BASE_CACHE_MAX = 8;          // entries kept (one per root + base); a big diff weighs MBs
+const BASE_CACHE_IDLE = 10 * 60e3; // an entry nobody read for that long is dropped
+const BASE_CACHE_VERSION = '1';    // bump when the response shape changes
+const baseCache = new Map();       // `${root}\0${base}` -> { fp, value, at }
+const baseInFlight = new Map();    // fp -> promise of the value
+
+// Fields before the path in each porcelain v2 record type ('2' is followed by its origin path).
+const STATUS_FIELDS = { 1: 8, 2: 9, u: 10, '?': 1, '!': 1 };
+
+function statusPaths(raw) {
+  const toks = raw.split('\0');
+  const paths = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    const n = STATUS_FIELDS[t[0]];
+    if (!n) continue; // '#' headers, the empty tail
+    let at = 0;
+    for (let f = 0; f < n && at >= 0; f++) at = t.indexOf(' ', at + 1);
+    if (at < 0) continue;
+    paths.push(t.slice(at + 1));
+    if (t[0] === '2' && i + 1 < toks.length) paths.push(toks[++i]);
+  }
+  return paths;
+}
+
+function statSig(abs) {
+  try {
+    const s = fs.lstatSync(abs, { bigint: true });
+    return `${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.ino}`;
+  } catch (_) {
+    return '-';
+  }
+}
+
+// Hex fingerprint of everything buildVcsBaseChanges reads for (root, base), or null.
+async function vcsBaseFingerprint(root, base) {
+  const [st, b] = await Promise.all([
+    // --no-optional-locks: never take index.lock under a running agent's feet.
+    run('git', ['--no-optional-locks', '-C', root, 'status', '--porcelain=v2', '--branch', '--no-ahead-behind',
+      '--untracked-files=all', '-z'], root),
+    run('git', ['-C', root, 'rev-parse', '--verify', '--quiet', base + '^{commit}'], root),
+  ]);
+  if (st.failed || b.failed) return null;
+  const raw = st.stdout.toString('utf8');
+  const h = createHash('sha1');
+  for (const part of [BASE_CACHE_VERSION, root, base, b.stdout.toString('utf8').trim(), raw]) h.update(part + '\0');
+  for (const p of statusPaths(raw)) h.update(p + '\0' + statSig(path.join(root, p)) + '\0');
+  return h.digest('hex');
+}
+
+function pruneBaseCache(now) {
+  for (const [k, e] of baseCache) if (now - e.at > BASE_CACHE_IDLE) baseCache.delete(k);
+  while (baseCache.size > BASE_CACHE_MAX) baseCache.delete(baseCache.keys().next().value); // oldest read first
+}
+
+// buildVcsBaseChanges behind the fingerprint cache: { value, etag }. `etag` (a strong HTTP
+// ETag) names the state the value was built from, null when the state could not be
+// fingerprinted (then nothing is cached either).
+async function vcsBaseDiff(cwd, base) {
+  const { list } = cwd ? await detectRepos(cwd) : { list: [] };
+  const repo = list.find((r) => r.primary);
+  if (!repo || repo.mechanism !== 'git' || typeof base !== 'string' || !BRANCH_RE.test(base)) {
+    return { value: await buildVcsBaseChanges(cwd, base), etag: null };
+  }
+  const key = `${repo.root}\0${base}`;
+  const fp = await vcsBaseFingerprint(repo.root, base);
+  if (!fp) return { value: await buildVcsBaseChanges(cwd, base), etag: null };
+  const etag = `"vb-${fp}"`;
+  const now = Date.now();
+  const hit = baseCache.get(key);
+  if (hit && hit.fp === fp) {
+    baseCache.delete(key); baseCache.set(key, { ...hit, at: now }); // most recently read last
+    return { value: hit.value, etag };
+  }
+  let p = baseInFlight.get(fp);
+  if (!p) {
+    p = buildVcsBaseChanges(cwd, base)
+      .then((value) => {
+        baseCache.delete(key);
+        baseCache.set(key, { fp, value, at: Date.now() });
+        pruneBaseCache(Date.now());
+        return value;
+      })
+      .finally(() => baseInFlight.delete(fp));
+    baseInFlight.set(fp, p);
+  }
+  return { value: await p, etag };
+}
+
+// Whether an If-None-Match header names `etag`, by the weak comparison RFC 9110 prescribes for
+// it: `W/` prefixes are ignored. The response compression (hooks.server.js) turns the ETag weak
+// on the way out, so a client hands back `W/"vb-…"` for the `"vb-…"` it was given.
+function etagMatches(header, etag) {
+  if (!header || !etag) return false;
+  const opaque = (t) => t.trim().replace(/^W\//, '');
+  const want = opaque(etag);
+  return header.split(',').some((t) => t.trim() === '*' || opaque(t) === want);
+}
+
+export { detectVcs, detectRepos, scanSubRepos, buildVcsChanges, listVcsBranches, buildVcsBranchChanges, buildVcsBaseChanges, vcsBaseDiff, vcsBaseFingerprint, etagMatches };
