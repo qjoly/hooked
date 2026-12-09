@@ -3,13 +3,14 @@
 //! enters the app, so installing, updating or switching an extension needs no rebuild.
 //!
 //! Vocabulary v1 (versioned by the extension contract's `api`): `column`, `row`, `section`,
-//! `text`, `badge`, `empty`, `list`, `form` (fields `text`, `textarea`, `number`, `bool`,
-//! `select`, with an optional server-side `preview`) and `button`. The tree stays a `Value`: every
-//! key is optional, and an unknown node or field renders as a notice instead of failing the page.
+//! `text`, `badge`, `empty`, `list`, `board`, `form` (fields `text`, `textarea`, `number`,
+//! `bool`, `select`, with an optional server-side `preview`) and `button`. The tree stays a
+//! `Value`: every key is optional, and an unknown node or field renders as a notice instead of
+//! failing the page.
 
 use std::collections::HashMap;
 
-use rune::{Color, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Switch, TextArea, TextInput,
 };
@@ -467,10 +468,16 @@ struct Ctx<'a> {
 pub fn page(s: &Hooked, k: &Kit, id: &'static str) -> El {
     let info = s.ext_info(id);
     let label = info.map_or(id, |e| e.label.as_str());
+    let wide = s
+        .ext
+        .views
+        .get(id)
+        .and_then(|v| v.tree.as_ref())
+        .is_some_and(|t| t["wide"] == true);
     let body = col()
         .key(format!("ext-{id}"))
         .w_full()
-        .max_w(1000.0)
+        .max_w(if wide { f32::INFINITY } else { 1000.0 })
         .self_center()
         .padding(24.0)
         .gap(12.0);
@@ -590,6 +597,7 @@ fn node(cx: &Ctx, n: &Value, key: String) -> El {
             .fold(col().key(key.clone()).w_full().gap(10.0), |c, it| {
                 c.child(item(cx, it, format!("{key}.{}", st(it, "key"))))
             }),
+        "board" => board(cx, n, key),
         "form" => form(cx, n, key),
         "button" => button(cx, n, None, key),
         _ => small(k, NEWER_APP, k.c.warning.fg).key(key),
@@ -653,6 +661,140 @@ fn item(cx: &Ctx, it: &Value, key: String) -> El {
         .child(head)
         .children(sub)
         .children(body)
+}
+
+fn cards_in<'a>(lane: &'a Value, column: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
+    all(lane, "cards")
+        .iter()
+        .filter(move |card| st(card, "column") == column)
+}
+
+fn board_cell(base: El) -> El {
+    base.grow(1.0).shrink().min_h(0.0)
+}
+
+fn board(cx: &Ctx, b: &Value, key: String) -> El {
+    let k = cx.k;
+    let lanes = all(b, "lanes");
+    let column = |c: &Value| {
+        let ckey = st(c, "key");
+        let count = lanes
+            .iter()
+            .map(|l| cards_in(l, ckey).count())
+            .sum::<usize>();
+        let label = text(format!("{}  {count}", st(c, "label").to_uppercase()))
+            .font(k.ty.text_xsmall_medium)
+            .color(k.c.text_muted);
+        let rule = el().h(2.0).w_full().fill(tone_color(k, st(c, "tone")));
+        let groups = lanes
+            .iter()
+            .filter(|l| cards_in(l, ckey).next().is_some())
+            .map(|l| board_group(cx, l, ckey, format!("{key}.{ckey}.{}", st(l, "key"))));
+        board_cell(col().gap(10.0))
+            .key(format!("{key}.{ckey}"))
+            .child(label)
+            .child(rule)
+            .children(groups)
+    };
+    row()
+        .key(key.clone())
+        .w_full()
+        .gap(12.0)
+        .items_start()
+        .children(all(b, "columns").iter().map(column))
+}
+
+fn board_group(cx: &Ctx, lane: &Value, column: &str, key: String) -> El {
+    let k = cx.k;
+    let action = lane
+        .get("action")
+        .filter(|a| a.is_object())
+        .map(Action::from);
+    let title = text(st(lane, "title").to_string())
+        .font(k.ty.text_small_medium)
+        .color(if action.is_some() {
+            k.c.text_accent
+        } else {
+            k.c.text_base
+        })
+        .wrap();
+    let sub = Some(st(lane, "subtitle"))
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            text(t.to_string())
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_faint)
+                .wrap()
+        });
+    let badges = all(lane, "badges");
+    let tags = (!badges.is_empty()).then(|| {
+        badges
+            .iter()
+            .fold(row().w_full().gap(6.0).flex_wrap(), |r, b| {
+                r.child(badge(k, b))
+            })
+    });
+    let mut head = col()
+        .key(format!("{key}.head"))
+        .w_full()
+        .gap(2.0)
+        .child(title)
+        .children(sub)
+        .children(tags);
+    if let Some(action) = action {
+        let id = cx.id;
+        head = head
+            .cursor(Cursor::Pointer)
+            .on_press_tx(move |s: &mut Hooked, tx| s.ext_act(id, action.clone(), None, false, tx));
+    }
+    let cards = cards_in(lane, column)
+        .map(|card| board_card(cx, card, format!("{key}.{}", st(card, "key"))));
+    col()
+        .key(key.clone())
+        .w_full()
+        .gap(6.0)
+        .pt(4.0)
+        .child(head)
+        .children(cards)
+}
+
+fn board_card(cx: &Ctx, card: &Value, key: String) -> El {
+    let k = cx.k;
+    let badges = all(card, "badges");
+    let tags = (!badges.is_empty()).then(|| {
+        badges
+            .iter()
+            .fold(row().w_full().gap(6.0).flex_wrap(), |r, b| {
+                r.child(badge(k, b))
+            })
+    });
+    let line = |field: &str, font, color| {
+        Some(st(card, field))
+            .filter(|t| !t.is_empty())
+            .map(|t| text(t.to_string()).font(font).color(color).wrap())
+    };
+    let buttons = all(card, "actions");
+    let acts = (!buttons.is_empty()).then(|| {
+        actions(cx, card, &key).fold(row().w_full().gap(6.0).flex_wrap(), |r, b| r.child(b))
+    });
+    col()
+        .key(key.clone())
+        .w_full()
+        .padding(10.0)
+        .gap(6.0)
+        .radius(k.radius.lg)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_weak)
+        .child(
+            text(st(card, "title").to_string())
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .wrap(),
+        )
+        .children(line("subtitle", k.ty.text_xsmall, k.c.text_faint))
+        .children(line("text", k.ty.text_xsmall, k.c.text_muted))
+        .children(tags)
+        .children(acts)
 }
 
 fn button(cx: &Ctx, b: &Value, form: Option<&str>, key: String) -> El {
@@ -878,6 +1020,49 @@ mod tests {
             Action::Copy("mise run hub-join".into())
         );
         assert!(parse_view(json!({ "children": [] })).is_err());
+    }
+
+    #[test]
+    fn a_board_groups_each_column_by_lane_and_drops_unknown_columns() {
+        let tree = parse_view(json!({ "type": "column", "wide": true, "children": [{ "type": "board",
+            "columns": [{ "key": "draft", "label": "Draft" }, { "key": "merged", "label": "Merged", "tone": "ok" }],
+            "lanes": [
+                { "key": "s1", "title": "Session", "subtitle": "repo", "action": { "open": { "session": "s1" } },
+                  "cards": [
+                    { "key": "u1", "column": "merged", "title": "PR", "subtitle": "repo #1", "text": "waits", "badges": [{ "label": "checks", "tone": "ok" }],
+                      "actions": [{ "type": "button", "label": "PR", "action": { "open": { "url": "https://example.com/1" } } }] },
+                    { "key": "u2", "column": "draft", "title": "Draft PR" },
+                    { "key": "u3", "column": "closed", "title": "lost" }
+                  ] },
+                { "key": "s2" }
+            ] }] }))
+        .unwrap();
+        let lane = &tree["children"][0]["lanes"][0];
+        let keys = |c| {
+            cards_in(lane, c)
+                .map(|card| st(card, "key"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            (keys("draft"), keys("merged"), keys("closed")),
+            (vec!["u2"], vec!["u1"], vec!["u3"])
+        );
+        assert_eq!(
+            Action::from(&lane["action"]),
+            Action::OpenSession("s1".into())
+        );
+        let mut view = ExtView::default();
+        view.adopt(tree.clone());
+        let k = crate::theme::kit(false);
+        node(
+            &Ctx {
+                k: &k,
+                id: "x",
+                view: &view,
+            },
+            &tree,
+            "r".into(),
+        );
     }
 
     #[test]
