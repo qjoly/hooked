@@ -39,7 +39,9 @@ run = "npm run build:web"
 
 [tasks.icons]
 description = "Build the app icons (png, ico, icns, git-ignored) from desktop/icons/icon.svg"
-run = "desktop/scripts/icons"
+dir = "desktop"
+tools = { resvg = "0.51.0" }
+run = "scripts/icons"
 
 [tasks.setup-hooks]
 description = "Branche hooked sur les hooks Claude Code (~/.claude/settings.json)"
@@ -418,7 +420,7 @@ run = "node scripts/sim/fleet.mjs down"
 [tasks.desktop]
 description = "Redeploy the service if stale, then build the desktop app, install it in /Applications and relaunch it"
 dir = "desktop"
-tools = { zig = "0.17.1" }
+tools = { zig = "0.17.1", resvg = "0.51.0" }
 run = """
 set -e
 # The app reads some data (capabilities) once at launch, so the service is brought up to date before
@@ -435,6 +437,7 @@ scripts/install-app --open
 [tasks.launcher]
 description = "Build hooked-launcher (switch the service between branches, then update the desktop app), install it in /Applications and restart the service"
 dir = "desktop/launcher"
+tools = { resvg = "0.51.0" }
 run = """
 set -e
 ../scripts/icons
@@ -473,7 +476,7 @@ run = "cargo run --features knobs"
 [tasks.desktop-windows]
 description = "Cross-compile the desktop app for Windows into desktop/target/x86_64-pc-windows-gnu/release/hooked-rune.exe"
 dir = "desktop"
-tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
+tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1", resvg = "0.51.0" }
 run = """
 set -e
 scripts/icons

@@ -22,4 +22,9 @@ rune_root=$(dirname "$(dirname "$(dirname "$rune_manifest")")")
 # which never waits, so the plain function does.
 sed -i.bak 's/new WebAssembly\.Suspending(/(typeof WebAssembly.Suspending === "function" ? (f) => new WebAssembly.Suspending(f) : (f) => f)(/g' target/web/app.js
 rm -f target/web/app.js.bak
+# The page's icon: the SVG as is, and the PNG (apple-touch-icon, browsers without SVG favicons)
+# built from it.
+scripts/icons
 cp web/index.html target/web/index.html
+cp icons/icon.svg target/web/icon.svg
+cp icons/icon-512.png target/web/icon.png
