@@ -1,0 +1,35 @@
+#!/bin/sh
+# Builds the app's icons from icons/icon.svg, the one source: icons/icon-512.png (the web app, the
+# Windows window and taskbar), icons/icon.ico (the Windows executable) and icons/icon.icns (macOS).
+# Needs ImageMagick (`magick`) with its SVG support (librsvg); `mise run icons` runs this.
+# The .icns follows Apple's grid: the icon body is 824 px of the 1024 canvas, the rest transparent
+# (MAC_BODY=1024 keeps it full bleed). The others fill their square.
+set -eu
+cd "$(dirname "$0")/../icons"
+command -v magick >/dev/null || { echo "icons: ImageMagick (magick) is needed" >&2; exit 1; }
+MAC_BODY=${MAC_BODY:-824}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# render <size> <body> <out>: the svg drawn <body> px wide, centred on a transparent <size> square.
+render() {
+  magick -background none -density "$(awk -v b="$2" 'BEGIN { printf "%.3f", 72 * b / 512 * 2 }')" icon.svg \
+    -resize "${2}x${2}" -gravity center -extent "${1}x${1}" -depth 8 -strip "$3"
+}
+
+render 512 512 icon-512.png
+
+for n in 16 24 32 48 64 128 256; do render "$n" "$n" "$tmp/$n.png"; done
+magick "$tmp/16.png" "$tmp/24.png" "$tmp/32.png" "$tmp/48.png" "$tmp/64.png" "$tmp/128.png" "$tmp/256.png" icon.ico
+
+# The .icns is a list of PNGs, one per slot: written here, since `iconutil` only exists on a Mac.
+for n in 32 64 128 256 512 1024; do render "$n" "$(( n * MAC_BODY / 1024 ))" "$tmp/mac$n.png"; done
+python3 - "$tmp" icon.icns <<'PY'
+import struct, sys
+d, out = sys.argv[1:]
+slots = [("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256), ("ic08", 256), ("ic14", 512), ("ic09", 512), ("ic10", 1024)]
+body = b"".join(t.encode() + struct.pack(">I", 8 + len(png)) + png
+                for t, n in slots for png in [open(f"{d}/mac{n}.png", "rb").read()])
+open(out, "wb").write(b"icns" + struct.pack(">I", 8 + len(body)) + body)
+PY
+echo "icons: icon-512.png, icon.ico, icon.icns"
