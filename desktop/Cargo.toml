@@ -43,7 +43,7 @@ regex-lite = "0.1.9"
 rune-luau = { workspace = true, features = ["serde"] }
 ureq = { version = "3", features = ["json"] }
 libc = "0.2"
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "f48321cb8444223098ab8b9a0d54cb4d529def88", features = ["png"] }
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "89a9fb1ff115026ec3c0c52953f9fe8ba520b96c", features = ["png"] }
 
 # `webgl`: browsers without WebGPU (or a page served over plain HTTP off localhost) fall back to it.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
