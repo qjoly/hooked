@@ -735,6 +735,25 @@ impl Hooked {
         );
     }
 
+    /// Windows: copies the app to its install folder, registers it and starts that copy.
+    pub fn install_here(&mut self) {
+        if self.upd.busy != Busy::Idle {
+            return;
+        }
+        self.upd.busy = Busy::Installing;
+        self.flash("Installing hooked…", false);
+        self.spawn(
+            crate::setup::install,
+            |s, r, tx| match r.and_then(|target| relaunch(&target)) {
+                Ok(()) => tx.quit(),
+                Err(e) => {
+                    s.upd.busy = Busy::Idle;
+                    s.flash(format!("✗ Install: {e}"), true);
+                }
+            },
+        );
+    }
+
     /// Downloads and installs the offered build, then restarts the app on it.
     pub fn install_update(&mut self) {
         let Some(offer) = self.upd.pending().cloned() else {

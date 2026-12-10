@@ -44,6 +44,7 @@ mod remote;
 mod review_filter;
 mod sections;
 mod server;
+mod setup;
 mod shortcuts;
 mod single;
 mod systheme;
@@ -326,6 +327,10 @@ pub fn start_jspi() {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
+    // `--uninstall`, from Windows' installed apps: nothing to show.
+    if setup::handle_args() {
+        return;
+    }
     // A second launch brings the first one up and leaves.
     if !single::acquire() {
         return;
