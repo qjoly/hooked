@@ -591,6 +591,8 @@ pub fn kit(dark: bool) -> Kit {
         control: spring(&CONTROL_SPRING_TIME, &CONTROL_SPRING_BOUNCE),
         overlay: spring(&OVERLAY_SPRING_TIME, &OVERLAY_SPRING_BOUNCE),
         disclosure: spring(&DISCLOSURE_SPRING_TIME, &DISCLOSURE_SPRING_BOUNCE),
+        hover: None,
+        press: None,
     };
     match cs {
         ColorScheme::Datadog => {

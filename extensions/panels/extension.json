@@ -3,7 +3,7 @@
   "label": "Panels",
   "version": "1.0.0",
   "api": 1,
-  "description": "show_panel: small interactive Luau panels a session opens in the desktop app.",
+  "description": "show_panel: small interactive JavaScript panels a session opens in the desktop app.",
   "icon": "activity",
   "default": true,
   "toolsWhen": "featureFlags.showPanels",

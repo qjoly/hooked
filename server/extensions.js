@@ -164,7 +164,7 @@ function manifestError(m, folder) {
 
 // The modules a source file names: `from '…'`, `import '…'`, `import('…')`, `require('…')`, read in
 // code only. Strings and comments are skipped, so a tool description quoting `require("x")` (the
-// Luau example of show_panel) is not taken for an import.
+// JavaScript example of show_panel) is not taken for an import.
 const SPEC_AT = /^(?:from|import|require)\s*\(?\s*(['"])/;
 // After these words a `/` opens a regex, not a division (`return /'/.test(x)`).
 const REGEX_AFTER_WORD = /(?:^|[^\w$.])(?:return|typeof|case|in|of|void|await|yield|delete|throw|new|else|do|instanceof)$/;

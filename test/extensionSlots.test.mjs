@@ -103,7 +103,7 @@ describe('lens, window, tool chips, code blocks, review filters, tools, instruct
         },
       },
       // A description quoting require("…") is text, not an import.
-      'tools.cjs': "module.exports = () => ({ tools: [{ name: 'x_tool', after: 'search_sessions', description: 'call require(\"@rune/ui\") in Luau', inputSchema: { type: 'object' } }] });",
+      'tools.cjs': "module.exports = () => ({ tools: [{ name: 'x_tool', after: 'search_sessions', description: 'call require(\"@rune/ui\") in a panel script', inputSchema: { type: 'object' } }] });",
       'server/index.js': `
         const seen = (globalThis[Symbol.for('hooked.test.slots')] ??= []);
         export default {

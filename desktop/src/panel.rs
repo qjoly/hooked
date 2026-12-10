@@ -3,8 +3,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::{Color, Tx};
-use rune_luau::mlua::Table;
-use rune_luau::{Data, LogLevel, Script, ScriptOptions, Sources};
+use rune_psychoscript::{Data, JsObj, LogLevel, Palette, Script, ScriptOptions, Sources, default_palette};
 use serde_json::{Value, json};
 
 use crate::api;
@@ -12,7 +11,6 @@ use crate::app::Hooked;
 
 const MEMORY_LIMIT: usize = 16 << 20;
 const TIME_LIMIT: Duration = Duration::from_millis(250);
-const MODULE_KEY: &str = "hooked.panel.module";
 pub const MAX_ACTIONS: usize = 4;
 const MAX_LABEL: usize = 40;
 
@@ -29,6 +27,9 @@ pub struct PanelWin {
     pub rev: u64,
     pub source_rev: u64,
     pub script: Script,
+    /// The `@hooked` module's exports object, pinned in the live VM: `state` is updated through
+    /// it when a new show_panel call only changes the state.
+    module: Rc<RefCell<Option<JsObj>>>,
     pub status: Option<(String, bool)>,
     pub minimized: bool,
     pub unseen: bool,
@@ -82,14 +83,14 @@ pub fn sources(files: &Value) -> Sources {
     s
 }
 
-/// A panel as `show_panel` would ship it, from a folder of `.luau` files and an optional
+/// A panel as `show_panel` would ship it, from a folder of `.js` files and an optional
 /// `state.json`: for `--panel <dir>` snapshots.
 pub fn panel_from_dir(dir: &str) -> Value {
     let path = std::path::Path::new(dir);
     let mut files = serde_json::Map::new();
     for e in std::fs::read_dir(path).into_iter().flatten().flatten() {
         let p = e.path();
-        if p.extension().is_some_and(|x| x == "luau")
+        if p.extension().is_some_and(|x| x == "js")
             && let (Some(name), Ok(src)) = (
                 p.file_name().and_then(|n| n.to_str()),
                 std::fs::read_to_string(&p),
@@ -106,9 +107,9 @@ pub fn panel_from_dir(dir: &str) -> Value {
     json!({ "id": id, "title": id, "files": files, "state": state, "rev": 1, "sourceRev": 1 })
 }
 
-fn palette(dark: Rc<Cell<bool>>) -> rune_luau::Palette {
+fn palette(dark: Rc<Cell<bool>>) -> Palette {
     let kits = [crate::theme::kit(false).c, crate::theme::kit(true).c];
-    let fallback = rune_luau::default_palette();
+    let fallback = default_palette();
     Rc::new(move |name: &str, system_dark: bool| -> Option<Color> {
         let c = &kits[usize::from(dark.get())];
         Some(match name {
@@ -145,6 +146,8 @@ impl PanelWin {
         let id = panel["id"].as_str().unwrap_or("panel").to_string();
         let st = state.clone();
         let tag = id.clone();
+        let module: Rc<RefCell<Option<JsObj>>> = Rc::default();
+        let slot = module.clone();
         let options = ScriptOptions::new()
             .memory_limit(MEMORY_LIMIT)
             .time_limit(TIME_LIMIT)
@@ -155,12 +158,21 @@ impl PanelWin {
                 }
             })
             .setup(move |host| {
-                let lua = host.lua();
-                let m = lua.create_table()?;
-                m.raw_set("state", st.borrow().clone())?;
-                m.raw_set("changed", host.signal("changed")?)?;
-                lua.set_named_registry_value(MODULE_KEY, &m)?;
-                host.register_module("@hooked", m)
+                let changed = host.signal("changed")?;
+                let m = {
+                    let ctx = host.ctx();
+                    let m = ctx.new_object(2);
+                    let state = st.borrow().clone().to_val(ctx);
+                    ctx.obj_set_str(m, "state", state);
+                    ctx.obj_set_str(m, "changed", changed);
+                    m
+                };
+                let obj = JsObj::pin(host.ctx(), m);
+                host.register_module("@hooked", m);
+                if let Some(o) = obj {
+                    *slot.borrow_mut() = Some(o);
+                }
+                Ok(())
             });
         let script =
             Script::with_options(&format!("panel-{id}"), sources(&panel["files"]), options);
@@ -171,6 +183,7 @@ impl PanelWin {
             source_rev: panel["sourceRev"].as_u64().unwrap_or(0),
             id,
             script,
+            module,
             status: None,
             minimized: false,
             unseen: false,
@@ -213,10 +226,12 @@ impl PanelWin {
             }
             return;
         }
-        self.script.with_lua(|lua| {
-            lua.named_registry_value::<Table>(MODULE_KEY)
-                .and_then(|m| m.raw_set("state", data.clone()))
-                .ok()
+        let module = self.module.clone();
+        self.script.with_ctx(|ctx| {
+            if let Some(m) = module.borrow().as_ref() {
+                let val = data.clone().to_val(ctx);
+                m.set(ctx, "state", val);
+            }
         });
         self.script.fire("changed", [data]);
     }
@@ -244,13 +259,8 @@ impl PanelWin {
         }
         let list = self
             .script
-            .module()
-            .and_then(|m| {
-                m.raw_get::<Option<rune_luau::mlua::Function>>("actions")
-                    .ok()
-                    .flatten()
-            })
-            .and_then(|f| self.script.eval_fn::<Data>(&f, ()).ok())
+            .query("actions", [])
+            .ok()
             .map(|d| parse_actions(&d))
             .unwrap_or_default();
         *self.actions.borrow_mut() = Some((self.script.version(), list.clone()));
@@ -359,7 +369,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn json_crosses_into_luau_data() {
+    fn json_crosses_into_script_data() {
         let d = to_data(&json!({"n": 3, "x": 1.5, "steps": [{"done": true}], "s": null}));
         assert_eq!(d.get("n"), &Data::Integer(3));
         assert_eq!(d.get("x"), &Data::Number(1.5));
@@ -369,25 +379,25 @@ mod tests {
     #[test]
     fn a_panel_follows_its_state_and_declares_actions() {
         let src = r#"
-            local ui = require("@rune/ui")
-            local hooked = require("@hooked")
-            local n = hooked.state.n
-            hooked.changed:Connect(function(s) n = s.n end)
-            return {
-                render = function() return ui.text(`n={n}`) end,
-                count = function() return n end,
-                actions = function()
-                    return {
-                        { label = "Pick", send = { picked = n } },
-                        { label = "  " },
-                        { label = "Skip" },
-                        { label = "3" }, { label = "4" }, { label = "5" },
-                    }
-                end,
-            }
+            const ui = require("@rune/ui");
+            const hooked = require("@hooked");
+            let n = hooked.state.n;
+            hooked.changed.Connect((s) => { n = s.n; });
+            module.exports = {
+                render() { return ui.text(`n=${n}`); },
+                count() { return n; },
+                actions() {
+                    return [
+                        { label: "Pick", send: { picked: n } },
+                        { label: "  " },
+                        { label: "Skip" },
+                        { label: "3" }, { label: "4" }, { label: "5" },
+                    ];
+                },
+            };
         "#;
         let mut w = PanelWin::new(
-            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": src}, "state": {"n": 1}}),
+            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.js": src}, "state": {"n": 1}}),
             true,
         );
         assert!(w.script.error().is_none(), "{:?}", w.script.error());
@@ -415,27 +425,27 @@ mod tests {
 
     #[test]
     fn a_script_cannot_send_by_itself() {
-        let src = r#"return { render = function() return nil end, probe = function() return type(require("@hooked").send) end }"#;
-        let w = PanelWin::new(&json!({"id": "t", "files": {"init.luau": src}}), true);
+        let src = r#"module.exports = { render() { return null; }, probe() { return typeof require("@hooked").send; } }"#;
+        let w = PanelWin::new(&json!({"id": "t", "files": {"init.js": src}}), true);
         assert_eq!(
             w.script.query("probe", []).unwrap(),
-            Data::String("nil".into())
+            Data::String("undefined".into())
         );
         assert!(w.actions().is_empty());
     }
 
     #[test]
     fn script_errors_are_reported_once_per_version() {
-        let broken = "return { render = function( end }";
+        let broken = "module.exports = { render( }";
         let mut w = PanelWin::new(
-            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": broken}}),
+            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.js": broken}}),
             true,
         );
         assert!(w.take_problem().is_some());
         assert!(w.take_problem().is_none());
 
-        let fixed = r#"return { render = function() return nil end, boom = function() error("kaboom") end }"#;
-        w.update(&json!({"id": "t", "rev": 2, "sourceRev": 2, "files": {"init.luau": fixed}}));
+        let fixed = r#"module.exports = { render() { return null; }, boom() { throw new Error("kaboom"); } }"#;
+        w.update(&json!({"id": "t", "rev": 2, "sourceRev": 2, "files": {"init.js": fixed}}));
         assert!(w.take_problem().is_none(), "{:?}", w.script.log());
 
         w.script.call("boom", []).unwrap();
@@ -446,12 +456,12 @@ mod tests {
         assert!(w.take_problem().is_none());
 
         let mut w = PanelWin::new(
-            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": fixed}}),
+            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.js": fixed}}),
             true,
         );
-        w.update(&json!({"id": "t", "rev": 2, "sourceRev": 2, "files": {"init.luau": broken}}));
+        w.update(&json!({"id": "t", "rev": 2, "sourceRev": 2, "files": {"init.js": broken}}));
         let first = w.take_problem().unwrap();
-        w.update(&json!({"id": "t", "rev": 3, "sourceRev": 3, "files": {"init.luau": broken}}));
+        w.update(&json!({"id": "t", "rev": 3, "sourceRev": 3, "files": {"init.js": broken}}));
         assert_eq!(
             w.take_problem(),
             Some(first),
@@ -462,9 +472,9 @@ mod tests {
 
     #[test]
     fn a_minimized_panel_flags_updates_until_expanded() {
-        let src = "return { render = function() return nil end }";
+        let src = "module.exports = { render() { return null; } }";
         let mut w = PanelWin::new(
-            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.luau": src}}),
+            &json!({"id": "t", "rev": 1, "sourceRev": 1, "files": {"init.js": src}}),
             true,
         );
         w.update(&json!({"id": "t", "rev": 2, "sourceRev": 1, "state": 1}));
@@ -478,27 +488,26 @@ mod tests {
 
     #[test]
     fn a_runaway_script_is_stopped() {
-        let src = r#"return { render = function() return nil end, spin = function() while true do end end }"#;
-        let w = PanelWin::new(&json!({"id": "t", "files": {"init.luau": src}}), true);
+        let src = r#"module.exports = { render() { return null; }, spin() { while (true) {} } }"#;
+        let w = PanelWin::new(&json!({"id": "t", "files": {"init.js": src}}), true);
         let e = w.script.query("spin", []).unwrap_err();
         assert!(!e.message.is_empty());
     }
 
     #[test]
     fn the_sandbox_has_no_io() {
-        let src = r#"return {
-            render = function() return nil end,
-            probe = function()
-                local inner = loadstring("return type(io), type(os.execute), type(os.getenv)")
-                local a, b, c = inner()
-                local escaped = pcall(require, "../../../etc/hosts")
-                return `{type(io)} {type(os.execute)} {a} {b} {c} {escaped}`
-            end,
+        let src = r#"module.exports = {
+            render() { return null; },
+            probe() {
+                let escaped = "loaded";
+                try { require("../../../etc/hosts"); } catch (e) { escaped = "blocked"; }
+                return `${typeof process} ${typeof fetch} ${typeof io} ${typeof os} ${escaped}`;
+            },
         }"#;
-        let w = PanelWin::new(&json!({"id": "t", "files": {"init.luau": src}}), true);
+        let w = PanelWin::new(&json!({"id": "t", "files": {"init.js": src}}), true);
         assert_eq!(
             w.script.query("probe", []).unwrap(),
-            Data::String("nil nil nil nil nil false".into())
+            Data::String("undefined undefined undefined undefined blocked".into())
         );
     }
 }
