@@ -117,6 +117,14 @@ followed by `/releases/download/`), and refuses any other URL the answer may con
   binary). Android: open the APK link, the system downloads it and asks to install it. iOS: show the
   release page; the IPA has to be signed again by the tool that installed the app.
 
+## Installing from the app (Windows)
+
+The Windows release is a bare exe. Settings → Install ("Install on this PC", shown while the app
+does not run from its install folder) copies it to `%LOCALAPPDATA%\Programs\hooked\hooked.exe`, adds a
+Start menu shortcut and an entry in Windows' installed apps (`hooked.exe --uninstall` removes both
+and the folder), then starts the installed copy. Per user, no administrator rights. Updates then
+replace that exe as usual.
+
 ## Choosing a build
 
 An app can also put a given build from `releases` in place of the one it runs, which the automatic

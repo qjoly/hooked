@@ -585,6 +585,26 @@ fn build_line(k: &Kit) -> El {
     )
 }
 
+/// Windows, when the app runs from somewhere other than its install folder: installs it there.
+fn install_line(s: &Hooked, k: &Kit) -> Option<El> {
+    if !crate::setup::can_install() {
+        return None;
+    }
+    let idle = s.upd.busy == crate::update::Busy::Idle;
+    Some(line(
+        k,
+        "Install",
+        "Copies this app to your user folder, adds it to the Start menu and to Windows' installed apps, then restarts it from there. No administrator rights needed; uninstall from Windows settings.",
+        Button::new("Install on this PC")
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Regular)
+            .disabled(!idle)
+            .on_press(|s: &mut Hooked| s.install_here())
+            .build(k)
+            .key("set-install-here"),
+    ))
+}
+
 /// The latest pre-release build of this app, when it is newer: the way to update from it.
 fn update_line(s: &Hooked, k: &Kit) -> El {
     use crate::update::{Busy, PLATFORM};
@@ -1479,6 +1499,7 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     card(k, "set-app", "THIS APP")
         .children((!cfg!(target_arch = "wasm32")).then(|| server_block(s, k)))
         .child(build_line(k))
+        .children(install_line(s, k))
         .child(update_line(s, k))
         .child(line(k, "Theme", "Follows the system unless forced.", chips(vec![theme(Theme::System, "System"), theme(Theme::Light, "Light"), theme(Theme::Dark, "Dark")])))
         .child(line(
