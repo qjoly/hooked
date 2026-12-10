@@ -38,7 +38,7 @@ description = "Rebuild the web app only (the desktop app compiled to wasm), no s
 run = "npm run build:web"
 
 [tasks.icons]
-description = "Rebuild the app icons (png, ico, icns) from desktop/icons/icon.svg"
+description = "Build the app icons (png, ico, icns, git-ignored) from desktop/icons/icon.svg"
 run = "desktop/scripts/icons"
 
 [tasks.setup-hooks]
@@ -413,19 +413,6 @@ run = "node scripts/sim/check.mjs"
 description = "Stop the simulated fleet (--clean also deletes its data)"
 run = "node scripts/sim/fleet.mjs down"
 
-[tasks.desktop-icon]
-description = "Régénère desktop/icons/icon.icns depuis desktop/icons/icon-512.png (macOS)"
-run = '''
-set -e
-SET="$(mktemp -d)/hooked.iconset"
-mkdir -p "$SET"
-for spec in 16 32 128 256 512; do
-  sips -z $spec $spec desktop/icons/icon-512.png --out "$SET/icon_${spec}x${spec}.png" >/dev/null
-  sips -z $((spec*2)) $((spec*2)) desktop/icons/icon-512.png --out "$SET/icon_${spec}x${spec}@2x.png" >/dev/null
-done
-iconutil -c icns "$SET" -o desktop/icons/icon.icns
-'''
-
 # Replaces the installed app and relaunches it: a single launchable copy, so there is never a doubt
 # about which version runs.
 [tasks.desktop]
@@ -450,6 +437,7 @@ description = "Build hooked-launcher (switch the service between branches, then 
 dir = "desktop/launcher"
 run = """
 set -e
+../scripts/icons
 cargo build -p hooked-launcher --release
 # A member of the desktop/ workspace: the build lands in the shared target dir, desktop/target.
 APP="../target/hooked-launcher.app"
@@ -488,6 +476,7 @@ dir = "desktop"
 tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
 run = """
 set -e
+scripts/icons
 rustup target add x86_64-pc-windows-gnu
 cargo zigbuild -p hooked-rune --release --target x86_64-pc-windows-gnu
 """

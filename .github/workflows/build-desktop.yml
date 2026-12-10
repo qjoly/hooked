@@ -42,10 +42,23 @@ jobs:
           key: ${{ matrix.name }}
           native: ${{ matrix.name != 'windows-x64' }}
 
+      # The icons are built from desktop/icons/icon.svg (scripts/icons): the .icns goes in the macOS
+      # bundle, the .png into the Windows executable.
+      - name: Icon tools
+        if: matrix.name == 'macos-arm64' || matrix.name == 'windows-x64'
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            for f in imagemagick librsvg; do brew list "$f" >/dev/null 2>&1 || brew install "$f"; done
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends imagemagick librsvg2-bin
+          fi
+
       - name: Build (macOS)
         if: matrix.name == 'macos-arm64'
         working-directory: desktop
         run: |
+          scripts/icons
           cargo build --release --locked
           APP=target/hooked.app
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
