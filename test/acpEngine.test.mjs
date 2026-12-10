@@ -304,4 +304,26 @@ describe('acp engine', () => {
       { name: 'hooked', command: 'node', args: ['/x/mcp/server.cjs'], env: [{ name: 'HOOKED_PORT', value: '4123' }, { name: 'HOOKED_LAUNCH_KEY', value: 'launch:test' }] },
     ]);
   });
+
+  it('recovers a turn whose agent went silent: cancel, then kill (stall watchdog)', async () => {
+    process.env.HOOKED_ACP_STALL_MS = '300';
+    try {
+      const st2 = newSt();
+      await start(st2, { prompt: 'hang and ignore everything' });
+      // The fake agent never answers and ignores the cancel: the watchdog ends up killing it,
+      // which runs the regular exit path instead of leaving the session busy forever.
+      await until(() => st2.ended);
+      expect(st2.busy).toBe(false);
+      expect(st2.acpTurn).toBeFalsy();
+      expect(st2.pendingAsk).toBe(null);
+      // The graceful cancel was tried first, and both steps left a notice in the conversation.
+      expect(received().some((m) => m.method === 'session/cancel' && m.params.sessionId === st2.acpSessionId)).toBe(true);
+      const [s] = journal.scanJournal(['fake']);
+      const notices = (journal.readJournal(s.file).records || []).filter((r) => r.t === 'notice').map((r) => r.message);
+      expect(notices.some((m) => /stalled/.test(m))).toBe(true);
+      expect(notices.some((m) => /did not react to the cancel/.test(m))).toBe(true);
+    } finally {
+      delete process.env.HOOKED_ACP_STALL_MS;
+    }
+  });
 });

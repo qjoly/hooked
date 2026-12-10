@@ -369,6 +369,8 @@ function handleUpdate(st, method, params) {
   const j = st.acpJournal;
   st.lastMsgAt = Date.now();
   st.sawMsg = true;
+  // The turn just proved it is alive: the stall watchdog measures silence from here.
+  if (st.acpTurn) armStall(st);
   let dirty = false;
   switch (kind) {
     case 'agent_message_chunk': {
@@ -583,6 +585,45 @@ function clearRetry(st) {
   st.retryAt = null;
 }
 
+// A turn that receives no update from the agent for a long while is considered dead. The agent
+// process is alive but its model stream hung (a dropped connection it never notices): neither the
+// session/prompt response nor an exit ever arrives, so the session would stay busy ("working")
+// forever. The watchdog rearms on every update, so it measures silence, not turn length. It first
+// sends a graceful session/cancel; if the turn still runs after a short grace period, the agent is
+// killed, which runs the regular exit path — the session ends and can be resumed. A pending
+// question or permission suspends it: waiting for the user is not silence.
+// HOOKED_ACP_STALL_MS=0 turns the watchdog off; the env also scales the grace period (tests).
+function stallMs() {
+  const v = Number(process.env.HOOKED_ACP_STALL_MS);
+  return Number.isFinite(v) && v >= 0 ? v : 30 * 60_000;
+}
+
+function clearStall(st) {
+  if (st.acpStallTimer) clearTimeout(st.acpStallTimer);
+  st.acpStallTimer = null;
+}
+
+function armStall(st) {
+  clearStall(st);
+  const ms = stallMs();
+  if (ms <= 0 || !st.acpTurn || st.ended || st.pendingAsk) return;
+  st.acpStallTimer = setTimeout(() => {
+    st.acpStallTimer = null;
+    if (st.ended || !st.acpTurn || st.pendingAsk) return;
+    if (st.acpJournal) st.acpJournal.notice(`No activity for ${Math.round(ms / 60000)} min in this turn: it looks stalled, cancelling it.`);
+    if (st.acp && st.acpSessionId) st.acp.notify('session/cancel', { sessionId: st.acpSessionId });
+    const grace = Math.min(60_000, ms);
+    st.acpStallTimer = setTimeout(() => {
+      st.acpStallTimer = null;
+      if (st.ended || !st.acpTurn || st.pendingAsk) return;
+      if (st.acpJournal) st.acpJournal.notice('The agent did not react to the cancel: killing it. The session can be resumed.');
+      if (st.acp) st.acp.close();
+    }, grace);
+    if (st.acpStallTimer.unref) st.acpStallTimer.unref();
+  }, ms);
+  if (st.acpStallTimer.unref) st.acpStallTimer.unref();
+}
+
 // A turn ended on a temporary model API error (5xx, 429, a dropped connection): send it again
 // after a wait, at most RETRY_MAX times in a row. A message from the user, an interrupt or the end
 // of the session cancels the wait. HOOKED_ACP_RETRY=0 turns it off.
@@ -638,6 +679,7 @@ function prompt(st, text, { retry = false } = {}) {
   // A retry is hooked's, not the user's: no "You" bubble for it.
   st._userIdPending = st.acpJournal && !retry ? st.acpJournal.user(text) : null;
   if (st._emit) st._emit();
+  armStall(st);
   return client.call('session/prompt', { sessionId: st.acpSessionId, prompt: promptBlocks(st, text) }, 0).then((res) => {
     endTurn(st, res && res.stopReason, res && res.usage);
     return res;
@@ -652,6 +694,7 @@ function prompt(st, text, { retry = false } = {}) {
 
 function endTurn(st, stopReason, usage = null) {
   st.acpTurn = false;
+  clearStall(st);
   if (st.acpJournal) {
     // ACP Usage is the session's running total, not this turn's.
     if (usage && typeof usage === 'object') {
@@ -694,6 +737,7 @@ async function start(st, opts, ctx) {
   client.onNotification = (m, p) => handleUpdate(st, m, p);
   client.onRequest = (id, m, p) => handleAgentRequest(st, client, id, m, p);
   client.onExit = (why) => {
+    clearStall(st);
     st.stream = null;
     st.ended = true;
     st.busy = false;

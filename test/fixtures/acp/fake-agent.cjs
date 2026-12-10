@@ -7,6 +7,8 @@
  *   client's answer) → tool_call_update with a diff → text chunk → available_commands_update →
  *   prompt result { stopReason: 'end_turn' }.
  * A prompt containing "slow" waits for a session/cancel and then ends with stopReason 'cancelled'.
+ * A prompt containing "hang" never answers and ignores session/cancel: it only ends when the
+ * client kills it (the stall watchdog's last resort).
  * Other scenarios, by prompt: "question" (a Vibe-shaped elicitation/create form), "fail" (a tool
  * call that fails), "done" (a reply ending in LOOP_COMPLETE), "show" (hooked's show_image under
  * Vibe's MCP name), "/compact" (Vibe's compaction turn).
@@ -109,6 +111,7 @@ async function runPrompt(m) {
   }
   if (text.includes('Continue where you stopped')) return endWith(m, 'recovered');
   if (text.includes('slow')) { slowPrompt = { id: m.id, sessionId: sid }; return; }
+  if (text.includes('hang')) return; // never answers, ignores session/cancel: the watchdog must kill it
   if (text.includes('attachments')) return endWith(m, JSON.stringify((m.params.prompt || []).map((b) => b.type)));
   if (text.includes('subagent')) {
     const meta = { tool_name: 'task', effect_kind: 'subagent', agent: 'explore', task: 'Find the config\nthen report' };
