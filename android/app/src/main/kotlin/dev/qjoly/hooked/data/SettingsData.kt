@@ -31,7 +31,7 @@ val FEATURE_FLAGS = listOf(
     FeatureFlag(
         "showPanels",
         "Interactive panels",
-        "Claude gets the show_panel tool and draws small sandboxed Luau panels in a window here. Applies from the next launch or resume.",
+        "Claude gets the show_panel tool and draws small sandboxed JavaScript panels in a window here. Applies from the next launch or resume.",
     ),
 )
 

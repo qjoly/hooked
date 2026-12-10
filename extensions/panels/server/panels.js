@@ -5,7 +5,7 @@ export function usePanelsContext(c) { ctx = c; }
 export const PANEL_LIMITS = Object.freeze({ files: 16, sourceBytes: 64 * 1024, stateBytes: 32 * 1024, sendBytes: 4 * 1024, sendGapMs: 2000 });
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const PATH_RE = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\.luau$/;
+const PATH_RE = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\.js$/;
 
 const REG = Symbol.for('hooked.panels.registry');
 const registry = () => (globalThis[REG] ||= new Map());
@@ -16,18 +16,18 @@ const bytes = (s) => Buffer.byteLength(s, 'utf8');
 function filesOf(input) {
   if (input.source != null && input.files != null) return { error: 'pass either `source` or `files`, not both' };
   if (input.source != null) {
-    if (typeof input.source !== 'string' || !input.source.trim()) return { error: '`source` must be non-empty Luau code' };
-    return { files: { 'init.luau': input.source } };
+    if (typeof input.source !== 'string' || !input.source.trim()) return { error: '`source` must be non-empty JavaScript code' };
+    return { files: { 'init.js': input.source } };
   }
   if (input.files == null) return { files: null };
-  if (typeof input.files !== 'object' || Array.isArray(input.files)) return { error: '`files` must map relative paths to Luau source' };
+  if (typeof input.files !== 'object' || Array.isArray(input.files)) return { error: '`files` must map relative paths to JavaScript source' };
   const entries = Object.entries(input.files);
   if (entries.length > PANEL_LIMITS.files) return { error: `at most ${PANEL_LIMITS.files} files` };
   for (const [p, src] of entries) {
-    if (!PATH_RE.test(p)) return { error: `${p}: paths are relative, made of [A-Za-z0-9_-] segments, and end in .luau` };
+    if (!PATH_RE.test(p)) return { error: `${p}: paths are relative, made of [A-Za-z0-9_-] segments, and end in .js` };
     if (typeof src !== 'string') return { error: `${p}: source must be a string` };
   }
-  if (!('init.luau' in input.files)) return { error: '`files` needs an init.luau entry' };
+  if (!('init.js' in input.files)) return { error: '`files` needs an init.js entry' };
   return { files: { ...input.files } };
 }
 
@@ -41,7 +41,7 @@ export function normalizePanel(input, prev) {
   const files = f.files || prev?.files;
   if (!files) return { error: `no panel "${id}" yet: pass its \`source\` (or \`files\`)` };
   const total = Object.values(files).reduce((n, s) => n + bytes(s), 0);
-  if (total > PANEL_LIMITS.sourceBytes) return { error: `Luau source is ${total} bytes, the limit is ${PANEL_LIMITS.sourceBytes}` };
+  if (total > PANEL_LIMITS.sourceBytes) return { error: `JavaScript source is ${total} bytes, the limit is ${PANEL_LIMITS.sourceBytes}` };
   let state = prev?.state ?? null;
   if (input.state !== undefined) {
     const json = JSON.stringify(input.state);

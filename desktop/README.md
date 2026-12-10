@@ -34,7 +34,7 @@ That restart cuts the turn of every driven session, the one running the task inc
 (`server/webApp.js`). `mise run build`, and so `mise run deploy`, builds it too. The service reads
 it from disk, so a rebuild shows on the next page load, with no restart. The script installs the
 wasm target and the `wasm-bindgen` CLI of `Cargo.lock`'s version when they are missing. The
-terminal, Luau panels, the tray, extra windows and remote instances are native only.
+terminal, the tray, extra windows and remote instances are native only (panels run on the web too).
 
 The launcher (`launcher/`) runs the same recipe (`scripts/install-app`) after it switches the
 service to a branch: it rebuilds and reinstalls the app from that branch, and reopens it only if it
@@ -330,7 +330,7 @@ cargo run -- --snap /tmp/new.png --size 1440x900 -- --new
 cargo run -- --snap /tmp/review.png --size 1440x900 -- --session <id> --lens review   # mcp, trace
 cargo run -- --snap /tmp/stats.png --size 1440x900 -- --page stats   # digest, memory, cron, github, settings
 cargo run -- --snap /tmp/split.png --size 1600x900 -- --session <id> --split
-cargo run -- --snap /tmp/panel.png --size 1440x900 -- --panel panels/progress   # a show_panel Luau script, with its state.json (add --panel-minimized for the pill)
+cargo run -- --snap /tmp/panel.png --size 1440x900 -- --panel panels/progress   # a show_panel JavaScript script, with its state.json (add --panel-minimized for the pill)
 cargo run -- --window quick --snap /tmp/quick.png --size 760x500
 cargo run -- --snap /tmp/sidebar.png --size 1440x900 -- --session <id> --open-section archived   # any section
 cargo run -- --snap /tmp/menus.png --size 1440x900 -- --session <id> --snooze-menu   # --sort-menu, --filter-menu, --more-menu, --model-menu, --effort-menu

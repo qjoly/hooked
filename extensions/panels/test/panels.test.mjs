@@ -7,12 +7,12 @@ import { normalizePanel, showPanel, closePanel, listPanels, panelMessage, sendFr
 // No session is driven here: a click has nowhere to go.
 usePanelsContext({ agentAlive: () => false, deliverReply: () => {} });
 
-const SRC = 'return { render = function() return nil end }';
+const SRC = 'module.exports = { render() { return null; } };';
 
 describe('normalizePanel', () => {
-  it('takes inline source as init.luau', () => {
+  it('takes inline source as init.js', () => {
     const { panel } = normalizePanel({ id: 'board', source: SRC, state: { n: 1 } });
-    expect(panel).toMatchObject({ id: 'board', title: 'board', files: { 'init.luau': SRC }, state: { n: 1 }, rev: 1, sourceRev: 1 });
+    expect(panel).toMatchObject({ id: 'board', title: 'board', files: { 'init.js': SRC }, state: { n: 1 }, rev: 1, sourceRev: 1 });
   });
 
   it('updates state without resending the source', () => {
@@ -26,13 +26,13 @@ describe('normalizePanel', () => {
   it('refuses what the sandbox should never see', () => {
     expect(normalizePanel({ id: 'x' }).error).toMatch(/source/);
     expect(normalizePanel({ id: '../x', source: SRC }).error).toMatch(/id/);
-    expect(normalizePanel({ source: SRC, files: { 'init.luau': SRC } }).error).toMatch(/either/);
-    expect(normalizePanel({ files: { 'a.luau': SRC } }).error).toMatch(/init\.luau/);
-    expect(normalizePanel({ files: { 'init.luau': SRC, '../etc.luau': SRC } }).error).toMatch(/relative/);
-    expect(normalizePanel({ files: { 'init.luau': SRC, '/abs.luau': SRC } }).error).toMatch(/relative/);
+    expect(normalizePanel({ source: SRC, files: { 'init.js': SRC } }).error).toMatch(/either/);
+    expect(normalizePanel({ files: { 'a.js': SRC } }).error).toMatch(/init\.js/);
+    expect(normalizePanel({ files: { 'init.js': SRC, '../etc.js': SRC } }).error).toMatch(/relative/);
+    expect(normalizePanel({ files: { 'init.js': SRC, '/abs.js': SRC } }).error).toMatch(/relative/);
     expect(normalizePanel({ source: 'x'.repeat(PANEL_LIMITS.sourceBytes + 1) }).error).toMatch(/limit/);
     expect(normalizePanel({ source: SRC, state: { s: 'x'.repeat(PANEL_LIMITS.stateBytes) } }).error).toMatch(/limit/);
-    expect(normalizePanel({ files: { 'init.luau': SRC, 'lib/rows.luau': SRC } }).panel.files).toHaveProperty('lib/rows.luau');
+    expect(normalizePanel({ files: { 'init.js': SRC, 'lib/rows.js': SRC } }).panel.files).toHaveProperty('lib/rows.js');
   });
 });
 
@@ -56,10 +56,10 @@ describe('panel registry', () => {
 
   it('hands a script error to the next show_panel call, once', () => {
     showPanel('s3', { id: 'e', source: SRC });
-    expect(reportPanelError('s3', 'e', 1, '  init.luau:1: syntax error  ')).toBe(true);
+    expect(reportPanelError('s3', 'e', 1, '  init.js:1:23: Unexpected token  ')).toBe(true);
     expect(reportPanelError('s3', 'nope', 1, 'x')).toBe(false);
     expect(reportPanelError('s3', 'e', 1, '   ')).toBe(false);
-    expect(showPanel('s3', { id: 'e', source: SRC + ' ' }).previousError).toEqual({ rev: 1, message: 'init.luau:1: syntax error' });
+    expect(showPanel('s3', { id: 'e', source: SRC + ' ' }).previousError).toEqual({ rev: 1, message: 'init.js:1:23: Unexpected token' });
     expect(showPanel('s3', { id: 'e', state: 1 }).previousError).toBeNull();
     reportPanelError('s3', 'e', 3, 'x'.repeat(5000));
     expect(showPanel('s3', { id: 'e', state: 2 }).previousError.message).toHaveLength(1000);
@@ -117,17 +117,17 @@ describe('show_panel MCP tool', () => {
   });
 
   it('reports the previous version\'s error in its result', async () => {
-    nextError = { rev: 1, message: 'init.luau:3: attempt to index nil' };
+    nextError = { rev: 1, message: 'init.js:3:5: Cannot read properties of undefined' };
     const r = await rpc({ method: 'tools/call', params: { name: 'show_panel', arguments: { id: 'board', state: { n: 2 } } } });
     nextError = null;
-    expect(r.content[0].text).toMatch(/previous version \(rev 1\) failed in the app: init\.luau:3: attempt to index nil/);
+    expect(r.content[0].text).toMatch(/previous version \(rev 1\) failed in the app: init\.js:3:5: Cannot read properties of undefined/);
   });
 
   it('describes the colours and carries a full example', async () => {
     const { tools } = await rpc({ method: 'tools/list' });
     const d = tools.find((t) => t.name === 'show_panel').description;
     for (const c of ['text-muted', 'success-bg', 'danger', 'border-weak']) expect(d).toContain(c);
-    expect(d).toMatch(/```luau\n[\s\S]*actions = function\(\)[\s\S]*```/);
+    expect(d).toMatch(/```js\n[\s\S]*actions\(\)[\s\S]*```/);
   });
 
   it('closes', async () => {

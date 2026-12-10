@@ -6,34 +6,34 @@
 'use strict';
 
 const PANEL_EXAMPLE = [
-  'local ui = require("@rune/ui")',
-  'local hooked = require("@hooked")',
-  'local state = hooked.state',
-  'hooked.changed:Connect(function(s) state = s end)',
-  'local picked = {}',
-  'return {',
-  '  render = function(view)',
-  '    local rows = {}',
-  '    for i, item in state.items do',
-  '      table.insert(rows, ui.row({ key = `item-{i}`, px = 8, py = 6, gap = 8, radius = 6,',
-  '        fill = if picked[i] then "hover" else nil, hover = "hover",',
-  '        onPress = function() picked[i] = not picked[i] end }, {',
-  '        ui.text(if item.done then "✓" else "○", { color = if item.done then "success" else "text-faint" }),',
-  '        ui.text(item.title, { size = 13, color = "text" }),',
-  '      }))',
-  '    end',
-  '    return ui.col({ w = "full", pad = 16, gap = 8 }, {',
-  '      ui.text(state.goal, { size = 15, weight = "semibold", color = "text" }),',
-  '      ui.col({ w = "full", gap = 2 }, rows),',
-  '    })',
-  '  end,',
-  '  actions = function()',
-  '    local list = {}',
-  '    for i, on in picked do if on then table.insert(list, state.items[i].title) end end',
-  '    return { { label = "Looks good", send = { action = "approve" } },',
-  '      if #list > 0 then { label = "Redo picked", send = { action = "redo", items = list } } else nil }',
-  '  end,',
-  '}',
+  'const ui = require("@rune/ui");',
+  'const hooked = require("@hooked");',
+  'let state = hooked.state;',
+  'hooked.changed.Connect((s) => { state = s; });',
+  'const picked = new Set();',
+  'module.exports = {',
+  '    render(view) {',
+  '        const rows = state.items.map((item, i) => ui.row(',
+  '            { key: `item-${i}`, px: 8, py: 6, gap: 8, radius: 6,',
+  '              fill: picked.has(i) ? "hover" : undefined, hover: "hover",',
+  '              onPress() { picked.has(i) ? picked.delete(i) : picked.add(i); } },',
+  '            [',
+  '                ui.text(item.done ? "✓" : "○", { color: item.done ? "success" : "text-faint" }),',
+  '                ui.text(item.title, { size: 13, color: "text" }),',
+  '            ]));',
+  '        return ui.col({ w: "full", pad: 16, gap: 8 }, [',
+  '            ui.text(state.goal, { size: 15, weight: "semibold", color: "text" }),',
+  '            ui.col({ w: "full", gap: 2 }, rows),',
+  '        ]);',
+  '    },',
+  '    actions() {',
+  '        const list = [...picked].sort((a, b) => a - b).map((i) => state.items[i].title);',
+  '        return [',
+  '            { label: "Looks good", send: { action: "approve" } },',
+  '            ...(list.length > 0 ? [{ label: "Redo picked", send: { action: "redo", items: list } }] : []),',
+  '        ];',
+  '    },',
+  '};',
 ].join('\n');
 
 module.exports = ({ httpRequest }) => ({ tools: [{
@@ -41,38 +41,38 @@ module.exports = ({ httpRequest }) => ({ tools: [{
   name: 'show_panel',
   description:
     'Opens a small interactive panel in a floating window of the hooked desktop app (Rune), built by a sandboxed ' +
-    'Luau script you write: a progress board, a checklist, a small chart, a few buttons. Use it for live status of ' +
+    'JavaScript (PsychoScript) script you write: a progress board, a checklist, a small chart, a few buttons. Use it for live status of ' +
     'long work or when the user should pick or confirm something visually.\n\n' +
-    'The script is `init.luau` (pass it as `source`, or several modules as `files`, required with ' +
-    '`require("@self/name")`). It returns a module whose `render(view)` builds nodes with `local ui = require("@rune/ui")`: ' +
-    '`ui.col/row/box(props, children)` (a string child is text, nil children are skipped), `ui.text(str, props)`, ' +
+    'The script is `init.js` (pass it as `source`, or several modules as `files`, required with ' +
+    '`require("@self/name")`). It is a CommonJS module, `module.exports = { render(view) { ... } }`, whose render builds nodes with `const ui = require("@rune/ui")`: ' +
+    '`ui.col/row/box(props, children)` (a string child is text, null/undefined/false children are skipped), `ui.text(str, props)`, ' +
     '`ui.spacer()`. Props: key, w/h (points or "full"), minW/maxW/minH/maxH, grow, shrink, pad, px, py, pt/pr/pb/pl, ' +
     'gap, align, justify, center, wrap, fill, hover, press, border, borderWidth, radius, clip, scrollY, opacity, onPress; ' +
     'for text: size, weight ("regular", "medium", "semibold", "bold"), color, mono, tabular, truncate, noWrap. ' +
-    'An onPress handler changes local variables and the panel re-renders. `task.wait(s)` / `task.delay(s, fn)` animate.\n\n' +
+    'An onPress handler changes local variables and the panel re-renders. `await task.wait(s)` / `task.delay(s, fn)` animate.\n\n' +
     'Colours follow the user\'s hooked theme: text, text-muted, text-faint, text-accent, bg, bg-deep, surface, accent, ' +
     'border, border-weak, border-strong, hover, press, control-off, success, warning, danger, info, and the tinted ' +
     'backgrounds success-bg, warning-bg, danger-bg, info-bg; ui.hex("#rrggbb") for anything else.\n\n' +
     'Buttons that answer you are drawn by hooked in its own footer, never by your script: export `actions()` returning ' +
-    '{ label, send } entries (4 at most). hooked reads it again whenever your script ran, so labels and `send` follow ' +
+    '`{ label, send }` entries (4 at most). hooked reads it again whenever your script ran, so labels and `send` follow ' +
     'the panel\'s state. Only a real click on one reaches you, as a message saying the user clicked that button in this ' +
     'panel and what it sent (at most one every 2 s). There is no other way for a script to send anything.\n\n' +
-    '`local hooked = require("@hooked")` gives `hooked.state` (the `state` you passed) and ' +
-    '`hooked.changed:Connect(function(state) ... end)`, which fires when you call show_panel again with the same `id` ' +
+    '`const hooked = require("@hooked")` gives `hooked.state` (the `state` you passed) and ' +
+    '`hooked.changed.Connect((state) => { ... })`, which fires when you call show_panel again with the same `id` ' +
     'and only a new `state`: update live status that way rather than resending the source.\n\n' +
     'hooked frames the window with its own header naming your session, so the panel cannot pass for hooked\'s own ' +
     'cards; do not draw permission or approval prompts that imitate them.\n\n' +
     'Sandbox: no files, network, os or require outside the script; each call into the script stops after 250 ms; heap ' +
     'limited to 16 MB. You do not see the panel. If the script fails to compile, render or run a handler, the user ' +
     'sees an error card and the result of your next show_panel call for this id says what failed.\n\n' +
-    'Example (state = { goal = "...", items = { { title = "...", done = true }, ... } }):\n```luau\n' + PANEL_EXAMPLE + '\n```',
+    'Example (state = { goal: "...", items: [{ title: "...", done: true }, ...] }):\n```js\n' + PANEL_EXAMPLE + '\n```',
   inputSchema: {
     type: 'object',
     properties: {
       id: { type: 'string', description: 'Panel id, [A-Za-z0-9_-] (default "panel"). Call again with the same id to update it.' },
       title: { type: 'string', description: 'Window title' },
-      source: { type: 'string', description: 'init.luau source. Omit on an update that only changes `state`.' },
-      files: { type: 'object', additionalProperties: { type: 'string' }, description: 'Several modules: relative path → Luau source, with an init.luau' },
+      source: { type: 'string', description: 'init.js source. Omit on an update that only changes `state`.' },
+      files: { type: 'object', additionalProperties: { type: 'string' }, description: 'Several modules: relative path → JavaScript source, with an init.js' },
       state: { description: 'JSON the script reads as hooked.state (32 KB max)' },
       close: { type: 'boolean', description: 'Close the panel with this id' },
     },

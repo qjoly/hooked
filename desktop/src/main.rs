@@ -32,7 +32,6 @@ mod mddiff;
 mod media;
 mod organize;
 mod pages;
-#[cfg_attr(target_arch = "wasm32", path = "panel_web.rs")]
 mod panel;
 mod perf;
 mod prlog;

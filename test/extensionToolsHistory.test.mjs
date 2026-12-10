@@ -41,6 +41,15 @@ function oldServer(files, schedules = false) {
 }
 
 const pick = (t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema });
+// show_panel's description and example changed on purpose when panels moved from Luau (rune-luau)
+// to JavaScript (rune-psychoscript): the history fixtures above are frozen, so its bytes are
+// excluded here, but its name and its place in the list stay pinned, like every other tool's.
+const PANELS_CHANGED = 'show_panel';
+const withoutChangedPanel = (l) => l.filter((t) => t.name !== PANELS_CHANGED);
+const expectSameTools = (now, before) => {
+  expect(now.map((t) => t.name)).toEqual(before.tools.map((t) => t.name));
+  expect(JSON.stringify(withoutChangedPanel(now))).toBe(JSON.stringify(withoutChangedPanel(before.tools)));
+};
 const ALL_ON = () => ({ ...readSettings(), showWork: true, prGate: true, featureFlags: { ...readSettings().featureFlags, showPanels: true } });
 // The extension tools the old core did not have: those of the extensions that were already
 // extensions then (cron, flows, github), in each engine's order.
@@ -57,14 +66,14 @@ describe('tools that left the core keep their bytes and their place', () => {
     const now = mcp.servedToolList(ext.sessionToolFiles('id', ALL_ON()).join(',')).map(pick);
     expect(before.tools.map((t) => t.name)).toContain('show_panel');
     expect(before.tools.map((t) => t.name)).toContain('request_pr_approval');
-    expect(JSON.stringify(now)).toBe(JSON.stringify(before.tools));
+    expectSameTools(now, before);
   });
 
   it('pi, with the same settings', () => {
     const before = oldServer(legacyFiles('page'));
     const now = mcp.servedToolList(ext.sessionToolFiles('page', ALL_ON()).join(',')).map(pick);
     // The old pi package registered the core list, then the extension tools in page order.
-    expect(JSON.stringify(now)).toBe(JSON.stringify(before.tools));
+    expectSameTools(now, before);
   });
 
   // The MCP server builds its core list when it loads: a fresh copy with the flag in its env.
@@ -85,7 +94,7 @@ describe('tools that left the core keep their bytes and their place', () => {
       const before = oldServer(legacyFiles(order), true);
       const now = m.servedToolList(ext.sessionToolFiles(order, ALL_ON()).join(',')).map(pick);
       expect(before.tools.map((t) => t.name)).toContain('schedule_in_session');
-      expect(JSON.stringify(now)).toBe(JSON.stringify(before.tools));
+      expectSameTools(now, before);
     }
   });
 

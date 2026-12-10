@@ -8,8 +8,8 @@ members = [".", "launcher", "ui"]
 rune = { git = "https://github.com/anomalyco/rune" }
 rune-kit = { git = "https://github.com/anomalyco/rune" }
 rune-notify = { git = "https://github.com/anomalyco/rune" }
-rune-luau = { git = "https://github.com/anomalyco/rune" }
 rune-perf = { git = "https://github.com/anomalyco/rune" }
+rune-psychoscript = { git = "https://github.com/anomalyco/rune" }
 procwatch = { git = "https://github.com/anomalyco/rune" }
 rune-knobs = { git = "https://github.com/anomalyco/rune" }
 rune-register = { git = "https://github.com/anomalyco/rune" }
@@ -26,6 +26,7 @@ rune = { workspace = true }
 rune-kit = { workspace = true, features = ["markdown", "mermaid"] }
 rune-notify = { workspace = true }
 rune-perf = { workspace = true }
+rune-psychoscript = { workspace = true, features = ["serde"] }
 procwatch = { workspace = true }
 rune-knobs = { workspace = true }
 rune-register = { workspace = true, optional = true }
@@ -37,10 +38,10 @@ sha2 = "0.11"
 image = { version = "0.25", default-features = false, features = ["png"] }
 regex-lite = "0.1.9"
 
-# Native-only: blocking HTTP, the Ghostty terminal, Luau panels (its C++ needs the WASI SDK on
-# the web) and libc. The web build (`src/web.rs`) reaches the server through the browser instead.
+# Native-only: blocking HTTP, the Ghostty terminal and libc. The web build (`src/web.rs`) reaches
+# the server through the browser instead. Panels (rune-psychoscript) are pure Rust and run on the
+# web too.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rune-luau = { workspace = true, features = ["serde"] }
 ureq = { version = "3", features = ["json"] }
 libc = "0.2"
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "89a9fb1ff115026ec3c0c52953f9fe8ba520b96c", features = ["png"] }
@@ -73,21 +74,11 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
-# rune-kit edits a diff in place on a fork of Rune (branch `diff-edit`), one commit on top of
-# the one Cargo.lock pins for the patched crates below. Drop this table once Rune has the change.
-[patch."https://github.com/anomalyco/rune"]
-rune = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
-rune-kit = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
-rune-notify = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
-rune-luau = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
-rune-perf = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
-procwatch = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
-rune-knobs = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
-rune-register = { git = "https://github.com/comeChaslerie/rune", branch = "diff-edit" }
-
 # Rune builds these crates from its own patched copies, and Cargo does not inherit a dependency's
 # `[patch]`. Copy the `[patch.crates-io]` table of Rune's root Cargo.toml, at the commit Cargo.lock
-# pins; same git source as above, so the patches follow that commit.
+# pins (minus `accesskit_unix`: Rune renamed its vendored copy after that commit, so the shared
+# default-branch source can no longer carry it); same git source as above, so the patches follow
+# that commit.
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune" }
 naga = { git = "https://github.com/anomalyco/rune" }

@@ -49,7 +49,7 @@ const FEATURE_FLAGS: [(&str, &str, &str); 5] = [
     (
         "showPanels",
         "Interactive panels",
-        "Claude gets the show_panel tool and draws small sandboxed Luau panels in a window here. Applies from the next launch or resume.",
+        "Claude gets the show_panel tool and draws small sandboxed JavaScript panels in a window here. Applies from the next launch or resume.",
     ),
     (
         "multiMachineDrive",
