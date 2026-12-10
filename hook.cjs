@@ -66,12 +66,12 @@ function handle(input) {
     // plan proposé via ExitPlanMode : capturé au PreToolUse (le tool_use n'entre dans le transcript
     // qu'une fois le plan approuvé/rejeté) → seule source pour l'afficher tant qu'il est en attente.
     plan: (j.tool_name === 'ExitPlanMode' && j.tool_input && typeof j.tool_input.plan === 'string')
-      ? j.tool_input.plan.slice(0, 20000)
+      ? cut(j.tool_input.plan, 20000)
       : null,
-    message: typeof j.message === 'string' ? j.message.slice(0, 500) : null,
+    message: typeof j.message === 'string' ? cut(j.message, 500) : null,
     // prompt utilisateur (UserPromptSubmit) : sert de titre à la session tant que le
     // transcript n'est pas encore écrit (sinon la session s'affiche sans nom au lancement).
-    prompt: typeof j.prompt === 'string' ? j.prompt.slice(0, 200) : null,
+    prompt: typeof j.prompt === 'string' ? cut(j.prompt, 200) : null,
     // Démon remote-control : hooked pose HOOKED_RC=1 dans l'environnement du process qu'il
     // supervise. On le recopie ici pour que le dashboard puisse masquer ces sessions (infra, pas
     // des sessions qu'on pilote) — avant, elles se reconnaissaient au nom de leur session tmux.
@@ -87,6 +87,13 @@ function handle(input) {
   // Subagent Bash calls fire PreToolUse but NOT PostToolUse (observed) → their pre snapshots stay
   // orphaned. At turn boundaries nothing is in flight: sweep them (net diff vs current state).
   if (rec.event === 'Stop' || rec.event === 'UserPromptSubmit') { try { sweepOrphanPre(j); } catch (_) {} }
+}
+
+// Cut on code points: half an emoji would serialize to a lone surrogate, which the apps' JSON
+// parsers reject along with the whole session.
+function cut(text, max) {
+  const chars = Array.from(text);
+  return chars.length > max ? chars.slice(0, max).join('') : text;
 }
 
 // ── Bash file-change capture ─────────────────────────────────────────────────────────────────────

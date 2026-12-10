@@ -446,7 +446,49 @@ fn success(r: Result<Response<Body>, ureq::Error>) -> Result<Response<Body>, Str
 }
 
 fn json(resp: &Reply) -> Result<Value, String> {
-    serde_json::from_str(&resp.body).map_err(|e| e.to_string())
+    serde_json::from_str(&resp.body)
+        .or_else(|_| serde_json::from_str(&mend_lone_surrogates(&resp.body)))
+        .map_err(|e| e.to_string())
+}
+
+/// JavaScript strings may hold half a surrogate pair (text cut in the middle of an emoji), which
+/// `JSON.stringify` writes as a lone `\uD83D` and serde rejects along with the whole body. Each
+/// unpaired surrogate escape becomes U+FFFD.
+fn mend_lone_surrogates(body: &str) -> String {
+    let b = body.as_bytes();
+    let unit = |i: usize| -> Option<u16> {
+        (b.get(i) == Some(&b'\\') && b.get(i + 1) == Some(&b'u'))
+            .then(|| std::str::from_utf8(b.get(i + 2..i + 6)?).ok())
+            .flatten()
+            .and_then(|h| u16::from_str_radix(h, 16).ok())
+    };
+    let mut out = String::with_capacity(body.len());
+    let mut last = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        let Some(u) = unit(i) else {
+            i += 2; // any other escape, `\\` included, so its second char is never read as one
+            continue;
+        };
+        let paired = (0xD800..0xDC00).contains(&u)
+            && unit(i + 6).is_some_and(|l| (0xDC00..0xE000).contains(&l));
+        if paired {
+            i += 12;
+        } else if (0xD800..0xE000).contains(&u) {
+            out.push_str(&body[last..i]);
+            out.push_str("\\ufffd");
+            i += 6;
+            last = i;
+        } else {
+            i += 6;
+        }
+    }
+    out.push_str(&body[last..]);
+    out
 }
 
 /// The URL a stream at `path` is read from: the web build follows it with
@@ -2435,6 +2477,17 @@ mod tests {
     fn a_refused_connection_reads_as_its_cause() {
         let e = get_from("http://127.0.0.1:1", "/api/sessions").unwrap_err();
         assert_eq!(crate::remote::brief_error(&e), "Connection refused");
+    }
+
+    #[test]
+    fn half_an_emoji_does_not_lose_the_body() {
+        let body = r#"{"a":"cut \ud83d","b":"\udfe2 x","c":"🟢 \ud83d\udfe2","d":"\\ud83d","e":"\u00e9"}"#;
+        let v = json(&Reply { status: 200, body: body.into(), auth: None }).unwrap();
+        assert_eq!(v["a"], "cut \u{fffd}");
+        assert_eq!(v["b"], "\u{fffd} x");
+        assert_eq!(v["c"], "🟢 🟢");
+        assert_eq!(v["d"], "\\ud83d");
+        assert_eq!(v["e"], "é");
     }
 }
 
