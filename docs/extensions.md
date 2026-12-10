@@ -35,6 +35,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | Hide tests | `extensions/hide-tests` | full contract | A Hide tests button in the Review lens's toolbar |
 | Machines | `extensions/hub` | full contract | A hub for other hooked instances: their sessions in the list, the Machines page, enrolment; Eclipse Che workspaces as machines (off by default) |
 | Node | `extensions/node` | full contract | Lets a hub reach this machine: `/api/node/info`, the tunnel to the hub (`hub.json`), no page (off by default) |
+| Desk panel | `extensions/desk-panel` | full contract | Pushes the agents' state to hooked panel tablets over WebSocket, no page (off by default) |
 
 Everything else is the core: see "What stays in the core" below. Each extension's README holds its
 own rules and traps.

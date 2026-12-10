@@ -275,7 +275,7 @@ Stats, Digest, Memory, Skills, Prompts, Cron, GitHub, incident.io, Flows, Learni
 `server/settings.js`). Session lens: Trace, and Artifacts (desktop app only). Review filter: Hide
 tests (desktop app, native and web). Window: Grafana views. Agent tools only: Show your work, Panels, Side quests (off by default). Tool and instructions: PR approval gate (its wait, `/api/pr-approval`, stays in the core and answers `extension_off` while it is off).
 Settings and background work: the 5-hour window (`warmup`), Remote control, Auto-pull, Worktree
-cleanup, Auto-tags. The full list, the contract and what stays in the core and why are in
+cleanup, Auto-tags, Desk panel (off by default). The full list, the contract and what stays in the core and why are in
 `docs/extensions.md`. Each extension's README holds its own rules and traps; read it before
 touching the extension.
 
