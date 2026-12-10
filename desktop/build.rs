@@ -3,6 +3,7 @@
 //! that Settings can say which binary is running. `HOOKED_BUILD_COMMIT` set in the environment
 //! wins, for a build made outside a git checkout.
 
+use std::path::PathBuf;
 use std::process::Command;
 
 fn git(args: &[&str]) -> Option<String> {
@@ -11,7 +12,36 @@ fn git(args: &[&str]) -> Option<String> {
     (out.status.success() && !text.is_empty()).then_some(text)
 }
 
+/// The executable's own icon (what Explorer shows on the file, and the taskbar pins), for a Windows
+/// target: icons/icon.ico (built by scripts/icons) as resource 1, compiled by `zig rc` (the build
+/// is cross-compiled with Zig, so there is no windres) and handed to the linker. Without the .ico or
+/// Zig the build goes on with the generic icon.
+fn windows_icon() {
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    let (Ok(dir), Ok(out)) = (std::env::var("CARGO_MANIFEST_DIR"), std::env::var("OUT_DIR")) else {
+        return;
+    };
+    let ico = PathBuf::from(dir).join("icons/icon.ico");
+    if !ico.exists() {
+        println!("cargo:warning=icons/icon.ico is missing (run scripts/icons): the executable has no icon");
+        return;
+    }
+    let out = PathBuf::from(out);
+    let (rc, res) = (out.join("icon.rc"), out.join("icon.res"));
+    let ico = ico.display().to_string().replace('\\', "/");
+    if std::fs::write(&rc, format!("1 ICON \"{ico}\"\n")).is_err() {
+        return;
+    }
+    match Command::new("zig").args(["rc", "/fo"]).arg(&res).arg(&rc).status() {
+        Ok(s) if s.success() => println!("cargo:rustc-link-arg-bins={}", res.display()),
+        _ => println!("cargo:warning=`zig rc` failed: the executable has no icon"),
+    }
+}
+
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        windows_icon();
+    }
     let commit = std::env::var("HOOKED_BUILD_COMMIT")
         .ok()
         .filter(|c| !c.is_empty())

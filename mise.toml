@@ -37,6 +37,12 @@ run = "npm run build && (git rev-parse HEAD > build/.hooked-src-commit 2>/dev/nu
 description = "Rebuild the web app only (the desktop app compiled to wasm), no service restart"
 run = "npm run build:web"
 
+[tasks.icons]
+description = "Build the app icons (png, ico, icns, git-ignored) from desktop/icons/icon.svg"
+dir = "desktop"
+tools = { resvg = "0.51.0" }
+run = "scripts/icons"
+
 [tasks.setup-hooks]
 description = "Branche hooked sur les hooks Claude Code (~/.claude/settings.json)"
 run = "node install.cjs"
@@ -409,25 +415,12 @@ run = "node scripts/sim/check.mjs"
 description = "Stop the simulated fleet (--clean also deletes its data)"
 run = "node scripts/sim/fleet.mjs down"
 
-[tasks.desktop-icon]
-description = "Régénère desktop/icons/icon.icns depuis desktop/icons/icon-512.png (macOS)"
-run = '''
-set -e
-SET="$(mktemp -d)/hooked.iconset"
-mkdir -p "$SET"
-for spec in 16 32 128 256 512; do
-  sips -z $spec $spec desktop/icons/icon-512.png --out "$SET/icon_${spec}x${spec}.png" >/dev/null
-  sips -z $((spec*2)) $((spec*2)) desktop/icons/icon-512.png --out "$SET/icon_${spec}x${spec}@2x.png" >/dev/null
-done
-iconutil -c icns "$SET" -o desktop/icons/icon.icns
-'''
-
 # Replaces the installed app and relaunches it: a single launchable copy, so there is never a doubt
 # about which version runs.
 [tasks.desktop]
 description = "Redeploy the service if stale, then build the desktop app, install it in /Applications and relaunch it"
 dir = "desktop"
-tools = { zig = "0.17.1" }
+tools = { zig = "0.17.1", resvg = "0.51.0" }
 run = """
 set -e
 # The app reads some data (capabilities) once at launch, so the service is brought up to date before
@@ -444,8 +437,10 @@ scripts/install-app --open
 [tasks.launcher]
 description = "Build hooked-launcher (switch the service between branches, then update the desktop app), install it in /Applications and restart the service"
 dir = "desktop/launcher"
+tools = { resvg = "0.51.0" }
 run = """
 set -e
+../scripts/icons
 cargo build -p hooked-launcher --release
 # A member of the desktop/ workspace: the build lands in the shared target dir, desktop/target.
 APP="../target/hooked-launcher.app"
@@ -481,9 +476,10 @@ run = "cargo run --features knobs"
 [tasks.desktop-windows]
 description = "Cross-compile the desktop app for Windows into desktop/target/x86_64-pc-windows-gnu/release/hooked-rune.exe"
 dir = "desktop"
-tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
+tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1", resvg = "0.51.0" }
 run = """
 set -e
+scripts/icons
 rustup target add x86_64-pc-windows-gnu
 cargo zigbuild -p hooked-rune --release --target x86_64-pc-windows-gnu
 """

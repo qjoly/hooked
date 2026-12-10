@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Builds the app's icons from icons/icon.svg, the one source: icons/icon-512.png (the Windows
+windows, the web page), icons/icon.ico (Windows) and icons/icon.icns (macOS). Only the SVG is
+committed: the others are git-ignored, and every build that embeds one runs this first
+(scripts/install-app, the `launcher` and `desktop-windows` tasks, build-desktop.yml, the web
+build). `mise run icons` runs it by hand.
+
+Needs `resvg` and Python 3, nothing else: the .ico and the .icns are written here, since
+`iconutil` only exists on a Mac. resvg is a mise tool (desktop/mise.toml): without it on the PATH,
+this script runs itself again under `mise exec`, which installs it.
+
+The .icns follows Apple's grid: the icon body is 824 px of the 1024 canvas, the rest transparent
+(MAC_BODY=1024 keeps it full bleed). The others fill their square."""
+import os, re, shutil, struct, subprocess, sys, tempfile
+
+here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "icons")
+svg_path = os.path.join(here, "icon.svg")
+mac_body = int(os.environ.get("MAC_BODY", "824"))
+
+if not shutil.which("resvg"):
+    # Run by hand or by a script outside mise's PATH: let mise bring the tool desktop/mise.toml pins.
+    if shutil.which("mise") and not os.environ.get("HOOKED_ICONS_MISE"):
+        os.environ["HOOKED_ICONS_MISE"] = "1"
+        os.chdir(os.path.join(here, ".."))
+        os.execvp("mise", ["mise", "exec", "--", sys.executable, os.path.abspath(__file__)])
+    sys.exit("icons: resvg is needed (mise: desktop/mise.toml pins it)")
+svg = open(svg_path, encoding="utf-8").read()
+inner = re.search(r"<svg[^>]*>(.*)</svg>", svg, re.S).group(1)
+
+tmp = tempfile.mkdtemp()
+
+
+def render(size, body, out):
+    """The icon drawn `body` px wide, centred on a transparent `size` square."""
+    src = svg_path
+    if body != size:
+        # resvg draws a whole SVG: the margin is a wrapper that nests the icon smaller.
+        o = (size - body) / 2
+        src = os.path.join(tmp, f"wrap{size}.svg")
+        open(src, "w", encoding="utf-8").write(
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}">'
+            f'<svg x="{o}" y="{o}" width="{body}" height="{body}" viewBox="0 0 512 512">{inner}</svg></svg>'
+        )
+    subprocess.run(["resvg", "-w", str(size), "-h", str(size), src, out], check=True)
+    return open(out, "rb").read()
+
+
+png = lambda n: render(n, n, os.path.join(tmp, f"{n}.png"))
+mac = lambda n: render(n, n * mac_body // 1024, os.path.join(tmp, f"mac{n}.png"))
+
+open(os.path.join(here, "icon-512.png"), "wb").write(png(512))
+
+# .ico: a directory of PNG images (Windows reads them since Vista).
+images = [(n, png(n)) for n in (16, 24, 32, 48, 64, 128, 256)]
+offset = 6 + 16 * len(images)
+head, body = b"", b""
+for n, data in images:
+    head += struct.pack("<BBBBHHII", n % 256, n % 256, 0, 0, 1, 32, len(data), offset + len(body))
+    body += data
+open(os.path.join(here, "icon.ico"), "wb").write(struct.pack("<HHH", 0, 1, len(images)) + head + body)
+
+# .icns: a list of PNGs, one per slot.
+slots = [("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256), ("ic08", 256), ("ic14", 512), ("ic09", 512), ("ic10", 1024)]
+chunks = b"".join(t.encode() + struct.pack(">I", 8 + len(d)) + d for t, n in slots for d in [mac(n)])
+open(os.path.join(here, "icon.icns"), "wb").write(b"icns" + struct.pack(">I", 8 + len(chunks)) + chunks)
+
+shutil.rmtree(tmp)
+print("icons: icon-512.png, icon.ico, icon.icns")

@@ -21,3 +21,8 @@ build-sim/
 # Test-run artifacts (HOOKED_DATA_DIR under vitest)
 test/fixtures/data/cron-tasks.json
 test/fixtures/data/settings.json
+
+# Built from desktop/icons/icon.svg by desktop/scripts/icons
+desktop/icons/icon-512.png
+desktop/icons/icon.ico
+desktop/icons/icon.icns
