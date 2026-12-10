@@ -1,0 +1,9 @@
+{
+  "id": "desk-panel",
+  "label": "Desk panel",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Pushes the state of your agents to hooked panel tablets (qjoly/hooked-panel) on your network.",
+  "icon": "monitor",
+  "default": false
+}
