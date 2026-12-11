@@ -591,11 +591,34 @@ fn install_line(s: &Hooked, k: &Kit) -> Option<El> {
         return None;
     }
     let idle = s.upd.busy == crate::update::Busy::Idle;
+    // Started from somewhere else (a download): say what is installed, so the button is an install
+    // or an update of that copy, and never a surprise.
+    let (hint, label) = match (crate::setup::is_installed(), crate::setup::installed_build()) {
+        (false, _) => (
+            "Copies this app to your user folder, adds it to the Start menu and to Windows' installed apps, then restarts it from there. No administrator rights needed; uninstall from Windows settings.".to_string(),
+            "Install on this PC",
+        ),
+        (true, Some((commit, built_at))) => {
+            let own = fmt::BUILD_COMMIT.trim_end_matches('+');
+            let own_time: u64 = env!("HOOKED_BUILD_TIME").parse().unwrap_or(0);
+            if commit == own {
+                ("This PC already has this build installed. Starting this copy instead of the installed one does nothing to it.".to_string(), "Reinstall on this PC")
+            } else if built_at > own_time {
+                (format!("This PC has a newer build installed ({commit}). This app is {own}: installing it puts the older build in place of the installed one."), "Replace the installed app with this older one")
+            } else {
+                (format!("This PC has an older build installed ({commit}). This app is {own}: installing it updates the installed app and restarts from there."), "Update the installed app")
+            }
+        }
+        (true, None) => (
+            "This PC already has hooked installed, of a build it cannot tell. Installing replaces it with this app and restarts from there.".to_string(),
+            "Update the installed app",
+        ),
+    };
     Some(line(
         k,
         "Install",
-        "Copies this app to your user folder, adds it to the Start menu and to Windows' installed apps, then restarts it from there. No administrator rights needed; uninstall from Windows settings.",
-        Button::new("Install on this PC")
+        &hint,
+        Button::new(label)
             .variant(ButtonVariant::Neutral)
             .control_size(ControlSize::Regular)
             .disabled(!idle)
@@ -677,6 +700,12 @@ fn update_line(s: &Hooked, k: &Kit) -> El {
         .children(builds_block(s, k))
 }
 
+/// The last `n` non-empty lines of a build log.
+fn last_lines(log: &str, n: usize) -> String {
+    let lines: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
 /// A build of the list that cannot be picked: the app itself, or one with no build for this platform.
 fn inert_chip(k: &Kit, key: String, label: String) -> El {
     row()
@@ -696,15 +725,27 @@ fn inert_chip(k: &Kit, key: String, label: String) -> El {
 /// The builds kept as releases of their own, to put one in place of this app. Unlike the automatic
 /// update it can go back, which asks for a second click first.
 fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
-    use crate::update::{Busy, PLATFORM, Relation, build_label, relation_to_app, selectable};
+    use crate::update::{
+        Busy, PLATFORM, Relation, Source, build_label, relation_to_app, selectable,
+    };
     let platform = PLATFORM?;
     let u = &s.upd;
-    if u.releases.is_empty() {
+    if u.releases.is_empty() && u.local.is_empty() && !u.local_can_build {
         return None;
     }
     let idle = u.busy == Busy::Idle;
+    let service = u.source == Source::Service;
+    let source = chips(vec![
+        chip(k, "set-source-github".into(), "GitHub".into(), !service, |s| {
+            s.set_source(Source::Github)
+        }),
+        chip(k, "set-source-service".into(), "This service".into(), service, |s| {
+            s.set_source(Source::Service)
+        }),
+    ]);
+    let shown = if service { &u.local } else { &u.releases };
     let list = chips(
-        u.releases
+        shown
             .iter()
             .enumerate()
             .map(|(i, r)| {
@@ -726,6 +767,49 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
             .collect(),
     );
     let mut actions = col().w_full().gap(8.0);
+    if service {
+        let building = u.local_job.as_ref().is_some_and(|j| j.building);
+        if u.local_can_build {
+            actions = actions.child(
+                row().gap(8.0).center_y().child(
+                    Button::new(if building {
+                        "Building…"
+                    } else {
+                        "Build from the service's checkout"
+                    })
+                    .variant(ButtonVariant::Neutral)
+                    .control_size(ControlSize::Regular)
+                    .disabled(building || !idle)
+                    .on_press(|s: &mut Hooked| s.build_local())
+                    .build(k)
+                    .key("set-build-local"),
+                ),
+            );
+        } else {
+            actions = actions.child(
+                text(format!("The service cannot build {platform} from its checkout."))
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_muted)
+                    .wrap(),
+            );
+        }
+        if let Some(j) = &u.local_job {
+            let (msg, danger) = match (&j.error, j.building) {
+                (Some(e), _) => (format!("Build failed: {e}\n{}", j.log), true),
+                (None, true) => (last_lines(&j.log, 3), false),
+                (None, false) => (String::new(), false),
+            };
+            if !msg.is_empty() {
+                actions = actions.child(
+                    text(msg)
+                        .key("set-build-log")
+                        .font(k.ty.text_xsmall)
+                        .color(if danger { k.c.danger.fg } else { k.c.text_muted })
+                        .wrap(),
+                );
+            }
+        }
+    }
     if let Some(c) = u.choice() {
         if let Some(w) = c.offer.warning() {
             actions = actions.child(
@@ -793,8 +877,8 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
     Some(block(
         k,
         "Builds",
-        "Every merge to main is kept as a build of its own. Pick one to put it in place of this app, newer or older: it is downloaded from GitHub and checked like an update, and the app restarts on it.",
-        col().w_full().gap(8.0).child(list).child(actions),
+        "Pick a build to put it in place of this app, newer or older: from GitHub (every merge to main is kept) or from this service, which builds the app from its own checkout on demand. It is checked against its checksum like an update, and the app restarts on it.",
+        col().w_full().gap(8.0).child(source).child(list).child(actions),
     ))
 }
 
