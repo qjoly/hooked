@@ -11,13 +11,13 @@ import path from 'node:path';
 const TMP = path.join(os.tmpdir(), 'hooked-session-meta-test-' + process.pid);
 process.env.HOOKED_DATA_DIR = TMP;
 
-let readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder, readFolders, createFolder, setFolderCwd, deleteFolder,
+let readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder, readFolders, createFolder, setFolderCwd, setFolderDefaults, deleteFolder,
   attachWorktree, detachWorktree, attachedWorktrees, reviewCheckoutFor;
 beforeAll(async () => {
   fs.rmSync(TMP, { recursive: true, force: true });
   ({ readSessionMeta, writeSessionMeta, setSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup, groupMotherOf, groupInfo, moveToFolder,
     attachWorktree, detachWorktree, attachedWorktrees, reviewCheckoutFor } = await import('../server/sessionMeta.js'));
-  ({ readFolders, createFolder, setFolderCwd, deleteFolder } = await import('../server/folders.js'));
+  ({ readFolders, createFolder, setFolderCwd, setFolderDefaults, deleteFolder } = await import('../server/folders.js'));
 });
 
 const inOneHour = () => Date.now() + 3600_000;
@@ -315,6 +315,14 @@ describe('folders', () => {
     expect(setFolderCwd(id, '/r/infra').find((f) => f.id === id)).toEqual({ id, name: 'Incidents', cwd: '/r/infra' });
     expect(setFolderCwd(id, '').find((f) => f.id === id)).toEqual({ id, name: 'Incidents' });
     expect(() => setFolderCwd(id, 'relative')).toThrow('invalid folder cwd');
+    deleteFolder(id);
+  });
+
+  it('keeps the known non-empty defaults of a folder, its project as its cwd, and clears them all', () => {
+    const id = createFolder('Hooked').at(-1).id;
+    const set = setFolderDefaults(id, { project: ' /repo ', worktree: true, model: '', profile: 'perso', other: 'x' });
+    expect(set.find((f) => f.id === id)).toEqual({ id, name: 'Hooked', cwd: '/repo', defaults: { profile: 'perso', worktree: true } });
+    expect(setFolderDefaults(id, {}).find((f) => f.id === id)).toEqual({ id, name: 'Hooked' });
     deleteFolder(id);
   });
 });

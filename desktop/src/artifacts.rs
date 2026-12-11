@@ -183,6 +183,7 @@ impl Hooked {
             || self.palette_open
             || self.picker.is_some()
             || self.row_menu.is_some()
+            || self.folder_menu.is_some()
             || self.snooze_menu.is_some()
             || self.run_win.is_some()
             || self.query_win.is_some()

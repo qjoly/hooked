@@ -1346,8 +1346,7 @@ fn folder_section(
                 .build(k)
                 .key(key)
         };
-    let (new_in, rename) = (folder.id.clone(), folder.id.clone());
-    let start_in = folder.cwd.clone();
+    let (new_in, rename, menu) = (folder.id.clone(), folder.id.clone(), folder.id.clone());
     let mut head = row()
         .key("folder-head")
         .w_full()
@@ -1394,10 +1393,7 @@ fn folder_section(
                 &icons::PLUS,
                 "New session in this folder",
                 format!("folder-new-{}", folder.id),
-                Box::new(move |s| {
-                    s.go_new(start_in.clone());
-                    s.new_folder = Some(new_in.clone());
-                }),
+                Box::new(move |s| s.go_new_in_folder(new_in.clone())),
             ))
             .child(action(
                 &icons::PENCIL,
@@ -1409,12 +1405,18 @@ fn folder_section(
         .role("button")
         .label(folder.name.clone())
         .expanded(!folded)
+        .help("Right-click for its defaults")
         .on_press(move |s: &mut Hooked| {
             if !s.collapsed.remove(&toggle) {
                 s.collapsed.insert(toggle.clone());
             }
-        });
-    let mut body = col().w_full().gap(2.0).child(head);
+        })
+        .on_secondary_press(move |s: &mut Hooked, p, _| s.folder_menu = Some((menu.clone(), p)));
+    let mut body = col()
+        .w_full()
+        .gap(2.0)
+        .child(head)
+        .child(folder_menu(s, folder, k, layer));
     for u in units {
         let open = std::iter::once(u.mother)
             .chain(u.children.iter().copied())
@@ -1425,6 +1427,42 @@ fn folder_section(
     }
     s.drop_target(k, format!("dir:{}", folder.id), body)
         .key(format!("folder-{}", folder.id))
+}
+
+/// The right-click menu of a folder header, at the click.
+fn folder_menu(s: &Hooked, folder: &crate::api::Folder, k: &Kit, layer: &mut Vec<El>) -> El {
+    let Some((_, point)) = s.folder_menu.as_ref().filter(|(id, _)| *id == folder.id) else {
+        return el();
+    };
+    let item = |f: fn(&mut Hooked, String)| {
+        let id = folder.id.clone();
+        move |s: &mut Hooked| {
+            s.folder_menu = None;
+            f(s, id.clone())
+        }
+    };
+    let mut m = rune_kit::context_menu("folder-menu", el().key("folder-menu-anchor"), Some(*point))
+        .min_width(220.0)
+        .on_close(|s: &mut Hooked| s.folder_menu = None)
+        .item(
+            MenuItem::new("Edit the defaults…")
+                .icon(&icons::PENCIL)
+                .on_select(item(|s, id| s.go_new_in_folder(id))),
+        );
+    if folder.cwd.is_some() || folder.defaults != crate::api::FolderDefaults::default() {
+        m = m.item(MenuItem::new("Clear the defaults").on_select(item(|s, id| {
+            s.folder_op(
+                serde_json::json!({ "op": "defaults", "id": id, "defaults": {} }),
+                None,
+            )
+        })));
+    }
+    m.separator()
+        .item(
+            MenuItem::new("Rename or delete…")
+                .on_select(item(|s, id| s.open_folder_name(Some(id), None))),
+        )
+        .build(k, layer)
 }
 
 fn section_dock(

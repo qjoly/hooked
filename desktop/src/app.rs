@@ -238,6 +238,8 @@ pub struct Hooked {
     pub names: HashMap<String, String>,
     pub sort_mode: String,
     pub row_menu: Option<(String, rune::PointerPress)>,
+    /// The right-click menu of a sidebar folder: its id and the click.
+    pub folder_menu: Option<(String, rune::PointerPress)>,
     pub renaming: Option<(String, TextEdit)>,
     pub older_open: bool,
     pub folded_groups: HashSet<String>,
@@ -610,6 +612,7 @@ impl Hooked {
             names,
             sort_mode,
             row_menu: None,
+            folder_menu: None,
             renaming: None,
             older_open: false,
             folded_groups,

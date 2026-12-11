@@ -933,6 +933,14 @@ fn composer_bar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_press(|s: &mut Hooked| s.launch())
         .build(k)
         .key("new-launch");
+    let save_defaults = s.new_folder.is_some().then(|| {
+        Button::new("Save as folder defaults")
+            .variant(ButtonVariant::GhostMuted)
+            .help("New sessions in this folder start with these picks")
+            .on_press(|s: &mut Hooked| s.save_folder_defaults())
+            .build(k)
+            .key("new-save-defaults")
+    });
     row()
         .key("new-bar")
         .w_full()
@@ -951,6 +959,7 @@ fn composer_bar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 .min_w(0.0)
                 .children(chips),
         )
+        .children(save_defaults)
         .child(launch)
 }
 
