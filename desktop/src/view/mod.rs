@@ -901,6 +901,11 @@ pub(super) fn rename_input(k: &Kit, edit: &rune::TextEdit) -> El {
         .width(None)
         .on_edit(|s: &mut Hooked| &mut s.renaming.as_mut().expect("renaming").1)
         .on_submit(|s: &mut Hooked, _| s.commit_rename())
+        .on_focus_change(|s: &mut Hooked, focused, _| {
+            if !focused {
+                s.commit_rename();
+            }
+        })
         .on_key(|s: &mut Hooked, ev: &rune::KeyEvent, _| {
             if ev.key == rune::Key::Escape {
                 s.renaming = None;
@@ -948,20 +953,23 @@ fn session_row(
     if !s.incognito && s.meta.get(&x.id).is_some_and(|m| m.incognito) {
         subtitle.push_str("  · incognito");
     }
-    let label = if group.is_some()
+    let shows_group_name = group.is_some()
         && s.meta
             .get(&x.id)
             .and_then(|m| m.group_name.as_ref())
-            .is_some()
-    {
+            .is_some();
+    let label = if shows_group_name {
         s.group_label(x)
     } else {
         s.title_of(x)
     };
     let selected = s.page == Page::Session && s.selected.as_deref() == Some(x.id.as_str());
-    let renaming = s.renaming.as_ref().filter(|(rid, _)| *rid == x.id);
+    let renaming = s
+        .renaming
+        .as_ref()
+        .filter(|(rid, _, in_header)| *rid == x.id && !in_header);
     let title: El = match renaming {
-        Some((_, edit)) => rename_input(k, edit),
+        Some((_, edit, _)) => rename_input(k, edit),
         None => list_row_title(k, label),
     };
     let mut line1 = row().grow(1.0).min_w(0.0).gap(6.0).center_y();
@@ -1183,7 +1191,14 @@ fn session_row(
     k.interactive(r)
         .on_press(move |s: &mut Hooked| s.open_session(&open))
         .on_drag(move |s: &mut Hooked, d: &mut rune::Drag, _| s.drag_session(&drag, d))
-        .on_double_press(move |s: &mut Hooked| s.start_rename(&rename))
+        // A double-click renames what the row shows.
+        .on_double_press(move |s: &mut Hooked| {
+            if shows_group_name {
+                s.open_rename_group(rename.clone());
+            } else {
+                s.start_rename(&rename, false);
+            }
+        })
         .help(if archived {
             "Hover for actions · right-click for more"
         } else {
@@ -1952,7 +1967,7 @@ fn row_menu(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
                 .on_select(i(|s, id| s.open_split(id.to_string()))),
         )
         .separator()
-        .item(MenuItem::new("Rename…").on_select(i(|s, id| s.start_rename(id))))
+        .item(MenuItem::new("Rename…").on_select(i(|s, id| s.start_rename(id, false))))
         .item(
             MenuItem::new(if pinned { "Unpin" } else { "Pin to the top" })
                 .icon(&icons::PIN)
@@ -2080,8 +2095,8 @@ fn rail(s: &Hooked, k: &Kit) -> El {
     let tiles = listed.into_iter().take(30).map(|x| {
         let id = x.id.clone();
         let cur = s.selected.as_deref() == Some(x.id.as_str());
-        let abbrev: String = x
-            .display_title()
+        let title = s.title_of(x);
+        let abbrev: String = title
             .chars()
             .filter(|c| c.is_alphanumeric())
             .take(2)
@@ -2091,7 +2106,7 @@ fn rail(s: &Hooked, k: &Kit) -> El {
             col()
                 .key(format!("tile-{}", x.id))
                 .role("button")
-                .label(x.display_title())
+                .label(title.clone())
                 .w(36.0)
                 .h(36.0)
                 .center()
@@ -2103,7 +2118,7 @@ fn rail(s: &Hooked, k: &Kit) -> El {
                 } else {
                     Color::TRANSPARENT
                 })
-                .help(x.display_title())
+                .help(title)
                 .child(
                     text(abbrev)
                         .font(k.ty.text_xsmall_medium)

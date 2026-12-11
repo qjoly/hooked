@@ -49,6 +49,13 @@ describe('setSessionMeta', () => {
     expect(setSessionMeta('sess-incog', { incognito: false })['sess-incog']).toBeUndefined();
   });
 
+  it('names a session (trimmed, capped), and an empty name drops it', () => {
+    expect(setSessionMeta('sess-name', { name: '  Deploy fix  ' })['sess-name']).toEqual({ name: 'Deploy fix' });
+    expect(setSessionMeta('sess-name', { name: 'x'.repeat(200) })['sess-name'].name).toHaveLength(120);
+    expect(setSessionMeta('sess-name', { archived: true })['sess-name'].name).toHaveLength(120);
+    expect(setSessionMeta('sess-name', { name: ' ' })['sess-name']).toEqual({ archived: true });
+  });
+
   it('keeps the incognito flag alongside the other facts', () => {
     setSessionMeta('sess-incog2', { incognito: true });
     const map = setSessionMeta('sess-incog2', { archived: true });

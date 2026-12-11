@@ -4,9 +4,9 @@ import { readSessionMeta, setSessionMeta, writeSessionMeta, joinGroup, leaveGrou
   moveToFolder, attachWorktree, detachWorktree, findLinkedWorktree } from '#lib/server/core.js';
 import { fail, readJson } from '#lib/server/respond.js';
 
-// Per-session Deck metadata persisted server-side (session-meta.json): archived flag +
-// snooze deadline. GET returns { meta: { [id]: { archived?, snoozeUntil? } } }.
-// POST accepts either { id, archived?, snoozeUntil? } (merge-patch one session) or
+// Per-session Deck metadata persisted server-side (session-meta.json): archived flag,
+// snooze deadline, name. GET returns { meta: { [id]: { archived?, snoozeUntil?, name? } } }.
+// POST accepts either { id, archived?, snoozeUntil?, name? } (merge-patch one session) or
 // { replace: map } (replace the whole map — one-shot migration of historical
 // localStorage state, same scheme as /api/tags).
 // Session groups go through { op, id, … }: 'join' (+ target), 'leave', 'mother', 'rename' (+ name).

@@ -235,10 +235,12 @@ pub struct Hooked {
     pub snooze_menu: Option<String>,
     pub collapsed: HashSet<String>,
     pub pinned: Vec<String>,
-    pub names: HashMap<String, String>,
+    /// Renames from before they were kept on the server, still to be sent there.
+    pub local_names: HashMap<String, String>,
     pub sort_mode: String,
     pub row_menu: Option<(String, rune::PointerPress)>,
-    pub renaming: Option<(String, TextEdit)>,
+    /// The session being renamed, and whether its field is in the session header (else its sidebar row).
+    pub renaming: Option<(String, TextEdit, bool)>,
     pub older_open: bool,
     pub folded_groups: HashSet<String>,
     pub tag_colors: HashMap<String, usize>,
@@ -494,7 +496,7 @@ impl Hooked {
         let prefs = Prefs::open(crate::theme::PREFS_ID);
         let deck_grid = prefs.get::<String>("deckView").is_none_or(|v| v != "list");
         let pinned: Vec<String> = prefs.get("pinned").unwrap_or_default();
-        let names: HashMap<String, String> = prefs.get("names").unwrap_or_default();
+        let local_names: HashMap<String, String> = prefs.get("names").unwrap_or_default();
         let sort_mode: String = prefs
             .get("sortMode")
             .unwrap_or_else(|| "dynamic".to_string());
@@ -607,7 +609,7 @@ impl Hooked {
             snooze_menu: None,
             collapsed: HashSet::new(),
             pinned,
-            names,
+            local_names,
             sort_mode,
             row_menu: None,
             renaming: None,
@@ -2291,6 +2293,7 @@ impl Hooked {
         self.sessions = list;
         if let Some(m) = meta {
             self.meta = m;
+            self.push_local_names();
         }
         self.connected = true;
         self.tray_dirty = true;
@@ -2323,8 +2326,8 @@ impl Hooked {
             };
             // A remote session says so in its notification: the title alone could be a local one.
             let title = match &s.remote {
-                Some(r) => format!("[{}] {}", r.name, s.display_title()),
-                None => s.display_title(),
+                Some(r) => format!("[{}] {}", r.name, self.title_of(&s)),
+                None => self.title_of(&s),
             };
             crate::tray::notify(&s.id, &title, &body);
         }
@@ -3281,10 +3284,11 @@ impl Hooked {
             })
     }
 
+    /// The session list serves a rename as the title; the meta has it before the next poll.
     pub fn title_of(&self, x: &Session) -> String {
-        self.names
+        self.meta
             .get(&x.id)
-            .cloned()
+            .and_then(|m| m.name.clone())
             .unwrap_or_else(|| x.display_title())
     }
 
@@ -3303,7 +3307,7 @@ impl Hooked {
         self.save_pref("pinned", &v);
     }
 
-    pub fn start_rename(&mut self, id: &str) {
+    pub fn start_rename(&mut self, id: &str, in_header: bool) {
         let current = self
             .session(id)
             .map(|x| self.title_of(x))
@@ -3311,21 +3315,47 @@ impl Hooked {
         let mut edit = TextEdit::new(current);
         edit.focused = true;
         self.row_menu = None;
-        self.renaming = Some((id.to_string(), edit));
+        self.renaming = Some((id.to_string(), edit, in_header));
     }
 
+    /// An empty name gives the session its own title back.
     pub fn commit_rename(&mut self) {
-        let Some((id, edit)) = self.renaming.take() else {
+        let Some((id, edit, _)) = self.renaming.take() else {
             return;
         };
-        let name = edit.text.trim();
-        if name.is_empty() || self.session(&id).is_some_and(|x| x.display_title() == name) {
-            self.names.remove(&id);
-        } else {
-            self.names.insert(id, name.chars().take(120).collect());
+        let name: String = edit.text.trim().chars().take(120).collect();
+        if self.session(&id).is_some_and(|x| self.title_of(x) == name) {
+            return;
         }
-        let v = self.names.clone();
-        self.save_pref("names", &v);
+        self.set_name(id, (!name.is_empty()).then_some(name));
+    }
+
+    fn set_name(&mut self, id: String, name: Option<String>) {
+        self.meta.entry(id.clone()).or_default().name = name.clone();
+        self.spawn(
+            move || api::patch_meta(&id, serde_json::json!({ "name": name })),
+            |s, r, _| {
+                if let Err(e) = r {
+                    s.flash(format!("✗ Rename: {e}"), true);
+                }
+                s.refresh_sessions();
+            },
+        );
+    }
+
+    /// Sends the renames this client kept for itself to the server, once. A session the server
+    /// already names keeps that name: another client renamed it.
+    fn push_local_names(&mut self) {
+        if self.local_names.is_empty() {
+            return;
+        }
+        for (id, name) in std::mem::take(&mut self.local_names) {
+            let named = self.meta.get(&id).is_some_and(|m| m.name.is_some());
+            if !named && self.session(&id).is_some() {
+                self.set_name(id, Some(name));
+            }
+        }
+        let _ = self.prefs.remove("names");
     }
 
     pub fn toggle_group_fold(&mut self, id: &str) {
