@@ -1,0 +1,68 @@
+# Universal Artifacts Extension
+
+This extension enables inline preview of artifacts created through the universal artifacts system
+(https://github.com/your-org/artifacts) within hooked's conversation view.
+
+## What it does
+
+- Detects `artifacts_create` and `artifacts_update` tool calls in session transcripts
+- Extracts the artifact slug from the tool call
+- Fetches the artifact content from the local artifacts server (port 4789 by default)
+- Renders the artifact inline in the conversation:
+  - HTML: sandboxed iframe
+  - SVG/Image: `<img>` tag
+  - Markdown: rendered as HTML (simple subset using server-side rendering with stdlib only)
+
+## Requirements
+
+- The artifacts server must be running locally (`artifacts serve`)
+- The server must be accessible at `http://127.0.0.1:<port>/api/`
+- Authentication token is read from `~/.artifacts/server.json` or `$ARTIFACTS_HOME/server.json`
+
+## Settings
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `enabled` | bool | true | Enable/disable artifact preview |
+| `port` | integer | 4789 | Artifacts server port |
+| `autoPreview` | bool | true | Auto-load previews when available |
+
+## Implementation notes
+
+### Detection
+The extension scans tool calls in transcripts for names starting with `artifacts_`. It extracts:
+- `slug`: from the tool result (create/update operations return `{ slug, ... }`)
+- `type`: from the tool input (html, markdown, svg, image)
+- `name`: from the tool input
+
+### Rendering
+- **HTML**: sandboxed iframe with `sandbox="allow-scripts"`
+- **SVG/Image**: `<img src="data:...">` or `<img src="http://...">`
+- **Markdown**: simple server-side rendering using Node stdlib only (no external dependencies)
+  - Supports: headers, bold, italic, links, code blocks, lists
+  - Block-level elements rendered as proper HTML
+  - Inline elements wrapped appropriately
+
+### Error handling
+- Server not running: artifact shows as placeholder with "Artifact unavailable" message
+- Artifact deleted: shows "Artifact deleted" placeholder
+- Network error: shows error message, auto-retry on next render
+- Unsupported type: shows raw content or "Unsupported type" message
+
+## Limitations
+
+1. Only works with the universal artifacts server (not claude.ai artifacts)
+2. Markdown rendering is basic (stdlib only, no syntax highlighting)
+3. HTML artifacts are sandboxed (no external resources, limited capabilities)
+4. Artifacts must be accessible from the hooked service (local network only)
+5. Large artifacts may be truncated or slow to load
+
+## Testing
+
+The extension includes characterization tests that verify:
+- Tool call detection from transcript rows
+- Slug extraction
+- Type detection
+- Content fetching and rendering
+
+Run with: `npm test` (as part of the full hooked test suite)

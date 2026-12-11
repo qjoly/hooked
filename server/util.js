@@ -180,7 +180,7 @@ function toolShowWork(toolName, input, cwd) {
 }
 
 // The Side quests extension's suggest_session: something the session noticed off its task, offered
-// to the user as a session to start. Claude sees it as mcp__hooked__…, pi as hooked_….
+// to the user as a session to start. Claude sees it as mcp__hooked__…, pi as hooked_…. 
 const SIDE_QUEST_TOOL = /^(?:mcp__hooked__|mcp_hooked\.|hooked_)?suggest_session$/;
 function toolSideQuest(toolName, input, cwd) {
   if (!SIDE_QUEST_TOOL.test(toolName || '') || !input || typeof input !== 'object') return null;
@@ -195,4 +195,46 @@ function toolSideQuest(toolName, input, cwd) {
   };
 }
 
-export { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, chatText, toolDetail, toolResultText, toolInputText, toolDiffOps, toolSendFiles, toolShowWork, SHOW_TOOLS, showToolKind, showToolPaths, hookedToolName, toolTodos, toolSideQuest };
+// Universal artifacts tools (artifacts_create, artifacts_update from the artifacts server)
+const ARTIFACT_TOOLS = new Set(['artifacts_create', 'artifacts_update']);
+const SUPPORTED_ARTIFACT_TYPES = new Set(['html', 'markdown', 'svg', 'image']);
+
+/**
+ * Extract artifact info from artifacts_create or artifacts_update tool call/result.
+ * artifacts_create: input = { name, type, content }, result = { slug, url }
+ * artifacts_update: input = { slug, content }, result = { slug, version }
+ */
+function getArtifactInfo(toolName, input, toolUseResult) {
+  if (!ARTIFACT_TOOLS.has(toolName)) return null;
+
+  // Extract slug from result (most reliable for create) or input (for update)
+  let slug = toolUseResult?.slug ? String(toolUseResult.slug) : null;
+  if (!slug && input?.slug) {
+    slug = String(input.slug);
+  }
+  if (!slug) return null;
+
+  // Extract type and name from input
+  const type = input?.type && SUPPORTED_ARTIFACT_TYPES.has(input.type) ? input.type : null;
+  const name = input?.name ? String(input.name).slice(0, 200) : null;
+
+  return {
+    slug,
+    type: type || 'unknown',
+    name: name || slug,
+  };
+}
+
+/**
+ * For universal artifacts tools, extract inline preview data.
+ * Returns object with slug, type, name, or null.
+ */
+function toolArtifacts(toolName, input, toolUseResult, cwd) {
+  const info = getArtifactInfo(toolName, input, toolUseResult);
+  if (!info) return null;
+  return {
+    artifact: info,
+  };
+}
+
+export { readdirSafe, statSafe, textOf, cleanPrompt, truncTitle, chatText, toolDetail, toolResultText, toolInputText, toolDiffOps, toolSendFiles, toolShowWork, SHOW_TOOLS, showToolKind, showToolPaths, hookedToolName, toolTodos, toolSideQuest, toolArtifacts, ARTIFACT_TOOLS, SUPPORTED_ARTIFACT_TYPES };
