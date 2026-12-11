@@ -83,6 +83,8 @@ pub struct State {
     pub local: Vec<Release>,
     /// Whether the service can build this platform from its checkout.
     pub local_can_build: bool,
+    /// Whether the service knows `/api/client-builds` at all: an older one does not.
+    pub local_known: bool,
     /// The service's build of this platform: running, done or failed.
     pub local_job: Option<LocalJob>,
     /// When to ask how that build stands (`i64::MAX` while a question is in flight).
@@ -768,6 +770,7 @@ impl Hooked {
         self.upd.pick_error = None;
         self.upd.local.clear();
         self.upd.local_can_build = false;
+        self.upd.local_known = false;
         self.upd.local_job = None;
         self.upd.local_poll_at = 0;
         self.upd.due_at = 0;
@@ -811,6 +814,7 @@ impl Hooked {
         let (local, can_build, job) = parse_local(v, platform);
         self.upd.local = local;
         self.upd.local_can_build = can_build;
+        self.upd.local_known = true;
         self.upd.local_job = job;
         if was_building && let Some(j) = &self.upd.local_job && !j.building {
             match &j.error {

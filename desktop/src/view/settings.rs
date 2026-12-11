@@ -787,7 +787,11 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
             );
         } else {
             actions = actions.child(
-                text(format!("The service cannot build {platform} from its checkout."))
+                text(if u.local_known {
+                    format!("The service cannot build {platform} from its checkout.")
+                } else {
+                    "This service is too old to build apps: update it first.".to_string()
+                })
                     .font(k.ty.text_xsmall)
                     .color(k.c.text_muted)
                     .wrap(),
