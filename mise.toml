@@ -504,18 +504,23 @@ mv "$OUT/manifest.json.new" "$OUT/manifest.json"
 echo "published $(git rev-parse --short=7 HEAD) ($SUM) to $OUT"
 '''
 
-# The Android SDK comes from Android Studio or the command-line tools, not from mise.
+# mise brings the SDK's command-line tools; Gradle downloads the platform and build tools the app
+# names. It only does so once the SDK license is accepted, and since cmdline-tools 24
+# `sdkmanager --licenses` is a no-op: installing a package is what accepts it. platform-tools
+# (adb) is that package.
+[tasks.android-sdk]
+description = "Install the Android SDK (mise) and accept its license"
+hide = true
+tools = { java = "temurin-27", android-sdk = "24.0" }
+run = "[ -d \"$ANDROID_HOME/platform-tools\" ] || yes | sdkmanager --install platform-tools > /dev/null"
+
 [tasks.android]
 description = "Build the Android tablet app and install it on the device adb sees"
 dir = "android"
-tools = { java = "temurin-27" }
+depends = ["android-sdk"]
+tools = { java = "temurin-27", android-sdk = "24.0" }
 run = """
 set -e
-if [ -z "$ANDROID_HOME" ]; then
-  for d in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do
-    [ -d "$d" ] && export ANDROID_HOME="$d" && break
-  done
-fi
 ./gradlew --quiet assembleRelease
 APK="$PWD/app/build/outputs/apk/release/app-release.apk"
 if adb get-state >/dev/null 2>&1; then
@@ -525,3 +530,10 @@ else
   echo "No device on adb (USB, or adb connect <ip>:<port>). APK: $APK"
 fi
 """
+
+[tasks.android-test]
+description = "Run the Android app's unit tests"
+dir = "android"
+depends = ["android-sdk"]
+tools = { java = "temurin-27", android-sdk = "24.0" }
+run = "./gradlew --quiet testDebugUnitTest"
