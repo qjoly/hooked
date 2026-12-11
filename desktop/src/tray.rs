@@ -140,85 +140,16 @@ pub mod native {
         }
     }
 
-    /// Distance from `p` to the segment `a`-`b`.
+    /// The macOS menu bar glyph: `icons/tray.png`, the app icon in one colour that `scripts/icons`
+    /// derives from `icon.svg`. macOS tints it as a template (the menu bar's visual norm), so only
+    /// its alpha counts. The state is not in the icon there: the title carries it.
     #[cfg(not(windows))]
-    fn seg(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-        ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
-    }
-
-    /// Whether the point (in the icon's 64-unit grid) is inside the monochrome app icon: the cream
-    /// disc with the hook cut out of it, ringed by the six state arcs (`icons/icon.svg` and
-    /// `ui/src/logo.rs`, with the colours dropped).
-    #[cfg(not(windows))]
-    fn inside(p: (f32, f32)) -> bool {
-        use std::f32::consts::{FRAC_PI_2, PI, TAU};
-        let d = ((p.0 - 32.0).powi(2) + (p.1 - 32.0).powi(2)).sqrt();
-        if d <= 22.0 {
-            // The hook: a stem, a bar on top, and a 270° bowl (from its top round to its left).
-            let r = 2.55;
-            let stem = seg(p, (32.0, 15.0), (32.0, 33.0)) <= r;
-            let bar = seg(p, (26.5, 15.0), (37.5, 15.0)) <= r;
-            let (cx, cy) = (32.0, 41.5);
-            let ang = (p.1 - cy).atan2(p.0 - cx);
-            // Screen angles grow clockwise: the bowl runs from -90° (top) to 180° (left); the
-            // missing quarter is the top left one, between -180° and -90°.
-            let in_gap = ang < -FRAC_PI_2 && ang > -PI;
-            let rr = ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt();
-            let bowl = if in_gap {
-                seg(p, (32.0, 33.0), (32.0, 33.0)) <= r || seg(p, (23.5, 41.5), (23.5, 41.5)) <= r
-            } else {
-                (rr - 8.5).abs() <= r
-            };
-            return !(stem || bar || bowl);
-        }
-        if (d - 26.94).abs() <= 2.75 {
-            let ang = (p.1 - 32.0).atan2(p.0 - 32.0) + FRAC_PI_2;
-            let period = TAU / 6.0;
-            let t = (ang - 2.05 / 26.94).rem_euclid(period);
-            return t <= 24.11 / 26.94;
-        }
-        false
-    }
-
-    /// The macOS menu bar glyph: the app icon in one colour, which macOS tints as a template (the
-    /// menu bar's visual norm). The state is not in the icon there: the title carries it.
-    #[cfg(not(windows))]
-    fn glyph(badge: Badge) -> Icon {
-        const N: u32 = 44;
-        let rgb = [255u8; 3];
-        const SS: u32 = 4;
-        let fade = if badge == Badge::Offline { 0.4 } else { 1.0 };
-        let mut rgba = vec![0u8; (N * N * 4) as usize];
-        for y in 0..N {
-            for x in 0..N {
-                let (mut glyph, mut gap, mut dot) = (0u32, 0u32, 0u32);
-                for sy in 0..SS {
-                    for sx in 0..SS {
-                        let p = (
-                            (x * SS + sx) as f32 / (N * SS) as f32 * 64.0 + 0.5 * 64.0 / (N * SS) as f32,
-                            (y * SS + sy) as f32 / (N * SS) as f32 * 64.0 + 0.5 * 64.0 / (N * SS) as f32,
-                        );
-                        glyph += inside(p) as u32;
-                        if badge == Badge::Waiting {
-                            let b = ((p.0 - 49.0).powi(2) + (p.1 - 14.0).powi(2)).sqrt();
-                            gap += (b <= 14.0) as u32;
-                            dot += (b <= 10.4) as u32;
-                        }
-                    }
-                }
-                let n = (SS * SS) as f32;
-                let i = ((y * N + x) * 4) as usize;
-                let a = glyph as f32 / n * (1.0 - gap as f32 / n) * fade;
-                rgba[i..i + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], (a * 255.0) as u8]);
-                if dot > 0 {
-                    let f = dot as f32 / n;
-                    rgba[i..i + 4].copy_from_slice(&[230, 57, 70, (f * 255.0) as u8]);
-                }
-            }
-        }
-        Icon::from_rgba(rgba, N, N).expect("tray glyph")
+    fn glyph(_badge: Badge) -> Icon {
+        let img = image::load_from_memory(include_bytes!("../icons/tray.png"))
+            .expect("tray glyph")
+            .to_rgba8();
+        let (w, h) = img.dimensions();
+        Icon::from_rgba(img.into_raw(), w, h).expect("tray glyph")
     }
 
     /// The Windows tray icon is the app's own (coloured) icon, scaled to the tray size. Its state is
