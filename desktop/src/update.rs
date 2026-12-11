@@ -840,7 +840,7 @@ impl Hooked {
         });
         self.upd.local_poll_at = i64::MAX;
         self.spawn(
-            move || api::post_any("/api/client-builds/build", json!({ "platform": platform })),
+            move || api::post_any("/api/client-builds/start", json!({ "platform": platform })),
             move |s, r, _| {
                 s.upd.local_poll_at = 0;
                 match r {
