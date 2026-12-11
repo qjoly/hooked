@@ -140,56 +140,115 @@ pub mod native {
         }
     }
 
-    fn glyph(badge: Badge) -> Icon {
-        const N: u32 = 36;
-        let mut rgba = vec![0u8; (N * N * 4) as usize];
-        let c = (N as f32 - 1.0) / 2.0;
+    /// Distance from `p` to the segment `a`-`b`.
+    fn seg(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
+    }
+
+    /// Whether the point (in the icon's 64-unit grid) is inside the monochrome app icon: the cream
+    /// disc with the hook cut out of it, ringed by the six state arcs (`icons/icon.svg` and
+    /// `ui/src/logo.rs`, with the colours dropped).
+    fn inside(p: (f32, f32)) -> bool {
+        use std::f32::consts::{FRAC_PI_2, PI, TAU};
+        let d = ((p.0 - 32.0).powi(2) + (p.1 - 32.0).powi(2)).sqrt();
+        if d <= 22.0 {
+            // The hook: a stem, a bar on top, and a 270° bowl (from its top round to its left).
+            let r = 2.55;
+            let stem = seg(p, (32.0, 15.0), (32.0, 33.0)) <= r;
+            let bar = seg(p, (26.5, 15.0), (37.5, 15.0)) <= r;
+            let (cx, cy) = (32.0, 41.5);
+            let ang = (p.1 - cy).atan2(p.0 - cx);
+            // Screen angles grow clockwise: the bowl runs from -90° (top) to 180° (left); the
+            // missing quarter is the top left one, between -180° and -90°.
+            let in_gap = ang < -FRAC_PI_2 && ang > -PI;
+            let rr = ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt();
+            let bowl = if in_gap {
+                seg(p, (32.0, 33.0), (32.0, 33.0)) <= r || seg(p, (23.5, 41.5), (23.5, 41.5)) <= r
+            } else {
+                (rr - 8.5).abs() <= r
+            };
+            return !(stem || bar || bowl);
+        }
+        if (d - 26.94).abs() <= 2.75 {
+            let ang = (p.1 - 32.0).atan2(p.0 - 32.0) + FRAC_PI_2;
+            let period = TAU / 6.0;
+            let t = (ang - 2.05 / 26.94).rem_euclid(period);
+            return t <= 24.11 / 26.94;
+        }
+        false
+    }
+
+    /// The tray glyph: the app icon in one colour (`rgb`), which macOS then tints as a template and
+    /// Windows shows as is, black or white to follow the taskbar. Windows also gets its state in the
+    /// icon: a red dot when sessions wait, a faded glyph when the service is out of reach.
+    fn glyph(badge: Badge, rgb: [u8; 3]) -> Icon {
+        const N: u32 = if cfg!(windows) { 32 } else { 44 };
+        const SS: u32 = 4;
         let fade = if badge == Badge::Offline { 0.4 } else { 1.0 };
+        let mut rgba = vec![0u8; (N * N * 4) as usize];
         for y in 0..N {
             for x in 0..N {
-                let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
-                let ring = 1.0 - ((d - 13.0).abs() - 2.2).clamp(0.0, 1.0);
-                let dot = 1.0 - (d - 5.0).clamp(0.0, 1.0);
-                let a = ring.max(dot) * fade;
-                let i = ((y * N + x) * 4) as usize;
-                if cfg!(windows) {
-                    // White on a dark taskbar, but the taskbar can be light: a thin dark edge around
-                    // the glyph keeps it readable on both.
-                    let halo_ring = 1.0 - ((d - 13.0).abs() - 3.8).clamp(0.0, 1.0);
-                    let halo_dot = 1.0 - (d - 6.6).clamp(0.0, 1.0);
-                    let h = halo_ring.max(halo_dot) * fade * 0.7;
-                    let out = a + h * (1.0 - a);
-                    let mix = |white: f32, dark: f32| {
-                        if out <= 0.0 {
-                            0.0
-                        } else {
-                            (white * a + dark * h * (1.0 - a)) / out
+                let (mut glyph, mut gap, mut dot) = (0u32, 0u32, 0u32);
+                for sy in 0..SS {
+                    for sx in 0..SS {
+                        let p = (
+                            (x * SS + sx) as f32 / (N * SS) as f32 * 64.0 + 0.5 * 64.0 / (N * SS) as f32,
+                            (y * SS + sy) as f32 / (N * SS) as f32 * 64.0 + 0.5 * 64.0 / (N * SS) as f32,
+                        );
+                        glyph += inside(p) as u32;
+                        if badge == Badge::Waiting {
+                            let b = ((p.0 - 49.0).powi(2) + (p.1 - 14.0).powi(2)).sqrt();
+                            gap += (b <= 14.0) as u32;
+                            dot += (b <= 10.4) as u32;
                         }
-                    };
-                    rgba[i..i + 4].copy_from_slice(&[
-                        mix(255.0, 30.0) as u8,
-                        mix(255.0, 30.0) as u8,
-                        mix(255.0, 30.0) as u8,
-                        (out * 255.0) as u8,
-                    ]);
-                } else {
-                    // A template icon (macOS) keeps only its alpha, so the colour costs nothing.
-                    rgba[i..i + 4].copy_from_slice(&[255, 255, 255, (a * 255.0) as u8]);
-                }
-                if badge == Badge::Waiting {
-                    // A red dot in the top right corner, over a transparent gap that cuts it out.
-                    let b = ((x as f32 - 27.0).powi(2) + (y as f32 - 8.0).powi(2)).sqrt();
-                    let gap = 1.0 - (b - 8.0).clamp(0.0, 1.0);
-                    let fill = 1.0 - (b - 6.0).clamp(0.0, 1.0);
-                    let keep = 1.0 - gap;
-                    rgba[i + 3] = (rgba[i + 3] as f32 * keep) as u8;
-                    if fill > 0.0 {
-                        rgba[i..i + 4].copy_from_slice(&[230, 57, 70, (fill * 255.0) as u8]);
                     }
+                }
+                let n = (SS * SS) as f32;
+                let i = ((y * N + x) * 4) as usize;
+                let a = glyph as f32 / n * (1.0 - gap as f32 / n) * fade;
+                rgba[i..i + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], (a * 255.0) as u8]);
+                if dot > 0 {
+                    let f = dot as f32 / n;
+                    rgba[i..i + 4].copy_from_slice(&[230, 57, 70, (f * 255.0) as u8]);
                 }
             }
         }
         Icon::from_rgba(rgba, N, N).expect("tray glyph")
+    }
+
+    /// Whether the Windows taskbar is light (`SystemUsesLightTheme`), which decides the glyph's
+    /// colour. Read at every sync: it is one registry value.
+    #[cfg(windows)]
+    fn light_taskbar() -> bool {
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+        let key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0".encode_utf16().collect();
+        let name: Vec<u16> = "SystemUsesLightTheme\0".encode_utf16().collect();
+        let (mut v, mut n) = (0u32, 4u32);
+        let rc = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                &mut v as *mut u32 as *mut _,
+                &mut n,
+            )
+        };
+        rc == 0 && v != 0
+    }
+
+    /// The glyph's colour and the key that says when it must be redrawn: macOS tints a template
+    /// itself (white is just its alpha); Windows picks black or white for the taskbar.
+    fn tint() -> ([u8; 3], &'static str) {
+        #[cfg(windows)]
+        {
+            return if light_taskbar() { ([0; 3], "light") } else { ([255; 3], "dark") };
+        }
+        #[cfg(not(windows))]
+        ([255; 3], "")
     }
 
     /// Where Windows put the icon, or nothing when it did not (`Shell_NotifyIconGetRect`).
@@ -287,6 +346,9 @@ pub mod native {
         {
             let (t, tip) = title(s);
             let (m, sig) = menu(s);
+            let (rgb, theme) = tint();
+            // The theme is part of what the icon is drawn from, so a switch repaints it.
+            let sig = format!("{sig}|{theme}");
             match &mut slot {
                 Some((tray, last)) => {
                     // Not supported on Windows, where the badge is in the icon.
@@ -295,7 +357,7 @@ pub mod native {
                     if *last != sig {
                         // `sig` holds the connection and the waiting sessions: the badge moves with it.
                         if cfg!(windows) {
-                            let _ = tray.set_icon(Some(glyph(badge(s))));
+                            let _ = tray.set_icon(Some(glyph(badge(s), rgb)));
                         }
                         tray.set_menu(Some(Box::new(m)));
                         *last = sig;
@@ -305,9 +367,9 @@ pub mod native {
                     let builder = TrayIconBuilder::new().with_id("hooked");
                     // Only macOS has template icons, which it tints for the menu bar.
                     #[cfg(target_os = "macos")]
-                    let builder = builder.with_icon_templated(glyph(badge(s)));
+                    let builder = builder.with_icon_templated(glyph(badge(s), rgb));
                     #[cfg(not(target_os = "macos"))]
-                    let builder = builder.with_icon(glyph(badge(s)));
+                    let builder = builder.with_icon(glyph(badge(s), rgb));
                     let built = builder
                         // On Windows a left click opens the app and only the right click the menu;
                         // on macOS the menu bar item is its menu.
