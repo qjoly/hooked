@@ -2,8 +2,8 @@
  * Per-session Deck metadata persisted server-side (session-meta.json in HOOKED_DIR), shared
  * across browsers — the data model behind the redesign's decision queue (PR #74). Previously
  * this state lived per-browser in localStorage ('hooked.ui'.archived + 'hooked.snooze').
- * Shape: { [sessionId]: { archived?: true, snoozeUntil?: epochMs, groupOf?: id, groupParent?: id,
- * groupAt?: epochMs, groupName?: string, folder?: id, incognito?: true, sideQuests?: { [toolUseId]: state },
+ * Shape: { [sessionId]: { archived?: true, snoozeUntil?: epochMs, name?: string, groupOf?: id,
+ * groupParent?: id, groupAt?: epochMs, groupName?: string, folder?: id, incognito?: true, sideQuests?: { [toolUseId]: state },
  * worktrees?: [absolute path] } }. The server always re-normalizes:
  * expired snoozes are pruned, empty entries dropped — the file only keeps meaningful facts, and
  * this layer is the source of truth.
@@ -28,7 +28,7 @@ import { HOOKED_DIR } from './config.js';
 const SESSION_META_FILE = path.join(HOOKED_DIR, 'session-meta.json');
 // A snooze can't be pushed further than this (anti-abuse bound on client payloads).
 const MAX_SNOOZE_MS = 30 * 24 * 3600_000; // 30 days
-const MAX_GROUP_NAME = 120;
+const MAX_NAME = 120;
 const MAX_SIDE_QUESTS = 100;
 const SIDE_QUEST_STATE = /^(dismissed|started(:[\w-]{1,100})?)$/;
 const MAX_WORKTREES = 20;
@@ -68,7 +68,9 @@ function cleanEntry(raw, now) {
     out.groupAt = Number.isFinite(at) ? at : 0;
     if (typeof o.groupParent === 'string' && o.groupParent) out.groupParent = o.groupParent;
   }
-  if (typeof o.groupName === 'string' && o.groupName.trim()) out.groupName = o.groupName.trim().slice(0, MAX_GROUP_NAME);
+  // The name the user gave the session: the session list serves it as its title.
+  if (typeof o.name === 'string' && o.name.trim()) out.name = o.name.trim().slice(0, MAX_NAME);
+  if (typeof o.groupName === 'string' && o.groupName.trim()) out.groupName = o.groupName.trim().slice(0, MAX_NAME);
   if (typeof o.folder === 'string' && o.folder) out.folder = o.folder;
   const quests = cleanSideQuests(o.sideQuests);
   if (quests) out.sideQuests = quests;
@@ -191,6 +193,10 @@ function setSessionMeta(id, patch) {
   if ('incognito' in p) {
     if (p.incognito === true) merged.incognito = true;
     else delete merged.incognito;
+  }
+  if ('name' in p) {
+    if (typeof p.name === 'string' && p.name.trim()) merged.name = p.name;
+    else delete merged.name;
   }
   if ('snoozeUntil' in p) {
     if (p.snoozeUntil == null) delete merged.snoozeUntil;

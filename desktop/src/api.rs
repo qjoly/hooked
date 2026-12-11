@@ -888,6 +888,7 @@ pub struct Meta {
     pub group_parent: Option<String>,
     pub group_at: Option<Value>,
     pub group_name: Option<String>,
+    pub name: Option<String>,
     pub snooze_until: Option<f64>,
     pub folder: Option<String>,
     /// Worktrees attached to the session, reviewed in its Review lens's Worktree scope.

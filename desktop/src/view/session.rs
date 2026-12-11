@@ -123,6 +123,10 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(glyph(&icons::GIT_BRANCH, 12.0, k.c.icon_faint))
             .child(text(b.clone()).font(k.ty.ui).color(k.c.text_muted));
     }
+    let renaming = s
+        .renaming
+        .as_ref()
+        .filter(|(rid, _, in_header)| *rid == x.id && *in_header);
     let left = row()
         .key("head-left")
         .grow(1.0)
@@ -138,8 +142,8 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                 .build(k)
                 .key("pane-back"),
         )
-        .child(match s.renaming.as_ref().filter(|(rid, _)| *rid == x.id) {
-            Some((_, edit)) => super::rename_input(k, edit),
+        .child(match renaming {
+            Some((_, edit, _)) => super::rename_input(k, edit),
             None => {
                 let rename = x.id.clone();
                 k.interactive(
@@ -153,7 +157,7 @@ fn head(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                         .cursor(Cursor::Text),
                 )
                 .help("Rename this session")
-                .on_press(move |s: &mut Hooked| s.start_rename(&rename))
+                .on_press(move |s: &mut Hooked| s.start_rename(&rename, true))
             }
         })
         .children(

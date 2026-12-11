@@ -285,6 +285,7 @@ data class Meta(
     val groupOf: String? = null,
     val groupAt: Long? = null,
     val groupName: String? = null,
+    val name: String? = null,
     val snoozeUntil: Long? = null,
 ) {
     companion object {
@@ -294,6 +295,7 @@ data class Meta(
             groupOf = j["groupOf"].text,
             groupAt = j["groupAt"].millis,
             groupName = j["groupName"].str,
+            name = j["name"].str,
             snoozeUntil = j["snoozeUntil"].dbl?.toLong(),
         )
     }

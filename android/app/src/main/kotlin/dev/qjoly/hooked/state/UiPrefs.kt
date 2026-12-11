@@ -68,10 +68,11 @@ class UiPrefs(ctx: Context) {
         sp.edit { putString("foldedGroups", JsonArray(foldedGroups.map(::JsonPrimitive)).toString()) }
     }
 
-    /** An empty name, or one equal to the server title, clears the local rename. */
-    fun rename(id: String, name: String?) {
-        names = if (name.isNullOrBlank()) names - id else names + (id to name.take(120))
-        sp.edit { putString("names", JsonObject(names.mapValues { JsonPrimitive(it.value) }).toString()) }
+    /** Renames from before they were kept on the server: [AppModel] sends them there once. */
+    fun clearNames() {
+        if (names.isEmpty()) return
+        names = emptyMap()
+        sp.edit { remove("names") }
     }
 
     fun tagColor(tag: String, index: Int?) {

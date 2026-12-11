@@ -65,7 +65,6 @@ import dev.qjoly.hooked.state.sectionOf
 import dev.qjoly.hooked.state.snoozePresets
 import dev.qjoly.hooked.state.sortSessions
 import dev.qjoly.hooked.state.span
-import dev.qjoly.hooked.state.titleOf
 import dev.qjoly.hooked.state.units
 import dev.qjoly.hooked.state.wakeLabel
 import dev.qjoly.hooked.ui.kit.Dot
@@ -127,9 +126,9 @@ private class Lists(private val app: AppModel) {
     val archivedCount = vis.count { isArchived(it, meta, now) }
     val live = sortSessions(
         filtered(vis.filter { !isArchived(it, meta, now) && (!app.prefs.hideOld || recentEnough(it, now, selected)) }),
-        app.prefs.sortMode, app.prefs.pinned, app.prefs.names,
+        app.prefs.sortMode, app.prefs.pinned, meta,
     )
-    val gone = sortSessions(filtered(vis.filter { isArchived(it, meta, now) }), app.prefs.sortMode, app.prefs.pinned, app.prefs.names)
+    val gone = sortSessions(filtered(vis.filter { isArchived(it, meta, now) }), app.prefs.sortMode, app.prefs.pinned, meta)
     val liveUnits = units(live, meta)
     val bySection: Map<Section, List<GroupUnit>> = liveUnits.groupBy { sectionOf(it, meta, now) }.mapValues { (sec, list) ->
         if (sec == Section.SNOOZED) list.sortedBy { u -> u.all.minOf { meta.of(it.id).snoozeUntil ?: Long.MAX_VALUE } } else list
@@ -438,11 +437,11 @@ private fun SessionRow(app: AppModel, lists: Lists, s: Session, depth: Int, grou
                             val focus = remember { FocusRequester() }
                             var had by remember { mutableStateOf(false) }
                             LaunchedEffect(Unit) { focus.requestFocus() }
-                            // Leaving the field cancels, as Escape does in rune.
+                            // Leaving the field keeps the name, as in rune.
                             KTextInput(r, { renaming = it }, "Name", Modifier.weight(1f).focusRequester(focus).onFocusChanged {
-                                if (it.isFocused) had = true else if (had) renaming = null
+                                if (it.isFocused) had = true else if (had) { app.rename(s.id, r); renaming = null }
                             }, onSubmit = {
-                                app.prefs.rename(s.id, r.trim().takeIf { it.isNotEmpty() && it != titleOf(s, emptyMap()) })
+                                app.rename(s.id, r)
                                 renaming = null
                             })
                         } else {
