@@ -141,6 +141,7 @@ pub mod native {
     }
 
     /// Distance from `p` to the segment `a`-`b`.
+    #[cfg(not(windows))]
     fn seg(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
@@ -150,6 +151,7 @@ pub mod native {
     /// Whether the point (in the icon's 64-unit grid) is inside the monochrome app icon: the cream
     /// disc with the hook cut out of it, ringed by the six state arcs (`icons/icon.svg` and
     /// `ui/src/logo.rs`, with the colours dropped).
+    #[cfg(not(windows))]
     fn inside(p: (f32, f32)) -> bool {
         use std::f32::consts::{FRAC_PI_2, PI, TAU};
         let d = ((p.0 - 32.0).powi(2) + (p.1 - 32.0).powi(2)).sqrt();
@@ -180,11 +182,12 @@ pub mod native {
         false
     }
 
-    /// The tray glyph: the app icon in one colour (`rgb`), which macOS then tints as a template and
-    /// Windows shows as is, black or white to follow the taskbar. Windows also gets its state in the
-    /// icon: a red dot when sessions wait, a faded glyph when the service is out of reach.
-    fn glyph(badge: Badge, rgb: [u8; 3]) -> Icon {
-        const N: u32 = if cfg!(windows) { 32 } else { 44 };
+    /// The macOS menu bar glyph: the app icon in one colour, which macOS tints as a template (the
+    /// menu bar's visual norm). The state is not in the icon there: the title carries it.
+    #[cfg(not(windows))]
+    fn glyph(badge: Badge) -> Icon {
+        const N: u32 = 44;
+        let rgb = [255u8; 3];
         const SS: u32 = 4;
         let fade = if badge == Badge::Offline { 0.4 } else { 1.0 };
         let mut rgba = vec![0u8; (N * N * 4) as usize];
@@ -218,37 +221,35 @@ pub mod native {
         Icon::from_rgba(rgba, N, N).expect("tray glyph")
     }
 
-    /// Whether the Windows taskbar is light (`SystemUsesLightTheme`), which decides the glyph's
-    /// colour. Read at every sync: it is one registry value.
+    /// The Windows tray icon is the app's own (coloured) icon, scaled to the tray size. Its state is
+    /// in the icon, since Windows has no title next to it: a red dot when sessions wait, a faded
+    /// icon when the service is out of reach.
     #[cfg(windows)]
-    fn light_taskbar() -> bool {
-        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-        let key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0".encode_utf16().collect();
-        let name: Vec<u16> = "SystemUsesLightTheme\0".encode_utf16().collect();
-        let (mut v, mut n) = (0u32, 4u32);
-        let rc = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                name.as_ptr(),
-                RRF_RT_REG_DWORD,
-                std::ptr::null_mut(),
-                &mut v as *mut u32 as *mut _,
-                &mut n,
-            )
-        };
-        rc == 0 && v != 0
-    }
-
-    /// The glyph's colour and the key that says when it must be redrawn: macOS tints a template
-    /// itself (white is just its alpha); Windows picks black or white for the taskbar.
-    fn tint() -> ([u8; 3], &'static str) {
-        #[cfg(windows)]
-        {
-            return if light_taskbar() { ([0; 3], "light") } else { ([255; 3], "dark") };
+    fn glyph(badge: Badge) -> Icon {
+        const N: u32 = 32;
+        let mut rgba = image::load_from_memory(include_bytes!("../icons/icon-512.png"))
+            .expect("app icon")
+            .resize_exact(N, N, image::imageops::FilterType::Lanczos3)
+            .to_rgba8()
+            .into_raw();
+        let fade = if badge == Badge::Offline { 0.4 } else { 1.0 };
+        for y in 0..N {
+            for x in 0..N {
+                let i = ((y * N + x) * 4) as usize;
+                rgba[i + 3] = (rgba[i + 3] as f32 * fade) as u8;
+                if badge == Badge::Waiting {
+                    // A red dot in the top right corner, over a transparent gap that cuts it out.
+                    let b = ((x as f32 - 24.0).powi(2) + (y as f32 - 7.0).powi(2)).sqrt();
+                    let gap = 1.0 - (b - 7.0).clamp(0.0, 1.0);
+                    let fill = 1.0 - (b - 5.2).clamp(0.0, 1.0);
+                    rgba[i + 3] = (rgba[i + 3] as f32 * (1.0 - gap)) as u8;
+                    if fill > 0.0 {
+                        rgba[i..i + 4].copy_from_slice(&[230, 57, 70, (fill * 255.0) as u8]);
+                    }
+                }
+            }
         }
-        #[cfg(not(windows))]
-        ([255; 3], "")
+        Icon::from_rgba(rgba, N, N).expect("tray glyph")
     }
 
     /// Where Windows put the icon, or nothing when it did not (`Shell_NotifyIconGetRect`).
@@ -346,9 +347,6 @@ pub mod native {
         {
             let (t, tip) = title(s);
             let (m, sig) = menu(s);
-            let (rgb, theme) = tint();
-            // The theme is part of what the icon is drawn from, so a switch repaints it.
-            let sig = format!("{sig}|{theme}");
             match &mut slot {
                 Some((tray, last)) => {
                     // Not supported on Windows, where the badge is in the icon.
@@ -357,7 +355,7 @@ pub mod native {
                     if *last != sig {
                         // `sig` holds the connection and the waiting sessions: the badge moves with it.
                         if cfg!(windows) {
-                            let _ = tray.set_icon(Some(glyph(badge(s), rgb)));
+                            let _ = tray.set_icon(Some(glyph(badge(s))));
                         }
                         tray.set_menu(Some(Box::new(m)));
                         *last = sig;
@@ -367,9 +365,9 @@ pub mod native {
                     let builder = TrayIconBuilder::new().with_id("hooked");
                     // Only macOS has template icons, which it tints for the menu bar.
                     #[cfg(target_os = "macos")]
-                    let builder = builder.with_icon_templated(glyph(badge(s), rgb));
+                    let builder = builder.with_icon_templated(glyph(badge(s)));
                     #[cfg(not(target_os = "macos"))]
-                    let builder = builder.with_icon(glyph(badge(s), rgb));
+                    let builder = builder.with_icon(glyph(badge(s)));
                     let built = builder
                         // On Windows a left click opens the app and only the right click the menu;
                         // on macOS the menu bar item is its menu.
