@@ -1,0 +1,15 @@
+{
+  "id": "universal-artifacts",
+  "label": "Universal Artifacts",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Inline preview of universal artifacts (from the artifacts server) created by sessions through artifacts_create and artifacts_update tool calls.",
+  "icon": "image",
+  "default": false,
+  "contributes": {
+    "settingsSection": {
+      "title": "Universal Artifacts",
+      "order": 85
+    }
+  }
+}

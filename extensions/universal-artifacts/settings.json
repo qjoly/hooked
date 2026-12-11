@@ -1,0 +1,24 @@
+{
+  "universalArtifacts": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "bool",
+        "default": true,
+        "label": "Enable Universal Artifacts preview"
+      },
+      "port": {
+        "type": "integer",
+        "min": 1,
+        "max": 65535,
+        "default": 4789,
+        "label": "Artifacts server port"
+      },
+      "autoPreview": {
+        "type": "bool",
+        "default": true,
+        "label": "Auto-load artifact previews when available"
+      }
+    }
+  }
+}
