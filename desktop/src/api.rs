@@ -898,13 +898,32 @@ pub struct Meta {
 pub struct Folder {
     pub id: String,
     pub name: String,
+    /// The project a session launched from the folder's « + » starts in.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub defaults: FolderDefaults,
+}
+
+/// The other New session picks a session started from the folder opens with; `None` keeps the
+/// usual one.
+/// `profile` is `"default"` for the main account, as in a launch.
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq)]
+#[serde(default)]
+pub struct FolderDefaults {
+    pub worktree: Option<bool>,
+    pub provider: Option<String>,
+    pub profile: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<String>,
 }
 
 pub fn folders() -> Result<Vec<Folder>, String> {
     decode(get("/api/folders")?.get("folders").cloned().unwrap_or(json!([])))
 }
 
-/// `create`, `rename` or `delete`; answers the folders left.
+/// `create`, `rename`, `defaults` or `delete`; answers the folders left.
 pub fn folder_op(body: Value) -> Result<Vec<Folder>, String> {
     decode(post("/api/folders", body)?["folders"].clone())
 }

@@ -238,6 +238,8 @@ pub struct Hooked {
     pub names: HashMap<String, String>,
     pub sort_mode: String,
     pub row_menu: Option<(String, rune::PointerPress)>,
+    /// The right-click menu of a sidebar folder: its id and the click.
+    pub folder_menu: Option<(String, rune::PointerPress)>,
     pub renaming: Option<(String, TextEdit)>,
     pub older_open: bool,
     pub folded_groups: HashSet<String>,
@@ -610,6 +612,7 @@ impl Hooked {
             names,
             sort_mode,
             row_menu: None,
+            folder_menu: None,
             renaming: None,
             older_open: false,
             folded_groups,
@@ -1945,12 +1948,6 @@ impl Hooked {
         self.popup = None;
         // An account added or signed in elsewhere shows up in the picker.
         self.refresh_profiles();
-        let profile = self.new_profile_now();
-        self.ensure_profile_models(profile.as_deref());
-        self.fill_server_model();
-        if self.new_fallback() {
-            self.new_model = Some("opus".into());
-        }
         let fallback = self
             .setting("quickLaunchProject")
             .as_str()
@@ -1961,6 +1958,14 @@ impl Hooked {
             .or_else(|| self.detail.as_ref().and_then(|d| d.session.project.clone()))
         {
             self.new_project = TextEdit::new(p);
+        }
+        // The account follows the project (Settings `dirProfiles`) until picked on this screen.
+        self.new_profile = None;
+        let profile = self.new_profile_now();
+        self.ensure_profile_models(profile.as_deref());
+        self.fill_server_model();
+        if self.new_fallback() {
+            self.new_model = Some("opus".into());
         }
         self.new_custom = false;
         self.new_search = TextEdit::new("");
