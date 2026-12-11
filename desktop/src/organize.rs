@@ -210,6 +210,62 @@ impl Hooked {
         self.folder_op(body, session);
     }
 
+    /// New session, in the folder, with its defaults picked. Each one is skipped when what it names
+    /// is gone (a provider turned off, a profile removed).
+    pub fn go_new_in_folder(&mut self, id: String) {
+        let Some(f) = self.folders.iter().find(|f| f.id == id).cloned() else {
+            return;
+        };
+        self.go_new(f.cwd);
+        let d = f.defaults;
+        self.new_folder = Some(id);
+        if let Some(p) = d
+            .provider
+            .filter(|p| self.providers.enabled_ids().contains(p))
+        {
+            self.ensure_opts(&p);
+            self.new_provider = p;
+        }
+        match d.profile.as_deref() {
+            Some("default") => self.pick_new_profile(None),
+            Some(p) if self.profile(p).is_some() => self.pick_new_profile(Some(p.to_string())),
+            _ => {}
+        }
+        if d.model.is_some() {
+            self.new_model = d.model;
+        }
+        if d.effort.is_some() {
+            self.new_effort = d.effort;
+        }
+        if let Some(m) = d.mode {
+            self.new_mode = m;
+        }
+        if let Some(w) = d.worktree {
+            self.new_worktree = w;
+        }
+    }
+
+    /// The New session picks in force become the defaults of the folder it launches in.
+    pub fn save_folder_defaults(&mut self) {
+        let Some(id) = self.new_folder.clone() else {
+            return;
+        };
+        let claude = self.providers.info(&self.new_provider).is_claude();
+        let project = self.new_project.text.trim().to_string();
+        let defaults = api::FolderDefaults {
+            worktree: Some(self.new_worktree),
+            provider: Some(self.new_provider.clone()),
+            profile: claude.then(|| self.new_profile_now().unwrap_or_else(|| "default".into())),
+            model: self.new_model.clone(),
+            effort: self.new_effort.clone(),
+            mode: Some(self.new_mode.clone()),
+        };
+        let mut defaults = json!(defaults);
+        defaults["project"] = json!(project);
+        self.folder_op(json!({ "op": "defaults", "id": id, "defaults": defaults }), None);
+        self.flash("✓ Folder defaults saved", false);
+    }
+
     /// `session` goes into the folder just created.
     pub fn folder_op(&mut self, body: serde_json::Value, session: Option<String>) {
         self.picker = None;

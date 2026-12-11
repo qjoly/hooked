@@ -1,6 +1,8 @@
 /*
- * Sidebar folders (folders.json in HOOKED_DIR), shared across clients: [{ id, name, cwd? }], in
- * creation order. `cwd` is the project a session launched from the folder's « + » starts in. Which sessions a folder holds lives in session-meta (`folder`).
+ * Sidebar folders (folders.json in HOOKED_DIR), shared across clients: [{ id, name, cwd?, defaults? }],
+ * in creation order. `cwd` is the project a session launched from the folder's « + » starts in, and
+ * `defaults` its other New session picks. Which sessions a folder holds lives in session-meta
+ * (`folder`).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -53,10 +55,29 @@ function renameFolder(id, name) {
   return writeFolders(readFolders().map((f) => (f.id === id ? { ...f, name: clean } : f)));
 }
 
+const DEFAULT_STRINGS = ['provider', 'profile', 'model', 'effort', 'mode'];
+
+// `project` goes to `cwd`. Unknown keys and empty values are dropped, so `{}` clears everything.
+function setFolderDefaults(id, defaults) {
+  const clean = {};
+  for (const key of DEFAULT_STRINGS) {
+    if (typeof defaults?.[key] === 'string' && defaults[key].trim()) clean[key] = defaults[key].trim();
+  }
+  if (typeof defaults?.worktree === 'boolean') clean.worktree = defaults.worktree;
+  setFolderCwd(id, typeof defaults?.project === 'string' ? defaults.project.trim() : '');
+  return writeFolders(
+    readFolders().map((f) => {
+      if (f.id !== id) return f;
+      const { defaults: _, ...rest } = f;
+      return Object.keys(clean).length ? { ...rest, defaults: clean } : rest;
+    }),
+  );
+}
+
 // The sessions are released, not archived.
 function deleteFolder(id) {
   clearFolder(id);
   return writeFolders(readFolders().filter((f) => f.id !== id));
 }
 
-export { readFolders, createFolder, renameFolder, setFolderCwd, deleteFolder };
+export { readFolders, createFolder, renameFolder, setFolderCwd, setFolderDefaults, deleteFolder };

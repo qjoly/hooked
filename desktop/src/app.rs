@@ -239,6 +239,8 @@ pub struct Hooked {
     pub local_names: HashMap<String, String>,
     pub sort_mode: String,
     pub row_menu: Option<(String, rune::PointerPress)>,
+    /// The right-click menu of a sidebar folder: its id and the click.
+    pub folder_menu: Option<(String, rune::PointerPress)>,
     /// The session being renamed, and whether its field is in the session header (else its sidebar row).
     pub renaming: Option<(String, TextEdit, bool)>,
     pub older_open: bool,
@@ -612,6 +614,7 @@ impl Hooked {
             local_names,
             sort_mode,
             row_menu: None,
+            folder_menu: None,
             renaming: None,
             older_open: false,
             folded_groups,
