@@ -270,9 +270,8 @@ pick, and a pick leaves the offer above alone (its errors are told under the lis
 The checksum guards against a corrupt or truncated download. The manifest comes from the repository the
 service reads (`HOOKED_UPDATES_REPO`), through the service, so only point the app at a service you trust.
 
-`mise run desktop-windows-publish` and the service's `/api/desktop/latest` and `/api/desktop/download`
-(a build the service itself holds, `server/desktopUpdates.js`) are still served for apps that predate
-this; this app no longer uses them.
+The service can also build the app from its own checkout, on demand (`server/clientBuilds.js`,
+`/api/client-builds`); these builds are served from the service itself.
 
 ## Terminal: what is still missing
 
