@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Builds the app's icons from icons/icon.svg, the one source: icons/icon-512.png (the Windows
-windows, the web page), icons/icon.ico (Windows) and icons/icon.icns (macOS). Only the SVG is
+windows, the web page), icons/icon.ico (Windows), icons/icon.icns (macOS) and icons/tray.png (the
+macOS menu bar glyph, see `mono`). Only the SVG is
 committed: the others are git-ignored, and every build that embeds one runs this first
 (scripts/install-app, the `launcher` and `desktop-windows` tasks, build-desktop.yml, the web
 build). `mise run icons` runs it by hand.
@@ -64,5 +65,33 @@ slots = [("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256), ("ic08", 256)
 chunks = b"".join(t.encode() + struct.pack(">I", 8 + len(d)) + d for t, n in slots for d in [mac(n)])
 open(os.path.join(here, "icon.icns"), "wb").write(b"icns" + struct.pack(">I", 8 + len(chunks)) + chunks)
 
+def mono(svg):
+    """The icon in one colour, for the macOS menu bar (a template image: the system keeps only the
+    alpha and tints it). Derived from the SVG itself, so it follows it: the background square goes,
+    every colour becomes black, and what the SVG draws in the background's colour (the hook, cut out
+    of the disc) is cut out of the glyph through a mask."""
+    bg = re.search(r'<rect[^>]*fill="(#[0-9a-fA-F]{6})"', svg).group(1)
+    art = re.sub(r"<!--.*?-->", "", re.sub(r"<rect[^>]*/>", "", inner, count=1), flags=re.S)
+    group = re.match(r"\s*<g transform=\"([^\"]*)\">(.*)</g>\s*$", art, re.S)
+    transform, body = group.groups()
+    # The nested groups painted in the background colour are the holes.
+    holes = re.findall(r'<g[^>]*(?:stroke|fill)="%s"[^>]*>.*?</g>' % re.escape(bg), body, re.S)
+    for h in holes:
+        body = body.replace(h, "")
+    solid = lambda t: re.sub(r'(fill|stroke)="#[0-9a-fA-F]{6}"', r'\1="#000"', t)
+    cut = "".join(solid(h) for h in holes)
+    view = re.search(r'viewBox="([^"]*)"', svg).group(1)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view}"><defs>'
+        f'<mask id="holes" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">'
+        f'<rect width="512" height="512" fill="#fff"/><g transform="{transform}">{cut}</g></mask></defs>'
+        f'<g mask="url(#holes)"><g transform="{transform}">{solid(body)}</g></g></svg>'
+    )
+
+
+mono_path = os.path.join(tmp, "tray.svg")
+open(mono_path, "w", encoding="utf-8").write(mono(svg))
+subprocess.run(["resvg", "-w", "88", "-h", "88", mono_path, os.path.join(here, "tray.png")], check=True)
+
 shutil.rmtree(tmp)
-print("icons: icon-512.png, icon.ico, icon.icns")
+print("icons: icon-512.png, icon.ico, icon.icns, tray.png")

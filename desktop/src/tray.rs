@@ -140,49 +140,40 @@ pub mod native {
         }
     }
 
+    /// The macOS menu bar glyph: `icons/tray.png`, the app icon in one colour that `scripts/icons`
+    /// derives from `icon.svg`. macOS tints it as a template (the menu bar's visual norm), so only
+    /// its alpha counts. The state is not in the icon there: the title carries it.
+    #[cfg(not(windows))]
+    fn glyph(_badge: Badge) -> Icon {
+        let img = image::load_from_memory(include_bytes!("../icons/tray.png"))
+            .expect("tray glyph")
+            .to_rgba8();
+        let (w, h) = img.dimensions();
+        Icon::from_rgba(img.into_raw(), w, h).expect("tray glyph")
+    }
+
+    /// The Windows tray icon is the app's own (coloured) icon, scaled to the tray size. Its state is
+    /// in the icon, since Windows has no title next to it: a red dot when sessions wait, a faded
+    /// icon when the service is out of reach.
+    #[cfg(windows)]
     fn glyph(badge: Badge) -> Icon {
-        const N: u32 = 36;
-        let mut rgba = vec![0u8; (N * N * 4) as usize];
-        let c = (N as f32 - 1.0) / 2.0;
+        const N: u32 = 32;
+        let mut rgba = image::load_from_memory(include_bytes!("../icons/icon-512.png"))
+            .expect("app icon")
+            .resize_exact(N, N, image::imageops::FilterType::Lanczos3)
+            .to_rgba8()
+            .into_raw();
         let fade = if badge == Badge::Offline { 0.4 } else { 1.0 };
         for y in 0..N {
             for x in 0..N {
-                let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
-                let ring = 1.0 - ((d - 13.0).abs() - 2.2).clamp(0.0, 1.0);
-                let dot = 1.0 - (d - 5.0).clamp(0.0, 1.0);
-                let a = ring.max(dot) * fade;
                 let i = ((y * N + x) * 4) as usize;
-                if cfg!(windows) {
-                    // White on a dark taskbar, but the taskbar can be light: a thin dark edge around
-                    // the glyph keeps it readable on both.
-                    let halo_ring = 1.0 - ((d - 13.0).abs() - 3.8).clamp(0.0, 1.0);
-                    let halo_dot = 1.0 - (d - 6.6).clamp(0.0, 1.0);
-                    let h = halo_ring.max(halo_dot) * fade * 0.7;
-                    let out = a + h * (1.0 - a);
-                    let mix = |white: f32, dark: f32| {
-                        if out <= 0.0 {
-                            0.0
-                        } else {
-                            (white * a + dark * h * (1.0 - a)) / out
-                        }
-                    };
-                    rgba[i..i + 4].copy_from_slice(&[
-                        mix(255.0, 30.0) as u8,
-                        mix(255.0, 30.0) as u8,
-                        mix(255.0, 30.0) as u8,
-                        (out * 255.0) as u8,
-                    ]);
-                } else {
-                    // A template icon (macOS) keeps only its alpha, so the colour costs nothing.
-                    rgba[i..i + 4].copy_from_slice(&[255, 255, 255, (a * 255.0) as u8]);
-                }
+                rgba[i + 3] = (rgba[i + 3] as f32 * fade) as u8;
                 if badge == Badge::Waiting {
                     // A red dot in the top right corner, over a transparent gap that cuts it out.
-                    let b = ((x as f32 - 27.0).powi(2) + (y as f32 - 8.0).powi(2)).sqrt();
-                    let gap = 1.0 - (b - 8.0).clamp(0.0, 1.0);
-                    let fill = 1.0 - (b - 6.0).clamp(0.0, 1.0);
-                    let keep = 1.0 - gap;
-                    rgba[i + 3] = (rgba[i + 3] as f32 * keep) as u8;
+                    let b = ((x as f32 - 24.0).powi(2) + (y as f32 - 7.0).powi(2)).sqrt();
+                    let gap = 1.0 - (b - 7.0).clamp(0.0, 1.0);
+                    let fill = 1.0 - (b - 5.2).clamp(0.0, 1.0);
+                    rgba[i + 3] = (rgba[i + 3] as f32 * (1.0 - gap)) as u8;
                     if fill > 0.0 {
                         rgba[i..i + 4].copy_from_slice(&[230, 57, 70, (fill * 255.0) as u8]);
                     }
