@@ -881,7 +881,7 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
     Some(block(
         k,
         "Builds",
-        "Pick a build to put it in place of this app, newer or older: from GitHub (every merge to main is kept) or from this service, which builds the app from its own checkout on demand. It is checked against its checksum like an update, and the app restarts on it.",
+        &format!("This app is build {}. Pick a build to put it in place of this app, newer or older: from GitHub (every merge to main is kept) or from this service, which builds the app from its own checkout on demand. It is checked against its checksum like an update, and the app restarts on it.", fmt::BUILD_COMMIT),
         col().w_full().gap(8.0).child(source).child(list).child(actions),
     ))
 }
