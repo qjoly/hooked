@@ -190,6 +190,9 @@ impl Hooked {
             move || (profile.clone(), api::usage(profile.as_deref())),
             |s, (profile, r), _| s.apply_usage(profile, r),
         );
+        if self.page == Page::Stats {
+            self.refresh_stats_accounts();
+        }
     }
 
     /// The same, answered before the first frame (there is no handle to run a task on yet).
