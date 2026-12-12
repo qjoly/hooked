@@ -26,7 +26,7 @@ const EDITORS: [(&str, &str); 6] = [
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 static SECTIONS: [(&str, &str, &Icon); 15] = [
     ("set-app", "This app", &icons::MONITOR),
-    ("set-clients", "Clients", &icons::DOWNLOAD),
+    ("set-clients", "Clients", &icons::REFRESH),
     ("set-sessions", "New sessions", &icons::PLUS),
     ("set-providers", "Providers", &icons::BOT),
     ("set-display", "Sidebar and session", &icons::SIDEBAR),
