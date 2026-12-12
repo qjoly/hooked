@@ -153,6 +153,11 @@ export function machinesView(s) {
           }), n.crossNode ? { tone: 'primary' } : {}));
         }
         if (s.owner) {
+          actions.push(button(n.hidden ? 'Show sessions' : 'Hide sessions', post('hide', n.id, {
+            body: { op: 'hide', id: n.id, on: !n.hidden },
+          }), n.hidden ? { tone: 'primary' } : {}));
+        }
+        if (s.owner) {
           actions.push(button('Revoke', post('revoke', n.id, {
             confirm: `Revoke the machine “${n.label || n.id}”? Its connection closes, its token stops working, and its sessions leave the list. It can be enrolled again with a new code.`,
           }), { tone: 'danger', icon: 'trash' }));
@@ -163,7 +168,7 @@ export function machinesView(s) {
           subtitle: meta,
           badges: [
             { label: st, tone: STATUS_TONE[st] || 'muted' },
-            { label: `${count} session${count === 1 ? '' : 's'}`, tone: 'muted' },
+            n.hidden ? { label: 'hidden', tone: 'warn' } : { label: `${count} session${count === 1 ? '' : 's'}`, tone: 'muted' },
           ],
           actions,
         };

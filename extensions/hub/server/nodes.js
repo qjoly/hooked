@@ -72,10 +72,10 @@ function normalizeEntry(e) {
     const out = { id: e.id, label, mode: 'direct', url: e.url, token: e.token };
     // The node's own token to us (leave); optional for a hand-written entry.
     if (typeof e.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(e.tokenHash)) { out.tokenHash = e.tokenHash; out.createdAt = Number(e.createdAt) || 0; Object.assign(out, crossNodeField(e)); }
-    return out;
+    return { ...out, ...hiddenField(e) };
   }
   if (typeof e.tokenHash !== 'string' || !/^[0-9a-f]{64}$/.test(e.tokenHash)) return null;
-  return { id: e.id, label, mode: 'tunnel', tokenHash: e.tokenHash, createdAt: Number(e.createdAt) || 0, ...crossNodeField(e), ...ownerField(e) };
+  return { id: e.id, label, mode: 'tunnel', tokenHash: e.tokenHash, createdAt: Number(e.createdAt) || 0, ...crossNodeField(e), ...hiddenField(e), ...ownerField(e) };
 }
 
 // `owner`: the module that created and manages the node (the hub extension, Che), absent for a machine the
@@ -219,6 +219,24 @@ function setCrossNode(id, on) {
   saveRegistry(list.map((x) => (x === n ? { ...rest, ...(on ? { crossNode: true } : {}) } : x)));
   return { id, crossNode: !!on };
 }
+// ─── hidden machines ─────────────────────────────────────────────────────────────────────────
+// `hidden: true` on an entry of nodes.json: the machine stays enrolled and connected, but its sessions
+// are left out of this hub's lists (the aggregator hands none to the session registry). Toggled on the
+// Machines page (POST /api/hub/nodes/hidden). Any machine can be hidden, whatever its mode.
+
+const hiddenField = (e) => (e.hidden === true ? { hidden: true } : {});
+
+// → the entry's new state, or null for an unknown node.
+function setHidden(id, on) {
+  const list = loadRegistry();
+  const n = list.find((x) => x.id === id);
+  if (!n) return null;
+  const { hidden: _drop, ...rest } = n;
+  saveRegistry(list.map((x) => (x === n ? { ...rest, ...(on ? { hidden: true } : {}) } : x)));
+  return { id, hidden: !!on };
+}
+// ─── end of the hidden machines ─────────────────────────────────────────────────────────────
+
 // ─── end of the cross-node grant ────────────────────────────────────────────────────────────
 
 // ─── state ─────────────────────────────────────────────────────────────────────────────────
@@ -244,6 +262,7 @@ function listNodes() {
       lastSeen: seen ? new Date(seen).toISOString() : null,
       version: G.versions.get(n.id) || null,
       ...(n.owner ? { owner: n.owner } : {}),
+      ...(n.hidden ? { hidden: true } : {}),
     };
   });
 }
@@ -395,5 +414,5 @@ export {
   listNodes, transportFor, onNodesChange,
   addNode, revokeNode, validNodeId, verifyNodeToken, nodeVerifier, normalizeRegistry, isTunnelPath,
   tunnelRoutes,
-  crossNodeGranted, setCrossNode, isCrossNodePath,
+  crossNodeGranted, setCrossNode, isCrossNodePath, setHidden,
 };
