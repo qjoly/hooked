@@ -8,7 +8,9 @@ Android app for a tablet on the desk. Off by default.
   to one minute. It sends `hello` (source `hooked-<host>`, kind `hooked`), then the retained state
   `sessions` and the event `session.waiting`.
 - **`sessions`** is `{ value, label, items }`: the count of sessions waiting for you over the list.
-  An item is `{ id, title, project, status, activity, needsYou }`. Shown: sessions not archived that
+  An item is `{ id, title, project, status, activity, needsYou, more }`; `more` is the sheet a tap
+  opens on the panel: the question, plan or PR waiting, background jobs, todo progress, the last
+  prompt and reply, model, cost, context and age. Shown: sessions not archived that
   are working, in the background or waiting for an answer; waiting or idle ones only for 12 h after
   their last activity; at most 12, those waiting for you first (`lib/sessions.js`).
 - **`session.waiting`** fires when a session starts waiting for you; the first list after a start
