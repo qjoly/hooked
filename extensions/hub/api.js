@@ -15,7 +15,7 @@
  *                         GET ?path=, POST { op, id, form } from its buttons
  */
 import { listNodes } from './server/hub.js';
-import { tunnelRoutes, addNode, revokeNode, validNodeId, transportFor, crossNodeGranted, setCrossNode } from './server/nodes.js';
+import { tunnelRoutes, addNode, revokeNode, validNodeId, transportFor, crossNodeGranted, setCrossNode, setHidden } from './server/nodes.js';
 import { crossRequest } from './server/cross.js';
 import { recordCall, listJournal } from './server/journal.js';
 import { createCode, listCodes, cancelCode, enroll } from './server/enroll.js';
@@ -124,7 +124,7 @@ export default (ctx) => {
 
   async function viewAction(request, { op, id, on, form } = {}) {
     const owner = ctx.isOwner(request);
-    const ownerOnly = ['create-code', 'cancel-code', 'dismiss', 'revoke', 'cross-node', 'che-config'];
+    const ownerOnly = ['create-code', 'cancel-code', 'dismiss', 'revoke', 'cross-node', 'hide', 'che-config'];
     if (ownerOnly.includes(op) && !owner) return { error: 'Managing machines needs the signed-in owner (or, with auth off, a request from this machine)' };
     const f = form || {};
     switch (op) {
@@ -144,6 +144,7 @@ export default (ctx) => {
         if (!drive()) return { error: 'remote driving is off (Settings → Feature flags → multiMachineDrive)' };
         return setCrossNode(id, on === true) ? { flash: on ? 'Cross-node granted' : 'Cross-node withdrawn' } : { error: 'no such tunnel machine' };
       }
+      case 'hide': return setHidden(id, on === true) ? { flash: on ? 'Sessions hidden' : 'Sessions shown' } : { error: 'no such machine' };
       case 'ws-create': {
         if (!cheOn()) return { error: 'Che workspaces are off' };
         const errors = {};
@@ -183,6 +184,17 @@ export default (ctx) => {
       },
     },
     nodes: { GET: nodesGET, DELETE: nodesDELETE },
+    'nodes/hidden': {
+      async POST(request) {
+        if (!ctx.isOwner(request)) return notOwner();
+        const body = (await readJson(request)) || {};
+        if (typeof body.id !== 'string' || !body.id) return fail(400, 'id required');
+        if (typeof body.on !== 'boolean') return fail(400, 'on must be true or false');
+        const r = setHidden(body.id, body.on);
+        if (!r) return fail(404, 'no such machine');
+        return json({ ok: true, ...r });
+      },
+    },
     'nodes/cross-node': {
       async POST(request) {
         if (!drive()) return driveOff();

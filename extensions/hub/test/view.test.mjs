@@ -68,7 +68,15 @@ describe('the machines view (pure)', () => {
   it('gives the owner, and only the owner, the controls', () => {
     expect(labels(machinesView({ nodes: nodesList, owner: false, now }))).toEqual([]);
     const owner = labels(machinesView({ nodes: nodesList, owner: true, drive: true, journalCount: 2, now }));
-    expect(owner).toEqual(['Add a machine', 'Cross-node off', 'Revoke', 'Revoke', 'Cross-machine calls (2)']);
+    expect(owner).toEqual(['Add a machine', 'Cross-node off', 'Hide sessions', 'Revoke', 'Hide sessions', 'Revoke', 'Cross-machine calls (2)']);
+  });
+
+  it('offers to show a hidden machine again, and badges it', () => {
+    const hidden = nodesList.map((n, i) => (i === 0 ? { ...n, hidden: true } : n));
+    const tree = machinesView({ nodes: hidden, owner: true, now });
+    const show = all(tree, 'button').find((b) => b.label === 'Show sessions');
+    expect(show.action).toMatchObject({ post: 'view', body: { op: 'hide', id: 'mini', on: false } });
+    expect(all(tree, 'list')[0].items[0].badges).toEqual([{ label: 'online', tone: 'ok' }, { label: 'hidden', tone: 'warn' }]);
   });
 
   it('asks before granting cross-node, not before withdrawing it', () => {

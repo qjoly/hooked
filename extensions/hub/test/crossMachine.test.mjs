@@ -153,6 +153,20 @@ describe('machine tools', () => {
   });
 });
 
+describe('hidden machines', () => {
+  beforeAll(() => { nodes.addNode({ id: 'quiet' }); });
+
+  it('is off by default, set and cleared by setHidden, kept in nodes.json and listed', () => {
+    expect(nodes.listNodes().find((n) => n.id === 'quiet').hidden).toBeUndefined();
+    expect(nodes.setHidden('quiet', true)).toEqual({ id: 'quiet', hidden: true });
+    expect(JSON.parse(fs.readFileSync(nodes.nodesFile(), 'utf8')).find((n) => n.id === 'quiet').hidden).toBe(true);
+    expect(nodes.listNodes().find((n) => n.id === 'quiet').hidden).toBe(true);
+    expect(nodes.setHidden('nope', true)).toBeNull();
+    nodes.setHidden('quiet', false);
+    expect(JSON.parse(fs.readFileSync(nodes.nodesFile(), 'utf8')).find((n) => n.id === 'quiet').hidden).toBeUndefined();
+  });
+});
+
 describe('cross-node grant', () => {
   let token;
   beforeAll(() => { token = nodes.addNode({ id: 'laptop' }).token; nodes.addNode({ id: 'box' }); });

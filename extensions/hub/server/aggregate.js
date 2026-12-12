@@ -86,7 +86,8 @@ function createAggregator({
   function sourceFor(e) {
     return {
       label: e.node.label || e.id,
-      list: () => (e.okAt != null && now() - e.okAt <= keepMs ? e.sessions : []),
+      // A hidden machine stays connected (its API, its status) but lists no session.
+      list: () => (!e.node.hidden && e.okAt != null && now() - e.okAt <= keepMs ? e.sessions : []),
       status: () => statusOf(e),
       request: (method, path, opts = {}) => {
         const t = transportOf(e.id);
@@ -222,7 +223,9 @@ function createAggregator({
   // coming online fetch its list and follow its stream.
   function update(e, node) {
     const relabel = (node.label || node.id) !== (e.node.label || e.id);
+    const hiddenChanged = !!node.hidden !== !!e.node.hidden;
     e.node = node;
+    if (hiddenChanged) registry.notifySourceTick(e.id);
     if (relabel) registry.registerSessionSource(e.id, sourceFor(e));
     const st = statusOf(e);
     const was = e.lastStatus;

@@ -146,6 +146,73 @@ async function sourceRequest(id, method, path, opts = {}) {
   }
 }
 
+// ─── What lives next to the sessions: meta (groups, folder, archive), tags, folders ───────────────
+//
+// These three are stored per machine, keyed by session id (folders by an id of their own), and the
+// clients read them from the hub the way they read the session list. Without a merge a remote
+// session shows up flat: no group, no folder, no tags, whatever it has on its machine. The clients
+// do not merge them themselves for a machine reached through a hub (desktop/src/remote.rs), so the
+// hub does. Local wins on an id, as for the sessions; a source that is offline, slow or failing
+// contributes nothing and never holds the answer up.
+
+const MAPS_TIMEOUT_MS = 4000;
+
+// One key of a source's GET answer, or null.
+async function sourceJson(id, path, key) {
+  if (sourceStatus(id) !== 'online') return null;
+  try {
+    const res = await sourceRequest(id, 'GET', path, { signal: AbortSignal.timeout(MAPS_TIMEOUT_MS) });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return body && typeof body === 'object' ? body[key] ?? null : null;
+  } catch (_) { return null; }
+}
+
+// For every online source: { id, ids } (its own sessions), then `fn` on them; the non-null results.
+async function perSource(fn) {
+  const ids = [...REG.sources.keys()].filter((id) => sourceStatus(id) === 'online');
+  const out = await Promise.all(ids.map(async (id) => {
+    const own = new Set(sourceSessions(id).map((s) => s.id));
+    return own.size ? fn(id, own) : null;
+  }));
+  return out.filter(Boolean);
+}
+
+const plain = (v) => v && typeof v === 'object' && !Array.isArray(v);
+
+// Merges `{ [sessionId]: value }` maps. A machine's map also holds what it kept for itself (sessions
+// no longer listed, sessions of another machine): only the entries of the sessions it lists count.
+async function mergeRemoteMap(local, path, key) {
+  if (!REG.sources.size) return local;
+  const maps = await perSource(async (id, own) => {
+    const m = await sourceJson(id, path, key);
+    return plain(m) ? Object.entries(m).filter(([sid]) => own.has(sid)) : null;
+  });
+  const out = { ...local };
+  for (const entries of maps) for (const [sid, v] of entries) if (!(sid in out)) out[sid] = v;
+  return out;
+}
+
+const mergeRemoteMeta = (local) => mergeRemoteMap(local, '/api/session-meta', 'meta');
+const mergeRemoteTags = (local) => mergeRemoteMap(local, '/api/tags', 'tags');
+
+// The sidebar folders: the local ones, then each machine's that hold one of its sessions (an empty
+// folder over there stays over there). Ids are UUIDs, so two machines' folders never collide; two
+// of the same name stay two folders, as the sessions in them are filed by id.
+async function mergeRemoteFolders(local) {
+  if (!REG.sources.size) return local;
+  const known = new Set(local.map((f) => f.id));
+  const lists = await perSource(async (id, own) => {
+    const [folders, meta] = await Promise.all([sourceJson(id, '/api/folders', 'folders'), sourceJson(id, '/api/session-meta', 'meta')]);
+    if (!Array.isArray(folders) || !plain(meta)) return null;
+    const used = new Set(Object.entries(meta).filter(([sid]) => own.has(sid)).map(([, m]) => m?.folder).filter(Boolean));
+    return folders.filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string' && used.has(f.id));
+  });
+  const out = [...local];
+  for (const list of lists) for (const f of list) if (!known.has(f.id)) { known.add(f.id); out.push({ id: f.id, name: f.name }); }
+  return out;
+}
+
 // A source's sessions changed: the open dashboards refetch the list. Subscribers get the source id;
 // src/lib/server/live.js turns it into an unnamed SSE message `data: {"node":"<id>"}`, which every
 // existing client (web, desktop, Android) takes as a plain tick.
@@ -163,5 +230,5 @@ function onSourceTick(fn) {
 
 export {
   registerSessionSource, unregisterSessionSource, listSessionSources, hasSessionSources, sourceStatus,
-  remoteSessions, mergeRemoteSessions, ownerOf, localIdsKnown, sourceRequest, notifySourceTick, onSourceTick,
+  remoteSessions, mergeRemoteSessions, mergeRemoteMeta, mergeRemoteTags, mergeRemoteFolders, ownerOf, localIdsKnown, sourceRequest, notifySourceTick, onSourceTick,
 };
