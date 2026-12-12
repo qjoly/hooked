@@ -125,7 +125,7 @@ installed copy is newer than the running one, `Replace the installed app with th
 installed copy is cannot be read from its exe: the app writes `build.json` (`{ commit, builtAt }`) next
 to it on install and after each update, and an install from before it is reported as of an unknown build.
 
-The Windows release is a bare exe. Settings → Install ("Install on this PC", shown while the app
+The Windows release is a bare exe. Settings → Clients → Install ("Install on this PC", shown while the app
 does not run from its install folder) copies it to `%LOCALAPPDATA%\Programs\hooked\hooked.exe`, adds a
 Start menu shortcut and an entry in Windows' installed apps (`hooked.exe --uninstall` removes both
 and the folder), then starts the installed copy. Per user, no administrator rights. Updates then
