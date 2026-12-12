@@ -7,7 +7,7 @@ rust = "1.100.1"
 # `mise x -- bash deploy/service-run.sh` (cf. tasks.service-install), so only root tools are on its
 # PATH, and `which pi` (auto-detection of providers.pi) works under launchd. Remove the line on a
 # machine that does not use pi: hooked then detects it is missing and hides the provider.
-"npm:@earendil-works/pi-coding-agent" = "1.9.0"
+"npm:@earendil-works/pi-coding-agent" = "1.10.0"
 
 [env]
 PORT = "4123"
