@@ -374,7 +374,7 @@ describe('facades (EXTENSION_API 1)', () => {
       'attachWorktreeSession', 'autoNameBranch', 'broadcast', 'buildConversation', 'buildStats',
       'createWorktree', 'currentUtilization', 'dataDir', 'deliverReply', 'engineForSession', 'engineOf',
       'err400', 'extensionActive', 'fail', 'findGitConfig', 'findSessionAny', 'ghGraphql', 'ghRest',
-      'ghViewMany', 'headChecks', 'home', 'hookedDir', 'hookedSettings', 'id', 'interruptSession',
+      'ghViewMany', 'gitRoot', 'headChecks', 'home', 'hookedDir', 'hookedSettings', 'id', 'interruptSession',
       'isInsidePath', 'isValidModelArg', 'json', 'killSession', 'launchSession', 'liveSessionCwds',
       'liveSessionIds', 'log', 'loginEnv', 'modelJson', 'objFromBraces', 'ok', 'oneShot', 'openWindow', 'parseItemUrl',
       'piAgentDir', 'projectsDir', 'readJson', 'readSessionMeta', 'readTags', 'readWorktreeRegistry',

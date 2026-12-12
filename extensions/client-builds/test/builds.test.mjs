@@ -1,5 +1,5 @@
 /*
- * Client builds made by the service (server/clientBuilds.js): a build is listed only when its manifest
+ * Client builds made by the service (extensions/client-builds): a build is listed only when its manifest
  * and asset are there, files are found by platform and id (never by a path from the request), and a
  * build run publishes the asset with its checksum.
  */
@@ -8,10 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { listClientBuilds, clientBuildFile, clientBuildsState, startClientBuild, resetClientBuilds } from '../server/clientBuilds.js';
+import { configureClientBuilds, listClientBuilds, clientBuildFile, clientBuildsState, startClientBuild, resetClientBuilds } from '../lib/builds.js';
 
 let dir;
-let saved;
 
 function put(platform, id, { manifest = {}, asset = 'MZ-binary' } = {}) {
   const d = path.join(dir, platform, id);
@@ -23,13 +22,10 @@ function put(platform, id, { manifest = {}, asset = 'MZ-binary' } = {}) {
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooked-cb-'));
-  saved = process.env.HOOKED_CLIENT_BUILDS_DIR;
-  process.env.HOOKED_CLIENT_BUILDS_DIR = dir;
+  configureClientBuilds({ dir });
   resetClientBuilds();
 });
 afterEach(() => {
-  if (saved === undefined) delete process.env.HOOKED_CLIENT_BUILDS_DIR;
-  else process.env.HOOKED_CLIENT_BUILDS_DIR = saved;
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

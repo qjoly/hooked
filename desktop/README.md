@@ -270,8 +270,8 @@ pick, and a pick leaves the offer above alone (its errors are told under the lis
 The checksum guards against a corrupt or truncated download. The manifest comes from the repository the
 service reads (`HOOKED_UPDATES_REPO`), through the service, so only point the app at a service you trust.
 
-The service can also build the app from its own checkout, on demand (`server/clientBuilds.js`,
-`/api/client-builds`); these builds are served from the service itself.
+The service can also build the app from its own checkout, on demand (`extensions/client-builds`,
+`/api/client-builds`) when the Client builds extension is on; these builds are served from the service itself.
 
 ## Terminal: what is still missing
 

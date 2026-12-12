@@ -731,19 +731,22 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
     };
     let platform = PLATFORM?;
     let u = &s.upd;
-    if u.releases.is_empty() && u.local.is_empty() && !u.local_can_build {
+    // The service's own builds come from the Client builds extension, off by default.
+    let ext = s.extension_on("client-builds");
+    if u.releases.is_empty() && u.local.is_empty() && !u.local_can_build && !ext {
         return None;
     }
     let idle = u.busy == Busy::Idle;
-    let service = u.source == Source::Service;
-    let source = chips(vec![
-        chip(k, "set-source-github".into(), "GitHub".into(), !service, |s| {
-            s.set_source(Source::Github)
-        }),
-        chip(k, "set-source-service".into(), "This service".into(), service, |s| {
+    let service = ext && u.source == Source::Service;
+    let mut sources = vec![chip(k, "set-source-github".into(), "GitHub".into(), !service, |s| {
+        s.set_source(Source::Github)
+    })];
+    if ext {
+        sources.push(chip(k, "set-source-service".into(), "This service".into(), service, |s| {
             s.set_source(Source::Service)
-        }),
-    ]);
+        }));
+    }
+    let source = chips(sources);
     let shown = if service { &u.local } else { &u.releases };
     let list = chips(
         shown
@@ -791,7 +794,7 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
                 text(if u.local_known {
                     format!("The service cannot build {platform} from its checkout.")
                 } else {
-                    "This service is too old to build apps: update it first.".to_string()
+                    "This service does not build apps: it is too old, or its Client builds extension is off.".to_string()
                 })
                     .font(k.ty.text_xsmall)
                     .color(k.c.text_muted)
@@ -882,7 +885,7 @@ fn builds_block(s: &Hooked, k: &Kit) -> Option<El> {
     Some(block(
         k,
         "Builds",
-        &format!("This app is build {}. Pick a build to put it in place of this app, newer or older: from GitHub (every merge to main is kept) or from this service, which builds the app from its own checkout on demand. It is checked against its checksum like an update, and the app restarts on it.", fmt::BUILD_COMMIT),
+        &format!("This app is build {}. Pick a build to put it in place of this app, newer or older: from GitHub (every merge to main is kept) or, with the Client builds extension on, from this service, which builds the app from its own checkout on demand. It is checked against its checksum like an update, and the app restarts on it.", fmt::BUILD_COMMIT),
         col().w_full().gap(8.0).child(source).child(list).child(actions),
     ))
 }

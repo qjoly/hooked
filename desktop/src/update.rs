@@ -861,7 +861,9 @@ impl Hooked {
 
     /// Switches the list between GitHub's builds and the service's.
     pub fn set_source(&mut self, source: Source) {
-        if self.upd.busy == Busy::Installing {
+        if self.upd.busy == Busy::Installing
+            || (source == Source::Service && !self.extension_on("client-builds"))
+        {
             return;
         }
         self.upd.source = source;
@@ -887,8 +889,15 @@ impl Hooked {
         if manual {
             self.upd.confirming = false;
         }
+        // The service's own builds belong to an extension, off by default: no question while it is off.
+        let local_on = self.extension_on("client-builds");
         self.spawn(
-            move || api::updates(manual).map(|v| (v, api::get("/api/client-builds").ok())),
+            move || {
+                api::updates(manual).map(|v| {
+                    let local = local_on.then(|| api::get("/api/client-builds").ok()).flatten();
+                    (v, local)
+                })
+            },
             move |s, r, _| {
                 s.upd.busy = Busy::Idle;
                 let r = r.map(|(v, local)| {

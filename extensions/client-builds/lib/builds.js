@@ -1,6 +1,6 @@
 // Client builds made by the service, from the checkout it runs, on demand.
 //
-// A build lives in `<data dir>/client-builds/<platform>/<id>/` (`HOOKED_CLIENT_BUILDS_DIR` moves it):
+// A build lives in `<dir>/<platform>/<id>/` (`dir` is the extension's data folder):
 //   <asset>        the download, named like the pre-release's asset for that platform
 //   manifest.json  { platform, id, commit, dirty, builtAt, date, name, size, sha256 }
 // `id` is the short commit, followed by `-dirty` when the checkout had uncommitted changes (that build
@@ -8,12 +8,10 @@
 // what is in its folder. macOS and iOS cannot be built on the machines the service runs on.
 // The build runs in a child process with its output in a log file, one at a time per platform.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { resolveGitRoot } from './gitOps.js';
 
 const run = promisify(execFile);
 
@@ -38,12 +36,14 @@ const ID = /^[0-9a-f]{7}(-dirty)?$/;
 const REG = Symbol.for('hooked.clientBuilds.jobs');
 const jobs = () => (globalThis[REG] ??= new Map());
 
-export function clientBuildsDir() {
-  return (
-    process.env.HOOKED_CLIENT_BUILDS_DIR ||
-    path.join(process.env.HOOKED_DATA_DIR || path.join(os.homedir(), '.claude', 'hooked'), 'client-builds')
-  );
+// Where builds live and which checkout they are built from: set by the extension at start (they
+// come from `ctx`, which is all an extension may import from the core).
+const conf = { dir: null, gitRoot: async () => null };
+export function configureClientBuilds({ dir, gitRoot } = {}) {
+  if (dir) conf.dir = dir;
+  if (gitRoot) conf.gitRoot = gitRoot;
 }
+export const clientBuildsDir = () => conf.dir;
 
 const targetOf = (platform) => (typeof platform === 'string' && Object.hasOwn(CLIENT_TARGETS, platform) ? CLIENT_TARGETS[platform] : null);
 const buildDir = (platform, id) => path.join(clientBuildsDir(), platform, id);
@@ -180,7 +180,7 @@ export async function startClientBuild(platform, { root } = {}) {
   if (!target) throw Object.assign(new Error(`cannot build ${platform} here`), { code: 'unknown_platform' });
   const running = jobs().get(platform);
   if (running && running.status === 'building') return jobView(running);
-  root ??= await resolveGitRoot();
+  root ??= await conf.gitRoot();
   if (!root) throw Object.assign(new Error('the service does not run from a checkout'), { code: 'no_checkout' });
 
   const commit = await git(root, ['rev-parse', '--short=7', 'HEAD']);

@@ -131,9 +131,9 @@ Start menu shortcut and an entry in Windows' installed apps (`hooked.exe --unins
 and the folder), then starts the installed copy. Per user, no administrator rights. Updates then
 replace that exe as usual.
 
-## Builds made by the service (`server/clientBuilds.js`)
+## Builds made by the service (the Client builds extension)
 
-The service can build the desktop app from the checkout it runs, on demand, and serve the result to
+The Client builds extension (`extensions/client-builds`, off by default: switch it on in Settings → Extensions) lets the service build the desktop app from the checkout it runs, on demand, and serve the result to
 the apps. This is how a development build (HEAD of the service's folder, uncommitted edits included)
 reaches a client without a merge to `main`.
 
@@ -142,11 +142,11 @@ reaches a client without a merge to `main`.
   machines the service runs on, and Android is not wired yet: they stay on the GitHub channel.
 - **Only HEAD of the checkout.** The build runs in the checkout itself, through the login shell (the
   service's own PATH is minimal), one at a time per platform, with its output in
-  `<data dir>/client-builds/<platform>/build.log`. A build made from a tree with uncommitted changes is
+  `<extension data>/<platform>/build.log`. A build made from a tree with uncommitted changes is
   called `<commit>-dirty` and is replaced by the next one. The first build of a checkout compiles every
   dependency (about 15 minutes); the next ones about 7. A build running when the service restarts is
   lost: start it again.
-- **Where it lives:** `<data dir>/client-builds/<platform>/<id>/` (`HOOKED_CLIENT_BUILDS_DIR` moves it),
+- **Where it lives:** `~/.claude/hooked/extension-data/client-builds/<platform>/<id>/`,
   the asset (named like the pre-release's) and a `manifest.json` with its SHA-256. The asset and the
   manifest appear together or not at all.
 - **`GET /api/client-builds`** answers `{ targets, jobs, builds }`: what can be built, the state and the
@@ -166,7 +166,7 @@ An app can also put a given build from `releases` in place of the one it runs, w
 offer never does (it only moves forward):
 
 - **Desktop:** Settings → Clients → Builds has two sources: **GitHub** (the list below) and **This
-  service** (the builds the service made from its checkout, with a button that starts one and shows its
+  service** (shown only with the extension on; the builds the service made from its checkout, with a button that starts one and shows its
   log). Settings → Clients → Updates lists the builds; "Install this build" downloads that
   build's asset for the platform (same checks as an update: GitHub only, SHA-256 required) and
   restarts on it. Going back to an older build asks for confirmation. A build newer than the service
