@@ -119,18 +119,55 @@ followed by `/releases/download/`), and refuses any other URL the answer may con
 
 ## Installing from the app (Windows)
 
+Settings → Clients → Install. The app tells what is already installed, so the button is an install
+(`Install on this PC`), an update of the installed copy (`Update the installed app`) or, when the
+installed copy is newer than the running one, `Replace the installed app with this older one`. What the
+installed copy is cannot be read from its exe: the app writes `build.json` (`{ commit, builtAt }`) next
+to it on install and after each update, and an install from before it is reported as of an unknown build.
+
 The Windows release is a bare exe. Settings → Install ("Install on this PC", shown while the app
 does not run from its install folder) copies it to `%LOCALAPPDATA%\Programs\hooked\hooked.exe`, adds a
 Start menu shortcut and an entry in Windows' installed apps (`hooked.exe --uninstall` removes both
 and the folder), then starts the installed copy. Per user, no administrator rights. Updates then
 replace that exe as usual.
 
+## Builds made by the service (`server/clientBuilds.js`)
+
+The service can build the desktop app from the checkout it runs, on demand, and serve the result to
+the apps. This is how a development build (HEAD of the service's folder, uncommitted edits included)
+reaches a client without a merge to `main`.
+
+- **What it builds:** `windows-x64` (cross-compiled with `mise run desktop-windows`) and `linux-x64`
+  (`cargo build -p hooked-rune --release`, packed as a `.tar.gz`). macOS and iOS cannot be built on the
+  machines the service runs on, and Android is not wired yet: they stay on the GitHub channel.
+- **Only HEAD of the checkout.** The build runs in the checkout itself, through the login shell (the
+  service's own PATH is minimal), one at a time per platform, with its output in
+  `<data dir>/client-builds/<platform>/build.log`. A build made from a tree with uncommitted changes is
+  called `<commit>-dirty` and is replaced by the next one. The first build of a checkout compiles every
+  dependency (about 15 minutes); the next ones about 7. A build running when the service restarts is
+  lost: start it again.
+- **Where it lives:** `<data dir>/client-builds/<platform>/<id>/` (`HOOKED_CLIENT_BUILDS_DIR` moves it),
+  the asset (named like the pre-release's) and a `manifest.json` with its SHA-256. The asset and the
+  manifest appear together or not at all.
+- **`GET /api/client-builds`** answers `{ targets, jobs, builds }`: what can be built, the state and the
+  end of the log of each build, and the builds held, newest first, each with its `url`
+  (`/api/client-builds/file?platform=…&id=…`) and `sha256`. **`POST /api/client-builds/start`** with
+  `{ platform }` starts a build (the running one is returned as it is). The file is found from the
+  platform and the id of a manifest, never from a path in the request. The hub cannot start a build on a
+  node.
+
+An app takes such a download only from its own service (a path of `/api/client-builds/file`), with the
+same SHA-256 check as a GitHub one, and sends its token along. The update warning ("the service is
+behind") does not apply: the build comes from the service itself.
+
 ## Choosing a build
 
 An app can also put a given build from `releases` in place of the one it runs, which the automatic
 offer never does (it only moves forward):
 
-- **Desktop:** Settings → This app → Updates lists the builds; "Install this build" downloads that
+- **Desktop:** Settings → Clients → Builds has two sources: **GitHub** (the list below) and **This
+  service** (the builds the service made from its checkout, with a button that starts one and shows its
+  log). Settings → Clients → Updates lists the builds; "Install this build" downloads that
   build's asset for the platform (same checks as an update: GitHub only, SHA-256 required) and
   restarts on it. Going back to an older build asks for confirmation. A build newer than the service
   gets the same warning as an update.

@@ -225,7 +225,7 @@ Every merge to `main` is built and published to a rolling GitHub pre-release, `e
 platform: `macos-arm64`, `windows-x64` or `linux-x64`. A platform with no build (macOS on Intel) has no
 Updates line and no button.
 
-The app asks 8 s after it starts and every 6 h (Settings → This app → Updates has "Check now", which also
+The app asks 8 s after it starts and every 6 h (Settings → Clients → Updates has "Check now", which also
 makes the service look at GitHub again). It offers a build whose commit differs and was made later than
 its own (`HOOKED_BUILD_TIME`), through a button in the top bar and the Updates line. "Update and restart"
 downloads the asset from GitHub only (a URL that is not `https://github.com/…/releases/download/…` is
@@ -252,7 +252,7 @@ update the service first."
 
 ### Choosing a build
 
-Next to the offer, Settings → This app → Updates lists the builds the pre-release keeps (`releases` in the
+Next to the offer, Settings → Clients → Updates lists the builds the pre-release keeps (`releases` in the
 `/api/updates` answer: the last 20, each its own never-modified `build-<N>` release), newest first, as
 `build 1234 · 2026-11-30 · 76aa759`, with a mark on the one this app is and on the newest. Pick one and
 "Install this build" puts it in place of the running app, through the same path as an update (GitHub

@@ -24,8 +24,9 @@ const EDITORS: [(&str, &str); 6] = [
     ("jetbrains", "JetBrains"),
 ];
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-static SECTIONS: [(&str, &str, &Icon); 14] = [
+static SECTIONS: [(&str, &str, &Icon); 15] = [
     ("set-app", "This app", &icons::MONITOR),
+    ("set-clients", "Clients", &icons::DOWNLOAD),
     ("set-sessions", "New sessions", &icons::PLUS),
     ("set-providers", "Providers", &icons::BOT),
     ("set-display", "Sidebar and session", &icons::SIDEBAR),
@@ -1548,6 +1549,17 @@ fn access_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     c
 }
 
+/// Installing and updating this app: the copy on this PC, the latest pre-release, and the builds to
+/// pick from GitHub or from the service. Only where the app can replace itself.
+fn clients_card(s: &Hooked, k: &Kit) -> El {
+    if crate::update::PLATFORM.is_none() {
+        return el().key("set-clients");
+    }
+    card(k, "set-clients", "CLIENTS")
+        .children(install_line(s, k))
+        .child(update_line(s, k))
+}
+
 fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     let theme = |t: Theme, label: &str| {
         chip(
@@ -1587,8 +1599,6 @@ fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {
     card(k, "set-app", "THIS APP")
         .children((!cfg!(target_arch = "wasm32")).then(|| server_block(s, k)))
         .child(build_line(k))
-        .children(install_line(s, k))
-        .child(update_line(s, k))
         .child(line(k, "Theme", "Follows the system unless forced.", chips(vec![theme(Theme::System, "System"), theme(Theme::Light, "Light"), theme(Theme::Dark, "Dark")])))
         .child(line(
             k,
@@ -2754,6 +2764,7 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
         .key("set-web");
     let cards = [
         app_card(s, k, v),
+        clients_card(s, k),
         sessions_card(s, k, v),
         providers_card(s, k, v),
         sidebar_card(k, v),
