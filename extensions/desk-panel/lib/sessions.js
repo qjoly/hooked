@@ -40,7 +40,73 @@ function panelItems(sessions, meta = {}, now = Date.now()) {
     status: s.hasQuestion || s.hasPlan || s.hasPr ? 'attention' : s.state,
     activity: s.activity || null,
     needsYou: needsYou(s),
+    more: sessionMore(s, now),
   }));
+}
+
+// /api/sessions cuts these texts at 160 and 240 characters.
+const PROMPT_MAX = 160;
+const REPLY_MAX = 240;
+
+const clip = (text, max) => {
+  const t = typeof text === 'string' ? text.trim() : '';
+  return t.length >= max ? `${t}…` : t;
+};
+
+function ago(iso, now) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return null;
+  const m = Math.max(0, Math.floor((now - t) / 60_000));
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  if (m < 1440) return `${Math.floor(m / 60)} h ago`;
+  return `${Math.floor(m / 1440)} d ago`;
+}
+
+// "claude-opus-5-5" → "Opus 5.5"; other engines keep their model id without the provider.
+function modelName(s) {
+  const raw = String(s.model || s.modelRef || '');
+  const m = raw.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|$)/);
+  if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
+  return raw.split('/').pop() || null;
+}
+
+// What a tap on a session shows on the panel (Sipboard's `more`): where it stands, what it waits
+// for, the last exchange and a few numbers.
+function sessionMore(s, now) {
+  const blocks = [];
+  const question = s.question?.questions?.[0]?.question;
+  if (question) blocks.push({ label: 'Question', text: question });
+  else if (s.hasPlan) blocks.push({ label: 'Plan', text: 'A plan waits for your approval.' });
+  if (s.hasPr) blocks.push({ label: 'Pull request', text: s.pr?.title || 'A pull request waits for your approval.' });
+  const jobs = (s.bgJobs || []).map((j) => ({
+    title: j.label || j.kind,
+    subtitle: [j.kind, ago(j.startedAt, now) && `started ${ago(j.startedAt, now)}`].filter(Boolean).join(' · '),
+    status: 'running',
+  }));
+  if (jobs.length) blocks.push({ label: 'Background', items: jobs });
+  const asked = clip(s.lastPrompt, PROMPT_MAX);
+  if (asked) blocks.push({ label: 'You asked', text: asked });
+  const reply = clip(s.lastReply, REPLY_MAX);
+  if (reply && !question) blocks.push({ label: 'Last reply', text: reply });
+
+  const model = modelName(s);
+  const context = s.lastUsage?.contextTokens;
+  const facts = [
+    model && { label: 'Model', value: s.effort ? `${model} · ${s.effort}` : model },
+    Number.isFinite(s.cost) && s.cost > 0 && { label: 'Cost', value: `$${s.cost.toFixed(2)}` },
+    Number.isFinite(context) && context > 0 && { label: 'Context', value: `${Math.round(context / 1000)}k tokens` },
+    ago(s.startTs, now) && { label: 'Started', value: ago(s.startTs, now) },
+    s.userPrompts > 0 && { label: 'Prompts', value: String(s.userPrompts) },
+  ].filter(Boolean);
+
+  const todo = s.todo?.total > 0 ? s.todo : null;
+  return {
+    subtitle: [s.projectName, s.gitBranch && s.gitBranch !== 'HEAD' ? s.gitBranch : null].filter(Boolean).join(' · ') || undefined,
+    ...(todo && { progress: { done: todo.done, total: todo.total, label: todo.current || (todo.done === todo.total ? 'All done' : 'Tasks') } }),
+    blocks,
+    facts,
+  };
 }
 
 // The `sessions` state the panel draws: a count of what waits for you over the list.
