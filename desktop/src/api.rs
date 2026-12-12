@@ -310,7 +310,7 @@ pub fn updates(refresh: bool) -> Result<Value, String> {
 
 /// Saves what `url` serves into `dest`, and returns its SHA-256 as hex. The file is streamed to
 /// disk and hashed on the way: a build is tens of megabytes. The caller has already checked the
-/// URL is GitHub's: this asks nothing of the hooked service.
+/// URL is GitHub's or one of the service's builds (a path).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn download(url: &str, dest: &std::path::Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
@@ -323,8 +323,14 @@ pub fn download(url: &str, dest: &std::path::Path) -> Result<String, String> {
         .http_status_as_error(false)
         .build()
         .into();
-    // A release asset is a redirect to the storage behind it, which ureq follows.
-    let resp = success(a.get(url).call())?;
+    // A release asset is a redirect to the storage behind it, which ureq follows. A path is a build
+    // the service holds: it is fetched from the service, with its token.
+    let resp = if url.starts_with('/') {
+        let t = Target::local(url);
+        success(t.authed(a.get(&t.url)).call())?
+    } else {
+        success(a.get(url).call())?
+    };
     let mut body = resp.into_body().into_with_config().limit(u64::MAX).reader();
     let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
     let (mut hash, mut buf) = (Sha256::new(), vec![0u8; 64 * 1024]);

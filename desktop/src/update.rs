@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::app::Hooked;
 use crate::{api, fmt};
@@ -77,7 +77,84 @@ pub struct State {
     pub confirming: bool,
     /// Why installing the picked build failed: apart from `error`, which belongs to the offer.
     pub pick_error: Option<String>,
+    /// Where the builds of the list come from.
+    pub source: Source,
+    /// The builds the service made from its own checkout, for this platform, newest first.
+    pub local: Vec<Release>,
+    /// Whether the service can build this platform from its checkout.
+    pub local_can_build: bool,
+    /// Whether the service knows `/api/client-builds` at all: an older one does not.
+    pub local_known: bool,
+    /// The service's build of this platform: running, done or failed.
+    pub local_job: Option<LocalJob>,
+    /// When to ask how that build stands (`i64::MAX` while a question is in flight).
+    local_poll_at: i64,
 }
+
+/// Where the list of builds comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Source {
+    /// The pre-release builds on GitHub, relayed by the service.
+    #[default]
+    Github,
+    /// The builds the service makes from its own checkout.
+    Service,
+}
+
+/// The service's build of this platform, as `/api/client-builds` says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalJob {
+    pub building: bool,
+    pub error: Option<String>,
+    /// The end of its log.
+    pub log: String,
+}
+
+/// What `/api/client-builds` says for `platform`: the builds, whether the service can build it, and
+/// the state of its build.
+pub fn parse_local(v: &Value, platform: &str) -> (Vec<Release>, bool, Option<LocalJob>) {
+    let can_build = v["targets"]
+        .as_array()
+        .is_some_and(|t| t.iter().any(|t| t["platform"] == platform));
+    let job = v["jobs"]
+        .as_array()
+        .and_then(|j| j.iter().find(|j| j["platform"] == platform))
+        .map(|j| LocalJob {
+            building: j["status"] == "building",
+            error: j["error"].as_str().map(str::to_string),
+            log: j["log"].as_str().unwrap_or_default().to_string(),
+        });
+    let mut out: Vec<Release> = Vec::new();
+    for b in v["builds"].as_array().into_iter().flatten() {
+        if b["platform"] != platform {
+            continue;
+        }
+        let (Some(id), Some(built_at), Some(url), Some(sha)) = (
+            b["id"].as_str().filter(|i| !i.is_empty()),
+            b["builtAt"].as_u64(),
+            b["url"].as_str().filter(|u| is_service_build(u)),
+            b["sha256"].as_str().filter(|h| is_hex64(h)),
+        ) else {
+            continue;
+        };
+        out.push(Release {
+            tag: format!("{LOCAL_TAG}{id}"),
+            build: 0,
+            commit: id.to_string(),
+            built_at,
+            date: b["date"].as_str().unwrap_or_default().to_string(),
+            asset: Some(Asset {
+                url: url.to_string(),
+                sha256: sha.to_ascii_lowercase(),
+            }),
+        });
+    }
+    out.sort_by(|a, b| b.built_at.cmp(&a.built_at));
+    (out, can_build, job)
+}
+
+/// The tag of a build the service made: `local:<commit>[-dirty]`.
+pub const LOCAL_TAG: &str = "local:";
 
 impl State {
     /// The build to offer: the latest one, when it is newer than this app.
@@ -88,7 +165,10 @@ impl State {
     /// The picked build, while the list still holds it.
     pub fn picked(&self) -> Option<&Release> {
         let tag = self.pick.as_deref()?;
-        self.releases.iter().find(|r| r.tag == tag)
+        self.releases
+            .iter()
+            .chain(&self.local)
+            .find(|r| r.tag == tag)
     }
 
     /// What installing the picked build would do, unless it cannot be installed (no asset for this
@@ -166,7 +246,11 @@ impl Release {
             date: self.date.clone(),
             sha256: Some(asset.sha256.clone()),
             url: asset.url.clone(),
-            service_behind: service_behind(server, &self.commit, self.built_at),
+            service_behind: if self.tag.starts_with(LOCAL_TAG) {
+                None
+            } else {
+                service_behind(server, &self.commit, self.built_at)
+            },
         })
     }
 }
@@ -180,6 +264,16 @@ fn is_hex64(s: &str) -> bool {
 pub fn is_github_download(url: &str) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or_default();
     path.starts_with("https://github.com/") && path.contains("/releases/download/")
+}
+
+/// A build the service made itself: only ever a path of its own build route.
+pub fn is_service_build(url: &str) -> bool {
+    url.starts_with("/api/client-builds/file?") && !url.contains("..")
+}
+
+/// Where an update may be fetched from: GitHub's releases, or a build the service holds.
+pub fn is_trusted_download(url: &str) -> bool {
+    is_github_download(url) || is_service_build(url)
 }
 
 /// The message next to an offer the service is too old for.
@@ -263,7 +357,8 @@ fn is_newer(offer: &Offer) -> bool {
 pub fn relation(own_commit: &str, own_time: u64, r: &Release) -> Relation {
     if r.commit == own_commit.trim_end_matches('+') {
         Relation::Current
-    } else if r.built_at > own_time {
+    // A build of the service's checkout with uncommitted changes is newer than its commit says.
+    } else if r.built_at > own_time || r.commit.ends_with("-dirty") {
         Relation::Newer
     } else {
         Relation::Older
@@ -340,7 +435,11 @@ pub fn parse_releases(v: &Value, platform: &str) -> Vec<Release> {
 
 /// How a build reads in the picker: `build 1234 · 2026-11-30 · 76aa759`, then what to know about it.
 pub fn build_label(r: &Release, relation: Relation, newest: bool, platform: &str) -> String {
-    let mut label = format!("build {}", r.build);
+    let mut label = if r.tag.starts_with(LOCAL_TAG) {
+        "service".to_string()
+    } else {
+        format!("build {}", r.build)
+    };
     if !r.date.is_empty() {
         label.push_str(&format!(" · {}", r.date));
     }
@@ -381,8 +480,8 @@ fn checksum(offer: &Offer) -> Result<&str, String> {
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn fetch(offer: &Offer, dest: &Path) -> Result<(), String> {
     let want = checksum(offer)?;
-    if !is_github_download(&offer.url) {
-        return Err("the build is not a GitHub release download, so it is refused".into());
+    if !is_trusted_download(&offer.url) {
+        return Err("the build is neither a GitHub release download nor one of the service's, so it is refused".into());
     }
     let _ = std::fs::remove_file(dest);
     let got = api::download(&offer.url, dest).inspect_err(|_| {
@@ -418,6 +517,7 @@ pub fn install(offer: &Offer) -> Result<PathBuf, String> {
         let _ = std::fs::rename(&old, &exe);
         return Err(format!("could not put the new build in place: {e}"));
     }
+    crate::setup::note_update(&exe, &offer.commit, offer.built_at);
     Ok(exe)
 }
 
@@ -668,6 +768,11 @@ impl Hooked {
         self.upd.pick = None;
         self.upd.confirming = false;
         self.upd.pick_error = None;
+        self.upd.local.clear();
+        self.upd.local_can_build = false;
+        self.upd.local_known = false;
+        self.upd.local_job = None;
+        self.upd.local_poll_at = 0;
         self.upd.due_at = 0;
     }
 
@@ -680,6 +785,91 @@ impl Hooked {
         }
         if now >= self.upd.due_at {
             self.check_update(false);
+        }
+        if self.upd.local_job.as_ref().is_some_and(|j| j.building) && now >= self.upd.local_poll_at
+        {
+            self.refresh_local();
+        }
+    }
+
+    /// Asks the service how its builds stand; while one runs, again in a couple of seconds.
+    fn refresh_local(&mut self) {
+        let Some(platform) = PLATFORM else {
+            return;
+        };
+        self.upd.local_poll_at = i64::MAX;
+        self.spawn(
+            || api::get("/api/client-builds"),
+            move |s, r, _| {
+                s.upd.local_poll_at = fmt::now_ms() + 2_000;
+                if let Ok(v) = r {
+                    s.apply_local(&v, platform);
+                }
+            },
+        );
+    }
+
+    fn apply_local(&mut self, v: &Value, platform: &str) {
+        let was_building = self.upd.local_job.as_ref().is_some_and(|j| j.building);
+        let (local, can_build, job) = parse_local(v, platform);
+        self.upd.local = local;
+        self.upd.local_can_build = can_build;
+        self.upd.local_known = true;
+        self.upd.local_job = job;
+        if was_building && let Some(j) = &self.upd.local_job && !j.building {
+            match &j.error {
+                Some(e) => self.flash(format!("✗ Service build: {e}"), true),
+                None => self.flash("✓ The service built this app", false),
+            }
+        }
+    }
+
+    /// Asks the service to build this platform from its checkout.
+    pub fn build_local(&mut self) {
+        let Some(platform) = PLATFORM else {
+            return;
+        };
+        if self.upd.local_job.as_ref().is_some_and(|j| j.building) {
+            return;
+        }
+        self.upd.pick_error = None;
+        self.upd.local_job = Some(LocalJob {
+            building: true,
+            error: None,
+            log: String::new(),
+        });
+        self.upd.local_poll_at = i64::MAX;
+        self.spawn(
+            move || api::post_any("/api/client-builds/start", json!({ "platform": platform })),
+            move |s, r, _| {
+                s.upd.local_poll_at = 0;
+                match r {
+                    Ok(v) if v["error"].is_null() => {}
+                    Ok(v) => {
+                        let e = v["message"].as_str().unwrap_or("the build did not start");
+                        s.upd.local_job = None;
+                        s.upd.pick_error = Some(e.to_string());
+                    }
+                    Err(e) => {
+                        s.upd.local_job = None;
+                        s.upd.pick_error = Some(e);
+                    }
+                }
+            },
+        );
+    }
+
+    /// Switches the list between GitHub's builds and the service's.
+    pub fn set_source(&mut self, source: Source) {
+        if self.upd.busy == Busy::Installing {
+            return;
+        }
+        self.upd.source = source;
+        self.upd.pick = None;
+        self.upd.confirming = false;
+        self.upd.pick_error = None;
+        if source == Source::Service {
+            self.refresh_local();
         }
     }
 
@@ -698,9 +888,15 @@ impl Hooked {
             self.upd.confirming = false;
         }
         self.spawn(
-            move || api::updates(manual),
+            move || api::updates(manual).map(|v| (v, api::get("/api/client-builds").ok())),
             move |s, r, _| {
                 s.upd.busy = Busy::Idle;
+                let r = r.map(|(v, local)| {
+                    if let Some(l) = &local {
+                        s.apply_local(l, platform);
+                    }
+                    v
+                });
                 let parsed = r.and_then(|v| {
                     let offer = parse_updates(&v, platform)?;
                     Ok((offer, parse_releases(&v, platform), parse_server(&v)))
@@ -827,6 +1023,50 @@ impl Hooked {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn local_answer() -> Value {
+        json!({
+            "targets": [{ "platform": "windows-x64", "name": "x.exe" }],
+            "jobs": [{ "platform": "windows-x64", "status": "building", "log": "compiling", "error": null }],
+            "builds": [
+                { "platform": "windows-x64", "id": "abc1234", "builtAt": 100, "date": "2026-12-01",
+                  "sha256": "ab".repeat(32), "url": "/api/client-builds/file?platform=windows-x64&id=abc1234" },
+                { "platform": "windows-x64", "id": "def5678-dirty", "builtAt": 200, "date": "2026-12-02",
+                  "sha256": "cd".repeat(32), "url": "/api/client-builds/file?platform=windows-x64&id=def5678-dirty" },
+                { "platform": "linux-x64", "id": "aaaaaaa", "builtAt": 300, "sha256": "ab".repeat(32),
+                  "url": "/api/client-builds/file?platform=linux-x64&id=aaaaaaa" },
+                { "platform": "windows-x64", "id": "bbbbbbb", "builtAt": 50, "sha256": "ab".repeat(32),
+                  "url": "https://example.com/evil.exe" }
+            ]
+        })
+    }
+
+    #[test]
+    fn the_service_builds_of_a_platform_are_listed_newest_first() {
+        let (builds, can_build, job) = parse_local(&local_answer(), "windows-x64");
+        assert!(can_build);
+        assert!(job.unwrap().building);
+        let tags: Vec<_> = builds.iter().map(|r| r.tag.as_str()).collect();
+        // The other platform's build and the one with a foreign url are left out.
+        assert_eq!(tags, ["local:def5678-dirty", "local:abc1234"]);
+    }
+
+    #[test]
+    fn a_service_build_is_only_ever_one_of_its_own_files() {
+        assert!(is_service_build("/api/client-builds/file?platform=windows-x64&id=abc1234"));
+        assert!(is_trusted_download("https://github.com/qjoly/hooked/releases/download/edge/x"));
+        for url in ["/api/client-builds/file?id=../x&..", "/api/desktop/download", "https://example.com/api/client-builds/file?x", ""] {
+            assert!(!is_service_build(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn an_uncommitted_service_build_is_newer_than_its_commit_says() {
+        let (builds, ..) = parse_local(&local_answer(), "windows-x64");
+        assert_eq!(relation("zzzzzzz", 1_000, &builds[0]), Relation::Newer);
+        assert_eq!(relation("zzzzzzz", 1_000, &builds[1]), Relation::Older);
+        assert_eq!(relation("abc1234", 1_000, &builds[1]), Relation::Current);
+    }
 
     const HEX: &str = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
     const BASE: &str = "https://github.com/qjoly/hooked/releases/download/edge";

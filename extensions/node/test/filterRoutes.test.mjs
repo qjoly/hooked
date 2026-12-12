@@ -18,7 +18,7 @@ const REFUSED = [
   '/api/auth/password', '/api/auth/tokens', '/api/extensions', '/api/extensions/reload',
   '/api/extensions/settings', '/api/folders', '/api/github/approve', '/api/github/close', '/api/github/review', '/api/git',
   '/api/mcp', '/api/open-editor', '/api/open-ghostty', '/api/panel', '/api/pi-accounts', '/api/pick-folder', '/api/provider-accounts',
-  '/api/plugins', '/api/profiles', '/api/providers', '/api/pr-watch', '/api/restore', '/api/settings',
+  '/api/client-builds/start', '/api/plugins', '/api/profiles', '/api/providers', '/api/pr-watch', '/api/restore', '/api/settings',
 ];
 
 function writeRoutes(dir = API, rel = '/api') {

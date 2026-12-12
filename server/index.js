@@ -57,7 +57,7 @@ export * from './status.js';
 export * from './stats.js';
 export * from './detailDelta.js';
 export * from './claudeUpdate.js';
-export * from './desktopUpdates.js';
+export * from './clientBuilds.js';
 export * from './updates.js';
 export * from './editor.js';
 export * from './dirs.js';
