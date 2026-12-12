@@ -2,8 +2,9 @@
 
 const RUNNING = new Set(['attention', 'working', 'background']);
 const RESTING = new Set(['waiting', 'idle']);
-// A session that went quiet longer ago than this is stale, not something to look at.
-const RESTING_MS = 12 * 3600_000;
+const ENDED = new Set(['ended', 'past']);
+// A quiet or finished session stays on the list for a day after its last activity.
+const RECENT_MS = 24 * 3600_000;
 const MAX_ITEMS = 12;
 
 // "192.168.0.238", "tablet:4124", "http://tablet" → the panel's socket URL, or null.
@@ -21,23 +22,26 @@ function panelSocketUrl(input) {
   return `${secure ? 'wss' : 'ws'}://${url.hostname}:${url.port || 4124}/v1/ws`;
 }
 
-const needsYou = (s) => s.state === 'attention' || s.state === 'waiting' || !!(s.hasQuestion || s.hasPlan || s.hasPr);
+const ended = (s) => ENDED.has(s.state);
+// A finished session is shown for the record, never as waiting for you.
+const needsYou = (s) => !ended(s) && (s.state === 'attention' || s.state === 'waiting' || !!(s.hasQuestion || s.hasPlan || s.hasPr));
 
-// The sessions worth a glance, those waiting for you first, as the panel's list items.
+// The sessions worth a glance, those waiting for you first and finished ones last, as the panel's list items.
 function panelItems(sessions, meta = {}, now = Date.now()) {
   const shown = (sessions || []).filter((s) => {
     if (!s || !s.id || meta[s.id]?.archived) return false;
     if (RUNNING.has(s.state)) return true;
-    if (!RESTING.has(s.state)) return false;
+    if (!RESTING.has(s.state) && !ended(s)) return false;
     const t = Date.parse(s.lastActivity || '');
-    return Number.isFinite(t) && now - t < RESTING_MS;
+    return Number.isFinite(t) && now - t < RECENT_MS;
   });
-  shown.sort((a, b) => (needsYou(b) - needsYou(a)) || String(b.lastActivity || '').localeCompare(String(a.lastActivity || '')));
+  shown.sort((a, b) => (needsYou(b) - needsYou(a)) || (ended(a) - ended(b))
+    || String(b.lastActivity || '').localeCompare(String(a.lastActivity || '')));
   return shown.slice(0, MAX_ITEMS).map((s) => ({
     id: s.id,
     title: s.title || (typeof s.lastPrompt === 'string' && s.lastPrompt.trim()) || '(untitled)',
     project: s.projectName || null,
-    status: s.hasQuestion || s.hasPlan || s.hasPr ? 'attention' : s.state,
+    status: ended(s) ? 'ended' : s.hasQuestion || s.hasPlan || s.hasPr ? 'attention' : s.state,
     activity: s.activity || null,
     needsYou: needsYou(s),
     more: sessionMore(s, now),
