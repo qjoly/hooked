@@ -160,6 +160,15 @@ An app takes such a download only from its own service (a path of `/api/client-b
 same SHA-256 check as a GitHub one, and sends its token along. The update warning ("the service is
 behind") does not apply: the build comes from the service itself.
 
+## Downloads (any platform, web app included)
+
+Settings → Clients → Downloads lists the builds of every platform (Windows, macOS, Linux, Android, iOS) for a
+machine the app cannot update itself on, which is what the web app is, or to fetch another platform's
+file: pick a platform, a source (**GitHub**: the latest build and the kept ones, or **This service**, with
+the Client builds extension on), a build, then **Download**, which opens the file in the browser. The
+SHA-256 is shown to check it against. Only GitHub release downloads and the service's own build files are
+listed, like for an update.
+
 ## Choosing a build
 
 An app can also put a given build from `releases` in place of the one it runs, which the automatic

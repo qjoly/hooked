@@ -1555,12 +1555,109 @@ fn access_card(s: &Hooked, k: &Kit, v: &Value) -> El {
 /// Installing and updating this app: the copy on this PC, the latest pre-release, and the builds to
 /// pick from GitHub or from the service. Only where the app can replace itself.
 fn clients_card(s: &Hooked, k: &Kit) -> El {
-    if crate::update::PLATFORM.is_none() {
-        return el().key("set-clients");
-    }
     card(k, "set-clients", "CLIENTS")
         .children(install_line(s, k))
         .child(update_line(s, k))
+        .children(downloads_block(s, k))
+}
+
+/// Downloads of any platform, for a machine this app cannot update itself on (the web app) or to
+/// fetch another platform's build: a platform, a source and a build, then a download link.
+fn downloads_block(s: &Hooked, k: &Kit) -> Option<El> {
+    use crate::update::{DOWNLOAD_PLATFORMS, Source};
+    let u = &s.upd;
+    if u.downloads.is_empty() {
+        return None;
+    }
+    let platform = s.dl_platform();
+    let ext = s.extension_on("client-builds");
+    let source = if ext { u.dl_source } else { Source::Github };
+    let platforms = chips(
+        DOWNLOAD_PLATFORMS
+            .iter()
+            .filter(|(p, _)| u.downloads.iter().any(|d| d.platform == *p))
+            .map(|&(p, label)| {
+                chip(k, format!("set-dl-platform-{p}"), label.to_string(), p == platform, move |s| {
+                    s.dl_set_platform(p)
+                })
+            })
+            .collect(),
+    );
+    let mut sources = vec![chip(k, "set-dl-source-github".into(), "GitHub".into(), source == Source::Github, |s| {
+        s.dl_set_source(Source::Github)
+    })];
+    if ext {
+        sources.push(chip(k, "set-dl-source-service".into(), "This service".into(), source == Source::Service, |s| {
+            s.dl_set_source(Source::Service)
+        }));
+    }
+    let shown: Vec<_> = u
+        .downloads
+        .iter()
+        .filter(|d| d.platform == platform && d.source == source)
+        .collect();
+    // The newest of the list is picked until another is.
+    let picked = u
+        .dl_pick
+        .as_deref()
+        .and_then(|key| shown.iter().find(|d| d.key == key))
+        .or(shown.first())
+        .copied();
+    let list = chips(
+        shown
+            .iter()
+            .map(|d| {
+                let key = d.key.clone();
+                chip(
+                    k,
+                    format!("set-dl-{}", d.key),
+                    d.label.clone(),
+                    picked.is_some_and(|p| p.key == d.key),
+                    move |s| s.dl_set_pick(&key),
+                )
+            })
+            .collect(),
+    );
+    let mut actions = col().w_full().gap(8.0);
+    match picked {
+        Some(d) => {
+            let href = d.href();
+            actions = actions
+                .child(
+                    row().child(
+                        Button::new("Download")
+                            .variant(ButtonVariant::Neutral)
+                            .control_size(ControlSize::Regular)
+                            .on_press_tx(move |_: &mut Hooked, tx| {
+                                let _ = tx.open_url(&href);
+                            })
+                            .build(k)
+                            .key("set-dl-download"),
+                    ),
+                )
+                .child(
+                    text(format!("SHA-256 {}", d.sha256))
+                        .key("set-dl-sha")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                );
+        }
+        None => {
+            actions = actions.child(
+                text("Nothing to download for this platform from this source.")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_muted)
+                    .wrap(),
+            );
+        }
+    }
+    Some(block(
+        k,
+        "Downloads",
+        "A build of any platform, from GitHub (every merge to main is kept) or, with the Client builds extension on, from this service. Check the file against its SHA-256 before running it.",
+        col().w_full().gap(8.0).child(platforms).child(chips(sources)).child(list).child(actions),
+    ))
 }
 
 fn app_card(s: &Hooked, k: &Kit, v: &Value) -> El {

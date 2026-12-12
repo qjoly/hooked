@@ -89,6 +89,130 @@ pub struct State {
     pub local_job: Option<LocalJob>,
     /// When to ask how that build stands (`i64::MAX` while a question is in flight).
     local_poll_at: i64,
+    /// Every download the service knows of, for any platform (the Downloads block).
+    pub downloads: Vec<Download>,
+    /// The platform, source and build picked in the Downloads block.
+    pub dl_platform: &'static str,
+    pub dl_source: Source,
+    pub dl_pick: Option<String>,
+    dl_at: i64,
+}
+
+/// The platforms a build exists for, in the order the Downloads block lists them.
+pub const DOWNLOAD_PLATFORMS: [(&str, &str); 5] = [
+    ("windows-x64", "Windows"),
+    ("macos-arm64", "macOS"),
+    ("linux-x64", "Linux"),
+    ("android", "Android"),
+    ("ios", "iOS"),
+];
+
+/// A file to download, for any platform: what the Downloads block offers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Download {
+    pub platform: &'static str,
+    pub source: Source,
+    /// Unique among the platform's downloads: `gh:latest`, `gh:build-N`, `svc:<id>`.
+    pub key: String,
+    pub label: String,
+    /// A GitHub release download (absolute) or a path of the service's own build route.
+    pub url: String,
+    pub sha256: String,
+}
+
+fn asset_of(a: &Value) -> Option<(String, String)> {
+    let url = a["url"].as_str()?;
+    let sha = a["sha256"].as_str().filter(|h| is_hex64(h))?;
+    Some((url.to_string(), sha.to_ascii_lowercase()))
+}
+
+/// The downloads of every platform in the answers of `/api/updates` (GitHub: the latest build and
+/// the kept ones) and `/api/client-builds` (the service's own). Only what an app would accept to
+/// fetch is kept: a GitHub release download, or one of the service's build files. Newest first
+/// inside a platform and source.
+pub fn parse_downloads(updates: &Value, clients: Option<&Value>) -> Vec<Download> {
+    let mut out = Vec::new();
+    for (platform, _) in DOWNLOAD_PLATFORMS {
+        if let Some((url, sha)) = asset_of(&updates["latest"]["assets"][platform])
+            && is_github_download(&url)
+        {
+            let l = &updates["latest"];
+            out.push(Download {
+                platform,
+                source: Source::Github,
+                key: "gh:latest".into(),
+                label: format!(
+                    "latest · {} · {}",
+                    l["date"].as_str().unwrap_or_default(),
+                    l["commit"].as_str().unwrap_or_default()
+                ),
+                url,
+                sha256: sha,
+            });
+        }
+        for r in updates["releases"].as_array().into_iter().flatten() {
+            let (Some(tag), Some((url, sha))) =
+                (r["tag"].as_str(), asset_of(&r["assets"][platform]))
+            else {
+                continue;
+            };
+            if !is_github_download(&url) {
+                continue;
+            }
+            out.push(Download {
+                platform,
+                source: Source::Github,
+                key: format!("gh:{tag}"),
+                label: format!(
+                    "build {} · {} · {}",
+                    r["build"].as_u64().unwrap_or(0),
+                    r["date"].as_str().unwrap_or_default(),
+                    r["commit"].as_str().unwrap_or_default()
+                ),
+                url,
+                sha256: sha,
+            });
+        }
+        let mut local: Vec<(u64, Download)> = Vec::new();
+        for b in clients
+            .and_then(|c| c["builds"].as_array())
+            .into_iter()
+            .flatten()
+            .filter(|b| b["platform"] == platform)
+        {
+            let (Some(id), Some((url, sha))) = (b["id"].as_str(), asset_of(b)) else {
+                continue;
+            };
+            if !is_service_build(&url) {
+                continue;
+            }
+            local.push((
+                b["builtAt"].as_u64().unwrap_or(0),
+                Download {
+                    platform,
+                    source: Source::Service,
+                    key: format!("svc:{id}"),
+                    label: format!("{id} · {}", b["date"].as_str().unwrap_or_default()),
+                    url,
+                    sha256: sha,
+                },
+            ));
+        }
+        local.sort_by(|a, b| b.0.cmp(&a.0));
+        out.extend(local.into_iter().map(|(_, d)| d));
+    }
+    out
+}
+
+impl Download {
+    /// Where a browser fetches it from: the service's own builds are paths of the service.
+    pub fn href(&self) -> String {
+        if self.url.starts_with('/') {
+            format!("{}{}", api::base(), self.url)
+        } else {
+            self.url.clone()
+        }
+    }
 }
 
 /// Where the list of builds comes from.
@@ -777,6 +901,9 @@ impl Hooked {
     }
 
     pub fn poll_update(&mut self, now: i64) {
+        if now >= self.upd.dl_at {
+            self.refresh_downloads();
+        }
         if PLATFORM.is_none() || self.upd.busy != Busy::Idle {
             return;
         }
@@ -790,6 +917,47 @@ impl Hooked {
         {
             self.refresh_local();
         }
+    }
+
+    /// The platform the Downloads block shows: the picked one, else this app's own, else Windows.
+    pub fn dl_platform(&self) -> &'static str {
+        if !self.upd.dl_platform.is_empty() {
+            return self.upd.dl_platform;
+        }
+        PLATFORM.unwrap_or("windows-x64")
+    }
+
+    pub fn dl_set_platform(&mut self, platform: &'static str) {
+        self.upd.dl_platform = platform;
+        self.upd.dl_pick = None;
+    }
+
+    pub fn dl_set_source(&mut self, source: Source) {
+        self.upd.dl_source = source;
+        self.upd.dl_pick = None;
+    }
+
+    pub fn dl_set_pick(&mut self, key: &str) {
+        self.upd.dl_pick = Some(key.to_string());
+    }
+
+    /// Asks the service for the downloads of every platform (the Downloads block), now and every 6 h.
+    /// The service's own builds are asked for only while their extension is on.
+    pub fn refresh_downloads(&mut self) {
+        self.upd.dl_at = fmt::now_ms() + CHECK_EVERY_MS;
+        let local_on = self.extension_on("client-builds");
+        self.spawn(
+            move || {
+                let updates = api::updates(false)?;
+                let local = local_on.then(|| api::get("/api/client-builds").ok()).flatten();
+                Ok::<_, String>(parse_downloads(&updates, local.as_ref()))
+            },
+            |s, r, _| {
+                if let Ok(d) = r {
+                    s.upd.downloads = d;
+                }
+            },
+        );
     }
 
     /// Asks the service how its builds stand; while one runs, again in a couple of seconds.
@@ -1032,6 +1200,26 @@ impl Hooked {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn downloads_are_listed_per_platform_and_source() {
+        let updates = json!({
+            "latest": { "commit": "aaaaaaa", "date": "2026-12-01", "assets": {
+                "android": { "url": "https://github.com/qjoly/hooked/releases/download/build-9/a.apk", "sha256": "ab".repeat(32) },
+                "ios": { "url": "https://example.com/a.ipa", "sha256": "ab".repeat(32) } } },
+            "releases": [ { "tag": "build-8", "build": 8, "commit": "bbbbbbb", "date": "2026-11-30", "assets": {
+                "android": { "url": "https://github.com/qjoly/hooked/releases/download/build-8/a.apk", "sha256": "cd".repeat(32) } } } ]
+        });
+        let d = parse_downloads(&updates, Some(&local_answer()));
+        let keys = |p: &str, src: Source| -> Vec<&str> {
+            d.iter().filter(|x| x.platform == p && x.source == src).map(|x| x.key.as_str()).collect()
+        };
+        assert_eq!(keys("android", Source::Github), ["gh:latest", "gh:build-8"]);
+        // A download that is not GitHub's release is dropped.
+        assert!(keys("ios", Source::Github).is_empty());
+        assert_eq!(keys("windows-x64", Source::Service), ["svc:def5678-dirty", "svc:abc1234"]);
+        assert!(d.iter().find(|x| x.key == "svc:abc1234").unwrap().href().ends_with("&id=abc1234"));
+    }
 
     fn local_answer() -> Value {
         json!({
