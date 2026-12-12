@@ -56,7 +56,7 @@ RUN npm install -g --no-fund --no-audit "@earendil-works/pi-coding-agent@${PI_VE
 
 # Mistral Vibe, for an `acp` provider running `vibe-acp`; signed in from the Accounts panel.
 ARG VIBE_VERSION=3.2.1
-COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
 RUN UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/opt/uv/python \
     uv tool install --no-cache --python 3.13 "mistral-vibe==${VIBE_VERSION}" \
   && vibe-acp --version
