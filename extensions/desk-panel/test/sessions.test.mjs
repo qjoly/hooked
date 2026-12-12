@@ -28,14 +28,21 @@ describe('panelItems', () => {
     { id: 'end', title: 'Ended', state: 'ended', lastActivity: ago(0) },
     { id: 'arch', title: 'Archived', state: 'working', lastActivity: ago(0) },
     { id: 'bg', lastPrompt: 'watch the deploy', state: 'background', lastActivity: ago(50) },
+    { id: 'pr', title: 'Opened a PR', state: 'past', hasPr: true, lastActivity: ago(20) },
+    { id: 'gone', title: 'Yesterday', state: 'past', lastActivity: ago(25) },
   ];
 
   it('keeps live sessions, those waiting for you first', () => {
     const items = panelItems(sessions, { arch: { archived: true } }, NOW);
-    expect(items.map((i) => i.id)).toEqual(['q', 'wait', 'w', 'bg']);
+    expect(items.map((i) => i.id)).toEqual(['q', 'wait', 'w', 'bg', 'end', 'pr']);
     expect(items[0]).toEqual({ id: 'q', title: 'Asks', project: 'infra', status: 'attention', activity: null, needsYou: true, more: expect.any(Object) });
     expect(items[2]).toMatchObject({ status: 'working', activity: 'Bash', needsYou: false });
     expect(items[3].title).toBe('watch the deploy');
+  });
+
+  it('keeps sessions finished in the last day, last and never waiting for you', () => {
+    const items = panelItems(sessions, {}, NOW).filter((i) => i.status === 'ended');
+    expect(items.map((i) => [i.id, i.needsYou])).toEqual([['end', false], ['pr', false]]);
   });
 
   it('counts what waits for you', () => {

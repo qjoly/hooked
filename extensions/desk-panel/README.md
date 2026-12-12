@@ -11,8 +11,9 @@ Android app for a tablet on the desk. Off by default.
   An item is `{ id, title, project, status, activity, needsYou, more }`; `more` is the sheet a tap
   opens on the panel: the question, plan or PR waiting, background jobs, todo progress, the last
   prompt and reply, model, cost, context and age. Shown: sessions not archived that
-  are working, in the background or waiting for an answer; waiting or idle ones only for 12 h after
-  their last activity; at most 12, those waiting for you first (`lib/sessions.js`).
+  are working, in the background or waiting for an answer; waiting, idle or ended ones only for 24 h
+  after their last activity; at most 12, those waiting for you first and ended ones last
+  (`lib/sessions.js`).
 - **`session.waiting`** fires when a session starts waiting for you; the first list after a start
   is the baseline and fires nothing.
 - **The list comes from `GET /api/sessions`** on this hooked, with the internal token, the same
