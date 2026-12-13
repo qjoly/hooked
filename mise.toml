@@ -476,7 +476,7 @@ run = "cargo run --features knobs"
 [tasks.desktop-windows]
 description = "Cross-compile the desktop app for Windows into desktop/target/x86_64-pc-windows-gnu/release/hooked-rune.exe"
 dir = "desktop"
-tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1", resvg = "0.51.0" }
+tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.25.0", resvg = "0.51.0" }
 run = """
 set -e
 scripts/icons
