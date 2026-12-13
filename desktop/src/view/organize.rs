@@ -31,7 +31,7 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
         None => el(),
         Some(Picker::Tags { id, edit }) => {
             let current = parse_tags(&edit.text);
-            let title = s.session(id).map(|x| x.display_title()).unwrap_or_default();
+            let title = s.session(id).map(|x| s.title_of(x)).unwrap_or_default();
             let suggestions = row()
                 .key("tag-suggest")
                 .w_full()
@@ -924,7 +924,7 @@ fn account(s: &Hooked, k: &Kit, a: &crate::account::AccountWin) -> El {
     modal(k, "account-modal", "Accounts", scroll)
 }
 
-fn plan_of(info: &serde_json::Value) -> Option<String> {
+pub(super) fn plan_of(info: &serde_json::Value) -> Option<String> {
     let t = info["subscriptionType"]
         .as_str()
         .filter(|t| !t.is_empty())?;

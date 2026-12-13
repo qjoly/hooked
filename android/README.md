@@ -33,15 +33,14 @@ Hover-only controls of rune are always visible or behind a long press.
 
 ## Build
 
-Needs the Android SDK (`ANDROID_HOME`); mise pulls Java for this task only. From the repo root:
+mise brings Java and the Android SDK for these tasks; nothing else to install. From the repo root:
 
 ```sh
 mise run android
 ```
 
 That builds a release APK signed with the debug key, installs it on the device adb sees (USB, or
-`adb connect <ip>:<port>` for wireless debugging) and starts it. Unit tests:
-`cd android && ./gradlew test`.
+`adb connect <ip>:<port>` for wireless debugging) and starts it. Unit tests: `mise run android-test`.
 
 The terminal uses Termux's `terminal-emulator` (Apache-2.0, from JitPack) for parsing; drawing is
 in Compose.

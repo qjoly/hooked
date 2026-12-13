@@ -16,6 +16,7 @@ import { readTags, setTags } from '../tags.js';
 import { scanAllSessions, findSessionAny } from '../sessions.js';
 import { readSessionMeta, setSessionMeta, renameGroup } from '../sessionMeta.js';
 import { readWorktreeRegistry, removeWorktree, isInsidePath, createWorktree, attachWorktreeSession, autoNameBranch } from '../worktrees.js';
+import { resolveGitRoot } from '../gitOps.js';
 import { findGitConfig, worktreeOf, sweepStaleTmpPacks } from '../git.js';
 import { resolveClaudeBin } from '../commands.js';
 import { runPiHeadless } from '../piCli.js';
@@ -98,6 +99,8 @@ function buildContext({ id, service, reservedTags = () => ['incognito'], extensi
     skillRoots: skillRootsFor,
     // Worktrees and git.
     readWorktreeRegistry, removeWorktree, isInsidePath, createWorktree, attachWorktreeSession, autoNameBranch, findGitConfig, worktreeOf, sweepStaleTmpPacks,
+    // The checkout hooked runs from (git's top level), null when it is not one.
+    gitRoot: resolveGitRoot,
     // One prompt, one answer, no session left (server/oneShot.js): whichever provider can run it.
     oneShot,
     // Parsers of a model's JSON answer. The CLI runners (resolveClaudeBin, loginEnv, runClaude,

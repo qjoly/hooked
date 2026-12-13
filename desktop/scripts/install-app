@@ -39,6 +39,8 @@ swap() {
 }
 
 build_bundle() {
+  # The icon is built from the SVG (a branch that predates the script still has its icns committed).
+  if [ -x scripts/icons ]; then scripts/icons; fi
   cargo build --release
   rm -rf "$BUNDLE"
   mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"

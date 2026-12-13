@@ -1,0 +1,12 @@
+{
+  "deskPanel.urls": {
+    "type": "list",
+    "items": { "type": "string", "trim": true, "notBlank": true, "maxLength": 200 },
+    "dedupe": true,
+    "maxItems": 8,
+    "default": [],
+    "label": "Panels",
+    "placeholder": "192.168.0.238",
+    "hint": "Address of each tablet running hooked panel (port 4124 unless given)."
+  }
+}

@@ -11,7 +11,7 @@ pub fn view(s: &Hooked, w: &PanelWin, k: &Kit, cx: &Cx<Hooked>) -> El {
         .session
         .as_deref()
         .and_then(|id| s.sessions.iter().find(|x| x.id == id))
-        .map(|x| x.display_title())
+        .map(|x| s.title_of(x))
         .unwrap_or_else(|| "a session hooked doesn't drive".into());
     if w.minimized {
         return minimized(w, k);

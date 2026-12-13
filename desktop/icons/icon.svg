@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The app icon: the fleet wheel of ui/src/logo.rs (a hook on a cup, ringed by one arc per state
+       family) on a rounded square. The source of every icon here: `scripts/icons` makes the PNG, the
+       .ico and the .icns from it. -->
+  <rect width="512" height="512" rx="116" fill="#1E1512"/>
+  <g transform="translate(256 256) scale(7.27) translate(-32 -32)">
+    <circle cx="32" cy="32" r="22" fill="#E4CDB1"/>
+    <circle cx="32" cy="32" r="26.94" fill="none" transform="rotate(-90 32 32)" stroke="#C43D4D" stroke-width="5.5" stroke-dasharray="24.11 169.27" stroke-dashoffset="-2.05"/>
+    <circle cx="32" cy="32" r="26.94" fill="none" transform="rotate(-90 32 32)" stroke="#E1901F" stroke-width="5.5" stroke-dasharray="24.11 169.27" stroke-dashoffset="-30.26"/>
+    <circle cx="32" cy="32" r="26.94" fill="none" transform="rotate(-90 32 32)" stroke="#418D50" stroke-width="5.5" stroke-dasharray="24.11 169.27" stroke-dashoffset="-58.47"/>
+    <circle cx="32" cy="32" r="26.94" fill="none" transform="rotate(-90 32 32)" stroke="#9E59B3" stroke-width="5.5" stroke-dasharray="24.11 169.27" stroke-dashoffset="-86.68"/>
+    <circle cx="32" cy="32" r="26.94" fill="none" transform="rotate(-90 32 32)" stroke="#92A1A9" stroke-width="5.5" stroke-dasharray="24.11 169.27" stroke-dashoffset="-114.90"/>
+    <circle cx="32" cy="32" r="26.94" fill="none" transform="rotate(-90 32 32)" stroke="#96684F" stroke-width="5.5" stroke-dasharray="24.11 169.27" stroke-dashoffset="-143.11"/>
+    <g fill="none" stroke="#1E1512" stroke-width="5.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M32 15v18"/><path d="M32 33a8.5 8.5 0 1 1-8.5 8.5"/><path d="M26.5 15h11"/>
+    </g>
+  </g>
+</svg>

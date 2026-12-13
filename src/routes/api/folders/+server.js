@@ -1,11 +1,11 @@
 import { json } from '@sveltejs/kit';
-import { readFolders, createFolder, renameFolder, deleteFolder, readSessionMeta } from '#lib/server/core.js';
+import { readFolders, createFolder, renameFolder, deleteFolder, readSessionMeta, mergeRemoteFolders } from '#lib/server/core.js';
 import { fail, readJson } from '#lib/server/respond.js';
 
 // Sidebar folders. POST { op: 'create', name } | { op: 'rename', id, name } | { op: 'delete', id };
 // every answer carries the session meta too, which a delete changes.
-export function GET() {
-  return json({ folders: readFolders() });
+export async function GET() {
+  return json({ folders: await mergeRemoteFolders(readFolders()) });
 }
 
 export async function POST({ request }) {

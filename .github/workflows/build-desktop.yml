@@ -46,6 +46,7 @@ jobs:
         if: matrix.name == 'macos-arm64'
         working-directory: desktop
         run: |
+          scripts/icons
           cargo build --release --locked
           APP=target/hooked.app
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

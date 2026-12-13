@@ -179,7 +179,7 @@ private fun GroupPicker(app: AppModel, id: String, close: () -> Unit) {
         .map { s -> app.meta.of(s.id).groupOf?.let(app::session) ?: s }
         .distinctBy { it.id }
         .filter { it.id != id }
-        .filter { lead -> q.isBlank() || "${groupLabel(lead, app.meta, app.prefs.names)} ${projectLabel(lead)}".lowercase().contains(q.trim().lowercase()) }
+        .filter { lead -> q.isBlank() || "${groupLabel(lead, app.meta)} ${projectLabel(lead)}".lowercase().contains(q.trim().lowercase()) }
         .take(12)
     KModal(close, "Move to group") {
         KTextInput(q, { q = it }, "Join the group of…", Modifier.fillMaxWidth())
@@ -189,7 +189,7 @@ private fun GroupPicker(app: AppModel, id: String, close: () -> Unit) {
                 Pressable({ app.groupOp("join", id, target = lead.id); close() }, Modifier.fillMaxWidth().height(34.dp), radius = k.r.md) {
                     Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Dot(c.stateColor(lead.state.name.lowercase()), 7.dp)
-                        Text(groupLabel(lead, app.meta, app.prefs.names), style = k.ty.ui, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(groupLabel(lead, app.meta), style = k.ty.ui, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         Text(if (members > 1) "group of $members" else projectLabel(lead), style = k.ty.textXsmall, color = c.faint, maxLines = 1)
                     }
                 }

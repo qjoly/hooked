@@ -60,7 +60,7 @@ class OrganizeTest {
     @Test fun `dynamic sort puts pins, then what needs you, then the most recent`() {
         val list = listOf(s("old", age = 9_000_000), s("new", age = 1_000), s("ask", age = 5_000_000, q = true), s("pin", age = 99_000_000))
         assertEquals(listOf("pin", "ask", "new", "old"), sortSessions(list, "dynamic", setOf("pin"), emptyMap()).map { it.id })
-        assertEquals(listOf("pin", "ask", "new", "old"), sortSessions(list, "alpha", setOf("pin"), mapOf("ask" to "a", "new" to "b", "old" to "c")).map { it.id })
+        assertEquals(listOf("pin", "ask", "new", "old"), sortSessions(list, "alpha", setOf("pin"), mapOf("ask" to Meta(name = "a"), "new" to Meta(name = "b"), "old" to Meta(name = "c"))).map { it.id })
     }
 
     @Test fun `wheel slices run by family then recency, pulling out what needs you`() {

@@ -156,7 +156,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun session(id: String?) = sessions.firstOrNull { it.id == id }
 
-    fun title(s: Session) = titleOf(s, prefs.names)
+    fun title(s: Session) = titleOf(s, meta)
 
     fun tagsOf(id: String) = tags[id].orEmpty()
 
@@ -254,7 +254,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         try {
             val list = c.sessions()
             if (list != sessions) sessions = list
-            runCatching { c.sessionMeta() }.getOrNull()?.let { if (it != meta) meta = it }
+            runCatching { c.sessionMeta() }.getOrNull()?.let {
+                if (it != meta) meta = it
+                pushLocalNames()
+            }
             runCatching { c.tags() }.getOrNull()?.let { if (it != tags) tags = it }
             loaded = true
             connected = true
@@ -436,6 +439,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun patchLocal(id: String, f: (Meta) -> Meta) {
         meta = meta + (id to f(meta.of(id)))
+    }
+
+    /** An empty name gives the session its own title back. */
+    fun rename(id: String, typed: String) {
+        val name = typed.trim().take(120)
+        if (session(id)?.let(::title) == name) return
+        val value = name.ifEmpty { null }
+        patchLocal(id) { it.copy(name = value) }
+        act("Rename") { it.patchMeta(id, "name", value) }
+    }
+
+    /** Sends the renames this device kept for itself to the server, once. A session the server
+     *  already names keeps that name: another client renamed it. */
+    private fun pushLocalNames() {
+        val local = prefs.names.filter { (id, _) -> meta.of(id).name == null && session(id) != null }
+        prefs.clearNames()
+        local.forEach { (id, name) -> rename(id, name) }
     }
 
     fun snooze(id: String, until: Long?) {

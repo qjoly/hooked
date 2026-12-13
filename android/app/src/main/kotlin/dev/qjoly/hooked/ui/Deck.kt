@@ -519,7 +519,7 @@ private fun FleetTable(app: AppModel, list: List<GroupUnit>) {
                     Column(Modifier.fillMaxWidth()) {
                         Row(Modifier.heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(Modifier.size(3.dp, 24.dp).background(c.stateColor(s.state.name.lowercase())))
-                            Text(if (u.children.isEmpty()) app.title(s) else groupLabel(s, app.meta, app.prefs.names), style = k.ty.textSmallMedium, color = if (live) c.fg else c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(2f))
+                            Text(if (u.children.isEmpty()) app.title(s) else groupLabel(s, app.meta), style = k.ty.textSmallMedium, color = if (live) c.fg else c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(2f))
                             Text(s.gitBranch.orEmpty(), style = k.ty.mono.copy(fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Text(stateLabel(s), style = k.ty.mono.copy(fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.faint, maxLines = 1, modifier = Modifier.width(130.dp))
                             Text(agoShort(s.lastActivity, app.now), style = k.ty.textXsmall, color = c.faint, modifier = Modifier.width(56.dp), textAlign = TextAlign.End)

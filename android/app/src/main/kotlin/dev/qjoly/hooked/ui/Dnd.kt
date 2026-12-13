@@ -167,7 +167,7 @@ fun DragGhost(app: AppModel) {
         val c = k.c
         val over = Dnd.over
         val hint = when (over) {
-            is Drop.Session -> "Group with ${app.session(leadOf(over.id, app.meta))?.let { groupLabel(it, app.meta, app.prefs.names) }.orEmpty()}"
+            is Drop.Session -> "Group with ${app.session(leadOf(over.id, app.meta))?.let { groupLabel(it, app.meta) }.orEmpty()}"
             Drop.Detach -> "Take out of its group"
             null -> "Drop on a session to group them"
         }

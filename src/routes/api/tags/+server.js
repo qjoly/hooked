@@ -1,12 +1,12 @@
 import { json } from '@sveltejs/kit';
-import { readTags, setTags, writeTags, suggestSessionTags } from '#lib/server/core.js';
+import { readTags, setTags, writeTags, suggestSessionTags, mergeRemoteTags } from '#lib/server/core.js';
 import { fail, readJson } from '#lib/server/respond.js';
 
 // Étiquettes de session persistées côté serveur (tags.json). GET renvoie { tags: { [id]: [] } }.
 // POST accepte soit { id, tags } (remplace/efface les tags d'une session), soit { replace: map }
 // (remplace toute la map — sert à la migration one-shot des tags localStorage historiques).
-export function GET() {
-  return json({ tags: readTags() });
+export async function GET() {
+  return json({ tags: await mergeRemoteTags(readTags()) });
 }
 
 export async function POST({ request }) {

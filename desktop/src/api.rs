@@ -310,7 +310,7 @@ pub fn updates(refresh: bool) -> Result<Value, String> {
 
 /// Saves what `url` serves into `dest`, and returns its SHA-256 as hex. The file is streamed to
 /// disk and hashed on the way: a build is tens of megabytes. The caller has already checked the
-/// URL is GitHub's: this asks nothing of the hooked service.
+/// URL is GitHub's or one of the service's builds (a path).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn download(url: &str, dest: &std::path::Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
@@ -323,8 +323,14 @@ pub fn download(url: &str, dest: &std::path::Path) -> Result<String, String> {
         .http_status_as_error(false)
         .build()
         .into();
-    // A release asset is a redirect to the storage behind it, which ureq follows.
-    let resp = success(a.get(url).call())?;
+    // A release asset is a redirect to the storage behind it, which ureq follows. A path is a build
+    // the service holds: it is fetched from the service, with its token.
+    let resp = if url.starts_with('/') {
+        let t = Target::local(url);
+        success(t.authed(a.get(&t.url)).call())?
+    } else {
+        success(a.get(url).call())?
+    };
     let mut body = resp.into_body().into_with_config().limit(u64::MAX).reader();
     let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
     let (mut hash, mut buf) = (Sha256::new(), vec![0u8; 64 * 1024]);
@@ -446,7 +452,49 @@ fn success(r: Result<Response<Body>, ureq::Error>) -> Result<Response<Body>, Str
 }
 
 fn json(resp: &Reply) -> Result<Value, String> {
-    serde_json::from_str(&resp.body).map_err(|e| e.to_string())
+    serde_json::from_str(&resp.body)
+        .or_else(|_| serde_json::from_str(&mend_lone_surrogates(&resp.body)))
+        .map_err(|e| e.to_string())
+}
+
+/// JavaScript strings may hold half a surrogate pair (text cut in the middle of an emoji), which
+/// `JSON.stringify` writes as a lone `\uD83D` and serde rejects along with the whole body. Each
+/// unpaired surrogate escape becomes U+FFFD.
+fn mend_lone_surrogates(body: &str) -> String {
+    let b = body.as_bytes();
+    let unit = |i: usize| -> Option<u16> {
+        (b.get(i) == Some(&b'\\') && b.get(i + 1) == Some(&b'u'))
+            .then(|| std::str::from_utf8(b.get(i + 2..i + 6)?).ok())
+            .flatten()
+            .and_then(|h| u16::from_str_radix(h, 16).ok())
+    };
+    let mut out = String::with_capacity(body.len());
+    let mut last = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        let Some(u) = unit(i) else {
+            i += 2; // any other escape, `\\` included, so its second char is never read as one
+            continue;
+        };
+        let paired = (0xD800..0xDC00).contains(&u)
+            && unit(i + 6).is_some_and(|l| (0xDC00..0xE000).contains(&l));
+        if paired {
+            i += 12;
+        } else if (0xD800..0xE000).contains(&u) {
+            out.push_str(&body[last..i]);
+            out.push_str("\\ufffd");
+            i += 6;
+            last = i;
+        } else {
+            i += 6;
+        }
+    }
+    out.push_str(&body[last..]);
+    out
 }
 
 /// The URL a stream at `path` is read from: the web build follows it with
@@ -846,6 +894,7 @@ pub struct Meta {
     pub group_parent: Option<String>,
     pub group_at: Option<Value>,
     pub group_name: Option<String>,
+    pub name: Option<String>,
     pub snooze_until: Option<f64>,
     pub folder: Option<String>,
     /// Worktrees attached to the session, reviewed in its Review lens's Worktree scope.
@@ -2435,6 +2484,17 @@ mod tests {
     fn a_refused_connection_reads_as_its_cause() {
         let e = get_from("http://127.0.0.1:1", "/api/sessions").unwrap_err();
         assert_eq!(crate::remote::brief_error(&e), "Connection refused");
+    }
+
+    #[test]
+    fn half_an_emoji_does_not_lose_the_body() {
+        let body = r#"{"a":"cut \ud83d","b":"\udfe2 x","c":"🟢 \ud83d\udfe2","d":"\\ud83d","e":"\u00e9"}"#;
+        let v = json(&Reply { status: 200, body: body.into(), auth: None }).unwrap();
+        assert_eq!(v["a"], "cut \u{fffd}");
+        assert_eq!(v["b"], "\u{fffd} x");
+        assert_eq!(v["c"], "🟢 🟢");
+        assert_eq!(v["d"], "\\ud83d");
+        assert_eq!(v["e"], "é");
     }
 }
 

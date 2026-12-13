@@ -44,6 +44,7 @@ mod remote;
 mod review_filter;
 mod sections;
 mod server;
+mod setup;
 mod shortcuts;
 mod single;
 mod systheme;
@@ -326,6 +327,10 @@ pub fn start_jspi() {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
+    // `--uninstall`, from Windows' installed apps: nothing to show.
+    if setup::handle_args() {
+        return;
+    }
     // A second launch brings the first one up and leaves.
     if !single::acquire() {
         return;
@@ -340,6 +345,10 @@ fn main() {
     tray::init_notifications();
     let quick = quick::app();
     let prwin = prwin::app();
+    // Windows draws the title bar, taskbar and Alt+Tab icons from this (the executable carries none),
+    // for every window opened after the call. macOS takes its icon from the bundle.
+    #[cfg(windows)]
+    let _ = rune::set_app_icon(include_bytes!("../icons/icon-512.png").as_slice());
     rune::run_windows(move |_| {
         let windows: Vec<rune::AnyWindowSpec> = vec![
             rune::WindowSpec::from_app("main", app).into(),

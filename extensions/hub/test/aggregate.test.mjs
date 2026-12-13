@@ -118,6 +118,21 @@ describe('aggregation', () => {
     expect(await r.json()).toEqual({ path: '/api/session?id=r-1' });
   });
 
+  it('lists no session of a hidden machine, wakes the dashboards on the change, and lists them again', async () => {
+    const { nodes, ticks } = setup();
+    agg.start();
+    await until(() => registry.remoteSessions().length === 1);
+    ticks.length = 0;
+    nodes.list[0].hidden = true;
+    nodes.emit();
+    await until(() => registry.remoteSessions().length === 0);
+    expect(ticks).toContain('mini');
+    expect(registry.listSessionSources()[0].status).toBe('online'); // still connected
+    delete nodes.list[0].hidden;
+    nodes.emit();
+    await until(() => registry.remoteSessions().length === 1);
+  });
+
   it('refetches on each stream tick and wakes the dashboards', async () => {
     const { state, t, ticks } = setup();
     agg.start();

@@ -1,20 +1,22 @@
 import path from 'node:path';
 import { json } from '@sveltejs/kit';
 import { readSessionMeta, setSessionMeta, writeSessionMeta, joinGroup, leaveGroup, setGroupMother, renameGroup,
-  moveToFolder, attachWorktree, detachWorktree, findLinkedWorktree } from '#lib/server/core.js';
+  moveToFolder, attachWorktree, detachWorktree, findLinkedWorktree, mergeRemoteMeta } from '#lib/server/core.js';
 import { fail, readJson } from '#lib/server/respond.js';
 
-// Per-session Deck metadata persisted server-side (session-meta.json): archived flag +
-// snooze deadline. GET returns { meta: { [id]: { archived?, snoozeUntil? } } }.
-// POST accepts either { id, archived?, snoozeUntil? } (merge-patch one session) or
+// Per-session Deck metadata persisted server-side (session-meta.json): archived flag,
+// snooze deadline, name. GET returns { meta: { [id]: { archived?, snoozeUntil?, name? } } }.
+// POST accepts either { id, archived?, snoozeUntil?, name? } (merge-patch one session) or
 // { replace: map } (replace the whole map — one-shot migration of historical
 // localStorage state, same scheme as /api/tags).
 // Session groups go through { op, id, … }: 'join' (+ target), 'leave', 'mother', 'rename' (+ name).
 // 'folder' (+ folder, null to take it out) files the session's group in a sidebar folder.
 // Worktrees reviewed in the session's Review lens: 'attach-worktree' / 'detach-worktree' (+ path).
 // An attached path is the linked worktree holding `path`, never an arbitrary directory.
-export function GET() {
-  return json({ meta: readSessionMeta() });
+export async function GET() {
+  // Groups, folder and archive state of the other machines' sessions follow the local ones
+  // (server/sessionSources.js); with no source registered this is the local map itself.
+  return json({ meta: await mergeRemoteMeta(readSessionMeta()) });
 }
 
 export async function POST({ request }) {

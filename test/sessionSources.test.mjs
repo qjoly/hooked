@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   registerSessionSource, unregisterSessionSource, listSessionSources, hasSessionSources,
-  remoteSessions, mergeRemoteSessions, ownerOf, sourceRequest, notifySourceTick, onSourceTick,
+  remoteSessions, mergeRemoteSessions, mergeRemoteMeta, mergeRemoteTags, mergeRemoteFolders, ownerOf, sourceRequest, notifySourceTick, onSourceTick,
 } from '../server/sessionSources.js';
 
 function source({ label = 'Box', sessions = [], status = 'online', request } = {}) {
@@ -139,5 +139,51 @@ describe('two machines announcing the same session id', () => {
     r.remoteSessions();
     expect(r.ownerOf('s1')).toBe('evil'); // the first owner left: no longer a takeover
     r.unregisterSessionSource('evil');
+  });
+});
+
+describe('what lives next to the sessions: meta, tags, folders', () => {
+  const answers = (map) => async (method, path) => (path in map
+    ? new Response(JSON.stringify(map[path]), { status: 200 })
+    : new Response('{}', { status: 404 }));
+
+  const box = (map, sessions = [{ id: 'r1' }, { id: 'r2' }]) =>
+    source({ sessions, request: answers(map) });
+
+  it('with no source the local maps are returned as they are', async () => {
+    const meta = { a: { archived: true } };
+    expect(await mergeRemoteMeta(meta)).toBe(meta);
+    expect(await mergeRemoteTags({})).toEqual({});
+    const folders = [{ id: 'f', name: 'F' }];
+    expect(await mergeRemoteFolders(folders)).toBe(folders);
+  });
+
+  it('adds the meta and tags of the source\'s own sessions; local wins; strangers are dropped', async () => {
+    registerSessionSource('box', box({
+      '/api/session-meta': { meta: { r1: { groupOf: 'r2', folder: 'rf' }, r2: {}, local: { archived: true }, other: { archived: true } } },
+      '/api/tags': { tags: { r1: ['infra'], other: ['x'] } },
+    }, [{ id: 'r1' }, { id: 'r2' }, { id: 'local' }]));
+    mergeRemoteSessions([{ id: 'local' }]);
+    const meta = await mergeRemoteMeta({ local: { folder: 'lf' } });
+    expect(meta).toEqual({ local: { folder: 'lf' }, r1: { groupOf: 'r2', folder: 'rf' }, r2: {} });
+    expect(await mergeRemoteTags({})).toEqual({ r1: ['infra'] });
+  });
+
+  it('adds only the folders that hold one of the source\'s sessions, once', async () => {
+    registerSessionSource('box', box({
+      '/api/folders': { folders: [{ id: 'rf', name: 'PR-review' }, { id: 'empty', name: 'Empty' }, { id: 'lf', name: 'Dup' }] },
+      '/api/session-meta': { meta: { r1: { folder: 'rf' }, r2: { folder: 'lf' } } },
+    }));
+    mergeRemoteSessions([]);
+    expect(await mergeRemoteFolders([{ id: 'lf', name: 'Local' }])).toEqual([
+      { id: 'lf', name: 'Local' }, { id: 'rf', name: 'PR-review' },
+    ]);
+  });
+
+  it('a failing, offline or slow source contributes nothing', async () => {
+    registerSessionSource('bad', box({}));
+    registerSessionSource('down', source({ status: 'offline', sessions: [{ id: 'd1' }], request: answers({ '/api/tags': { tags: { d1: ['x'] } } }) }));
+    mergeRemoteSessions([]);
+    expect(await mergeRemoteTags({ a: ['y'] })).toEqual({ a: ['y'] });
   });
 });

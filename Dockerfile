@@ -5,6 +5,9 @@
 FROM rust:1.100.1-bookworm AS web
 RUN apt-get update && apt-get install -y --no-install-recommends python3 \
   && rm -rf /var/lib/apt/lists/*
+# resvg draws the web app's icons (desktop/scripts/icons, version of desktop/mise.toml): built here, in
+# its own layer, since it has no arm64 release. mise is not in this stage.
+RUN cargo install resvg --version 0.51.0 --locked
 WORKDIR /app
 COPY desktop ./desktop
 # The image has no .git for build.rs to read the commit from (Settings → This app → Build).

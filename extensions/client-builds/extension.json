@@ -1,0 +1,9 @@
+{
+  "id": "client-builds",
+  "label": "Client builds",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Builds the desktop app from the checkout this service runs, on demand, and serves it to the apps (Settings → Clients → Builds → This service).",
+  "icon": "download",
+  "default": false
+}

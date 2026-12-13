@@ -280,6 +280,7 @@ are module tools.
 |---|---|---|
 | `/api/hub/cross/<machine>/api/<path>` (any method) | this hub's tools (internal token), the owner, a node **with the grant** | forwarded to that machine's `/api/<path>` (`server/cross.js`), journaled |
 | `POST /api/hub/nodes/cross-node` `{ id, on }` | owner | grant / withdraw a tunnel node → `{ ok, id, crossNode }`; 400 / 404 |
+| `POST /api/hub/nodes/hidden` `{ id, on }` | owner | hide / show a machine's sessions in this hub's lists (it stays connected) → `{ ok, id, hidden }`; 400 / 404 |
 | `GET /api/hub/journal?limit=` | owner | `{ ok, entries: [{ at, caller, machine, method, path, status }] }`, newest first |
 
 All three answer 404 while `multiMachineDrive` is off (`api.js`). Why not `/n/<machine>/api/…`:
@@ -288,6 +289,13 @@ the journal has to see the calls; `/api/hub/*` is never routed onwards by `serve
 `cross` refuses `/api/auth`, `/api/hub`, `/api/node` on the target (like `/n/`), unknown machines
 (404) and `..`. The target applies its own rules on top (`extensions/node/server/filter.js`: its
 `multiMachineDrive` for writes, `allow.launch` for `machine_start_session`, `allow.bypassPermissions`).
+
+### Hiding a machine
+
+`hidden: true` on an entry of `nodes.json`, toggled by "Hide sessions" / "Show sessions" on the Machines
+page. The machine stays enrolled and connected (status, its API through `/n/<id>/api/…`, the agent
+tools), but the aggregator hands the session registry none of its sessions, so they leave the lists
+(and, with them, the groups, folders and tags merged for them) until it is shown again.
 
 ### The cross-node grant
 

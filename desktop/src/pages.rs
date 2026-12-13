@@ -252,6 +252,7 @@ pub struct PageData {
     pub stats: Option<Value>,
     pub stats_loaded_for: Option<usize>,
     pub stats_loading: bool,
+    pub stats_accounts: Vec<crate::account::AccountCard>,
 
     pub digests: Vec<Value>,
     pub digests_loaded: bool,
@@ -365,6 +366,7 @@ impl Hooked {
                 pd.stats = api::get("/api/stats?range=7").ok();
                 pd.stats_range = 1;
                 pd.stats_loaded_for = Some(1);
+                pd.stats_accounts = crate::account::load().cards;
             }
             Page::Digest => {
                 if let Ok(v) = api::get("/api/digest") {
@@ -426,6 +428,13 @@ impl Hooked {
         }
     }
 
+    pub fn refresh_stats_accounts(&mut self) {
+        self.spawn(
+            || crate::account::load().cards,
+            |s, cards, _| s.pages.stats_accounts = cards,
+        );
+    }
+
     /// Starts the fetch the open page is missing; true when state changed synchronously.
     pub fn ensure_page(&mut self) -> bool {
         // A page whose extension is off has nothing to fetch: its routes answer 404.
@@ -455,6 +464,7 @@ impl Hooked {
                         }
                     },
                 );
+                self.refresh_stats_accounts();
                 true
             }
             Page::Digest if !pd.digests_loaded && !pd.digest_loading => {

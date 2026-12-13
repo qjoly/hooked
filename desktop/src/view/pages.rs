@@ -5,7 +5,9 @@ use rune_kit::{
 };
 use serde_json::Value;
 
+use super::organize::plan_of;
 use super::{dot, glyph, pill, section_title};
+use crate::account::AccountCard;
 use crate::app::{Hooked, Page};
 use crate::pages::{GITHUB_TABS, STATS_RANGES, gh_tabs};
 use crate::{fmt, icons};
@@ -209,27 +211,57 @@ fn resets(v: &Value) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
-fn usage_cards(s: &Hooked, k: &Kit) -> El {
-    let Some(u) = s.usage.as_ref() else {
-        return el();
+fn usage_card(k: &Kit, title: El) -> El {
+    col()
+        .grow(1.0)
+        .min_w(280.0)
+        .padding(16.0)
+        .gap(12.0)
+        .radius(k.radius.lg)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_weak)
+        .child(title)
+}
+
+fn card_title(k: &Kit, title: &str) -> El {
+    text(title.to_string())
+        .font(k.ty.ui_medium)
+        .color(k.c.text_base)
+}
+
+fn limits_card(s: &Hooked, k: &Kit, c: &AccountCard) -> El {
+    let info = c.info.clone().unwrap_or_default();
+    let mut title = row().gap(6.0).center_y().child(card_title(k, &c.label));
+    if let Some(plan) = plan_of(&info) {
+        title = title.child(
+            text(plan)
+                .font(k.ty.text_xsmall_medium)
+                .color(k.c.text_faint),
+        );
+    }
+    let mut head = col().gap(2.0).child(title);
+    if let Some(email) = info["email"].as_str().filter(|e| *e != c.label) {
+        head = head.child(
+            text(email.to_string())
+                .font(k.ty.text_small)
+                .color(k.c.text_muted),
+        );
+    }
+    let card = usage_card(k, head).key(format!("stats-limits-{}", c.key));
+    let Some(a) = c
+        .usage
+        .as_ref()
+        .map(|u| &u["account"])
+        .filter(|a| a.is_object())
+    else {
+        let empty = if info["loggedIn"] == false {
+            "Not signed in."
+        } else {
+            "No usage data for this account yet."
+        };
+        return card.child(text(empty).font(k.ty.text_small).color(k.c.text_faint));
     };
-    let card = |title: &str| {
-        col()
-            .grow(1.0)
-            .min_w(280.0)
-            .padding(16.0)
-            .gap(12.0)
-            .radius(k.radius.lg)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_weak)
-            .child(
-                text(title.to_string())
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base),
-            )
-    };
-    let a = &u["account"];
-    let mut limits = card("Account limits")
+    let mut limits = card
         .child(usage_bar(
             k,
             "5-hour",
@@ -257,6 +289,25 @@ fn usage_cards(s: &Hooked, k: &Kit) -> El {
                 .color(k.c.text_faint),
         );
     }
+    limits
+}
+
+fn usage_cards(s: &Hooked, k: &Kit) -> El {
+    let Some(u) = s.usage.as_ref() else {
+        return el();
+    };
+    let card = |title: &str| usage_card(k, card_title(k, title));
+    // Until the accounts land, the default account's limits the header already has.
+    let fallback = [AccountCard {
+        label: "Account limits".into(),
+        usage: Some(u.clone()),
+        ..Default::default()
+    }];
+    let accounts = if s.pages.stats_accounts.is_empty() {
+        &fallback[..]
+    } else {
+        &s.pages.stats_accounts[..]
+    };
     let x = &u["session"];
     let current = if x.is_object() {
         let size = x["context"]["size"].as_f64().map_or("—".into(), |n| {
@@ -305,7 +356,7 @@ fn usage_cards(s: &Hooked, k: &Kit) -> El {
         .w_full()
         .gap(12.0)
         .flex_wrap()
-        .child(limits)
+        .children(accounts.iter().map(|c| limits_card(s, k, c)))
         .child(current)
 }
 

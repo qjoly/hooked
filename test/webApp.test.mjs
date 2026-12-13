@@ -48,6 +48,13 @@ describe('webAppResponse', () => {
     expect((await get('/app_bg.wasm')).headers.get('content-type')).toBe('application/wasm');
   });
 
+  it('serves the page icon as an image, not as a download', async () => {
+    fs.writeFileSync(path.join(dir, 'icon.png'), Buffer.alloc(16, 1));
+    fs.writeFileSync(path.join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    expect((await get('/icon.png')).headers.get('content-type')).toBe('image/png');
+    expect((await get('/icon.svg')).headers.get('content-type')).toBe('image/svg+xml');
+  });
+
   it('answers 404 for a missing file rather than the page', async () => {
     expect((await get('/app_bg.missing.wasm')).status).toBe(404);
   });
