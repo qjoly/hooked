@@ -86,6 +86,9 @@ const DEFAULTS = {
   // la barre du haut montre les jauges hors d'une session. '' = le compte principal. Un id qui n'existe
   // plus est ignoré à la lecture côté interface, pas ici : le fichier de profils peut changer.
   defaultProfile: '',
+  // Account per working directory ({ absolute dir: profile id }, 'default' = the main account): it
+  // wins over defaultProfile for a session launched in that directory or below (cf. profileForDir).
+  dirProfiles: {},
   // Projets épinglés en favori (cwd absolus) : remontés en tête du sélecteur de la Nouvelle session.
   // Liste de chemins absolus, dédupée/bornée. [] = aucun.
   favoriteProjects: [],
@@ -181,6 +184,11 @@ function sanitizeCore(raw) {
   const utilityProvider = typeof o.utilityProvider === 'string' && providers[o.utilityProvider] ? o.utilityProvider : '';
   // defaultProfile : id de profil (même charset que profiles.json) ou '' (le compte principal).
   const defaultProfile = typeof o.defaultProfile === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(o.defaultProfile) ? o.defaultProfile : '';
+  const dirProfiles = o.dirProfiles && typeof o.dirProfiles === 'object' && !Array.isArray(o.dirProfiles)
+    ? Object.fromEntries(Object.entries(o.dirProfiles)
+      .filter(([d, p]) => d.startsWith('/') && d.length <= 4096 && typeof p === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(p))
+      .slice(0, 64))
+    : {};
   // favoriteProjects : chemins absolus, dédupés, bornés. L'existence du dossier n'est PAS vérifiée ici.
   const favProjects = Array.isArray(o.favoriteProjects)
     ? [...new Set(o.favoriteProjects.filter((p) => typeof p === 'string' && p.startsWith('/')).map((p) => p.slice(0, 4096)))].slice(0, 64)
@@ -241,6 +249,7 @@ function sanitizeCore(raw) {
     utilityProvider,
     providers,
     defaultProfile,
+    dirProfiles,
     favoriteProjects: favProjects,
     autoCompact,
     sidebarCache,
@@ -367,6 +376,18 @@ function workspaceDir(settings = readSettings()) {
   return settings.quickLaunchProject || process.env.HOOKED_WORKSPACE_DIR || path.join(HOME, 'hooked-workspace');
 }
 
+// The account set for a working directory (`dirProfiles`): the deepest configured ancestor of
+// `cwd` wins, so ~/dev/lucca/api inherits ~/dev/lucca's account unless it has its own.
+// → the profile id, or '' when none applies.
+function profileForDir(dirProfiles, cwd) {
+  if (!cwd || !dirProfiles) return '';
+  let best = '';
+  for (const dir of Object.keys(dirProfiles)) {
+    if ((cwd === dir || cwd.startsWith(dir.endsWith('/') ? dir : dir + '/')) && dir.length > best.length) best = dir;
+  }
+  return best ? dirProfiles[best] : '';
+}
+
 function readDisk() {
   try {
     const v = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
@@ -450,6 +471,6 @@ function extensionSettingSpec(id) {
 }
 
 export {
-  SETTINGS_FILE, AUTH_MODES, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings, workspaceDir,
+  SETTINGS_FILE, AUTH_MODES, DEFAULTS as SETTINGS_DEFAULTS, readSettings, writeSettings, sanitize as sanitizeSettings, workspaceDir, profileForDir,
   registerExtensionSettings, unregisterExtensionSettings, onSettingsWritten, ownSettings, writeOwnSettings, extensionSettingSpec, defaultNavTabs,
 };
