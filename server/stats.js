@@ -240,6 +240,7 @@ function buildSessions() {
     // recherche par préfixe). sessionDetail garde tout, texte intégral. Cf. réduction ~300KB→~180KB.
     return {
       ...rest,
+      title: meta[rest.id]?.name || rest.title,
       lastPrompt: typeof lastPrompt === 'string' ? lastPrompt.slice(0, 160) : lastPrompt,
       lastReply: typeof lastReply === 'string' ? lastReply.slice(0, 240) : lastReply,
       hasQuestion: !!question, question, hasPlan: !!livePlan,
@@ -528,8 +529,9 @@ function buildSessionDetail(id) {
   const agentsAlive = alive || refined === 'working' || runningCount > 0;
   const subagentsOut = subagents.map((a) => (a.status ? a : { ...a, status: subagentStatus(a, agentsAlive) }));
   const state = withBackgroundState(refined, alive, runningCount, busy);
+  const meta = readSessionMeta()[id];
   return {
-    ...s, pendingQuestion, pendingPlan, pendingPr, pendingLeadIn, changeTurns,
+    ...s, title: meta?.name || s.title, pendingQuestion, pendingPlan, pendingPr, pendingLeadIn, changeTurns,
     state, currentTool: last ? last.tool : null,
     bgJobs,
     // outil en cours, publié par le flux SDK (remplace le gérondif animé du spinner du TUI).
@@ -541,7 +543,7 @@ function buildSessionDetail(id) {
     // la session est-elle pilotable depuis le dashboard ? (elle tourne dans ce processus hooked)
     live: alive,
     group: groupInfo(id),
-    sideQuests: readSessionMeta()[id]?.sideQuests || {},
+    sideQuests: meta?.sideQuests || {},
     // deep-link relatif vers cette session (à émettre par un agent en markdown : `[label](/session/<id>)`).
     link: '/session/' + encodeURIComponent(id),
     // shell line that resumes it by hand, from its engine (null: it only resumes through hooked).

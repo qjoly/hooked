@@ -31,7 +31,7 @@ pub fn view(s: &Hooked, k: &Kit) -> El {
         None => el(),
         Some(Picker::Tags { id, edit }) => {
             let current = parse_tags(&edit.text);
-            let title = s.session(id).map(|x| x.display_title()).unwrap_or_default();
+            let title = s.session(id).map(|x| s.title_of(x)).unwrap_or_default();
             let suggestions = row()
                 .key("tag-suggest")
                 .w_full()

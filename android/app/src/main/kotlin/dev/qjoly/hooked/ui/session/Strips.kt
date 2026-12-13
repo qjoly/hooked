@@ -68,7 +68,7 @@ fun GroupTabs(app: AppModel, id: String, open: (PaneModal) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             KIcon(Lucide.List, c.muted, 12.dp)
-            Text(groupLabel(lead, app.meta, app.prefs.names), style = k.ty.textSmallMedium, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+            Text(groupLabel(lead, app.meta), style = k.ty.textSmallMedium, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
         }
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             members.forEach { m ->

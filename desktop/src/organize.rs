@@ -244,7 +244,7 @@ impl Hooked {
             .get(&mother.id)
             .and_then(|m| m.group_name.clone())
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| mother.display_title())
+            .unwrap_or_else(|| self.title_of(mother))
     }
 
     /// Folds a flat list into groups: a child follows its mother when the mother is in the list.

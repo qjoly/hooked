@@ -74,18 +74,18 @@ fun groupFace(u: GroupUnit): Session = u.all.minBy {
     }
 }
 
-/** The title a row shows: a local rename first, then the server's title chain. */
-fun titleOf(s: Session, names: Map<String, String>) = names[s.id]?.takeIf { it.isNotBlank() } ?: s.title ?: s.lastPrompt ?: s.projectName ?: "(untitled)"
+/** The server serves a rename as the title; the meta has it before the next poll. */
+fun titleOf(s: Session, meta: Map<String, Meta>) = meta.of(s.id).name ?: s.title ?: s.lastPrompt ?: s.projectName ?: "(untitled)"
 
 fun projectLabel(s: Session) = s.repo ?: s.projectName ?: "?"
 
 /** A group lead's label: its group name, else its title. */
-fun groupLabel(lead: Session, meta: Map<String, Meta>, names: Map<String, String>) =
-    meta.of(lead.id).groupName?.takeIf { it.isNotBlank() } ?: titleOf(lead, names)
+fun groupLabel(lead: Session, meta: Map<String, Meta>) =
+    meta.of(lead.id).groupName?.takeIf { it.isNotBlank() } ?: titleOf(lead, meta)
 
 /** Pinned first, then by mode: dynamic (awaiting you, then recent), alpha, or alpha-project (recent). */
-fun sortSessions(list: List<Session>, mode: String, pinned: Set<String>, names: Map<String, String>): List<Session> = when (mode) {
-    "alpha" -> list.sortedWith(compareBy<Session>({ it.id !in pinned }, { titleOf(it, names).lowercase() }))
+fun sortSessions(list: List<Session>, mode: String, pinned: Set<String>, meta: Map<String, Meta>): List<Session> = when (mode) {
+    "alpha" -> list.sortedWith(compareBy<Session>({ it.id !in pinned }, { titleOf(it, meta).lowercase() }))
     "alpha-project" -> list.sortedWith(compareBy<Session>({ it.id !in pinned }, { -(it.lastActivity ?: Long.MIN_VALUE / 2) }))
     else -> list.sortedWith(compareBy<Session>({ it.id !in pinned }, { !it.needsYou }, { -(it.lastActivity ?: Long.MIN_VALUE / 2) }))
 }

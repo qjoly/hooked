@@ -241,10 +241,11 @@ pub mod native {
         for w in waiting.iter().take(8) {
             let label = format!(
                 "{} — {}",
-                w.display_title(),
+                s.title_of(w),
                 w.project_name.clone().unwrap_or_default()
             );
             sig.push_str(&w.id);
+            sig.push_str(&label);
             let _ = m.append(&MenuItem::with_id(format!("s:{}", w.id), label, true, None));
         }
         let _ = m.append(&PredefinedMenuItem::separator());
