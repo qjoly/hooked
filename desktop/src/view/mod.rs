@@ -18,6 +18,7 @@ mod settings;
 mod signin;
 mod split;
 mod terminal;
+mod universal_artifacts;
 
 use std::collections::BTreeMap;
 

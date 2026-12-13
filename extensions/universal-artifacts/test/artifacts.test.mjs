@@ -3,9 +3,14 @@
  * Characterization tests for tool call detection and artifact extraction.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { universalArtifactScanner, getArtifactInfoFromToolUse, isArtifactsTool } from '../lib/artifacts.js';
 import { getArtifactPart } from '../server/index.js';
+import { transcriptUniversalArtifacts } from '../server/transcript.js';
+import apiFactory from '../api.js';
 
 // Sample transcript rows for testing
 const createToolUseRow = (toolName, input, id = 'tu_1', timestamp = '2024-01-01T00:00:00.000Z') => ({
@@ -52,6 +57,13 @@ describe('Universal Artifacts Extension', () => {
       expect(isArtifactsTool('artifacts_update')).toBe(true);
     });
 
+    it('should identify MCP-prefixed names (mcp__<server>__<tool>) as artifacts tools', () => {
+      expect(isArtifactsTool('mcp__artifacts__artifacts_create')).toBe(true);
+      expect(isArtifactsTool('mcp__artifacts__artifacts_update')).toBe(true);
+      expect(isArtifactsTool('mcp__other__artifacts_create')).toBe(true);
+      expect(isArtifactsTool('mcp__artifacts__read_file')).toBe(false);
+    });
+
     it('should not identify other tools as artifacts tools', () => {
       expect(isArtifactsTool('Write')).toBe(false);
       expect(isArtifactsTool('Bash')).toBe(false);
@@ -71,6 +83,7 @@ describe('Universal Artifacts Extension', () => {
         slug: 'test-123',
         type: 'html',
         name: 'Test Artifact',
+        url: 'http://example.com/test-123',
       });
     });
 
@@ -115,6 +128,7 @@ describe('Universal Artifacts Extension', () => {
         slug: 'input-slug',
         type: 'svg',
         name: 'Test',
+        url: 'http://example.com/input-slug',
       });
     });
 
@@ -155,6 +169,64 @@ describe('Universal Artifacts Extension', () => {
       expect(artifacts[0].name).toBe('My Document');
       expect(artifacts[0].type).toBe('markdown');
       expect(artifacts[0].toolName).toBe('artifacts_create');
+    });
+
+    it('should detect MCP-prefixed tool calls (mcp__artifacts__artifacts_create)', () => {
+      const scanner = universalArtifactScanner();
+
+      const toolUseRow = createToolUseRow('mcp__artifacts__artifacts_create', {
+        name: 'From pi session',
+        type: 'html',
+        content: '<h1>hi</h1>',
+      }, 'tu_mcp_create');
+
+      const toolResultRow = createToolResultRow('tu_mcp_create', {
+        slug: 'from-pi',
+        url: 'http://127.0.0.1:4790/artifact/from-pi',
+      });
+
+      scanner.feed(toolUseRow);
+      scanner.feed(toolResultRow);
+
+      const artifacts = scanner.list();
+
+      expect(artifacts.length).toBe(1);
+      expect(artifacts[0].slug).toBe('from-pi');
+      expect(artifacts[0].url).toBe('http://127.0.0.1:4790/artifact/from-pi');
+    });
+
+    it('should detect pi-format rows (toolCall/arguments + message-level toolResult)', () => {
+      const scanner = universalArtifactScanner();
+
+      // pi transcript: rows are `type: "message"` with the role on message; tool calls
+      // are `toolCall` blocks (arguments, not input)
+      scanner.feed({
+        type: 'message',
+        timestamp: '2024-01-01T00:00:00.500Z',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'toolCall', id: 'tu_pi_1', name: 'mcp__artifacts__artifacts_create', arguments: { name: 'Pi row', type: 'html', content: '<h1>hi</h1>' } }],
+        },
+      });
+      // pi transcript: the result is a whole `toolResult` message (toolCallId at message
+      // level, no row.toolUseResult, result as a JSON text block)
+      scanner.feed({
+        type: 'message',
+        timestamp: '2024-01-01T00:00:02.000Z',
+        message: {
+          role: 'toolResult',
+          toolCallId: 'tu_pi_1',
+          toolName: 'mcp__artifacts__artifacts_create',
+          content: [{ type: 'text', text: JSON.stringify({ slug: 'pi-slug', url: 'http://127.0.0.1:4790/artifact/pi-slug' }) }],
+        },
+      });
+
+      const artifacts = scanner.list();
+
+      expect(artifacts.length).toBe(1);
+      expect(artifacts[0].slug).toBe('pi-slug');
+      expect(artifacts[0].name).toBe('Pi row');
+      expect(artifacts[0].url).toBe('http://127.0.0.1:4790/artifact/pi-slug');
     });
 
     it('should detect artifacts_update tool calls', () => {
@@ -297,6 +369,87 @@ describe('Universal Artifacts Extension', () => {
       const part = getArtifactPart('Write', input, result, '/tmp');
       
       expect(part).toBeNull();
+    });
+  });
+
+  describe('transcriptUniversalArtifacts (incremental transcript scan)', () => {
+    const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'universal-artifacts-'));
+    afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+    const writeTranscript = (rows) => {
+      const file = path.join(TMP, `t-${Math.random().toString(36).slice(2)}.jsonl`);
+      fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+      return file;
+    };
+
+    it('reads artifacts_create + artifacts_update from a transcript, oldest first, with the app URL', () => {
+      const file = writeTranscript([
+        createToolUseRow('artifacts_create', { name: 'Demo', type: 'html', content: '<p>v1</p>' }, 'tu_1', '2024-01-01T00:00:00.000Z'),
+        createToolResultRow('tu_1', { slug: 'demo', url: 'http://127.0.0.1:4790/artifact/demo' }, '2024-01-01T00:00:01.000Z'),
+        createToolUseRow('artifacts_update', { slug: 'demo', content: '<p>v2</p>' }, 'tu_2', '2024-01-01T00:00:02.000Z'),
+        createToolResultRow('tu_2', { slug: 'demo', version: 1 }, '2024-01-01T00:00:03.000Z'),
+      ]);
+
+      const list = transcriptUniversalArtifacts(file);
+      // the update carries no name/type: the create's values are kept, the timestamp follows the update
+      expect(list).toEqual([
+        { slug: 'demo', type: 'html', name: 'Demo', at: '2024-01-01T00:00:03.000Z', url: 'http://127.0.0.1:4790/artifact/demo' },
+      ]);
+    });
+
+    it('falls back to the default artifacts-app URL when the result carries none', () => {
+      const file = writeTranscript([
+        createToolUseRow('artifacts_create', { name: 'No URL', type: 'markdown', content: '# hi' }, 'tu_1'),
+        createToolResultRow('tu_1', { slug: 'no-url' }),
+      ]);
+      const list = transcriptUniversalArtifacts(file);
+      expect(list[0]).toMatchObject({ slug: 'no-url', type: 'markdown', name: 'No URL', url: 'http://127.0.0.1:4790/artifact/no-url' });
+    });
+
+    it('reads only the appended lines on the next call and survives a missing file', () => {
+      const file = writeTranscript([
+        createToolUseRow('artifacts_create', { name: 'A', type: 'svg', content: '<svg/>' }, 'tu_a'),
+        createToolResultRow('tu_a', { slug: 'a' }),
+      ]);
+      expect(transcriptUniversalArtifacts(file).map((a) => a.slug)).toEqual(['a']);
+      // Append a second artifact: only the new lines are parsed.
+      fs.appendFileSync(file, [
+        JSON.stringify(createToolUseRow('artifacts_create', { name: 'B', type: 'image', content: '…' }, 'tu_b')),
+        JSON.stringify(createToolResultRow('tu_b', { slug: 'b' })),
+      ].join('\n') + '\n');
+      expect(transcriptUniversalArtifacts(file).map((a) => a.slug)).toEqual(['a', 'b']);
+      expect(transcriptUniversalArtifacts(path.join(TMP, 'gone.jsonl'))).toEqual([]);
+    });
+  });
+
+  describe('api.js route (GET /api/universal-artifacts?id=)', () => {
+    const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'universal-artifacts-api-'));
+    afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+    const ctxWith = (session) => ({
+      findSessionAny: (id) => (session && id === session.id ? session : null),
+      fail: (status, error) => ({ status, body: { ok: false, error } }),
+      json: (body) => ({ status: 200, body }),
+    });
+
+    it('answers the session’s artifacts as JSON', () => {
+      const file = path.join(TMP, 's.jsonl');
+      fs.writeFileSync(file, [
+        JSON.stringify(createToolUseRow('artifacts_create', { name: 'R', type: 'html', content: '<p/>' }, 'tu_1')),
+        JSON.stringify(createToolResultRow('tu_1', { slug: 'r', url: 'http://127.0.0.1:4790/artifact/r' })),
+      ].join('\n') + '\n');
+      const routes = apiFactory(ctxWith({ id: 'sess1', file }));
+      const res = routes[''].GET(new Request('http://hooked.local/api/universal-artifacts?id=sess1'));
+      expect(res.status).toBe(200);
+      expect(res.body.artifacts).toEqual([
+        { slug: 'r', type: 'html', name: 'R', at: expect.any(String), url: 'http://127.0.0.1:4790/artifact/r' },
+      ]);
+    });
+
+    it('400 without id, 404 for an unknown session', () => {
+      const routes = apiFactory(ctxWith(null));
+      expect(routes[''].GET(new Request('http://hooked.local/api/universal-artifacts')).status).toBe(400);
+      expect(routes[''].GET(new Request('http://hooked.local/api/universal-artifacts?id=nope')).status).toBe(404);
     });
   });
 });

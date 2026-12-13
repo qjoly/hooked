@@ -57,6 +57,18 @@ The extension scans tool calls in transcripts for names starting with `artifacts
 4. Artifacts must be accessible from the hooked service (local network only)
 5. Large artifacts may be truncated or slow to load
 
+## UI integration (like the `artifacts` extension)
+
+- **`GET /api/universal-artifacts?id=<session>`** (`api.js` + `server/transcript.js`): the session's
+  universal artifacts, oldest first — `{ artifacts: [{ slug, type, name, at, url }] }`, `url` being
+  the artifacts web app's page (`http://127.0.0.1:4790/artifact/<slug>`). The transcript is read
+  incrementally (only the complete lines appended since the last call are parsed), like
+  `artifacts/server/transcript.js`.
+- **A session lens** (`contributes.lens` in `extension.json`, key `universal-artifacts`, kbd `7` in
+  the desktop app): the desktop polls the endpoint while the session moves, shows the tab once the
+  session has at least one, opens a new one by itself, and lays the selected artifact's page in the
+  native web view (web app: opens it in the browser). A menu picks among several artifacts.
+
 ## Testing
 
 The extension includes characterization tests that verify:
@@ -64,5 +76,6 @@ The extension includes characterization tests that verify:
 - Slug extraction
 - Type detection
 - Content fetching and rendering
+- The incremental transcript scan and the `/api/universal-artifacts` route
 
 Run with: `npm test` (as part of the full hooked test suite)

@@ -7,12 +7,41 @@ const ARTIFACT_TOOLS = new Set(['artifacts_create', 'artifacts_update']);
 const SUPPORTED_TYPES = new Set(['html', 'markdown', 'svg', 'image']);
 
 /**
+ * MCP-exposed tools are prefixed `mcp__<server>__<tool>` (pi, Claude Code, …):
+ * normalize to the bare tool name so `mcp__artifacts__artifacts_create` matches.
+ */
+function baseToolName(toolName) {
+  if (typeof toolName !== 'string') return toolName;
+  if (toolName.startsWith('mcp__')) return toolName.split('__').pop();
+  return toolName;
+}
+
+/**
+ * Pull the structured result out of a tool_result row. Claude Code writes it to
+ * `row.toolUseResult`; pi leaves it as a JSON text block inside `message.content`.
+ */
+function resultFromToolResultRow(row, block) {
+  if (row?.toolUseResult && typeof row.toolUseResult === 'object') return row.toolUseResult;
+  const content = block?.content ?? row?.message?.content;
+  const blocks = Array.isArray(content) ? content : [];
+  for (const item of blocks) {
+    if (item?.type === 'text' && typeof item.text === 'string') {
+      try {
+        const v = JSON.parse(item.text);
+        if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+      } catch { /* not JSON: ignore */ }
+    }
+  }
+  return null;
+}
+
+/**
  * Extract artifact info from a tool call or tool result.
  * artifacts_create: input = { name, type, content }, result = { slug, url }
  * artifacts_update: input = { slug, content }, result = { slug, version }
  */
 function extractArtifactInfo(toolName, input, result) {
-  if (!ARTIFACT_TOOLS.has(toolName)) return null;
+  if (!ARTIFACT_TOOLS.has(baseToolName(toolName))) return null;
 
   // Extract slug from result (most reliable for create) or input (for update)
   let slug = result?.slug ? String(result.slug) : null;
@@ -30,6 +59,7 @@ function extractArtifactInfo(toolName, input, result) {
     type: type || 'unknown',
     name: name || slug,
     toolName,
+    ...(result?.url ? { url: String(result.url) } : {}),
   };
 }
 
@@ -43,47 +73,59 @@ export function universalArtifactScanner() {
 
   return {
     feed(row) {
-      const content = row?.message?.content;
-      if (row?.isSidechain || !Array.isArray(content)) return;
+      if (row?.isSidechain) return;
+      const msg = row?.message;
+      const content = msg?.content;
 
-      // Handle assistant messages with tool_use
-      if (row.type === 'assistant') {
+      const storeResult = (toolUseId, resultRow, block) => {
+        const toolCall = toolCalls.get(toolUseId);
+        if (!toolCall) return;
+        // The result contains the slug for create/update operations
+        const result = resultFromToolResultRow(resultRow, block);
+        if (!result || typeof result !== 'object') return;
+        const info = extractArtifactInfo(toolCall.toolName, toolCall.input, result);
+        if (!info) return;
+        // an update carries no name/type: keep the ones the create recorded
+        const prev = bySlug.get(info.slug);
+        bySlug.set(info.slug, {
+          slug: info.slug,
+          type: info.type !== 'unknown' || !prev ? info.type : prev.type,
+          name: info.name !== info.slug || !prev ? info.name : prev.name,
+          toolName: toolCall.toolName,
+          url: info.url || prev?.url,
+          at: resultRow?.timestamp || toolCall.at,
+        });
+        toolCalls.delete(toolUseId);
+      };
+
+      const role = msg?.role;
+      const isAssistant = row.type === 'assistant' || (row.type === 'message' && role === 'assistant');
+      const isUser = row.type === 'user' || (row.type === 'message' && (role === 'user' || role === 'toolResult'));
+
+      // Assistant messages with tool calls: claude (`tool_use` + `input`), pi (`toolCall` + `arguments`)
+      if (isAssistant && Array.isArray(content)) {
         for (const b of content) {
-          if (b?.type === 'tool_use' && ARTIFACT_TOOLS.has(b.name)) {
-            // Store tool call info with input
-            if (b.id) {
-              toolCalls.set(b.id, {
-                toolName: b.name,
-                input: b.input || {},
-                at: row.timestamp,
-              });
-            }
+          if ((b?.type === 'tool_use' || b?.type === 'toolCall') && ARTIFACT_TOOLS.has(baseToolName(b.name)) && b.id) {
+            toolCalls.set(b.id, {
+              toolName: b.name,
+              input: b.input ?? b.arguments ?? {},
+              at: row.timestamp,
+            });
           }
         }
+        return;
       }
-      // Handle user messages with tool_result
-      else if (row.type === 'user') {
-        for (const b of content) {
-          if (b?.type === 'tool_result' && b.tool_use_id) {
-            const toolCall = toolCalls.get(b.tool_use_id);
-            if (toolCall) {
-              // The result contains the slug for create/update operations
-              const result = row.toolUseResult;
-              if (result && typeof result === 'object') {
-                const info = extractArtifactInfo(toolCall.toolName, toolCall.input, result);
-                if (info) {
-                  // Update with timestamp
-                  bySlug.set(info.slug, {
-                    slug: info.slug,
-                    type: info.type,
-                    name: info.name,
-                    toolName: toolCall.toolName,
-                    at: row.timestamp || toolCall.at,
-                  });
-                  toolCalls.delete(b.tool_use_id);
-                }
-              }
-            }
+
+      if (isUser) {
+        // pi transcript: the result is a whole message with role "toolResult" and toolCallId
+        if (role === 'toolResult' && msg.toolCallId) {
+          storeResult(msg.toolCallId, row, { content: msg.content });
+          return;
+        }
+        // claude transcript: tool_result blocks inside a user message
+        if (Array.isArray(content)) {
+          for (const b of content) {
+            if (b?.type === 'tool_result' && b.tool_use_id) storeResult(b.tool_use_id, row, b);
           }
         }
       }
@@ -118,9 +160,16 @@ export function artifactsInTranscript(rows) {
  * Used for processing individual messages in the conversation builder.
  */
 export function getArtifactInfoFromToolUse(toolName, input, toolUseResult) {
-  if (!ARTIFACT_TOOLS.has(toolName)) return null;
+  if (!ARTIFACT_TOOLS.has(baseToolName(toolName))) return null;
 
-  const slug = toolUseResult?.slug ? String(toolUseResult.slug) : null;
+  // pi hands the result over as a JSON text block rather than a toolUseResult object
+  let result = toolUseResult;
+  if (typeof result === 'string') {
+    try { result = JSON.parse(result); } catch { result = null; }
+  }
+  if (!result || typeof result !== 'object') result = null;
+
+  const slug = result?.slug ? String(result.slug) : null;
   const inputSlug = input?.slug ? String(input.slug) : null;
   const effectiveSlug = slug || inputSlug;
 
@@ -133,6 +182,7 @@ export function getArtifactInfoFromToolUse(toolName, input, toolUseResult) {
     slug: effectiveSlug,
     type: type || 'unknown',
     name: name || effectiveSlug,
+    ...(result?.url ? { url: String(result.url) } : {}),
   };
 }
 
@@ -140,7 +190,7 @@ export function getArtifactInfoFromToolUse(toolName, input, toolUseResult) {
  * Check if a tool name is an artifacts tool.
  */
 export function isArtifactsTool(toolName) {
-  return ARTIFACT_TOOLS.has(toolName);
+  return ARTIFACT_TOOLS.has(baseToolName(toolName));
 }
 
-export { ARTIFACT_TOOLS, SUPPORTED_TYPES };
+export { ARTIFACT_TOOLS, SUPPORTED_TYPES, baseToolName };

@@ -199,16 +199,30 @@ function toolSideQuest(toolName, input, cwd) {
 const ARTIFACT_TOOLS = new Set(['artifacts_create', 'artifacts_update']);
 const SUPPORTED_ARTIFACT_TYPES = new Set(['html', 'markdown', 'svg', 'image']);
 
+// MCP-exposed tools are prefixed `mcp__<server>__<tool>` (pi, Claude Code, …)
+function baseArtifactToolName(toolName) {
+  if (typeof toolName !== 'string') return toolName;
+  if (toolName.startsWith('mcp__')) return toolName.split('__').pop();
+  return toolName;
+}
+
 /**
  * Extract artifact info from artifacts_create or artifacts_update tool call/result.
  * artifacts_create: input = { name, type, content }, result = { slug, url }
  * artifacts_update: input = { slug, content }, result = { slug, version }
  */
 function getArtifactInfo(toolName, input, toolUseResult) {
-  if (!ARTIFACT_TOOLS.has(toolName)) return null;
+  if (!ARTIFACT_TOOLS.has(baseArtifactToolName(toolName))) return null;
+
+  // pi hands the result over as a JSON text block rather than a toolUseResult object
+  let result = toolUseResult;
+  if (typeof result === 'string') {
+    try { result = JSON.parse(result); } catch { result = null; }
+  }
+  if (!result || typeof result !== 'object') result = null;
 
   // Extract slug from result (most reliable for create) or input (for update)
-  let slug = toolUseResult?.slug ? String(toolUseResult.slug) : null;
+  let slug = result?.slug ? String(result.slug) : null;
   if (!slug && input?.slug) {
     slug = String(input.slug);
   }
@@ -222,6 +236,7 @@ function getArtifactInfo(toolName, input, toolUseResult) {
     slug,
     type: type || 'unknown',
     name: name || slug,
+    ...(result?.url ? { url: String(result.url) } : {}),
   };
 }
 

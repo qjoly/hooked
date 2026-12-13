@@ -5,8 +5,14 @@
   "api": 1,
   "description": "Inline preview of universal artifacts (from the artifacts server) created by sessions through artifacts_create and artifacts_update tool calls.",
   "icon": "image",
-  "default": false,
+  "default": true,
   "contributes": {
+    "lens": {
+      "key": "universal-artifacts",
+      "label": "Universal artifacts",
+      "icon": "image",
+      "kbd": "7"
+    },
     "settingsSection": {
       "title": "Universal Artifacts",
       "order": 85

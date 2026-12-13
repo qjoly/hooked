@@ -6,6 +6,7 @@ mod account;
 mod api;
 mod app;
 mod artifacts;
+mod universal_artifacts;
 mod chat_place;
 mod coderun;
 mod defs;
@@ -190,6 +191,7 @@ fn on_key(s: &mut Hooked, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "4" => Some(Lens::Mcp),
             "5" => Some(Lens::Trace),
             "6" => Some(Lens::Artifacts),
+            "7" => Some(Lens::UniversalArtifacts),
             _ => None,
         };
         if let Some(l) = lens.filter(|l| s.lens_on(*l)) {
@@ -227,6 +229,7 @@ fn poll(s: &mut Hooked, clock: f64, tx: &mut Tx) -> bool {
     s.poll_in_place(now);
     changed |= s.ensure_lens();
     s.poll_artifacts();
+    s.poll_universal_artifacts();
     s.sync_webview();
     s.stash_review_place();
     s.stash_chat_place(false);

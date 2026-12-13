@@ -2094,6 +2094,25 @@ pub fn artifacts(id: &str) -> Result<Vec<ArtifactLink>, String> {
     decode(v.get("artifacts").cloned().unwrap_or(Value::Array(Vec::new())))
 }
 
+/// A universal artifact a session created through artifacts_create/artifacts_update (the
+/// `universal-artifacts` extension). `url` is the artifacts web app's page for it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct UniversalArtifact {
+    pub slug: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub name: String,
+    pub at: Option<String>,
+    pub url: String,
+}
+
+/// Oldest first.
+pub fn universal_artifacts(id: &str) -> Result<Vec<UniversalArtifact>, String> {
+    let v = get(&format!("/api/universal-artifacts?id={}", enc(id)))?;
+    decode(v.get("artifacts").cloned().unwrap_or(Value::Array(Vec::new())))
+}
+
 pub fn trace_tool(id: &str, tool: &str) -> Result<(String, String), String> {
     let v = get(&format!(
         "/api/session/trace?id={}&tool={}",

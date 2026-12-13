@@ -3,7 +3,7 @@
  * This module provides the extension lifecycle hooks and integrates with hooked's conversation rendering.
  */
 
-import { scanUniversalArtifacts, getArtifactInfoFromToolUse, isArtifactsTool } from '../lib/artifacts.js';
+import { artifactsInTranscript, getArtifactInfoFromToolUse, isArtifactsTool } from '../lib/artifacts.js';
 import { fetchArtifactRaw, fetchArtifactMetadata, checkServerHealth, getArtifactUrl } from '../lib/client.js';
 
 /**

@@ -90,7 +90,7 @@ pub fn zone_message(image: &str, artifact: &ArtifactLink, comment: &str) -> Stri
 }
 
 impl Hooked {
-    fn open_session_id(&self) -> Option<&str> {
+    pub(crate) fn open_session_id(&self) -> Option<&str> {
         (self.page == Page::Session)
             .then_some(self.detail.as_ref())
             .flatten()
@@ -178,7 +178,7 @@ impl Hooked {
     }
 
     /// Something Rune draws over the window is open: the web view would cover it.
-    fn overlay_open(&self) -> bool {
+    pub(crate) fn overlay_open(&self) -> bool {
         self.popup.is_some()
             || self.palette_open
             || self.picker.is_some()
@@ -190,23 +190,28 @@ impl Hooked {
             || self.dnd.is_some()
     }
 
-    /// Lays the web view over the lens, or hides it. Called on every poll, since anything may
-    /// have hidden the lens since the last one.
+    /// Lays the web view over the active artifacts lens, or hides it. Called on every poll, since
+    /// anything may have hidden the lens since the last one.
     pub fn sync_webview(&self) {
-        let shown = self.page == Page::Session
-            && self.lens == Lens::Artifacts
-            && self.lens_on(Lens::Artifacts)
-            && !self.overlay_open()
-            // Visible until the frozen picture replaces it: WebKit draws the capture from it.
-            && self.artifacts.zone.as_ref().is_none_or(|z| z.shot.is_none());
-        let target = shown
-            .then(|| {
-                Some((
-                    self.selected_artifact()?.url.as_str(),
-                    self.artifacts.frame?,
-                ))
-            })
-            .flatten();
+        let target = match self.lens {
+            Lens::UniversalArtifacts => self.universal_webview_target(),
+            _ => {
+                let shown = self.page == Page::Session
+                    && self.lens == Lens::Artifacts
+                    && self.lens_on(Lens::Artifacts)
+                    && !self.overlay_open()
+                    // Visible until the frozen picture replaces it: WebKit draws the capture from it.
+                    && self.artifacts.zone.as_ref().is_none_or(|z| z.shot.is_none());
+                shown
+                    .then(|| {
+                        Some((
+                            self.selected_artifact()?.url.as_str(),
+                            self.artifacts.frame?,
+                        ))
+                    })
+                    .flatten()
+            }
+        };
         crate::webview::sync(target);
     }
 
