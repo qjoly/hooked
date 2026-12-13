@@ -28,6 +28,43 @@ pub fn can_install() -> bool {
     imp::can_install()
 }
 
+const BUILD_FILE: &str = "build.json";
+
+/// What the installed copy is, which cannot be read from its exe without starting it: `install` and
+/// every update of the installed exe write it next to the exe.
+pub fn record_build(dir: &Path, commit: &str, built_at: u64) {
+    let body = serde_json::json!({ "commit": commit, "builtAt": built_at });
+    let _ = std::fs::write(dir.join(BUILD_FILE), body.to_string());
+}
+
+/// After an update replaced `exe`: keeps the record of the installed copy true, when `exe` is it.
+pub fn note_update(exe: &Path, commit: &str, built_at: u64) {
+    let Some(dir) = exe.parent() else {
+        return;
+    };
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    if same_path(dir, &install_dir(Path::new(&base))) {
+        record_build(dir, commit, built_at);
+    }
+}
+
+/// The installed copy's commit and build time, when this PC has one that says (an install from
+/// before the record has none).
+pub fn installed_build() -> Option<(String, u64)> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    let body = std::fs::read_to_string(install_dir(Path::new(&base)).join(BUILD_FILE)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&body).ok()?;
+    Some((v["commit"].as_str()?.to_string(), v["builtAt"].as_u64()?))
+}
+
+/// Whether an installed copy exists on this PC, whatever it says of itself.
+pub fn is_installed() -> bool {
+    std::env::var_os("LOCALAPPDATA")
+        .is_some_and(|b| install_dir(Path::new(&b)).join(EXE).exists())
+}
+
 /// Copies the running exe to the install folder and registers it. Returns the installed exe, to
 /// start in place of this one.
 pub fn install() -> Result<PathBuf, String> {
@@ -117,6 +154,11 @@ mod imp {
         })?;
         shortcut(&target)?;
         register(&target, &dir)?;
+        super::record_build(
+            &dir,
+            crate::fmt::BUILD_COMMIT,
+            env!("HOOKED_BUILD_TIME").parse().unwrap_or(0),
+        );
         Ok(target)
     }
 
