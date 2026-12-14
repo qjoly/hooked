@@ -18,7 +18,11 @@ pub const NPM_DEPS: &str = include_str!("../../../deploy/npm-deps.sh");
 /// script still gets its desktop app installed.
 pub const INSTALL_APP: &str = include_str!("../../scripts/install-app");
 
-pub const SERVICE_LABEL: &str = "com.hooked.dashboard";
+/// `HOOKED_SERVICE_LABEL` wins, as in mise.toml's service-restart: a service installed another
+/// way than `mise run service-install` (e.g. home-manager) has its own label.
+fn service_label() -> String {
+    std::env::var("HOOKED_SERVICE_LABEL").unwrap_or_else(|_| "com.hooked.dashboard".into())
+}
 
 /// Whether a switch also updates the desktop app. Absent, nobody uses it here: no Rust and Zig
 /// toolchain, nor a 5 GB build, is imposed for it. Its old "hooked (Rune).app" name does not count;
@@ -201,7 +205,7 @@ fn post_json_to(base: &str, path: &str, body: &Value, timeout: Duration) -> Resu
 pub fn restart_service(log: &mut String, repo: &Path) -> Result<(), String> {
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
-    let target = format!("gui/{uid}/{SERVICE_LABEL}");
+    let target = format!("gui/{uid}/{}", service_label());
     run(
         log,
         repo,
