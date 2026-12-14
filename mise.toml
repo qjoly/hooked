@@ -3,6 +3,8 @@ node = "26"
 # Builds the web app (the desktop app compiled to wasm, desktop/scripts/web) along with the service:
 # in the ROOT [tools], like pi below, so deploy/service-run.sh finds it under `mise x`.
 rust = "1.100.1"
+# Rune's web-build.sh needs tomllib (3.11+); macOS's /usr/bin/python3 is 3.9.
+python = "3.15.3"
 # pi (the `pi` engine) sits in the ROOT [tools], not in a task: the hooked service runs through
 # `mise x -- bash deploy/service-run.sh` (cf. tasks.service-install), so only root tools are on its
 # PATH, and `which pi` (auto-detection of providers.pi) works under launchd. Remove the line on a
