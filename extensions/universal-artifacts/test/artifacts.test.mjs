@@ -3,14 +3,14 @@
  * Characterization tests for tool call detection and artifact extraction.
  */
 
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { universalArtifactScanner, getArtifactInfoFromToolUse, isArtifactsTool, artifactViewUrl, DEFAULT_HOOKED_PORT } from '../lib/artifacts.js';
 import { getArtifactPart } from '../server/index.js';
 import { transcriptUniversalArtifacts } from '../server/transcript.js';
-import { artifactsHome, readArtifactRaw, contentTypeFor } from '../server/store.js';
 import apiFactory from '../api.js';
 
 const PROXY = (slug, port = DEFAULT_HOOKED_PORT) =>
@@ -50,6 +50,20 @@ const createToolResultRow = (toolUseId, result, timestamp = '2024-01-01T00:00:01
   uuid: 'uuid_2',
   isSidechain: false,
 });
+
+// What Claude Code records for an MCP tool that returns structured content, as the artifacts
+// server does: the result as JSON text, both in toolUseResult and in the block's content.
+const claudeCodeMcpResultRow = (toolUseId, result, timestamp = '2024-01-01T00:00:01.000Z') => {
+  const text = JSON.stringify(result);
+  return {
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: text }] },
+    toolUseResult: text,
+    mcpMeta: { structuredContent: result },
+    timestamp,
+    isSidechain: false,
+  };
+};
 
 describe('Universal Artifacts Extension', () => {
   describe('isArtifactsTool', () => {
@@ -196,7 +210,6 @@ describe('Universal Artifacts Extension', () => {
 
       expect(artifacts.length).toBe(1);
       expect(artifacts[0].slug).toBe('from-pi');
-      expect(artifacts[0].url).toBe('http://127.0.0.1:4790/artifact/from-pi');
     });
 
     it('should detect pi-format rows (toolCall/arguments + message-level toolResult)', () => {
@@ -230,7 +243,26 @@ describe('Universal Artifacts Extension', () => {
       expect(artifacts.length).toBe(1);
       expect(artifacts[0].slug).toBe('pi-slug');
       expect(artifacts[0].name).toBe('Pi row');
-      expect(artifacts[0].url).toBe('http://127.0.0.1:4790/artifact/pi-slug');
+    });
+
+    it('reads Claude Code MCP results recorded as JSON text (create, then update)', () => {
+      const scanner = universalArtifactScanner();
+      scanner.feed(createToolUseRow('mcp__artifacts__artifacts_create', { name: 'Compat check', type: 'markdown', content: '# Hello' }, 'tu_c'));
+      scanner.feed(claudeCodeMcpResultRow('tu_c', { slug: 'compat-check', url: '/app/artifacts/compat-check' }));
+      scanner.feed(createToolUseRow('mcp__artifacts__artifacts_update', { slug: 'compat-check', content: '# Hello v2' }, 'tu_u', '2024-01-01T00:00:02.000Z'));
+      scanner.feed(claudeCodeMcpResultRow('tu_u', { slug: 'compat-check', version: 1 }, '2024-01-01T00:00:03.000Z'));
+
+      expect(scanner.list()).toEqual([
+        { slug: 'compat-check', type: 'markdown', name: 'Compat check', toolName: 'mcp__artifacts__artifacts_update', at: '2024-01-01T00:00:03.000Z' },
+      ]);
+    });
+
+    it('reads results recorded as text content blocks (MCP servers without structured content)', () => {
+      const scanner = universalArtifactScanner();
+      scanner.feed(createToolUseRow('mcp__artifacts__artifacts_create', { name: 'Blocks', type: 'html', content: '<p/>' }, 'tu_b'));
+      scanner.feed(createToolResultRow('tu_b', [{ type: 'text', text: JSON.stringify({ slug: 'blocks' }) }]));
+
+      expect(scanner.list().map((a) => a.slug)).toEqual(['blocks']);
     });
 
     it('should detect artifacts_update tool calls', () => {
@@ -396,9 +428,19 @@ describe('Universal Artifacts Extension', () => {
 
       const list = transcriptUniversalArtifacts(file);
       // the update carries no name/type: the create's values are kept, the timestamp follows the update.
-      // The loopback URL of the dead artifacts web app is rewritten to hooked's content route.
+      // The URL of the result is not used: the view URL is always hooked's content route.
       expect(list).toEqual([
         { slug: 'demo', type: 'html', name: 'Demo', at: '2024-01-01T00:00:03.000Z', url: PROXY('demo') },
+      ]);
+    });
+
+    it('reads a transcript written by Claude Code, whose relative result URL is not opened', () => {
+      const file = writeTranscript([
+        createToolUseRow('mcp__artifacts__artifacts_create', { name: 'CC', type: 'markdown', content: '# hi' }, 'tu_1'),
+        claudeCodeMcpResultRow('tu_1', { slug: 'cc', url: '/app/artifacts/cc' }),
+      ]);
+      expect(transcriptUniversalArtifacts(file)).toEqual([
+        { slug: 'cc', type: 'markdown', name: 'CC', at: expect.any(String), url: PROXY('cc') },
       ]);
     });
 
@@ -467,38 +509,59 @@ describe('Universal Artifacts Extension', () => {
   });
 
   describe('api.js route (GET /api/universal-artifacts/content?slug=)', () => {
-    const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'universal-artifacts-store-'));
-    const OLD_ENV = process.env.ARTIFACTS_HOME;
-    afterAll(() => {
-      if (OLD_ENV === undefined) delete process.env.ARTIFACTS_HOME;
-      else process.env.ARTIFACTS_HOME = OLD_ENV;
-      fs.rmSync(TMP, { recursive: true, force: true });
+    const TOKEN = 'art_test-token';
+    // Stands in for the artifacts server's REST API. Like the real one, it answers 404 to an
+    // unknown slug and to a missing or wrong token alike.
+    const STORE = {
+      demo: { contentType: 'text/html', body: '<h1>Démo</h1>' },
+      doc: { contentType: 'text/markdown', body: '# Title\n\nHello **world**' },
+    };
+    const requests = [];
+    let server;
+    let serverUrl;
+    beforeAll(async () => {
+      server = http.createServer((req, res) => {
+        requests.push({ url: req.url, authorization: req.headers.authorization });
+        const slug = req.url.match(/^\/api\/artifacts\/([^/]+)\/raw$/)?.[1];
+        const artifact = slug && STORE[decodeURIComponent(slug)];
+        if (!artifact || req.headers.authorization !== `Bearer ${TOKEN}`) {
+          res.writeHead(404);
+          res.end('Not Found');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': artifact.contentType });
+        res.end(artifact.body);
+      });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      serverUrl = `http://127.0.0.1:${server.address().port}`;
+    });
+    afterAll(() => new Promise((resolve) => server.close(resolve)));
+
+    const routesWith = (settings) => apiFactory({
+      port: 4123,
+      settings: () => settings,
+      fail: (status, error) => new Response(JSON.stringify({ ok: false, error }), { status, headers: { 'content-type': 'application/json' } }),
+    });
+    const configured = (overrides = {}) =>
+      routesWith({ 'universalArtifacts.url': serverUrl, 'universalArtifacts.token': TOKEN, ...overrides });
+    const get = (routes, query) => routes.content.GET(new Request(`http://hooked.local/api/universal-artifacts/content${query}`));
+
+    it('fetches the artifact with the Bearer token and serves it sandboxed, as UTF-8', async () => {
+      const res = await get(configured(), '?slug=demo');
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+      expect(res.headers.get('content-security-policy')).toMatch(/^sandbox /);
+      expect(await res.text()).toBe('<h1>Démo</h1>');
+      expect(requests.at(-1)).toEqual({ url: '/api/artifacts/demo/raw', authorization: `Bearer ${TOKEN}` });
     });
 
-    const ctx = {
-      home: os.homedir(),
-      port: 4123,
-      fail: (status, error) => new Response(JSON.stringify({ ok: false, error }), { status, headers: { 'content-type': 'application/json' } }),
-      json: (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }),
-    };
-
-    it('serves the raw artifact from the local store with the right content type', async () => {
-      process.env.ARTIFACTS_HOME = TMP;
-      fs.writeFileSync(path.join(TMP, 'index.json'), JSON.stringify({ demo: { name: 'Demo', type: 'html', ext: '.html' } }));
-      fs.writeFileSync(path.join(TMP, 'demo.html'), '<h1>Demo</h1>');
-      const routes = apiFactory(ctx);
-      const res = routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content?slug=demo'));
-      expect(res.status).toBe(200);
-      expect(res.headers.get('content-type')).toContain('text/html');
-      expect(await res.text()).toBe('<h1>Demo</h1>');
+    it('accepts a server URL with a trailing slash', async () => {
+      expect((await get(configured({ 'universalArtifacts.url': `${serverUrl}/` }), '?slug=demo')).status).toBe(200);
+      expect(requests.at(-1).url).toBe('/api/artifacts/demo/raw');
     });
 
     it('renders markdown artifacts as an HTML page', async () => {
-      process.env.ARTIFACTS_HOME = TMP;
-      fs.writeFileSync(path.join(TMP, 'index.json'), JSON.stringify({ doc: { name: 'Doc', type: 'markdown', ext: '.md' } }));
-      fs.writeFileSync(path.join(TMP, 'doc.md'), '# Title\n\nHello **world**');
-      const routes = apiFactory(ctx);
-      const res = routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content?slug=doc'));
+      const res = await get(configured(), '?slug=doc');
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/html');
       const body = await res.text();
@@ -506,52 +569,38 @@ describe('Universal Artifacts Extension', () => {
       expect(body).toContain('<strong>world</strong>');
     });
 
-    it('400 without slug, 404 for an unknown or hostile slug', async () => {
-      process.env.ARTIFACTS_HOME = TMP;
-      const routes = apiFactory(ctx);
-      expect(routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content')).status).toBe(400);
-      expect(routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content?slug=nope')).status).toBe(404);
-      expect(routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content?slug=..%2F..%2Fetc')).status).toBe(404);
+    it('404 for an unknown slug or a refused token', async () => {
+      expect((await get(configured(), '?slug=nope')).status).toBe(404);
+      expect((await get(configured({ 'universalArtifacts.token': 'art_wrong' }), '?slug=demo')).status).toBe(404);
+    });
+
+    it('400 without slug, 404 for a hostile slug, which never reaches the server', async () => {
+      const before = requests.length;
+      expect((await get(configured(), '')).status).toBe(400);
+      expect((await get(configured(), '?slug=..%2F..%2Fetc')).status).toBe(404);
+      expect(requests.length).toBe(before);
+    });
+
+    it('503 while no token is set', async () => {
+      const before = requests.length;
+      expect((await get(configured({ 'universalArtifacts.token': '' }), '?slug=demo')).status).toBe(503);
+      expect(requests.length).toBe(before);
+    });
+
+    it('502 when the server cannot be reached', async () => {
+      const closed = http.createServer();
+      await new Promise((resolve) => closed.listen(0, '127.0.0.1', resolve));
+      const { port } = closed.address();
+      await new Promise((resolve) => closed.close(resolve));
+      expect((await get(configured({ 'universalArtifacts.url': `http://127.0.0.1:${port}` }), '?slug=demo')).status).toBe(502);
     });
   });
 
   describe('artifactViewUrl', () => {
-    it('rewrites any loopback URL to hooked’s content route (the artifacts web app is gone, its API needs a token)', () => {
-      expect(artifactViewUrl('demo', 'http://127.0.0.1:4790/artifact/demo')).toBe(PROXY('demo'));
-      expect(artifactViewUrl('demo', 'http://127.0.0.1:4789/app/artifacts/demo')).toBe(PROXY('demo'));
-      expect(artifactViewUrl('demo', 'http://localhost:4790/artifact/demo')).toBe(PROXY('demo'));
-      expect(artifactViewUrl('demo', undefined, 4123)).toBe(PROXY('demo'));
-      expect(artifactViewUrl('demo', null, 8080)).toBe(PROXY('demo', 8080));
-    });
-
-    it('keeps external URLs as they are', () => {
-      expect(artifactViewUrl('demo', 'https://example.com/artifact/demo')).toBe('https://example.com/artifact/demo');
-    });
-  });
-
-  describe('store (local ~/.artifacts read)', () => {
-    const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'universal-artifacts-disk-'));
-    afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
-
-    it('reads an artifact and refuses traversal', () => {
-      fs.writeFileSync(path.join(TMP, 'index.json'), JSON.stringify({ a: { type: 'svg', ext: '.svg' } }));
-      fs.writeFileSync(path.join(TMP, 'a.svg'), '<svg/>');
-      const raw = readArtifactRaw(TMP, 'a');
-      expect(raw.type).toBe('svg');
-      expect(raw.content.toString()).toBe('<svg/>');
-      expect(contentTypeFor(raw.type, raw.ext)).toBe('image/svg+xml');
-      expect(readArtifactRaw(TMP, '../index')).toBeNull();
-      expect(readArtifactRaw(TMP, 'missing')).toBeNull();
-      expect(readArtifactRaw(TMP, '')).toBeNull();
-    });
-
-    it('artifactsHome prefers $ARTIFACTS_HOME', () => {
-      const old = process.env.ARTIFACTS_HOME;
-      process.env.ARTIFACTS_HOME = '/tmp/custom-artifacts';
-      expect(artifactsHome({ home: '/home/x' })).toBe('/tmp/custom-artifacts');
-      if (old === undefined) delete process.env.ARTIFACTS_HOME;
-      else process.env.ARTIFACTS_HOME = old;
-      expect(artifactsHome({ home: '/home/x' })).toBe(path.join('/home/x', '.artifacts'));
+    it('is hooked’s content route, on the port hooked listens on', () => {
+      expect(artifactViewUrl('demo')).toBe(PROXY('demo'));
+      expect(artifactViewUrl('demo', 8080)).toBe(PROXY('demo', 8080));
+      expect(artifactViewUrl('a b&c')).toBe(PROXY('a b&c'));
     });
   });
 });

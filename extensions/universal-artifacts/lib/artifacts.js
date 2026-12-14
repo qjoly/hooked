@@ -17,28 +17,39 @@ function baseToolName(toolName) {
 }
 
 /**
- * Pull the structured result out of a tool_result row. Claude Code writes it to
- * `row.toolUseResult`; pi leaves it as a JSON text block inside `message.content`.
+ * A tool result as transcripts record it, as an object (null when there is none): an object
+ * already, its JSON text (Claude Code, for an MCP tool that returns structured content, as the
+ * artifacts server does), or content blocks holding that text (pi, MCP servers without
+ * structured content).
  */
-function resultFromToolResultRow(row, block) {
-  if (row?.toolUseResult && typeof row.toolUseResult === 'object') return row.toolUseResult;
-  const content = block?.content ?? row?.message?.content;
-  const blocks = Array.isArray(content) ? content : [];
-  for (const item of blocks) {
-    if (item?.type === 'text' && typeof item.text === 'string') {
-      try {
-        const v = JSON.parse(item.text);
-        if (v && typeof v === 'object' && !Array.isArray(v)) return v;
-      } catch { /* not JSON: ignore */ }
+function resultObject(value) {
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
     }
   }
-  return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const v = item?.type === 'text' ? resultObject(item.text) : null;
+      if (v) return v;
+    }
+    return null;
+  }
+  return value && typeof value === 'object' ? value : null;
+}
+
+// Claude Code writes the result to `row.toolUseResult`; pi leaves it in `message.content`.
+function resultFromToolResultRow(row, block) {
+  return resultObject(row?.toolUseResult) || resultObject(block?.content ?? row?.message?.content);
 }
 
 /**
  * Extract artifact info from a tool call or tool result.
  * artifacts_create: input = { name, type, content }, result = { slug, url }
  * artifacts_update: input = { slug, content }, result = { slug, version }
+ * The result's `url` is not kept: the apps open hooked's content route (artifactViewUrl).
  */
 function extractArtifactInfo(toolName, input, result) {
   if (!ARTIFACT_TOOLS.has(baseToolName(toolName))) return null;
@@ -59,7 +70,6 @@ function extractArtifactInfo(toolName, input, result) {
     type: type || 'unknown',
     name: name || slug,
     toolName,
-    ...(result?.url ? { url: String(result.url) } : {}),
   };
 }
 
@@ -92,7 +102,6 @@ export function universalArtifactScanner() {
           type: info.type !== 'unknown' || !prev ? info.type : prev.type,
           name: info.name !== info.slug || !prev ? info.name : prev.name,
           toolName: toolCall.toolName,
-          url: info.url || prev?.url,
           at: resultRow?.timestamp || toolCall.at,
         });
         toolCalls.delete(toolUseId);
@@ -162,12 +171,7 @@ export function artifactsInTranscript(rows) {
 export function getArtifactInfoFromToolUse(toolName, input, toolUseResult) {
   if (!ARTIFACT_TOOLS.has(baseToolName(toolName))) return null;
 
-  // pi hands the result over as a JSON text block rather than a toolUseResult object
-  let result = toolUseResult;
-  if (typeof result === 'string') {
-    try { result = JSON.parse(result); } catch { result = null; }
-  }
-  if (!result || typeof result !== 'object') result = null;
+  const result = resultObject(toolUseResult);
 
   const slug = result?.slug ? String(result.slug) : null;
   const inputSlug = input?.slug ? String(input.slug) : null;
@@ -199,23 +203,15 @@ export function isArtifactsTool(toolName) {
  */
 export const DEFAULT_HOOKED_PORT = 4123;
 
-// Any loopback URL the artifacts server (or a pi/Claude layer on its behalf) hands out, e.g.
-// http://127.0.0.1:4790/artifact/<slug> or http://127.0.0.1:4789/app/artifacts/<slug>.
-const LOOPBACK_URL = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/[^\s]*)?$/i;
-
 /**
- * The URL the apps open in their web view for an artifact: hooked's own content route, which
- * reads the artifact from the local store (~/.artifacts) and serves it without a token. The
- * artifacts server is API-only (its web app is gone) and guards every route with
- * X-Artifacts-Token, which a native web view cannot send — so a direct URL 404s/401s.
- * A loopback URL received from a tool result is rewritten to the proxy; any other (external) URL
- * is kept as is.
+ * The URL the apps open in their web view for an artifact: hooked's own content route (api.js),
+ * which fetches it from the artifacts server with the account's token. Whatever URL a tool result
+ * hands out cannot be opened instead: the artifacts server's routes all need that token, which a
+ * native web view cannot send, and its result URL (/app/artifacts/<slug>) names a web app it no
+ * longer has.
  */
-export function artifactViewUrl(slug, receivedUrl, hookedPort = DEFAULT_HOOKED_PORT) {
-  const proxy = `http://127.0.0.1:${hookedPort}/api/universal-artifacts/content?slug=${encodeURIComponent(slug)}`;
-  if (!receivedUrl) return proxy;
-  if (LOOPBACK_URL.test(String(receivedUrl))) return proxy;
-  return String(receivedUrl);
+export function artifactViewUrl(slug, hookedPort = DEFAULT_HOOKED_PORT) {
+  return `http://127.0.0.1:${hookedPort}/api/universal-artifacts/content?slug=${encodeURIComponent(slug)}`;
 }
 
 export { ARTIFACT_TOOLS, SUPPORTED_TYPES, baseToolName };

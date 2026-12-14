@@ -24,8 +24,8 @@ function appendedLines(file, from, size) {
 }
 
 // opts.hookedPort: the port hooked itself listens on (ctx.port) — the view URL points back at
-// hooked's /api/universal-artifacts/content route (see api.js), which serves the artifact from
-// the local store without a token. The artifacts server's own web app is gone (API-only).
+// hooked's /api/universal-artifacts/content route (see api.js), which fetches the artifact from
+// the artifacts server with the account's token.
 export function transcriptUniversalArtifacts(file, opts = {}) {
   const hookedPort = opts.hookedPort || DEFAULT_HOOKED_PORT;
   let size;
@@ -58,6 +58,6 @@ export function transcriptUniversalArtifacts(file, opts = {}) {
     type: a.type,
     name: a.name,
     at: a.at || null,
-    url: artifactViewUrl(a.slug, a.url, hookedPort),
+    url: artifactViewUrl(a.slug, hookedPort),
   }));
 }

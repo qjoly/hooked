@@ -3,17 +3,32 @@
  * artifacts the session created through artifacts_create / artifacts_update (the universal
  * artifacts server), oldest first. Any transcript can carry them: no capability gate.
  *
- * `url` points at hooked's own content route below — not at the artifacts server: that server
- * is API-only and guards every route with X-Artifacts-Token, which a native web view cannot
- * send (the desktop lens opens `url` in a WKWebView).
+ * `url` points at hooked's own content route below — not at the artifacts server: every route
+ * there needs the account's token as `Authorization: Bearer`, which a native web view cannot send
+ * (the desktop lens opens `url` in a WKWebView).
  *
- * /api/universal-artifacts/content: GET ?slug= → the artifact's raw bytes, served from the local
- * store (~/.artifacts) with the right content type, so the web view needs no token. Markdown is
- * rendered to a minimal HTML page.
+ * /api/universal-artifacts/content: GET ?slug= → the artifact's raw bytes, fetched from the
+ * artifacts server (settings `universalArtifacts.url` and `universalArtifacts.token`) and served
+ * with its content type, so the web view needs no token. Markdown is rendered to a minimal HTML
+ * page.
  */
 import { transcriptUniversalArtifacts } from './server/transcript.js';
-import { artifactsHome, readArtifactRaw, contentTypeFor } from './server/store.js';
+import { fetchArtifactRaw } from './lib/client.js';
 import { renderMarkdown } from './server/index.js';
+
+// The slugs the artifacts server generates: checked before the slug goes into its URL.
+const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+// Agents write the artifacts, and they are served from hooked's origin: without a sandbox, an
+// artifact's script could call hooked's API as the user. The sandbox gives the page an opaque
+// origin; its scripts still run.
+const SANDBOX = 'sandbox allow-scripts allow-popups allow-forms';
+
+// The artifacts server stores text as UTF-8 but names no charset (`text/html`): a web view would
+// guess another one for a page without <meta charset>.
+function withCharset(contentType) {
+  return contentType.startsWith('text/') && !/charset=/i.test(contentType) ? `${contentType}; charset=utf-8` : contentType;
+}
 
 function markdownPage(title, body) {
   return `<!DOCTYPE html>
@@ -47,19 +62,23 @@ export default (ctx) => ({
     },
   },
   content: {
-    GET(request) {
+    async GET(request) {
       const slug = new URL(request.url).searchParams.get('slug');
       if (!slug) return ctx.fail(400, 'slug required');
-      const raw = readArtifactRaw(artifactsHome(ctx), slug);
-      if (!raw) return ctx.fail(404, 'artifact not found');
-      const headers = { 'content-type': contentTypeFor(raw.type, raw.ext), 'cache-control': 'no-store' };
-      if (raw.type === 'markdown') {
+      if (!SLUG_RE.test(slug)) return ctx.fail(404, 'artifact not found');
+      const settings = ctx.settings();
+      const token = settings['universalArtifacts.token'];
+      if (!token) return ctx.fail(503, 'no artifacts token: set it in Settings → Extensions → Universal Artifacts');
+      const raw = await fetchArtifactRaw(settings['universalArtifacts.url'], token, slug);
+      if (!raw.ok) return ctx.fail(raw.status === 404 ? 404 : 502, raw.error);
+      const headers = { 'cache-control': 'no-store', 'content-security-policy': SANDBOX };
+      if (raw.contentType.startsWith('text/markdown')) {
         const title = slug.replace(/&/g, '&amp;').replace(/</g, '&lt;');
         return new Response(markdownPage(title, renderMarkdown(raw.content.toString('utf8'))), {
-          headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          headers: { ...headers, 'content-type': 'text/html; charset=utf-8' },
         });
       }
-      return new Response(raw.content, { headers });
+      return new Response(raw.content, { headers: { ...headers, 'content-type': withCharset(raw.contentType) } });
     },
   },
 });

@@ -1,89 +1,75 @@
 # Universal Artifacts Extension
 
-This extension enables inline preview of artifacts created through the universal artifacts system
-(https://github.com/your-org/artifacts) within hooked's conversation view.
+Shows, in a session lens, the artifacts the session created on a universal artifacts server
+([hooked.artifacts](https://github.com/comeChaslerie/hooked.artifacts)) through its
+`artifacts_create` and `artifacts_update` MCP tools.
 
 ## What it does
 
-- Detects `artifacts_create` and `artifacts_update` tool calls in session transcripts
-- Extracts the artifact slug from the tool call
-- Fetches the artifact content from the local artifacts server (port 4789 by default)
-- Renders the artifact inline in the conversation:
-  - HTML: sandboxed iframe
-  - SVG/Image: `<img>` tag
-  - Markdown: rendered as HTML (simple subset using server-side rendering with stdlib only)
+- Detects `artifacts_create` and `artifacts_update` tool calls in session transcripts (Claude Code
+  and pi), MCP-prefixed or not (`mcp__artifacts__artifacts_create`)
+- Takes the artifact's slug from the tool result, its name and type from the create's input
+- Fetches the artifact from the artifacts server with the account's token, and serves it from
+  hooked so that the lens's web view needs no token:
+  - HTML, SVG, images: as they are, in a sandbox
+  - Markdown: rendered to a minimal HTML page (stdlib only)
 
 ## Requirements
 
-- The artifacts server must be running locally (`artifacts serve`)
-- The server must be accessible at `http://127.0.0.1:<port>/api/`
-- Authentication token is read from `~/.artifacts/server.json` or `$ARTIFACTS_HOME/server.json`
+- An artifacts server reachable from the machine hooked runs on (`artifacts serve --port 4789`)
+- An account on it (`artifacts user add <name>` prints its token once)
+- The agents' MCP client pointed at the same server and account, e.g. for Claude Code:
+  `claude mcp add --scope user --transport http artifacts http://127.0.0.1:4789/mcp --header "Authorization: Bearer <token>"`
 
 ## Settings
 
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| `enabled` | bool | true | Enable/disable artifact preview |
-| `port` | integer | 4789 | Artifacts server port |
-| `autoPreview` | bool | true | Auto-load previews when available |
+Settings → Extensions → Universal Artifacts:
 
-## Implementation notes
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `universalArtifacts.url` | `http://127.0.0.1:4789` | Base URL of the artifacts server (`endpoint` in its `server.json`) |
+| `universalArtifacts.token` | empty | Token of the account whose artifacts the sessions create (`art_…`) |
 
-### Detection
-The extension scans tool calls in transcripts for names starting with `artifacts_`. It extracts:
-- `slug`: from the tool result (create/update operations return `{ slug, ... }`)
-- `type`: from the tool input (html, markdown, svg, image)
-- `name`: from the tool input
-
-### Rendering
-- **HTML**: sandboxed iframe with `sandbox="allow-scripts"`
-- **SVG/Image**: `<img src="data:...">` or `<img src="http://...">`
-- **Markdown**: simple server-side rendering using Node stdlib only (no external dependencies)
-  - Supports: headers, bold, italic, links, code blocks, lists
-  - Block-level elements rendered as proper HTML
-  - Inline elements wrapped appropriately
-
-### Error handling
-- Server not running: artifact shows as placeholder with "Artifact unavailable" message
-- Artifact deleted: shows "Artifact deleted" placeholder
-- Network error: shows error message, auto-retry on next render
-- Unsupported type: shows raw content or "Unsupported type" message
-
-## Limitations
-
-1. Only works with the universal artifacts server (not claude.ai artifacts)
-2. Markdown rendering is basic (stdlib only, no syntax highlighting)
-3. HTML artifacts are sandboxed (no external resources, limited capabilities)
-4. Artifacts must be accessible from the hooked service (local network only)
-5. Large artifacts may be truncated or slow to load
+The token sits in hooked's `settings.json` in clear, and the settings API hands it to its
+clients, as any setting. `artifacts user token <name>` replaces it, after which the MCP client
+needs the new one too.
 
 ## UI integration (like the `artifacts` extension)
 
 - **`GET /api/universal-artifacts?id=<session>`** (`api.js` + `server/transcript.js`): the session's
-  universal artifacts, oldest first — `{ artifacts: [{ slug, type, name, at, url }] }`. `url` points
-  at **hooked's own** `http://127.0.0.1:<hooked port>/api/universal-artifacts/content?slug=<slug>`,
-  not at the artifacts server: that server is API-only now and guards every route with
-  `X-Artifacts-Token`, which a native web view cannot send. Loopback URLs found in tool results
-  (e.g. `http://127.0.0.1:4790/artifact/<slug>`) are rewritten to the proxy; external URLs are kept.
-  The transcript is read incrementally (only the complete lines appended since the last call are
-  parsed), like `artifacts/server/transcript.js`.
-- **`GET /api/universal-artifacts/content?slug=<slug>`** (`api.js` + `server/store.js`): the
-  artifact's raw bytes read from the local store (`$ARTIFACTS_HOME` or `~/.artifacts`,
-  `index.json` + `<slug><ext>`), served with the right content type so the web view needs no
-  token; Markdown is rendered to a minimal HTML page (`renderMarkdown` in `server/index.js`).
-  The slug is validated and the resolved path must stay inside the store (no traversal).
+  universal artifacts, oldest first — `{ artifacts: [{ slug, type, name, at, url }] }`. `url` is
+  **hooked's own** `http://127.0.0.1:<hooked port>/api/universal-artifacts/content?slug=<slug>`,
+  never a URL of the artifacts server: every route there needs `Authorization: Bearer`, which a
+  native web view cannot send, and the `url` of `artifacts_create`'s result (`/app/artifacts/<slug>`)
+  names a web app the server no longer has. The transcript is read incrementally (only the
+  complete lines appended since the last call are parsed), like `artifacts/server/transcript.js`.
+- **`GET /api/universal-artifacts/content?slug=<slug>`** (`api.js` + `lib/client.js`): the
+  artifact's raw bytes from the server's `GET /api/artifacts/<slug>/raw`, with its content type
+  (`charset=utf-8` added to text). Markdown is rendered to a minimal HTML page (`renderMarkdown` in
+  `server/index.js`). 400 without slug; 404 for a slug the server does not generate (never sent),
+  an unknown artifact or a refused token (the server does not tell them apart); 503 while no token
+  is set; 502 when the server cannot be reached.
 - **A session lens** (`contributes.lens` in `extension.json`, key `universal-artifacts`, kbd `7` in
   the desktop app): the desktop polls the endpoint while the session moves, shows the tab once the
   session has at least one, opens a new one by itself, and lays the selected artifact's page in the
   native web view (web app: opens it in the browser). A menu picks among several artifacts.
 
+## Traps
+
+- **Results come as JSON text.** Claude Code records the result of an MCP tool that returns
+  structured content (the artifacts server does) as a JSON string, in `toolUseResult` and in the
+  `tool_result` block; other MCP servers leave `[{ type: 'text', text }]`, pi a JSON text block of
+  its `toolResult` message. `resultObject` (`lib/artifacts.js`) reads all three.
+- **The content route serves agent-written pages from hooked's origin.** It sends
+  `Content-Security-Policy: sandbox allow-scripts allow-popups allow-forms`: the page's scripts
+  run, but in an opaque origin, so they cannot call hooked's API as the user. An artifact that
+  needs `localStorage` or cookies does not get them.
+- **One account.** The lens shows the artifacts of the token's account: a session whose MCP client
+  uses another account lists its artifacts, but their content answers 404.
+
 ## Testing
 
-The extension includes characterization tests that verify:
-- Tool call detection from transcript rows
-- Slug extraction
-- Type detection
-- Content fetching and rendering
-- The incremental transcript scan and the `/api/universal-artifacts` route
-
-Run with: `npm test` (as part of the full hooked test suite)
+`test/artifacts.test.mjs`: detection from transcript rows (including the shape Claude Code
+records), the incremental transcript scan, and both routes, the content one against a stand-in
+artifacts server that checks the Bearer token. Run with `npm test` (the full hooked suite) or
+`npx vitest run extensions/universal-artifacts`.
