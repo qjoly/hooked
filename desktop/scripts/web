@@ -23,8 +23,9 @@ rune_root=$(dirname "$(dirname "$(dirname "$rune_manifest")")")
 sed -i.bak 's/new WebAssembly\.Suspending(/(typeof WebAssembly.Suspending === "function" ? (f) => new WebAssembly.Suspending(f) : (f) => f)(/g' target/web/app.js
 rm -f target/web/app.js.bak
 # The page's icon: the SVG as is, and the PNG (apple-touch-icon, browsers without SVG favicons)
-# built from it.
-scripts/icons
+# built from it. `scripts/icons` needs resvg — skip it when the icons are already there
+# (resvg may be missing/broken on the build machine).
+scripts/icons 2>/dev/null || [ -f icons/icon-512.png ]
 cp web/index.html target/web/index.html
 cp icons/icon.svg target/web/icon.svg
 cp icons/icon-512.png target/web/icon.png
