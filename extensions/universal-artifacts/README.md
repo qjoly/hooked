@@ -60,10 +60,18 @@ The extension scans tool calls in transcripts for names starting with `artifacts
 ## UI integration (like the `artifacts` extension)
 
 - **`GET /api/universal-artifacts?id=<session>`** (`api.js` + `server/transcript.js`): the session's
-  universal artifacts, oldest first — `{ artifacts: [{ slug, type, name, at, url }] }`, `url` being
-  the artifacts web app's page (`http://127.0.0.1:4790/artifact/<slug>`). The transcript is read
-  incrementally (only the complete lines appended since the last call are parsed), like
-  `artifacts/server/transcript.js`.
+  universal artifacts, oldest first — `{ artifacts: [{ slug, type, name, at, url }] }`. `url` points
+  at **hooked's own** `http://127.0.0.1:<hooked port>/api/universal-artifacts/content?slug=<slug>`,
+  not at the artifacts server: that server is API-only now and guards every route with
+  `X-Artifacts-Token`, which a native web view cannot send. Loopback URLs found in tool results
+  (e.g. `http://127.0.0.1:4790/artifact/<slug>`) are rewritten to the proxy; external URLs are kept.
+  The transcript is read incrementally (only the complete lines appended since the last call are
+  parsed), like `artifacts/server/transcript.js`.
+- **`GET /api/universal-artifacts/content?slug=<slug>`** (`api.js` + `server/store.js`): the
+  artifact's raw bytes read from the local store (`$ARTIFACTS_HOME` or `~/.artifacts`,
+  `index.json` + `<slug><ext>`), served with the right content type so the web view needs no
+  token; Markdown is rendered to a minimal HTML page (`renderMarkdown` in `server/index.js`).
+  The slug is validated and the resolved path must stay inside the store (no traversal).
 - **A session lens** (`contributes.lens` in `extension.json`, key `universal-artifacts`, kbd `7` in
   the desktop app): the desktop polls the endpoint while the session moves, shows the tab once the
   session has at least one, opens a new one by itself, and lays the selected artifact's page in the

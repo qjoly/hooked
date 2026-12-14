@@ -10,7 +10,7 @@ import { fetchArtifactRaw, fetchArtifactMetadata, checkServerHealth, getArtifact
  * Parse markdown to HTML using only Node stdlib.
  * Supports a simple subset: headers, bold, italic, links, code blocks, lists.
  */
-function renderMarkdown(content) {
+export function renderMarkdown(content) {
   if (typeof content !== 'string') return '';
 
   let html = '';
@@ -135,6 +135,10 @@ function renderMarkdown(content) {
 function parseInlineMarkdown(text) {
   if (typeof text !== 'string') return '';
 
+  // Escape first, then apply the markdown substitutions: escaping afterwards would escape the
+  // tags the substitutions just inserted (<strong> became &lt;strong&gt;).
+  text = escapeHtml(text);
+
   // Handle inline code
   text = text.replace(/`([^`]+)`/g, '<code>$1</code>');
 
@@ -149,9 +153,6 @@ function parseInlineMarkdown(text) {
 
   // Handle links
   text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
-
-  // Escape remaining HTML
-  text = escapeHtml(text);
 
   return text;
 }

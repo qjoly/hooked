@@ -7,10 +7,14 @@ import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { universalArtifactScanner, getArtifactInfoFromToolUse, isArtifactsTool } from '../lib/artifacts.js';
+import { universalArtifactScanner, getArtifactInfoFromToolUse, isArtifactsTool, artifactViewUrl, DEFAULT_HOOKED_PORT } from '../lib/artifacts.js';
 import { getArtifactPart } from '../server/index.js';
 import { transcriptUniversalArtifacts } from '../server/transcript.js';
+import { artifactsHome, readArtifactRaw, contentTypeFor } from '../server/store.js';
 import apiFactory from '../api.js';
+
+const PROXY = (slug, port = DEFAULT_HOOKED_PORT) =>
+  `http://127.0.0.1:${port}/api/universal-artifacts/content?slug=${encodeURIComponent(slug)}`;
 
 // Sample transcript rows for testing
 const createToolUseRow = (toolName, input, id = 'tu_1', timestamp = '2024-01-01T00:00:00.000Z') => ({
@@ -382,7 +386,7 @@ describe('Universal Artifacts Extension', () => {
       return file;
     };
 
-    it('reads artifacts_create + artifacts_update from a transcript, oldest first, with the app URL', () => {
+    it('reads artifacts_create + artifacts_update from a transcript, oldest first, with the hooked proxy URL', () => {
       const file = writeTranscript([
         createToolUseRow('artifacts_create', { name: 'Demo', type: 'html', content: '<p>v1</p>' }, 'tu_1', '2024-01-01T00:00:00.000Z'),
         createToolResultRow('tu_1', { slug: 'demo', url: 'http://127.0.0.1:4790/artifact/demo' }, '2024-01-01T00:00:01.000Z'),
@@ -391,19 +395,28 @@ describe('Universal Artifacts Extension', () => {
       ]);
 
       const list = transcriptUniversalArtifacts(file);
-      // the update carries no name/type: the create's values are kept, the timestamp follows the update
+      // the update carries no name/type: the create's values are kept, the timestamp follows the update.
+      // The loopback URL of the dead artifacts web app is rewritten to hooked's content route.
       expect(list).toEqual([
-        { slug: 'demo', type: 'html', name: 'Demo', at: '2024-01-01T00:00:03.000Z', url: 'http://127.0.0.1:4790/artifact/demo' },
+        { slug: 'demo', type: 'html', name: 'Demo', at: '2024-01-01T00:00:03.000Z', url: PROXY('demo') },
       ]);
     });
 
-    it('falls back to the default artifacts-app URL when the result carries none', () => {
+    it('falls back to hooked’s content route when the result carries no URL', () => {
       const file = writeTranscript([
         createToolUseRow('artifacts_create', { name: 'No URL', type: 'markdown', content: '# hi' }, 'tu_1'),
         createToolResultRow('tu_1', { slug: 'no-url' }),
       ]);
       const list = transcriptUniversalArtifacts(file);
-      expect(list[0]).toMatchObject({ slug: 'no-url', type: 'markdown', name: 'No URL', url: 'http://127.0.0.1:4790/artifact/no-url' });
+      expect(list[0]).toMatchObject({ slug: 'no-url', type: 'markdown', name: 'No URL', url: PROXY('no-url') });
+    });
+
+    it('honours opts.hookedPort in the view URL', () => {
+      const file = writeTranscript([
+        createToolUseRow('artifacts_create', { name: 'P', type: 'html', content: '<p/>' }, 'tu_1'),
+        createToolResultRow('tu_1', { slug: 'ported' }),
+      ]);
+      expect(transcriptUniversalArtifacts(file, { hookedPort: 5555 })[0].url).toBe(PROXY('ported', 5555));
     });
 
     it('reads only the appended lines on the next call and survives a missing file', () => {
@@ -442,7 +455,7 @@ describe('Universal Artifacts Extension', () => {
       const res = routes[''].GET(new Request('http://hooked.local/api/universal-artifacts?id=sess1'));
       expect(res.status).toBe(200);
       expect(res.body.artifacts).toEqual([
-        { slug: 'r', type: 'html', name: 'R', at: expect.any(String), url: 'http://127.0.0.1:4790/artifact/r' },
+        { slug: 'r', type: 'html', name: 'R', at: expect.any(String), url: PROXY('r') },
       ]);
     });
 
@@ -450,6 +463,95 @@ describe('Universal Artifacts Extension', () => {
       const routes = apiFactory(ctxWith(null));
       expect(routes[''].GET(new Request('http://hooked.local/api/universal-artifacts')).status).toBe(400);
       expect(routes[''].GET(new Request('http://hooked.local/api/universal-artifacts?id=nope')).status).toBe(404);
+    });
+  });
+
+  describe('api.js route (GET /api/universal-artifacts/content?slug=)', () => {
+    const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'universal-artifacts-store-'));
+    const OLD_ENV = process.env.ARTIFACTS_HOME;
+    afterAll(() => {
+      if (OLD_ENV === undefined) delete process.env.ARTIFACTS_HOME;
+      else process.env.ARTIFACTS_HOME = OLD_ENV;
+      fs.rmSync(TMP, { recursive: true, force: true });
+    });
+
+    const ctx = {
+      home: os.homedir(),
+      port: 4123,
+      fail: (status, error) => new Response(JSON.stringify({ ok: false, error }), { status, headers: { 'content-type': 'application/json' } }),
+      json: (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }),
+    };
+
+    it('serves the raw artifact from the local store with the right content type', async () => {
+      process.env.ARTIFACTS_HOME = TMP;
+      fs.writeFileSync(path.join(TMP, 'index.json'), JSON.stringify({ demo: { name: 'Demo', type: 'html', ext: '.html' } }));
+      fs.writeFileSync(path.join(TMP, 'demo.html'), '<h1>Demo</h1>');
+      const routes = apiFactory(ctx);
+      const res = routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content?slug=demo'));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/html');
+      expect(await res.text()).toBe('<h1>Demo</h1>');
+    });
+
+    it('renders markdown artifacts as an HTML page', async () => {
+      process.env.ARTIFACTS_HOME = TMP;
+      fs.writeFileSync(path.join(TMP, 'index.json'), JSON.stringify({ doc: { name: 'Doc', type: 'markdown', ext: '.md' } }));
+      fs.writeFileSync(path.join(TMP, 'doc.md'), '# Title\n\nHello **world**');
+      const routes = apiFactory(ctx);
+      const res = routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content?slug=doc'));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/html');
+      const body = await res.text();
+      expect(body).toContain('<h1>Title</h1>');
+      expect(body).toContain('<strong>world</strong>');
+    });
+
+    it('400 without slug, 404 for an unknown or hostile slug', async () => {
+      process.env.ARTIFACTS_HOME = TMP;
+      const routes = apiFactory(ctx);
+      expect(routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content')).status).toBe(400);
+      expect(routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content?slug=nope')).status).toBe(404);
+      expect(routes.content.GET(new Request('http://hooked.local/api/universal-artifacts/content?slug=..%2F..%2Fetc')).status).toBe(404);
+    });
+  });
+
+  describe('artifactViewUrl', () => {
+    it('rewrites any loopback URL to hooked’s content route (the artifacts web app is gone, its API needs a token)', () => {
+      expect(artifactViewUrl('demo', 'http://127.0.0.1:4790/artifact/demo')).toBe(PROXY('demo'));
+      expect(artifactViewUrl('demo', 'http://127.0.0.1:4789/app/artifacts/demo')).toBe(PROXY('demo'));
+      expect(artifactViewUrl('demo', 'http://localhost:4790/artifact/demo')).toBe(PROXY('demo'));
+      expect(artifactViewUrl('demo', undefined, 4123)).toBe(PROXY('demo'));
+      expect(artifactViewUrl('demo', null, 8080)).toBe(PROXY('demo', 8080));
+    });
+
+    it('keeps external URLs as they are', () => {
+      expect(artifactViewUrl('demo', 'https://example.com/artifact/demo')).toBe('https://example.com/artifact/demo');
+    });
+  });
+
+  describe('store (local ~/.artifacts read)', () => {
+    const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'universal-artifacts-disk-'));
+    afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+    it('reads an artifact and refuses traversal', () => {
+      fs.writeFileSync(path.join(TMP, 'index.json'), JSON.stringify({ a: { type: 'svg', ext: '.svg' } }));
+      fs.writeFileSync(path.join(TMP, 'a.svg'), '<svg/>');
+      const raw = readArtifactRaw(TMP, 'a');
+      expect(raw.type).toBe('svg');
+      expect(raw.content.toString()).toBe('<svg/>');
+      expect(contentTypeFor(raw.type, raw.ext)).toBe('image/svg+xml');
+      expect(readArtifactRaw(TMP, '../index')).toBeNull();
+      expect(readArtifactRaw(TMP, 'missing')).toBeNull();
+      expect(readArtifactRaw(TMP, '')).toBeNull();
+    });
+
+    it('artifactsHome prefers $ARTIFACTS_HOME', () => {
+      const old = process.env.ARTIFACTS_HOME;
+      process.env.ARTIFACTS_HOME = '/tmp/custom-artifacts';
+      expect(artifactsHome({ home: '/home/x' })).toBe('/tmp/custom-artifacts');
+      if (old === undefined) delete process.env.ARTIFACTS_HOME;
+      else process.env.ARTIFACTS_HOME = old;
+      expect(artifactsHome({ home: '/home/x' })).toBe(path.join('/home/x', '.artifacts'));
     });
   });
 });

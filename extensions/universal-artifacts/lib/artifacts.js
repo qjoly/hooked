@@ -193,4 +193,29 @@ export function isArtifactsTool(toolName) {
   return ARTIFACT_TOOLS.has(baseToolName(toolName));
 }
 
+/**
+ * hooked's own HTTP port by default (server/config.js: HOOKED_PORT, default 4123). The artifact
+ * view URL points back at hooked (see artifactViewUrl), never at the artifacts server directly.
+ */
+export const DEFAULT_HOOKED_PORT = 4123;
+
+// Any loopback URL the artifacts server (or a pi/Claude layer on its behalf) hands out, e.g.
+// http://127.0.0.1:4790/artifact/<slug> or http://127.0.0.1:4789/app/artifacts/<slug>.
+const LOOPBACK_URL = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/[^\s]*)?$/i;
+
+/**
+ * The URL the apps open in their web view for an artifact: hooked's own content route, which
+ * reads the artifact from the local store (~/.artifacts) and serves it without a token. The
+ * artifacts server is API-only (its web app is gone) and guards every route with
+ * X-Artifacts-Token, which a native web view cannot send — so a direct URL 404s/401s.
+ * A loopback URL received from a tool result is rewritten to the proxy; any other (external) URL
+ * is kept as is.
+ */
+export function artifactViewUrl(slug, receivedUrl, hookedPort = DEFAULT_HOOKED_PORT) {
+  const proxy = `http://127.0.0.1:${hookedPort}/api/universal-artifacts/content?slug=${encodeURIComponent(slug)}`;
+  if (!receivedUrl) return proxy;
+  if (LOOPBACK_URL.test(String(receivedUrl))) return proxy;
+  return String(receivedUrl);
+}
+
 export { ARTIFACT_TOOLS, SUPPORTED_TYPES, baseToolName };

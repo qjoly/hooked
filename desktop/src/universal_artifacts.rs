@@ -136,7 +136,7 @@ mod tests {
             kind: "html".into(),
             name: slug.into(),
             at: None,
-            url: format!("http://127.0.0.1:4790/artifact/{slug}"),
+            url: format!("http://127.0.0.1:4123/api/universal-artifacts/content?slug={slug}"),
         }
     }
 

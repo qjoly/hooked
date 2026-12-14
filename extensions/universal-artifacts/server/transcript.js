@@ -5,13 +5,10 @@
  * Same pattern as the `artifacts` extension's server/transcript.js.
  */
 import fs from 'node:fs';
-import { universalArtifactScanner } from '../lib/artifacts.js';
+import { universalArtifactScanner, artifactViewUrl, DEFAULT_HOOKED_PORT } from '../lib/artifacts.js';
 
 const MAX_FILES = 100;
 const scans = new Map(); // transcript path → { scanner, offset }
-
-// The web app of the artifacts server, where an artifact is viewed (SPEC §7, default port).
-export const ARTIFACTS_UI = 'http://127.0.0.1:4790';
 
 function appendedLines(file, from, size) {
   const buf = Buffer.alloc(size - from);
@@ -26,7 +23,11 @@ function appendedLines(file, from, size) {
   return end < 0 ? { lines: [], read: 0 } : { lines: buf.subarray(0, end).toString('utf8').split('\n'), read: end + 1 };
 }
 
-export function transcriptUniversalArtifacts(file) {
+// opts.hookedPort: the port hooked itself listens on (ctx.port) — the view URL points back at
+// hooked's /api/universal-artifacts/content route (see api.js), which serves the artifact from
+// the local store without a token. The artifacts server's own web app is gone (API-only).
+export function transcriptUniversalArtifacts(file, opts = {}) {
+  const hookedPort = opts.hookedPort || DEFAULT_HOOKED_PORT;
   let size;
   try {
     size = fs.statSync(file).size;
@@ -57,6 +58,6 @@ export function transcriptUniversalArtifacts(file) {
     type: a.type,
     name: a.name,
     at: a.at || null,
-    url: a.url || `${ARTIFACTS_UI}/artifact/${a.slug}`,
+    url: artifactViewUrl(a.slug, a.url, hookedPort),
   }));
 }
