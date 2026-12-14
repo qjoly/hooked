@@ -11,7 +11,8 @@ PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
 rustup target add wasm32-unknown-unknown >/dev/null
 bindgen=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' Cargo.lock)
 if [ "$(wasm-bindgen --version 2>/dev/null | cut -d' ' -f2)" != "$bindgen" ]; then
-  cargo install wasm-bindgen-cli --version "$bindgen" --locked
+  # cargo install only reads $CARGO_HOME's config, not .cargo/config.toml (Apple's compiler).
+  cargo install --config .cargo/config.toml wasm-bindgen-cli --version "$bindgen" --locked
 fi
 rune_manifest=$(cargo metadata --format-version 1 \
   | python3 -c 'import json,sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune"))')
