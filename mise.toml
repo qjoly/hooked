@@ -141,6 +141,9 @@ fi
 # lockfile changed and (prod mode) rebuilds when HEAD moved — so the service
 # survives a branch switch. `service-install --dev` bakes HOOKED_MODE=dev in
 # and the same service runs Vite (HMR) instead of `node build`.
+# HOOKED_SERVICE_LABEL names a service installed another way (e.g. home-manager) for
+# service-status and service-restart, hence deploy. service-install and service-uninstall ignore
+# it: that service's file is not theirs to rewrite or delete.
 
 [tasks.service-install]
 description = "Installe hooked comme service utilisateur (launchd sur macOS, systemd --user sur Linux) ; --dev = variante Vite HMR"
@@ -298,7 +301,7 @@ description = "Affiche l'état du service hooked (launchd ou systemd --user)"
 run = '''
 case "$(uname -s)" in
 Darwin)
-  LABEL="com.hooked.dashboard"
+  LABEL="${HOOKED_SERVICE_LABEL:-com.hooked.dashboard}"
   if launchctl list | grep -q "$LABEL"; then
       launchctl list | grep "$LABEL"
       echo "(PID  Status  Label)"
@@ -307,7 +310,7 @@ Darwin)
   fi
   ;;
 Linux)
-  systemctl --user status hooked-dashboard --no-pager || true
+  systemctl --user status "${HOOKED_SERVICE_LABEL:-hooked-dashboard}" --no-pager || true
   ;;
 *)
   echo "✗ OS non supporté : $(uname -s)" >&2
@@ -333,12 +336,12 @@ run = '''
 set -e
 case "$(uname -s)" in
 Darwin)
-  LABEL="com.hooked.dashboard"
+  LABEL="${HOOKED_SERVICE_LABEL:-com.hooked.dashboard}"
   launchctl kickstart -k "gui/$(id -u)/$LABEL"
   echo "✅ Service $LABEL redémarré."
   ;;
 Linux)
-  UNIT="hooked-dashboard"
+  UNIT="${HOOKED_SERVICE_LABEL:-hooked-dashboard}"
   systemctl --user restart "$UNIT"
   echo "✅ Service $UNIT redémarré."
   ;;
