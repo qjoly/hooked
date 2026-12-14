@@ -1,1 +1,3 @@
 target/
+# cargo/tauri build output (gen/, icons/, target/) — nothing here is source
+src-tauri/
