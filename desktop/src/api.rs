@@ -2094,7 +2094,7 @@ pub fn artifacts(id: &str) -> Result<Vec<ArtifactLink>, String> {
     decode(v.get("artifacts").cloned().unwrap_or(Value::Array(Vec::new())))
 }
 
-/// A universal artifact a session created through artifacts_create/artifacts_update (the
+/// A universal artifact a session named through artifacts_create/update/open/get (the
 /// `universal-artifacts` extension). `url` is hooked's own page for it
 /// (`/api/universal-artifacts/content`), which needs no token.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

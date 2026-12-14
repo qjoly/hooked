@@ -1,5 +1,5 @@
 //! The Universal Artifacts lens (the `universal-artifacts` extension): the artifacts a session
-//! created through the universal artifacts server (artifacts_create / artifacts_update), shown in
+//! named through the universal artifacts server (artifacts_create / update / open / get), shown in
 //! place in a native web view (`webview.rs`) at their artifacts-app URL. A new artifact opens the
 //! tab by itself; a menu picks among several.
 use crate::api::{self, UniversalArtifact};

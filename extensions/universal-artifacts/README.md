@@ -1,14 +1,17 @@
 # Universal Artifacts Extension
 
-Shows, in a session lens, the artifacts the session created on a universal artifacts server
-([hooked.artifacts](https://github.com/comeChaslerie/hooked.artifacts)) through its
-`artifacts_create` and `artifacts_update` MCP tools.
+Shows, in a session lens, the artifacts the session created, updated, opened or read on a
+universal artifacts server ([hooked.artifacts](https://github.com/comeChaslerie/hooked.artifacts))
+through its `artifacts_create`, `artifacts_update`, `artifacts_open` and `artifacts_get` MCP tools.
 
 ## What it does
 
-- Detects `artifacts_create` and `artifacts_update` tool calls in session transcripts (Claude Code
-  and pi), MCP-prefixed or not (`mcp__artifacts__artifacts_create`)
-- Takes the artifact's slug from the tool result, its name and type from the create's input
+- Detects `artifacts_create`, `artifacts_update`, `artifacts_open` and `artifacts_get` tool calls in
+  session transcripts (Claude Code and pi), MCP-prefixed or not (`mcp__artifacts__artifacts_create`).
+  `artifacts_list` names no artifact in particular: it lists none.
+- Takes the artifact's slug from the tool result (else the input), its name and type from the
+  create's input or the get's result. An artifact the transcript cannot name (only opened, or
+  updated without its create) takes them from the server's `GET /api/artifacts`, asked once.
 - Fetches the artifact from the artifacts server with the account's token, and serves it from
   hooked so that the lens's web view needs no token:
   - HTML, SVG, images: as they are, in a sandbox
@@ -43,6 +46,10 @@ needs the new one too.
   native web view cannot send, and the `url` of `artifacts_create`'s result (`/app/artifacts/<slug>`)
   names a web app the server no longer has. The transcript is read incrementally (only the
   complete lines appended since the last call are parsed), like `artifacts/server/transcript.js`.
+  An artifact whose type the transcript leaves `unknown` gets its name and type from the server's
+  `GET /api/artifacts` (`lib/client.js`), kept in memory once known: the server cannot rename an
+  artifact, and asking on every poll would spend the account's rate limit, shared with the content
+  route. Without a token, or while the server cannot answer, the slug stays the name.
 - **`GET /api/universal-artifacts/content?slug=<slug>`** (`api.js` + `lib/client.js`): the
   artifact's raw bytes from the server's `GET /api/artifacts/<slug>/raw`, with its content type
   (`charset=utf-8` added to text). Markdown is rendered to a minimal HTML page (`renderMarkdown` in

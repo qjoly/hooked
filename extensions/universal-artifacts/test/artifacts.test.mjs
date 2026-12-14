@@ -75,6 +75,12 @@ describe('Universal Artifacts Extension', () => {
       expect(isArtifactsTool('artifacts_update')).toBe(true);
     });
 
+    it('identifies artifacts_open and artifacts_get, which also name one artifact, but not artifacts_list', () => {
+      expect(isArtifactsTool('mcp__artifacts__artifacts_open')).toBe(true);
+      expect(isArtifactsTool('mcp__artifacts__artifacts_get')).toBe(true);
+      expect(isArtifactsTool('mcp__artifacts__artifacts_list')).toBe(false);
+    });
+
     it('should identify MCP-prefixed names (mcp__<server>__<tool>) as artifacts tools', () => {
       expect(isArtifactsTool('mcp__artifacts__artifacts_create')).toBe(true);
       expect(isArtifactsTool('mcp__artifacts__artifacts_update')).toBe(true);
@@ -255,6 +261,34 @@ describe('Universal Artifacts Extension', () => {
       expect(scanner.list()).toEqual([
         { slug: 'compat-check', type: 'markdown', name: 'Compat check', toolName: 'mcp__artifacts__artifacts_update', at: '2024-01-01T00:00:03.000Z' },
       ]);
+    });
+
+    it('lists an artifact the session only opened, under its slug, its name and type unknown', () => {
+      const scanner = universalArtifactScanner();
+      scanner.feed(createToolUseRow('mcp__artifacts__artifacts_open', { slug: 'deck' }, 'tu_o'));
+      scanner.feed(claudeCodeMcpResultRow('tu_o', { url: '/app/artifacts/deck' }));
+
+      expect(scanner.list()).toEqual([
+        { slug: 'deck', type: 'unknown', name: 'deck', toolName: 'mcp__artifacts__artifacts_open', at: '2024-01-01T00:00:01.000Z' },
+      ]);
+    });
+
+    it('takes the name and type of an artifact the session read from the artifacts_get result', () => {
+      const scanner = universalArtifactScanner();
+      scanner.feed(createToolUseRow('mcp__artifacts__artifacts_get', { slug: 'notes' }, 'tu_g'));
+      scanner.feed(claudeCodeMcpResultRow('tu_g', { slug: 'notes', name: 'Notes', type: 'markdown', content: '# Notes', version: 1 }));
+
+      expect(scanner.list()).toMatchObject([{ slug: 'notes', type: 'markdown', name: 'Notes' }]);
+    });
+
+    it('does not list an artifact the server could not open', () => {
+      const scanner = universalArtifactScanner();
+      scanner.feed(createToolUseRow('mcp__artifacts__artifacts_open', { slug: 'gone' }, 'tu_o'));
+      const failed = createToolResultRow('tu_o', 'MCP error -32603: Artifact not found: gone');
+      failed.message.content[0].is_error = true;
+      scanner.feed(failed);
+
+      expect(scanner.list()).toEqual([]);
     });
 
     it('reads results recorded as text content blocks (MCP servers without structured content)', () => {
@@ -487,34 +521,35 @@ describe('Universal Artifacts Extension', () => {
       json: (body) => ({ status: 200, body }),
     });
 
-    it('answers the session’s artifacts as JSON', () => {
+    // ctxWith has no settings: these artifacts are all named, so the artifacts server is never asked.
+    it('answers the session’s artifacts as JSON', async () => {
       const file = path.join(TMP, 's.jsonl');
       fs.writeFileSync(file, [
         JSON.stringify(createToolUseRow('artifacts_create', { name: 'R', type: 'html', content: '<p/>' }, 'tu_1')),
         JSON.stringify(createToolResultRow('tu_1', { slug: 'r', url: 'http://127.0.0.1:4790/artifact/r' })),
       ].join('\n') + '\n');
       const routes = apiFactory(ctxWith({ id: 'sess1', file }));
-      const res = routes[''].GET(new Request('http://hooked.local/api/universal-artifacts?id=sess1'));
+      const res = await routes[''].GET(new Request('http://hooked.local/api/universal-artifacts?id=sess1'));
       expect(res.status).toBe(200);
       expect(res.body.artifacts).toEqual([
         { slug: 'r', type: 'html', name: 'R', at: expect.any(String), url: PROXY('r') },
       ]);
     });
 
-    it('400 without id, 404 for an unknown session', () => {
+    it('400 without id, 404 for an unknown session', async () => {
       const routes = apiFactory(ctxWith(null));
-      expect(routes[''].GET(new Request('http://hooked.local/api/universal-artifacts')).status).toBe(400);
-      expect(routes[''].GET(new Request('http://hooked.local/api/universal-artifacts?id=nope')).status).toBe(404);
+      expect((await routes[''].GET(new Request('http://hooked.local/api/universal-artifacts'))).status).toBe(400);
+      expect((await routes[''].GET(new Request('http://hooked.local/api/universal-artifacts?id=nope'))).status).toBe(404);
     });
   });
 
-  describe('api.js route (GET /api/universal-artifacts/content?slug=)', () => {
+  describe('api.js routes that call the artifacts server', () => {
     const TOKEN = 'art_test-token';
     // Stands in for the artifacts server's REST API. Like the real one, it answers 404 to an
     // unknown slug and to a missing or wrong token alike.
     const STORE = {
-      demo: { contentType: 'text/html', body: '<h1>Démo</h1>' },
-      doc: { contentType: 'text/markdown', body: '# Title\n\nHello **world**' },
+      demo: { name: 'Démo', type: 'html', contentType: 'text/html', body: '<h1>Démo</h1>' },
+      doc: { name: 'Doc', type: 'markdown', contentType: 'text/markdown', body: '# Title\n\nHello **world**' },
     };
     const requests = [];
     let server;
@@ -522,6 +557,11 @@ describe('Universal Artifacts Extension', () => {
     beforeAll(async () => {
       server = http.createServer((req, res) => {
         requests.push({ url: req.url, authorization: req.headers.authorization });
+        if (req.url === '/api/artifacts' && req.headers.authorization === `Bearer ${TOKEN}`) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(Object.entries(STORE).map(([slug, { name, type }]) => ({ slug, name, type }))));
+          return;
+        }
         const slug = req.url.match(/^\/api\/artifacts\/([^/]+)\/raw$/)?.[1];
         const artifact = slug && STORE[decodeURIComponent(slug)];
         if (!artifact || req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -537,13 +577,15 @@ describe('Universal Artifacts Extension', () => {
     });
     afterAll(() => new Promise((resolve) => server.close(resolve)));
 
-    const routesWith = (settings) => apiFactory({
+    const routesWith = (settings, session = null) => apiFactory({
       port: 4123,
       settings: () => settings,
+      findSessionAny: (id) => (session && id === session.id ? session : null),
+      json: (body) => ({ status: 200, body }),
       fail: (status, error) => new Response(JSON.stringify({ ok: false, error }), { status, headers: { 'content-type': 'application/json' } }),
     });
-    const configured = (overrides = {}) =>
-      routesWith({ 'universalArtifacts.url': serverUrl, 'universalArtifacts.token': TOKEN, ...overrides });
+    const configured = (overrides = {}, session = null) =>
+      routesWith({ 'universalArtifacts.url': serverUrl, 'universalArtifacts.token': TOKEN, ...overrides }, session);
     const get = (routes, query) => routes.content.GET(new Request(`http://hooked.local/api/universal-artifacts/content${query}`));
 
     it('fetches the artifact with the Bearer token and serves it sandboxed, as UTF-8', async () => {
@@ -593,6 +635,53 @@ describe('Universal Artifacts Extension', () => {
       const { port } = closed.address();
       await new Promise((resolve) => closed.close(resolve));
       expect((await get(configured({ 'universalArtifacts.url': `http://127.0.0.1:${port}` }), '?slug=demo')).status).toBe(502);
+    });
+
+    describe('session list of an artifact the session only opened', () => {
+      const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'universal-artifacts-opened-'));
+      afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+      // A file of its own each time: the incremental scan keeps what it read of a path.
+      let transcripts = 0;
+      const sessionThatOpened = (slug) => {
+        const file = path.join(TMP, `${slug}-${++transcripts}.jsonl`);
+        fs.writeFileSync(file, [
+          JSON.stringify(createToolUseRow('mcp__artifacts__artifacts_open', { slug }, 'tu_o')),
+          JSON.stringify(claudeCodeMcpResultRow('tu_o', { url: `/app/artifacts/${slug}` })),
+        ].join('\n') + '\n');
+        return { id: `sess-${slug}`, file };
+      };
+      const list = async (routes, session) =>
+        (await routes[''].GET(new Request(`http://hooked.local/api/universal-artifacts?id=${session.id}`))).body.artifacts;
+      const listRequests = () => requests.filter((r) => r.url === '/api/artifacts');
+
+      it('takes its name and type from the server, asked once with the Bearer token', async () => {
+        const session = sessionThatOpened('demo');
+        const routes = configured({}, session);
+        const before = listRequests().length;
+
+        expect(await list(routes, session)).toEqual([
+          { slug: 'demo', type: 'html', name: 'Démo', at: expect.any(String), url: PROXY('demo') },
+        ]);
+        expect(await list(routes, session)).toMatchObject([{ name: 'Démo', type: 'html' }]);
+        expect(listRequests().slice(before)).toEqual([{ url: '/api/artifacts', authorization: `Bearer ${TOKEN}` }]);
+      });
+
+      it('keeps its slug as the name while the server cannot tell', async () => {
+        const unlisted = sessionThatOpened('unlisted');
+        expect(await list(configured({}, unlisted), unlisted)).toMatchObject([{ slug: 'unlisted', name: 'unlisted', type: 'unknown' }]);
+
+        const demo = sessionThatOpened('demo');
+        expect(await list(configured({ 'universalArtifacts.token': 'art_wrong' }, demo), demo)).toMatchObject([{ name: 'demo', type: 'unknown' }]);
+        expect(await list(configured({ 'universalArtifacts.url': 'http://127.0.0.1:1' }, demo), demo)).toMatchObject([{ name: 'demo', type: 'unknown' }]);
+      });
+
+      it('does not ask the server while no token is set', async () => {
+        const session = sessionThatOpened('demo');
+        const before = listRequests().length;
+        expect(await list(configured({ 'universalArtifacts.token': '' }, session), session)).toMatchObject([{ name: 'demo', type: 'unknown' }]);
+        expect(listRequests().length).toBe(before);
+      });
     });
   });
 

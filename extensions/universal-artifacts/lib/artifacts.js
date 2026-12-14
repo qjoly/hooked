@@ -1,9 +1,10 @@
 /**
  * Universal artifacts detection and scanning from transcript rows.
- * Detects artifacts_create and artifacts_update tool calls and extracts artifact metadata.
+ * Detects the tool calls that name one artifact (artifacts_create, artifacts_update,
+ * artifacts_open, artifacts_get) and extracts artifact metadata.
  */
 
-const ARTIFACT_TOOLS = new Set(['artifacts_create', 'artifacts_update']);
+const ARTIFACT_TOOLS = new Set(['artifacts_create', 'artifacts_update', 'artifacts_open', 'artifacts_get']);
 const SUPPORTED_TYPES = new Set(['html', 'markdown', 'svg', 'image']);
 
 /**
@@ -49,6 +50,8 @@ function resultFromToolResultRow(row, block) {
  * Extract artifact info from a tool call or tool result.
  * artifacts_create: input = { name, type, content }, result = { slug, url }
  * artifacts_update: input = { slug, content }, result = { slug, version }
+ * artifacts_open:   input = { slug }, result = { url }
+ * artifacts_get:    input = { slug }, result = { slug, name, type, content, … }
  * The result's `url` is not kept: the apps open hooked's content route (artifactViewUrl).
  */
 function extractArtifactInfo(toolName, input, result) {
@@ -61,9 +64,9 @@ function extractArtifactInfo(toolName, input, result) {
   }
   if (!slug) return null;
 
-  // Extract type and name from input
-  const type = input?.type && SUPPORTED_TYPES.has(input.type) ? input.type : null;
-  const name = input?.name ? String(input.name).slice(0, 200) : null;
+  const type = [input?.type, result?.type].find((t) => SUPPORTED_TYPES.has(t));
+  const rawName = input?.name || result?.name;
+  const name = rawName ? String(rawName).slice(0, 200) : null;
 
   return {
     slug,
@@ -169,23 +172,13 @@ export function artifactsInTranscript(rows) {
  * Used for processing individual messages in the conversation builder.
  */
 export function getArtifactInfoFromToolUse(toolName, input, toolUseResult) {
-  if (!ARTIFACT_TOOLS.has(baseToolName(toolName))) return null;
-
   const result = resultObject(toolUseResult);
-
-  const slug = result?.slug ? String(result.slug) : null;
-  const inputSlug = input?.slug ? String(input.slug) : null;
-  const effectiveSlug = slug || inputSlug;
-
-  if (!effectiveSlug) return null;
-
-  const type = input?.type && SUPPORTED_TYPES.has(input.type) ? input.type : null;
-  const name = input?.name ? String(input.name).slice(0, 200) : null;
-
+  const info = extractArtifactInfo(toolName, input, result);
+  if (!info) return null;
   return {
-    slug: effectiveSlug,
-    type: type || 'unknown',
-    name: name || effectiveSlug,
+    slug: info.slug,
+    type: info.type,
+    name: info.name,
     ...(result?.url ? { url: String(result.url) } : {}),
   };
 }
