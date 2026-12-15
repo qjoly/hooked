@@ -23,6 +23,17 @@ async function defaultPiProvider() {
   return list.find((p) => p.builtin && isProviderEnabled(p.id)) || list.find((p) => isProviderEnabled(p.id)) || null;
 }
 
+// The argv of a headless call. The provider's own `args` come first, as for its sessions: without
+// them a provider that loads its models from an extension (pi-claude-bridge's `-e npm:…`) has no
+// models, and `--model claude-bridge/…` fails with "not found".
+function piHeadlessArgs(prompt, { model = null, extraArgs = [], provider = null } = {}) {
+  const own = provider && Array.isArray(provider.args) ? provider.args : [];
+  const args = [...own, '-p', String(prompt || ''), '--no-session', ...extraArgs];
+  const m = qualifyModel(model, provider);
+  if (m) args.push('--model', m);
+  return args;
+}
+
 // `pi -p <prompt> [--model …]` → the reply's raw text (or '' on failure).
 async function runPiHeadless(prompt, { cwd = null, timeout = 120000, model = null, extraArgs = [], provider } = {}) {
   if (provider === undefined) provider = await defaultPiProvider().catch(() => null);
@@ -30,9 +41,7 @@ async function runPiHeadless(prompt, { cwd = null, timeout = 120000, model = nul
     return { ok: false, error: 'pi binary not found — install @earendil-works/pi-coding-agent (npm i -g) or set HOOKED_PI_BIN', text: '' };
   }
   const env = piEnvFor({ ...process.env, ...(await loginEnv()) }, provider);
-  const args = ['-p', String(prompt || ''), '--no-session', ...extraArgs];
-  const m = qualifyModel(model, provider);
-  if (m) args.push('--model', m);
+  const args = piHeadlessArgs(prompt, { model, extraArgs, provider });
   return new Promise((resolve) => {
     let child;
     try {
@@ -151,4 +160,4 @@ async function suggestPiTitle(prompt, provider = null) {
   return r.ok ? cleanTitle(r.text) : '';
 }
 
-export { piBin, runPiHeadless, piOneShot, oneShotModel, piAssistantText, piModelJson, cleanTitle, suggestPiTitle, titleModelFor };
+export { piBin, piHeadlessArgs, runPiHeadless, piOneShot, oneShotModel, piAssistantText, piModelJson, cleanTitle, suggestPiTitle, titleModelFor };
