@@ -2,9 +2,11 @@
  * /api/learning. GET lists the library, recent reviews and live sessions' counters; `?name=` reads
  * one skill with its history. POST takes { op: 'review', id, focus? } | 'archive' | 'restore' |
  * 'delete' | 'lock' | 'unlock' ({ name }) | 'revert' ({ entry }).
+ * /api/learning/view serves the desktop page as a declarative view (server/view.js).
  */
 import { libDir, listLearned, readLearned, listReviews, archiveSkill, restoreSkill, deleteArchived, setLocked, revertEntry } from './server/library.js';
 import { runReview, liveCounters } from './server/review.js';
+import { learningView, learningViewAction } from './server/view.js';
 
 export default (ctx) => ({
   '': {
@@ -38,5 +40,9 @@ export default (ctx) => ({
         return ctx.fail([400, 409].includes(e.code) ? e.code : 500, e.message || String(e));
       }
     },
+  },
+  view: {
+    GET: (request) => ctx.json(learningView(new URL(request.url).searchParams.get('path'))),
+    POST: async (request) => ctx.json(await learningViewAction((await ctx.readJson(request)) || {})),
   },
 });
