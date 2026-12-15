@@ -4,8 +4,10 @@ Driven Claude sessions review themselves and keep what they learned as skills, i
 hooked's own. Modelled on Hermes Agent's background review. Off by default (`"default": false`),
 switched in Settings → Extensions. It used to hide behind the `learning` feature flag: a flag left
 on carries over to the extension's switch (`learningFromFlag` in `server/settings.js`). Its page
-(`page.key: learning`) has no view in the apps yet (no native page, no `desktop.view`): the
-library is managed through the API below.
+(`page.key: learning`) is a declarative view (`server/view.js`, `GET /api/learning/view`): live
+sessions with their counters and a Review now button, the skills (open, lock, archive, restore,
+delete), each skill's SKILL.md and history (revert), and the review log. A review started from the
+page runs in the background; the page refreshes every 10 s.
 
 - **Claude and pi sessions.** Any driven session whose engine has a side fork takes part: Claude
   (Agent SDK) and pi (claude-bridge, Mistral...). ACP sessions do not.

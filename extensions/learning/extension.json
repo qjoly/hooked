@@ -10,5 +10,6 @@
     "key": "learning",
     "order": 95,
     "tint": "var(--accent)"
-  }
+  },
+  "desktop": { "view": "view" }
 }
