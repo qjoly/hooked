@@ -1,0 +1,23 @@
+{
+  "universalArtifacts.url": {
+    "type": "string",
+    "trim": true,
+    "pattern": "^https?://[^\\s/?#]+(/\\S*)?$",
+    "patternHint": "must be an http:// or https:// URL",
+    "default": "http://127.0.0.1:4789",
+    "label": "Artifacts server",
+    "placeholder": "http://127.0.0.1:4789",
+    "hint": "Base URL of the artifacts server (hooked.artifacts), as its server.json gives it in \"endpoint\"."
+  },
+  "universalArtifacts.token": {
+    "type": "string",
+    "trim": true,
+    "allowEmpty": true,
+    "pattern": "^art_[A-Za-z0-9_-]+$",
+    "patternHint": "must be a token printed by `artifacts user add` (art_…)",
+    "default": "",
+    "label": "Token",
+    "placeholder": "art_…",
+    "hint": "Token of your account on that server, printed once by `artifacts user add <name>` (`artifacts user token <name>` prints a new one). Stored in hooked's settings.json."
+  }
+}

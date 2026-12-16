@@ -80,12 +80,14 @@ pub enum Lens {
     Mcp,
     Trace,
     Artifacts,
+    UniversalArtifacts,
 }
 
 pub fn lens_extension(lens: Lens) -> Option<&'static str> {
     match lens {
         Lens::Trace => Some("trace"),
         Lens::Artifacts => Some("artifacts"),
+        Lens::UniversalArtifacts => Some("universal-artifacts"),
         _ => None,
     }
 }
@@ -107,6 +109,8 @@ pub enum Popup {
     HintEffort,
     /// The Artifacts lens's pick among the session's artifacts.
     Artifacts,
+    /// The Universal Artifacts lens's pick among the session's artifacts.
+    UniversalArtifacts,
     /// New session: the project picker, the provider / model / effort pickers, the modes.
     NewProject,
     NewAgent,
@@ -287,6 +291,7 @@ pub struct Hooked {
     /// what the floating "Comment" button quotes (`quote.rs`).
     pub reply_quote: Option<String>,
     pub artifacts: crate::artifacts::Artifacts,
+    pub universal: crate::universal_artifacts::UniversalArtifacts,
     pub usage: Option<serde_json::Value>,
     pub logo: Option<([usize; 6], [rune::Image; 2])>,
     pub handle: Option<AppHandle<Hooked>>,
@@ -652,6 +657,7 @@ impl Hooked {
             plan_quote: None,
             reply_quote: None,
             artifacts: Default::default(),
+            universal: Default::default(),
             usage: None,
             logo: None,
             handle: None,
@@ -859,6 +865,7 @@ impl Hooked {
                 Some("mcp") => Lens::Mcp,
                 Some("trace") => Lens::Trace,
                 Some("artifacts") => Lens::Artifacts,
+                Some("universal-artifacts") => Lens::UniversalArtifacts,
                 _ => Lens::Converse,
             };
         }

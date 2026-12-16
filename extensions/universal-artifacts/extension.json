@@ -1,0 +1,21 @@
+{
+  "id": "universal-artifacts",
+  "label": "Universal Artifacts",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Inline preview of universal artifacts (from the artifacts server) created, updated, opened or read by sessions through artifacts_create, artifacts_update, artifacts_open and artifacts_get tool calls.",
+  "icon": "image",
+  "default": true,
+  "contributes": {
+    "lens": {
+      "key": "universal-artifacts",
+      "label": "Universal artifacts",
+      "icon": "image",
+      "kbd": "7"
+    },
+    "settingsSection": {
+      "title": "Universal Artifacts",
+      "order": 85
+    }
+  }
+}

@@ -1,0 +1,21 @@
+# Extension-specific ignore rules
+# (global ignores in .gitignore at the repo root also apply)
+
+# Node artifacts
+node_modules/
+
+# Build output
+dist/
+
+# Test coverage
+coverage/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

@@ -60,6 +60,8 @@ pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         Lens::Trace => super::lenses::trace(s, k),
         Lens::Artifacts if !s.lens_on(Lens::Artifacts) => converse(s, d, k, layer),
         Lens::Artifacts => super::artifacts::view(s, k, layer),
+        Lens::UniversalArtifacts if !s.lens_on(Lens::UniversalArtifacts) => converse(s, d, k, layer),
+        Lens::UniversalArtifacts => super::universal_artifacts::view(s, k, layer),
     };
     // No shell for a session of a remote hooked instance: it would open on this machine.
     let shell = d.session.remote.is_none();
@@ -877,6 +879,20 @@ fn lenses(s: &Hooked, d: &Detail, k: &Kit) -> El {
                     "6",
                     n,
                     Lens::Artifacts,
+                )
+            })
+        })
+        // Same: only once the session created a universal artifact.
+        .children({
+            let n = s.session_universal_artifacts().len();
+            (s.lens_on(Lens::UniversalArtifacts) && n > 0).then(|| {
+                tab(
+                    "lens-universal-artifacts",
+                    &icons::SPARKLE,
+                    "Universal",
+                    "7",
+                    n,
+                    Lens::UniversalArtifacts,
                 )
             })
         })
