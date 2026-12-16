@@ -88,7 +88,7 @@ struct ScheduledView: View {
     @State private var loaded = false
     @State private var error: String?
 
-    private var client: HookedClient? { app.config.map(HookedClient.init) }
+    private var client: HookedClient? { app.client }
 
     var body: some View {
         List {
