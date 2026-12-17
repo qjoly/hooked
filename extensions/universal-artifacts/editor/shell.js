@@ -2,8 +2,8 @@
 // frame, a bar to edit its words, and a column listing its versions. The frame's script (editor/frame.js) hands each change over;
 // this page saves it through hooked's API, which holds the artifacts server's token. Called with
 // { slug }. The frame runs the agent's scripts too, so a message from it is only ever an edit of
-// this artifact, which the agent can make anyway: undo, restore and reload stay on this page's
-// buttons. The history quotes the artifact's words: they go in as text, never as markup.
+// this artifact, which the agent can make anyway, or the block selected in it: changing its type,
+// undo, restore and reload stay on this page's controls. The history quotes the artifact's words: they go in as text, never as markup.
 (config) => {
   const frame = document.getElementById('artifact');
   const bar = document.getElementById('bar');
@@ -14,11 +14,17 @@
   const editButton = document.getElementById('edit');
   const undoButton = document.getElementById('undo');
   const reloadButton = document.getElementById('reload');
+  const blockType = document.getElementById('block-type');
   const status = document.getElementById('status');
 
   let version = null; // the version the frame shows: the baseVersion of the next save
   let latest = null; // the newest version known: what a frame that cannot tell (an SVG, an image) shows
   let editing = false;
+  let blockTypes = []; // what a Markdown block can become, as the artifacts server lists it
+  let selected = null; // { id, type }: the block selected in the frame
+  let scroll = 0; // where the frame is scrolled to
+  let restored = null; // { scroll, block }: what to show again once the frame is back
+  let loads = 0; // a block's id only means something on the page it was read from
   const undoable = []; // the version before each save or restore, newest last
   let queue = Promise.resolve(); // one save, restore or history at a time, each on the version the previous left
 
@@ -43,8 +49,24 @@
     body: JSON.stringify(body),
   });
 
-  const reload = () => {
+  const showBlock = (block) => {
+    selected = block;
+    blockType.hidden = !block;
+    if (!block) return;
+    const convertible = blockTypes.includes(block.type);
+    blockType.disabled = !convertible;
+    blockType.replaceChildren(...(convertible ? blockTypes : [block.type]).map((type) => {
+      const label = type.replaceAll('-', ' ');
+      return new Option(label[0].toUpperCase() + label.slice(1), type);
+    }));
+    blockType.value = block.type;
+  };
+
+  const reload = (block) => {
     version = null;
+    loads++;
+    restored = { scroll, block };
+    showBlock(null);
     reloadButton.hidden = true;
     frame.src = frame.src;
   };
@@ -66,12 +88,31 @@
       undoButton.hidden = false;
       send({ type: 'saved', id });
       show(`Saved, version ${version}`);
+      if (answer.stale) reload();
       return loadHistory();
     }
     send({ type: 'refused', id });
     if (answer.status === 409) return conflict();
     show(answer.status === 422
       ? 'This text is not in the source as written (a script may write it): your change was undone.'
+      : `Not saved: ${answer.error || `HTTP ${answer.status}`}`, 'error');
+  };
+
+  const convert = async (block, type, page) => {
+    if (version === null || page !== loads) return show('The page changed meanwhile: select the block again.', 'error');
+    show('Saving…');
+    const answer = await post('convert', { slug: config.slug, baseVersion: version, block: block.id, type });
+    if (answer.ok) {
+      undoable.push(version);
+      latest = answer.version;
+      undoButton.hidden = false;
+      show(`Saved, version ${latest}`);
+      reload(block.id);
+      return loadHistory();
+    }
+    if (selected) showBlock(selected);
+    if (answer.status === 409) return conflict();
+    show(answer.status === 422 ? 'This block cannot take that type: nothing was changed.'
       : `Not saved: ${answer.error || `HTTP ${answer.status}`}`, 'error');
   };
 
@@ -171,7 +212,15 @@
     if (message.type === 'ready' && Number.isInteger(message.version)) {
       version = message.version;
       editButton.hidden = false;
-      send({ type: 'mode', editing });
+      blockTypes = Array.isArray(message.blockTypes) ? message.blockTypes.filter((type) => typeof type === 'string' && type) : [];
+      showBlock(null);
+      send({ type: 'mode', editing, ...restored });
+      restored = null;
+    } else if (message.type === 'scroll' && Number.isFinite(message.scroll)) {
+      scroll = message.scroll;
+    } else if (message.type === 'block') {
+      const { id, type } = message.block ?? {};
+      showBlock(Number.isInteger(id) && typeof type === 'string' && type ? { id, type } : null);
     } else if (message.type === 'edit') {
       queue = queue.then(() => save(message));
     } else if (message.type === 'error' && typeof message.message === 'string') {
@@ -185,7 +234,11 @@
     editButton.setAttribute('aria-pressed', String(editing));
     bar.classList.toggle('editing', editing);
     send({ type: 'mode', editing });
-    show(editing ? 'Click a text to change it. Enter saves, Esc cancels.' : '');
+    show(!editing ? '' : `Click a text to change it. Enter saves, Esc cancels.${blockTypes.length ? ' The menu changes its type.' : ''}`);
+  });
+  blockType.addEventListener('change', () => {
+    const [block, type, page] = [selected, blockType.value, loads];
+    queue = queue.then(() => convert(block, type, page));
   });
   undoButton.addEventListener('click', () => { queue = queue.then(undo); });
   reloadButton.addEventListener('click', () => {

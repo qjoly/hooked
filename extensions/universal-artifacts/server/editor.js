@@ -32,6 +32,7 @@ const SHELL_CSS = `
   #bar:hover, #bar:focus-within, #bar.editing { opacity: 1; }
   #bar button { font: inherit; color: inherit; background: rgba(255, 255, 255, 0.12); border: 0; border-radius: 999px;
     padding: 5px 12px; cursor: pointer; }
+  #bar select { font: inherit; color: inherit; background: #3f3f46; border: 0; border-radius: 999px; padding: 5px 8px; cursor: pointer; }
   #bar button:hover { background: rgba(255, 255, 255, 0.22); }
   #bar button[aria-pressed="true"], #bar button[aria-expanded="true"] { background: #3b82f6; }
   #status { padding: 0 6px; max-width: 30rem; }
@@ -89,6 +90,7 @@ export function editorShellPage(slug, nonce) {
 <iframe id="artifact" src="${escapeHtml(frameUrl)}" sandbox="${FRAME_SANDBOX}" title="${escapeHtml(slug)}"></iframe>
 <div id="bar">
   <span id="status" role="status"></span>
+  <select id="block-type" aria-label="Type of the selected block" hidden></select>
   <button id="reload" type="button" hidden>Reload</button>
   <button id="undo" type="button" hidden>Undo</button>
   <button id="show-history" type="button" aria-expanded="false" aria-controls="history">History</button>
@@ -107,7 +109,7 @@ export function editorShellPage(slug, nonce) {
 
 /**
  * The script that makes an artifact's page editable inside the shell.
- * @param {{ version: number, scope: 'document' | 'body' }} config  see editor/frame.js
+ * @param {{ version: number, scope: 'document' | 'body', blockTypes?: string[] }} config  see editor/frame.js
  */
 export function editorFrameScript(config) {
   return `<script>(${FRAME_SCRIPT})(${scriptJson(config)});</script>`;

@@ -24,6 +24,9 @@
  * { slug, version, baseVersion } → { ok, version }: restores a saved version (the shell's undo).
  * Both refuse with 409 and the current `version` when the artifact changed since.
  *
+ * /api/universal-artifacts/convert: POST { slug, baseVersion, block, type } → { ok, version }: changes
+ * the type of a Markdown artifact's block (paragraph, title, list…). Refuses with 409 as above.
+ *
  * /api/universal-artifacts/history: GET ?slug= → { ok, version, history }: every version of the
  * artifact, newest first, with who wrote it and the words it changed (the shell's History column).
  */
@@ -31,11 +34,12 @@ import { randomBytes } from 'node:crypto';
 import { transcriptUniversalArtifacts } from './server/transcript.js';
 import {
   fetchArtifactRaw, fetchArtifactList, fetchArtifact, fetchArtifactHistory,
-  editArtifactText, replaceArtifactContent, restoreArtifactVersion,
+  editArtifactText, replaceArtifactContent, convertArtifactBlock, restoreArtifactVersion,
 } from './lib/client.js';
 import { renderMarkdown } from './server/index.js';
 import { editorShellCsp, editorShellPage, editorFrameScript, withEditorFrameScript } from './server/editor.js';
 import { applyMarkdownTextEdits, MarkdownEditError } from './lib/markdown-edits.js';
+import { renderBlocks } from './lib/markdown-blocks.js';
 
 // The slugs the artifacts server generates: checked before the slug goes into its URL.
 const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -63,9 +67,11 @@ function markdownPage(title, body, script = '') {
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; }
   pre { background: #f4f4f5; padding: 0.75rem 1rem; border-radius: 6px; overflow-x: auto; }
-  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+  code, pre[data-block] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
   blockquote { border-left: 3px solid #d4d4d8; margin-left: 0; padding-left: 1rem; color: #52525b; }
   img, svg { max-width: 100%; }
+  li.task { list-style: none; }
+  li.task > input { margin: 0 0.4em 0 -1.4em; }
 </style>
 </head>
 <body>
@@ -161,9 +167,12 @@ export default (ctx) => {
         if (params.get('embed') === '1') {
           const current = await fetchArtifact(serverUrl, token, slug);
           if (!current.ok) return serverFailure(current);
-          const { type, version, content } = current.artifact;
+          const { type, version, content, blocks, blockTypes } = current.artifact;
           if (type === 'html') return htmlPage(withEditorFrameScript(content, { version, scope: 'document' }));
-          if (type === 'markdown') return htmlPage(markdownPage(title, renderMarkdown(content), editorFrameScript({ version, scope: 'body' })));
+          if (type === 'markdown') {
+            const body = blocks ? renderBlocks(blocks) : renderMarkdown(content);
+            return htmlPage(markdownPage(title, body, editorFrameScript({ version, scope: 'body', blockTypes })));
+          }
           // SVG and images are shown as they are: nothing in them to type into.
         }
 
@@ -188,7 +197,7 @@ export default (ctx) => {
         const { slug, baseVersion, edits } = body;
         const current = await fetchArtifact(serverUrl, token, slug);
         if (!current.ok) return serverFailure(current);
-        const { type, version, content } = current.artifact;
+        const { type, version, content, blocks } = current.artifact;
         if (version !== baseVersion) {
           return ctx.fail(409, `the artifact changed since: its current version is ${version}`, { version });
         }
@@ -200,12 +209,26 @@ export default (ctx) => {
         // page hooked rendered.
         let edited;
         try {
-          edited = applyMarkdownTextEdits(content, edits);
+          edited = applyMarkdownTextEdits(content, edits, blocks);
         } catch (err) {
           if (err instanceof MarkdownEditError) return ctx.fail(422, err.message, { edit: err.edit, matches: err.matches });
           return ctx.fail(400, err.message);
         }
         const saved = await replaceArtifactContent(serverUrl, token, slug, { baseVersion, content: edited });
+        if (!saved.ok) return serverFailure(saved);
+        // Typed words can be Markdown ("# " starts a title) and an emptied block is gone: the page's
+        // block ids would then name other blocks.
+        const after = blocks && (await fetchArtifact(serverUrl, token, slug));
+        const typesOf = (list) => list?.map((block) => block.type).join();
+        const stale = Boolean(blocks) && typesOf(after.artifact?.blocks) !== typesOf(blocks);
+        return ctx.ok({ version: saved.version, ...(stale ? { stale } : {}) });
+      },
+    },
+    convert: {
+      async POST(request) {
+        const { refused, body, serverUrl, token } = await editRequest(request, ['baseVersion', 'block']);
+        if (refused) return refused;
+        const saved = await convertArtifactBlock(serverUrl, token, body.slug, { baseVersion: body.baseVersion, id: body.block, type: body.type });
         return saved.ok ? ctx.ok({ version: saved.version }) : serverFailure(saved);
       },
     },

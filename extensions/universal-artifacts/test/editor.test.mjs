@@ -15,6 +15,10 @@ const TOKEN = 'art_test-token';
 const initialStore = () => ({
   page: { type: 'html', content: '<html><body><h1>Q3 plan</h1></body></html>', version: 3 },
   notes: { type: 'markdown', content: '# Notes\n\nHello **world**', version: 2 },
+  blocks: {
+    type: 'markdown', content: '# Plan\n\nGoals', version: 1, blockTypes: ['paragraph', 'heading-1'],
+    blocks: [{ id: 0, type: 'heading-1', lines: [{ parts: [{ text: 'Plan', start: 2 }] }] }, { id: 1, type: 'paragraph', lines: [{ parts: [{ text: 'Goals', start: 8 }] }] }],
+  },
   logo: { type: 'svg', content: '<svg><text>Logo</text></svg>', version: 1 },
 });
 const PAGE_HISTORY = [
@@ -54,11 +58,16 @@ beforeAll(async () => {
     }
     if (req.method === 'GET' && !sub) return respond(res, 200, { slug, ...artifact });
     if (body.baseVersion !== artifact.version) return respond(res, 409, { error: 'Version conflict', version: artifact.version });
-    if (req.method === 'PATCH' && !sub) {
+    if (req.method === 'PATCH' && body.blocks) {
+      if (body.blocks[0].id > 1) return respond(res, 422, { error: 'There is no block 9', block: 9 });
+      artifact.blocks[body.blocks[0].id].type = body.blocks[0].type;
+    } else if (req.method === 'PATCH' && !sub) {
       if (body.edits[0].oldText === 'missing') return respond(res, 422, { error: 'Edit 0: not found', edit: 0, matches: 0 });
       artifact.content = artifact.content.replace(body.edits[0].oldText, body.edits[0].newText);
     } else if (req.method === 'PUT' && !sub) {
       artifact.content = body.content;
+      // Stands for the server reading the source again: an emptied paragraph is no block.
+      if (artifact.blocks && !body.content.includes('Goals')) artifact.blocks.pop();
     } else if (!(req.method === 'POST' && sub === 'restore')) {
       return respond(res, 405, { error: 'method not allowed' });
     }
@@ -132,6 +141,12 @@ describe('GET /api/universal-artifacts/content?embed=1', () => {
     expect(html).toContain('({"version":2,"scope":"body"});</script></body>');
   });
 
+  it('renders a Markdown page from the blocks of the artifacts server, with the types they can take', async () => {
+    const html = await (await get('content', '?slug=blocks&embed=1')).text();
+    expect(html).toContain('<h1 data-block="0" data-block-type="heading-1">Plan</h1>\n<p data-block="1" data-block-type="paragraph">Goals</p>');
+    expect(html).toContain('({"version":1,"scope":"body","blockTypes":["paragraph","heading-1"]});</script>');
+  });
+
   it('serves an SVG as it is, without the editor', async () => {
     const res = await get('content', '?slug=logo&embed=1');
     expect(res.headers.get('content-type')).toBe('image/svg+xml');
@@ -186,6 +201,32 @@ describe('POST /api/universal-artifacts/edit', () => {
     expect((await post('edit', { slug: '../x', baseVersion: 3, edits: [] })).status).toBe(404);
     expect((await post('edit', { slug: 'page', baseVersion: 3, edits: [] }, configured({ 'universalArtifacts.token': '' }))).status).toBe(503);
     expect(requests).toEqual([]);
+  });
+});
+
+describe('POST /api/universal-artifacts/edit on a page rendered from blocks', () => {
+  it('tells whether the edit left the page with stale blocks', async () => {
+    const kept = await post('edit', { slug: 'blocks', baseVersion: 1, edits: [{ oldText: 'Goals', newText: 'Goals of Q3' }] });
+    expect(await kept.json()).toEqual({ ok: true, version: 2 });
+    store.blocks.blocks[1].lines[0].parts[0].text = 'Goals of Q3';
+    const emptied = await post('edit', { slug: 'blocks', baseVersion: 2, edits: [{ oldText: 'Goals of Q3', newText: '' }] });
+    expect(await emptied.json()).toEqual({ ok: true, version: 3, stale: true });
+  });
+});
+
+describe('POST /api/universal-artifacts/convert', () => {
+  it('hands the block and its new type to the artifacts server', async () => {
+    const res = await post('convert', { slug: 'blocks', baseVersion: 1, block: 1, type: 'heading-1' });
+    expect(await res.json()).toEqual({ ok: true, version: 2 });
+    expect(requests).toEqual([{ method: 'PATCH', url: '/api/artifacts/blocks', authorization: `Bearer ${TOKEN}`,
+      body: { baseVersion: 1, blocks: [{ id: 1, type: 'heading-1' }] } }]);
+  });
+
+  it('409 with the current version when stale, 422 when the block cannot convert, 400 without block', async () => {
+    const stale = await post('convert', { slug: 'blocks', baseVersion: 9, block: 1, type: 'heading-1' });
+    expect([stale.status, (await stale.json()).version]).toEqual([409, 1]);
+    expect((await post('convert', { slug: 'blocks', baseVersion: 1, block: 9, type: 'heading-1' })).status).toBe(422);
+    expect((await post('convert', { slug: 'blocks', baseVersion: 1, type: 'heading-1' })).status).toBe(400);
   });
 });
 

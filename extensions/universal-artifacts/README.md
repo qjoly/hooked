@@ -21,6 +21,10 @@ through its `artifacts_create`, `artifacts_update`, `artifacts_open` and `artifa
   the version before the last save. Each save becomes a version on the artifacts server, and the
   agent cannot overwrite it before reading it. Needs an artifacts server with the edit routes
   (`PUT`/`PATCH /api/artifacts/<slug>`, `POST …/restore`).
+- Lets a person change the type of a Markdown block, too: in **Edit**, click a text and the bar shows
+  a menu with its type (paragraph, heading 1 to 6, quote, bullet, numbered or task list, code). Picking
+  another one saves a new version, which Undo and History handle like any other. Needs an artifacts
+  server that gives the `blocks` of a Markdown artifact; with an older one there is no menu.
 - Lists every version in a column beside the artifact: **History** shows who wrote each one (you or
   the agent), when, and the words it changed. **Restore** puts any of them back as a new version, so
   the one it replaces stays in the list and Undo can return to it. Needs an artifacts server with
@@ -67,6 +71,8 @@ needs the new one too.
   is set; 502 when the server cannot be reached. With `&embed=1` (the editor's frame), an HTML or
   Markdown page comes from the server's JSON route instead, for the version it shows, and gets
   `editor/frame.js` before its `</body>`.
+  A Markdown page is then rendered from the `blocks` of that answer (`lib/markdown-blocks.js`), each
+  element carrying its block's id and type; from `renderMarkdown` when an older server gives none.
 - **`GET /api/universal-artifacts/view?slug=<slug>`** (`api.js` + `server/editor.js`): the editor
   shell, the page `url` opens. The artifact fills it, in a frame on the content route with
   `embed=1`, and a bar floats over it (`editor/shell.js`): Edit, Undo, History, and Reload after a
@@ -75,11 +81,16 @@ needs the new one too.
 - **`POST /api/universal-artifacts/edit`** `{ slug, baseVersion, edits: [{ oldText, newText, occurrence? }] }`
   → `{ ok, version }`: changes the words of the artifact as it was at `baseVersion`. HTML and SVG
   go to the server's `PATCH`, which matches the visible text in the markup and escapes the new text.
-  The server takes Markdown only whole: `lib/markdown-edits.js` finds the text in the source
-  (paragraph lines read as joined by a space, link destinations and code fence lines never
-  matched), and the new source goes to its `PUT`. 409 with the current `version` when the artifact
+  The server takes the words of Markdown only whole: `lib/markdown-edits.js` finds the text in the
+  source, where the server's `blocks` say it is (paragraph lines read as joined by a space, link
+  destinations never matched), and the new source goes to its `PUT`. `stale: true` is added when the
+  typed words changed the blocks (a paragraph emptied, a `# ` typed): the shell reloads the page. 409 with the current `version` when the artifact
   changed since; 422 with `edit` and `matches` when a text is not found once; 400, 404, 503, 502 as
   above.
+- **`POST /api/universal-artifacts/convert`** `{ slug, baseVersion, block, type }` → `{ ok, version }`:
+  changes the type of a Markdown block, through the server's `PATCH` with `blocks`. `block` is the id
+  the page carries, `type` one of the server's `blockTypes`. 409 as above; 422 when the block cannot
+  take that type.
 - **`POST /api/universal-artifacts/restore`** `{ slug, version, baseVersion }` → `{ ok, version }`:
   the server's `POST /api/artifacts/<slug>/restore`, for Undo and the History column. 409 as above.
 - **`GET /api/universal-artifacts/history?slug=<slug>`** → `{ ok, version, history }`: the server's
@@ -107,7 +118,8 @@ needs the new one too.
   agent's scripts would get hooked's API.
 - **The frame runs the agent's scripts too.** They can post the same messages as
   `editor/frame.js`, so the shell accepts from its frame only edits of this artifact, which the agent
-  can make anyway. Undo, Restore and Reload stay on the shell's own buttons.
+  can make anyway, and which block is selected. The type menu, Undo, Restore and Reload stay on the
+  shell's own controls.
 - **The History column quotes the artifact's words on hooked's own page**, outside the sandbox. They
   go in with `textContent` or `append`, never as HTML: an agent's markup would run with hooked's API.
 - **The editor finds a text by its place in the page.** `editor/frame.js` sends a text node's
@@ -116,6 +128,11 @@ needs the new one too.
   that count; a text the page's script wrote is not in the source at all, and comes back 422.
   Only words change: an edit that adds or removes an element, or types where there was no text,
   is put back.
+- **Only the artifacts server splits Markdown into blocks.** hooked renders the blocks it is given and
+  sends back an id. A Markdown rule added here (a block read from the source, a list of types in the
+  shell) would end up naming one block and converting another. Only inline markup is read here.
+- **A block's id is only good for the page it was read from.** The shell reloads the page after each
+  conversion, and after a text edit that changed the blocks; it drops a conversion picked before that.
 - **One account.** The lens shows the artifacts of the token's account: a session whose MCP client
   uses another account lists its artifacts, but their content answers 404.
 
@@ -125,6 +142,7 @@ needs the new one too.
 records), the incremental transcript scan, and both routes, the content one against a stand-in
 artifacts server that checks the Bearer token. `test/editor.test.mjs`: the shell, the editable page
 and the edit, restore and history routes, against a stand-in server with versions and the write routes.
-`test/markdown-edits.test.mjs`: Markdown text mapped back to its source. The browser scripts
+`test/markdown-edits.test.mjs`: Markdown text mapped back to its source.
+`test/markdown-blocks.test.mjs`: the page rendered from blocks, and its text mapped back. The browser scripts
 (`editor/`) have no unit test: no DOM in the suite. Check them in a browser on a real server. Run with `npm test` (the full hooked suite) or
 `npx vitest run extensions/universal-artifacts`.
