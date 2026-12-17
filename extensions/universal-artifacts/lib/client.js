@@ -64,6 +64,8 @@ export async function fetchArtifactList(serverUrl, token) {
 /**
  * The artifact `slug` as JSON, with the version of its content (the `baseVersion` of an edit) →
  * { ok: true, artifact: { slug, type, content, version, … } } or { ok: false, status, error }.
+ * A Markdown one also has its `blocks` (lib/markdown-blocks.js) and the `blockTypes` they can be
+ * converted to, unless the server is older than these.
  * Text only: an image's bytes do not survive JSON, `fetchArtifactRaw` serves them.
  */
 export async function fetchArtifact(serverUrl, token, slug) {
@@ -113,6 +115,14 @@ export function editArtifactText(serverUrl, token, slug, { baseVersion, edits })
 /** Replaces the whole content of `slug`, as it was at `baseVersion` → like editArtifactText. */
 export function replaceArtifactContent(serverUrl, token, slug, { baseVersion, content }) {
   return write(serverUrl, token, 'PUT', `/api/artifacts/${encodeURIComponent(slug)}`, { baseVersion, content });
+}
+
+/**
+ * Changes the type of a block of the Markdown artifact `slug`, as it was at `baseVersion` → like
+ * editArtifactText. `id` and `type` are among the `blocks` and `blockTypes` fetchArtifact returned.
+ */
+export function convertArtifactBlock(serverUrl, token, slug, { baseVersion, id, type }) {
+  return write(serverUrl, token, 'PATCH', `/api/artifacts/${encodeURIComponent(slug)}`, { baseVersion, blocks: [{ id, type }] });
 }
 
 /** Restores the saved `version` of `slug`, whose current version is `baseVersion` → like editArtifactText. */

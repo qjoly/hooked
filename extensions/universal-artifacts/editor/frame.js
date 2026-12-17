@@ -1,9 +1,10 @@
 // Runs inside an artifact's page, which hooked's content route serves sandboxed: an opaque origin,
 // no access to hooked's API. It makes the page's words editable and hands each change to the
 // editor page around it (editor/shell.js), which saves it. server/editor.js injects it, called
-// with { version, scope }: the version of the content served, and where to count matches
+// with { version, scope, blockTypes }: the version of the content served, and where to count matches
 // ('document' for an HTML page, as the artifacts server does; 'body' for the page hooked renders
-// around a Markdown artifact, whose head is not in its source).
+// around a Markdown artifact, whose head is not in its source), and the types a Markdown block can
+// take, for the shell's picker. The blocks are the elements with `data-block`, their id.
 // Inlined in a <script>: never write the closing tag of a script or an HTML comment opener here.
 (config) => {
   if (window.parent === window) return;
@@ -36,6 +37,7 @@
   style.textContent = `
     .hooked-edit-hover { outline: 2px dashed #3b82f6 !important; outline-offset: 2px !important; cursor: text !important; }
     .hooked-edit-active { outline: 2px solid #3b82f6 !important; outline-offset: 2px !important; cursor: text !important; }
+    .hooked-block-selected { box-shadow: -6px 0 0 -2px #3b82f6 !important; }
     .hooked-edit-saving { opacity: 0.6 !important; }`;
 
   const editableTarget = (target) => {
@@ -51,6 +53,16 @@
     hovered?.classList.remove('hooked-edit-hover');
     hovered = element;
     hovered?.classList.add('hooked-edit-hover');
+  };
+
+  // The shell shows the type of the selected block, and changes it.
+  let selected = null;
+  const selectBlock = (element) => {
+    if (element === selected) return;
+    selected?.classList.remove('hooked-block-selected');
+    selected = element;
+    selected?.classList.add('hooked-block-selected');
+    post({ type: 'block', block: selected && { id: Number(selected.dataset.block), type: selected.dataset.blockType } });
   };
 
   const begin = (element, x, y) => {
@@ -165,6 +177,7 @@
     if (!on) {
       active?.element.blur();
       setHovered(null);
+      selectBlock(null);
     }
   };
 
@@ -176,6 +189,7 @@
     if (!editing || active?.element.contains(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (config.blockTypes) selectBlock(event.target.closest?.('[data-block]') ?? null);
     const element = editableTarget(event.target);
     if (element) begin(element, event.clientX, event.clientY);
   }, true);
@@ -186,6 +200,9 @@
     if (message?.source !== 'hooked-artifact-editor') return;
     if (message.type === 'mode') {
       setEditing(message.editing === true);
+      // What the page showed before the shell reloaded it.
+      if (Number.isFinite(message.scroll)) scrollTo(0, message.scroll);
+      if (Number.isInteger(message.block)) selectBlock(document.querySelector(`[data-block="${message.block}"]`));
     } else if (message.type === 'saved' || message.type === 'refused') {
       const saved = inFlight.get(message.id);
       if (!saved) return;
@@ -195,9 +212,11 @@
     }
   });
 
+  document.addEventListener('scroll', () => post({ type: 'scroll', scroll: window.scrollY }), { passive: true });
+
   const ready = () => {
     (document.head || document.documentElement).append(style);
-    post({ type: 'ready', version: config.version });
+    post({ type: 'ready', version: config.version, blockTypes: config.blockTypes });
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready);
   else ready();

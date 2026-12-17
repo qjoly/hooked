@@ -131,7 +131,7 @@ export function renderMarkdown(content) {
 /**
  * Parse inline markdown (within a paragraph).
  */
-function parseInlineMarkdown(text) {
+export function parseInlineMarkdown(text) {
   if (typeof text !== 'string') return '';
 
   // Escape first, then apply the markdown substitutions: escaping afterwards would escape the
@@ -159,7 +159,7 @@ function parseInlineMarkdown(text) {
 /**
  * Escape HTML special characters.
  */
-function escapeHtml(text) {
+export function escapeHtml(text) {
   if (typeof text !== 'string') return '';
   return text
     .replace(/&/g, '&amp;')
