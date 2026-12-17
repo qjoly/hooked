@@ -76,6 +76,22 @@ export async function fetchArtifact(serverUrl, token, slug) {
   return { ok: true, artifact };
 }
 
+/**
+ * Every version of `slug`, newest first, the current one included →
+ * { ok: true, version, history: [{ version, at, by, restoredFrom?, change }] } or
+ * { ok: false, status, error }. `version` is the current one; `change` is { before, after }, the
+ * words replaced, or null. An artifacts server from before this route answers 404.
+ */
+export async function fetchArtifactHistory(serverUrl, token, slug) {
+  const res = await request(serverUrl, token, `/api/artifacts/${encodeURIComponent(slug)}/history`);
+  if (!res.ok) return res;
+  const answer = await res.response.json().catch(() => null);
+  if (!Number.isInteger(answer?.version) || !Array.isArray(answer.history)) {
+    return { ok: false, status: res.response.status, error: 'artifacts server answered no history' };
+  }
+  return { ok: true, version: answer.version, history: answer.history };
+}
+
 // The edit routes answer the new current version: the `baseVersion` of the next edit.
 async function write(serverUrl, token, method, path, body) {
   const res = await request(serverUrl, token, path, { method, body });

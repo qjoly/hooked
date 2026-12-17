@@ -21,6 +21,10 @@ through its `artifacts_create`, `artifacts_update`, `artifacts_open` and `artifa
   the version before the last save. Each save becomes a version on the artifacts server, and the
   agent cannot overwrite it before reading it. Needs an artifacts server with the edit routes
   (`PUT`/`PATCH /api/artifacts/<slug>`, `POST …/restore`).
+- Lists every version in a column beside the artifact: **History** shows who wrote each one (you or
+  the agent), when, and the words it changed. **Restore** puts any of them back as a new version, so
+  the one it replaces stays in the list and Undo can return to it. Needs an artifacts server with
+  `GET /api/artifacts/<slug>/history`; with an older one the column says so, and the rest works.
 
 ## Requirements
 
@@ -65,7 +69,8 @@ needs the new one too.
   `editor/frame.js` before its `</body>`.
 - **`GET /api/universal-artifacts/view?slug=<slug>`** (`api.js` + `server/editor.js`): the editor
   shell, the page `url` opens. The artifact fills it, in a frame on the content route with
-  `embed=1`, and a bar floats over it (`editor/shell.js`): Edit, Undo, and Reload after a conflict.
+  `embed=1`, and a bar floats over it (`editor/shell.js`): Edit, Undo, History, and Reload after a
+  conflict. An SVG or an image has no Edit, but has its history.
   Its own CSP lets only its nonce'd script and style run, and frame hooked's pages only.
 - **`POST /api/universal-artifacts/edit`** `{ slug, baseVersion, edits: [{ oldText, newText, occurrence? }] }`
   → `{ ok, version }`: changes the words of the artifact as it was at `baseVersion`. HTML and SVG
@@ -76,7 +81,11 @@ needs the new one too.
   changed since; 422 with `edit` and `matches` when a text is not found once; 400, 404, 503, 502 as
   above.
 - **`POST /api/universal-artifacts/restore`** `{ slug, version, baseVersion }` → `{ ok, version }`:
-  the server's `POST /api/artifacts/<slug>/restore`, for Undo. 409 as above.
+  the server's `POST /api/artifacts/<slug>/restore`, for Undo and the History column. 409 as above.
+- **`GET /api/universal-artifacts/history?slug=<slug>`** → `{ ok, version, history }`: the server's
+  `GET /api/artifacts/<slug>/history`, newest first, the current `version` included. Each entry is
+  `{ version, at, by, restoredFrom?, change }`, where `change` is `{ before, after }` or null.
+  Asked only while the column is open: when it opens, and after each save, restore or reload.
 - **A session lens** (`contributes.lens` in `extension.json`, key `universal-artifacts`, kbd `7` in
   the desktop app): the desktop polls the endpoint while the session moves, shows the tab once the
   session has at least one, opens a new one by itself, and lays the selected artifact's page in the
@@ -98,7 +107,9 @@ needs the new one too.
   agent's scripts would get hooked's API.
 - **The frame runs the agent's scripts too.** They can post the same messages as
   `editor/frame.js`, so the shell accepts from its frame only edits of this artifact, which the agent
-  can make anyway. Undo and Reload stay on the shell's own buttons.
+  can make anyway. Undo, Restore and Reload stay on the shell's own buttons.
+- **The History column quotes the artifact's words on hooked's own page**, outside the sandbox. They
+  go in with `textContent` or `append`, never as HTML: an agent's markup would run with hooked's API.
 - **The editor finds a text by its place in the page.** `editor/frame.js` sends a text node's
   whole text, and counts the same text before it to tell which one it is (`occurrence`), the way
   the server counts in the source. A script that writes the same text earlier in the page shifts
@@ -113,7 +124,7 @@ needs the new one too.
 `test/artifacts.test.mjs`: detection from transcript rows (including the shape Claude Code
 records), the incremental transcript scan, and both routes, the content one against a stand-in
 artifacts server that checks the Bearer token. `test/editor.test.mjs`: the shell, the editable page
-and the edit and restore routes, against a stand-in server with versions and the write routes.
+and the edit, restore and history routes, against a stand-in server with versions and the write routes.
 `test/markdown-edits.test.mjs`: Markdown text mapped back to its source. The browser scripts
 (`editor/`) have no unit test: no DOM in the suite. Check them in a browser on a real server. Run with `npm test` (the full hooked suite) or
 `npx vitest run extensions/universal-artifacts`.

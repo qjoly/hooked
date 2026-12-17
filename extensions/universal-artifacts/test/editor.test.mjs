@@ -17,6 +17,11 @@ const initialStore = () => ({
   notes: { type: 'markdown', content: '# Notes\n\nHello **world**', version: 2 },
   logo: { type: 'svg', content: '<svg><text>Logo</text></svg>', version: 1 },
 });
+const PAGE_HISTORY = [
+  { version: 3, at: '2026-01-03T00:00:00.000Z', by: 'user', restoredFrom: 1, change: { before: 'Q4', after: 'Q3' } },
+  { version: 2, at: '2026-01-02T00:00:00.000Z', by: 'user', change: { before: 'Q3', after: 'Q4' } },
+  { version: 1, at: '2026-01-01T00:00:00.000Z', by: 'agent', change: null },
+];
 let store;
 const requests = [];
 let server;
@@ -33,7 +38,7 @@ beforeAll(async () => {
     for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : undefined;
     requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body });
-    const [, slug, sub] = req.url.match(/^\/api\/artifacts\/([^/]+)(?:\/(raw|restore))?$/) || [];
+    const [, slug, sub] = req.url.match(/^\/api\/artifacts\/([^/]+)(?:\/(raw|restore|history))?$/) || [];
     const artifact = slug && store[decodeURIComponent(slug)];
     if (!artifact || req.headers.authorization !== `Bearer ${TOKEN}`) {
       res.writeHead(404);
@@ -42,6 +47,10 @@ beforeAll(async () => {
     if (req.method === 'GET' && sub === 'raw') {
       res.writeHead(200, { 'Content-Type': artifact.type === 'svg' ? 'image/svg+xml' : 'text/html' });
       return res.end(artifact.content);
+    }
+    // Only `page` has a history: the others stand for a server that has no such route.
+    if (req.method === 'GET' && sub === 'history') {
+      return slug === 'page' ? respond(res, 200, { slug, version: 3, history: PAGE_HISTORY }) : respond(res, 404, { error: 'Not found' });
     }
     if (req.method === 'GET' && !sub) return respond(res, 200, { slug, ...artifact });
     if (body.baseVersion !== artifact.version) return respond(res, 409, { error: 'Version conflict', version: artifact.version });
@@ -195,5 +204,25 @@ describe('POST /api/universal-artifacts/restore', () => {
 
   it('400 without the version to restore', async () => {
     expect((await post('restore', { slug: 'page', baseVersion: 3 })).status).toBe(400);
+  });
+});
+
+describe('GET /api/universal-artifacts/history', () => {
+  it('lists the versions of an artifact and what each changed, newest first', async () => {
+    const res = await get('history', '?slug=page');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, version: 3, history: PAGE_HISTORY });
+    expect(requests).toEqual([{ method: 'GET', url: '/api/artifacts/page/history', authorization: `Bearer ${TOKEN}`, body: undefined }]);
+  });
+
+  it('404 when the artifacts server has no history route', async () => {
+    expect((await get('history', '?slug=notes')).status).toBe(404);
+  });
+
+  it('400 without slug, 404 for a hostile slug, 503 without token', async () => {
+    expect((await get('history', '')).status).toBe(400);
+    expect((await get('history', '?slug=..%2Fx')).status).toBe(404);
+    expect((await get('history', '?slug=page', configured({ 'universalArtifacts.token': '' }))).status).toBe(503);
+    expect(requests).toEqual([]);
   });
 });

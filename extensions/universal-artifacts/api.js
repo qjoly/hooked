@@ -23,11 +23,15 @@
  * words of the artifact as it was at `baseVersion`. /api/universal-artifacts/restore: POST
  * { slug, version, baseVersion } → { ok, version }: restores a saved version (the shell's undo).
  * Both refuse with 409 and the current `version` when the artifact changed since.
+ *
+ * /api/universal-artifacts/history: GET ?slug= → { ok, version, history }: every version of the
+ * artifact, newest first, with who wrote it and the words it changed (the shell's History column).
  */
 import { randomBytes } from 'node:crypto';
 import { transcriptUniversalArtifacts } from './server/transcript.js';
 import {
-  fetchArtifactRaw, fetchArtifactList, fetchArtifact, editArtifactText, replaceArtifactContent, restoreArtifactVersion,
+  fetchArtifactRaw, fetchArtifactList, fetchArtifact, fetchArtifactHistory,
+  editArtifactText, replaceArtifactContent, restoreArtifactVersion,
 } from './lib/client.js';
 import { renderMarkdown } from './server/index.js';
 import { editorShellCsp, editorShellPage, editorFrameScript, withEditorFrameScript } from './server/editor.js';
@@ -98,6 +102,17 @@ export default (ctx) => {
     return ctx.fail(502, error);
   }
 
+  // The artifact a GET route names, with the server to ask it from, or the answer refusing it.
+  function readRequest(params) {
+    const slug = params.get('slug');
+    if (!slug) return { refused: ctx.fail(400, 'slug required') };
+    if (!SLUG_RE.test(slug)) return { refused: ctx.fail(404, 'artifact not found') };
+    const settings = ctx.settings();
+    const token = settings['universalArtifacts.token'];
+    if (!token) return { refused: ctx.fail(503, NO_TOKEN) };
+    return { slug, serverUrl: settings['universalArtifacts.url'], token };
+  }
+
   // The body of an edit route, with the server to send it to, or the answer refusing it.
   async function editRequest(request, requiredIntegers) {
     const body = await ctx.readJson(request);
@@ -136,19 +151,15 @@ export default (ctx) => {
     content: {
       async GET(request) {
         const params = new URL(request.url).searchParams;
-        const slug = params.get('slug');
-        if (!slug) return ctx.fail(400, 'slug required');
-        if (!SLUG_RE.test(slug)) return ctx.fail(404, 'artifact not found');
-        const settings = ctx.settings();
-        const token = settings['universalArtifacts.token'];
-        if (!token) return ctx.fail(503, NO_TOKEN);
+        const { refused, slug, serverUrl, token } = readRequest(params);
+        if (refused) return refused;
         const headers = { 'cache-control': 'no-store', 'content-security-policy': SANDBOX };
         const htmlPage = (page) => new Response(page, { headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } });
         const title = slug.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
         // The JSON route, not the raw one: the editor needs the version of the content it edits.
         if (params.get('embed') === '1') {
-          const current = await fetchArtifact(settings['universalArtifacts.url'], token, slug);
+          const current = await fetchArtifact(serverUrl, token, slug);
           if (!current.ok) return serverFailure(current);
           const { type, version, content } = current.artifact;
           if (type === 'html') return htmlPage(withEditorFrameScript(content, { version, scope: 'document' }));
@@ -156,10 +167,18 @@ export default (ctx) => {
           // SVG and images are shown as they are: nothing in them to type into.
         }
 
-        const raw = await fetchArtifactRaw(settings['universalArtifacts.url'], token, slug);
+        const raw = await fetchArtifactRaw(serverUrl, token, slug);
         if (!raw.ok) return ctx.fail(raw.status === 404 ? 404 : 502, raw.error);
         if (raw.contentType.startsWith('text/markdown')) return htmlPage(markdownPage(title, renderMarkdown(raw.content.toString('utf8'))));
         return new Response(raw.content, { headers: { ...headers, 'content-type': withCharset(raw.contentType) } });
+      },
+    },
+    history: {
+      async GET(request) {
+        const { refused, slug, serverUrl, token } = readRequest(new URL(request.url).searchParams);
+        if (refused) return refused;
+        const answer = await fetchArtifactHistory(serverUrl, token, slug);
+        return answer.ok ? ctx.ok({ version: answer.version, history: answer.history }) : serverFailure(answer);
       },
     },
     edit: {
