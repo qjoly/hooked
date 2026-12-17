@@ -5,6 +5,7 @@
  *   the artifact in a column beside it (editor/shell.js).
  * - the artifact itself (api.js `content?embed=1`), sandboxed, with editor/frame.js injected: it
  *   makes the words editable and posts each change to the shell.
+ *   An HTML page also gets editor/drag.js, which posts where a dragged block was dropped.
  * The artifact's page cannot save on its own: its origin is opaque, so hooked's API refuses it,
  * and giving it hooked's origin would hand hooked's API to the agent's scripts.
  */
@@ -12,6 +13,7 @@
 import { readFileSync } from 'node:fs';
 
 const FRAME_SCRIPT = readFileSync(new URL('../editor/frame.js', import.meta.url), 'utf8').trim();
+const DRAG_SCRIPT = readFileSync(new URL('../editor/drag.js', import.meta.url), 'utf8').trim();
 const SHELL_SCRIPT = readFileSync(new URL('../editor/shell.js', import.meta.url), 'utf8').trim();
 
 // Must match the content route's CSP: the frame attribute keeps the artifact sandboxed even on an
@@ -115,9 +117,9 @@ export function editorFrameScript(config) {
   return `<script>(${FRAME_SCRIPT})(${scriptJson(config)});</script>`;
 }
 
-/** `html` with the editor's script before its last </body>, or at its end without one. */
+/** `html` with the editor's scripts before its last </body>, or at its end without one. */
 export function withEditorFrameScript(html, config) {
   const end = html.toLowerCase().lastIndexOf('</body');
-  const script = editorFrameScript(config);
+  const script = `<script>(${DRAG_SCRIPT})();</script>${editorFrameScript(config)}`;
   return end === -1 ? html + script : html.slice(0, end) + script + html.slice(end);
 }

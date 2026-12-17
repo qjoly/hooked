@@ -67,9 +67,11 @@ export async function fetchArtifactList(serverUrl, token) {
  * A Markdown one also has its `blocks` (lib/markdown-blocks.js) and the `blockTypes` they can be
  * converted to, unless the server is older than these.
  * Text only: an image's bytes do not survive JSON, `fetchArtifactRaw` serves them.
+ * With `elementIds`, the elements of an HTML page carry the ids `moveArtifactElement` takes: for
+ * display only. A server from before moves ignores it.
  */
-export async function fetchArtifact(serverUrl, token, slug) {
-  const res = await request(serverUrl, token, `/api/artifacts/${encodeURIComponent(slug)}`);
+export async function fetchArtifact(serverUrl, token, slug, { elementIds = false } = {}) {
+  const res = await request(serverUrl, token, `/api/artifacts/${encodeURIComponent(slug)}${elementIds ? '?elementIds=1' : ''}`);
   if (!res.ok) return res;
   const artifact = await res.response.json().catch(() => null);
   if (typeof artifact?.content !== 'string' || !Number.isInteger(artifact.version) || typeof artifact.type !== 'string') {
@@ -110,6 +112,14 @@ async function write(serverUrl, token, method, path, body) {
  */
 export function editArtifactText(serverUrl, token, slug, { baseVersion, edits }) {
   return write(serverUrl, token, 'PATCH', `/api/artifacts/${encodeURIComponent(slug)}`, { baseVersion, edits });
+}
+
+/**
+ * Moves an element of the HTML artifact `slug` before or after another one → like editArtifactText.
+ * @param {{ baseVersion: number, move: { element: number, before?: number, after?: number } }} edit
+ */
+export function moveArtifactElement(serverUrl, token, slug, { baseVersion, move }) {
+  return write(serverUrl, token, 'PATCH', `/api/artifacts/${encodeURIComponent(slug)}`, { baseVersion, move });
 }
 
 /** Replaces the whole content of `slug`, as it was at `baseVersion` → like editArtifactText. */

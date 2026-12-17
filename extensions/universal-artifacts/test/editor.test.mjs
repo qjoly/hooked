@@ -42,7 +42,7 @@ beforeAll(async () => {
     for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : undefined;
     requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body });
-    const [, slug, sub] = req.url.match(/^\/api\/artifacts\/([^/]+)(?:\/(raw|restore|history))?$/) || [];
+    const [, slug, sub] = req.url.split('?')[0].match(/^\/api\/artifacts\/([^/]+)(?:\/(raw|restore|history))?$/) || [];
     const artifact = slug && store[decodeURIComponent(slug)];
     if (!artifact || req.headers.authorization !== `Bearer ${TOKEN}`) {
       res.writeHead(404);
@@ -62,6 +62,11 @@ beforeAll(async () => {
       if (body.blocks[0].id > 1) return respond(res, 422, { error: 'There is no block 9', block: 9 });
       artifact.blocks[body.blocks[0].id].type = body.blocks[0].type;
     } else if (req.method === 'PATCH' && !sub) {
+      if (body.move) {
+        if (body.move.element === 99) return respond(res, 422, { error: '<li> cannot go in <body>' });
+        artifact.version += 1;
+        return respond(res, 200, { slug, version: artifact.version });
+      }
       if (body.edits[0].oldText === 'missing') return respond(res, 422, { error: 'Edit 0: not found', edit: 0, matches: 0 });
       artifact.content = artifact.content.replace(body.edits[0].oldText, body.edits[0].newText);
     } else if (req.method === 'PUT' && !sub) {
@@ -126,19 +131,21 @@ describe('GET /api/universal-artifacts/view', () => {
 });
 
 describe('GET /api/universal-artifacts/content?embed=1', () => {
-  it('serves an HTML page sandboxed, with the editor script and its version before </body>', async () => {
+  it('serves an HTML page sandboxed, with the editor scripts and its version before </body>', async () => {
     const res = await get('content', '?slug=page&embed=1');
     expect(res.status).toBe(200);
     expect(res.headers.get('content-security-policy')).toMatch(/^sandbox /);
     const html = await res.text();
     expect(html).toMatch(/^<html><body><h1>Q3 plan<\/h1><script>\(.*\)\(\{"version":3,"scope":"document"\}\);<\/script><\/body><\/html>$/s);
-    expect(requests.map((r) => r.url)).toEqual(['/api/artifacts/page']);
+    expect(html).toContain("'data-artifact-element'");
+    expect(requests.map((r) => r.url)).toEqual(['/api/artifacts/page?elementIds=1']);
   });
 
   it('renders a Markdown page with the editor script, counting matches in its body only', async () => {
     const html = await (await get('content', '?slug=notes&embed=1')).text();
     expect(html).toContain('<strong>world</strong>');
     expect(html).toContain('({"version":2,"scope":"body"});</script></body>');
+    expect(html).not.toContain('data-artifact-element');
   });
 
   it('renders a Markdown page from the blocks of the artifacts server, with the types they can take', async () => {
@@ -154,7 +161,7 @@ describe('GET /api/universal-artifacts/content?embed=1', () => {
   });
 
   it('keeps the editor scripts safe to inline', () => {
-    for (const file of ['../editor/frame.js', '../editor/shell.js']) {
+    for (const file of ['../editor/frame.js', '../editor/drag.js', '../editor/shell.js']) {
       const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8');
       expect(source).not.toMatch(/<\/script|<!--/i);
     }
@@ -227,6 +234,25 @@ describe('POST /api/universal-artifacts/convert', () => {
     expect([stale.status, (await stale.json()).version]).toEqual([409, 1]);
     expect((await post('convert', { slug: 'blocks', baseVersion: 1, block: 9, type: 'heading-1' })).status).toBe(422);
     expect((await post('convert', { slug: 'blocks', baseVersion: 1, type: 'heading-1' })).status).toBe(400);
+  });
+});
+
+describe('POST /api/universal-artifacts/edit with a move', () => {
+  it('hands the move to the artifacts server, which finds the elements', async () => {
+    const move = { element: 3, before: 1 };
+    const res = await post('edit', { slug: 'page', baseVersion: 3, move });
+    expect(await res.json()).toEqual({ ok: true, version: 4 });
+    expect(requests).toEqual([{ method: 'PATCH', url: '/api/artifacts/page', authorization: `Bearer ${TOKEN}`, body: { baseVersion: 3, move } }]);
+  });
+
+  it('passes on why the server refused: 422 with its reason, 409 with the current version', async () => {
+    const impossible = await post('edit', { slug: 'page', baseVersion: 3, move: { element: 99, after: 1 } });
+    expect(impossible.status).toBe(422);
+    expect((await impossible.json()).error).toBe('<li> cannot go in <body>');
+
+    const stale = await post('edit', { slug: 'page', baseVersion: 2, move: { element: 3, before: 1 } });
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).version).toBe(3);
   });
 });
 
