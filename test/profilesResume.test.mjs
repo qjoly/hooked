@@ -32,6 +32,13 @@ vi.mock('../server/profiles.js', async (importOriginal) => {
   };
 });
 
+// The real list comes from running `claude --help` and grepping the CLI binary: seconds on a loaded
+// machine, for a test that only needs some effort to be unknown.
+vi.mock('../server/capabilities.js', async (importOriginal) => {
+  const efforts = ['low', 'medium', 'high'];
+  return { ...(await importOriginal()), fetchEfforts: () => efforts, isValidEffort: (e) => efforts.includes(e) };
+});
+
 const { launchSession, profileOfSession, resumeLaunchArgs, pickResumable } = await import('../server/agent.js');
 
 // An existing fixture session (test/fixtures/projects), so `resumeId` is found.
