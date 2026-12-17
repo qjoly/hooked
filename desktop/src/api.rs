@@ -2115,7 +2115,7 @@ pub fn artifacts(id: &str) -> Result<Vec<ArtifactLink>, String> {
 
 /// A universal artifact a session named through artifacts_create/update/open/get (the
 /// `universal-artifacts` extension). `url` is hooked's own page for it
-/// (`/api/universal-artifacts/content`), which needs no token.
+/// (`/api/universal-artifacts/view`, its editor), which needs no token.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct UniversalArtifact {

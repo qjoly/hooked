@@ -13,8 +13,8 @@ import { getArtifactPart } from '../server/index.js';
 import { transcriptUniversalArtifacts } from '../server/transcript.js';
 import apiFactory from '../api.js';
 
-const PROXY = (slug, port = DEFAULT_HOOKED_PORT) =>
-  `http://127.0.0.1:${port}/api/universal-artifacts/content?slug=${encodeURIComponent(slug)}`;
+const VIEW = (slug, port = DEFAULT_HOOKED_PORT) =>
+  `http://127.0.0.1:${port}/api/universal-artifacts/view?slug=${encodeURIComponent(slug)}`;
 
 // Sample transcript rows for testing
 const createToolUseRow = (toolName, input, id = 'tu_1', timestamp = '2024-01-01T00:00:00.000Z') => ({
@@ -462,9 +462,9 @@ describe('Universal Artifacts Extension', () => {
 
       const list = transcriptUniversalArtifacts(file);
       // the update carries no name/type: the create's values are kept, the timestamp follows the update.
-      // The URL of the result is not used: the view URL is always hooked's content route.
+      // The URL of the result is not used: the view URL is always hooked's editor page.
       expect(list).toEqual([
-        { slug: 'demo', type: 'html', name: 'Demo', at: '2024-01-01T00:00:03.000Z', url: PROXY('demo') },
+        { slug: 'demo', type: 'html', name: 'Demo', at: '2024-01-01T00:00:03.000Z', url: VIEW('demo') },
       ]);
     });
 
@@ -474,17 +474,17 @@ describe('Universal Artifacts Extension', () => {
         claudeCodeMcpResultRow('tu_1', { slug: 'cc', url: '/app/artifacts/cc' }),
       ]);
       expect(transcriptUniversalArtifacts(file)).toEqual([
-        { slug: 'cc', type: 'markdown', name: 'CC', at: expect.any(String), url: PROXY('cc') },
+        { slug: 'cc', type: 'markdown', name: 'CC', at: expect.any(String), url: VIEW('cc') },
       ]);
     });
 
-    it('falls back to hooked’s content route when the result carries no URL', () => {
+    it('falls back to hooked’s editor page when the result carries no URL', () => {
       const file = writeTranscript([
         createToolUseRow('artifacts_create', { name: 'No URL', type: 'markdown', content: '# hi' }, 'tu_1'),
         createToolResultRow('tu_1', { slug: 'no-url' }),
       ]);
       const list = transcriptUniversalArtifacts(file);
-      expect(list[0]).toMatchObject({ slug: 'no-url', type: 'markdown', name: 'No URL', url: PROXY('no-url') });
+      expect(list[0]).toMatchObject({ slug: 'no-url', type: 'markdown', name: 'No URL', url: VIEW('no-url') });
     });
 
     it('honours opts.hookedPort in the view URL', () => {
@@ -492,7 +492,7 @@ describe('Universal Artifacts Extension', () => {
         createToolUseRow('artifacts_create', { name: 'P', type: 'html', content: '<p/>' }, 'tu_1'),
         createToolResultRow('tu_1', { slug: 'ported' }),
       ]);
-      expect(transcriptUniversalArtifacts(file, { hookedPort: 5555 })[0].url).toBe(PROXY('ported', 5555));
+      expect(transcriptUniversalArtifacts(file, { hookedPort: 5555 })[0].url).toBe(VIEW('ported', 5555));
     });
 
     it('reads only the appended lines on the next call and survives a missing file', () => {
@@ -532,7 +532,7 @@ describe('Universal Artifacts Extension', () => {
       const res = await routes[''].GET(new Request('http://hooked.local/api/universal-artifacts?id=sess1'));
       expect(res.status).toBe(200);
       expect(res.body.artifacts).toEqual([
-        { slug: 'r', type: 'html', name: 'R', at: expect.any(String), url: PROXY('r') },
+        { slug: 'r', type: 'html', name: 'R', at: expect.any(String), url: VIEW('r') },
       ]);
     });
 
@@ -661,7 +661,7 @@ describe('Universal Artifacts Extension', () => {
         const before = listRequests().length;
 
         expect(await list(routes, session)).toEqual([
-          { slug: 'demo', type: 'html', name: 'Démo', at: expect.any(String), url: PROXY('demo') },
+          { slug: 'demo', type: 'html', name: 'Démo', at: expect.any(String), url: VIEW('demo') },
         ]);
         expect(await list(routes, session)).toMatchObject([{ name: 'Démo', type: 'html' }]);
         expect(listRequests().slice(before)).toEqual([{ url: '/api/artifacts', authorization: `Bearer ${TOKEN}` }]);
@@ -686,10 +686,10 @@ describe('Universal Artifacts Extension', () => {
   });
 
   describe('artifactViewUrl', () => {
-    it('is hooked’s content route, on the port hooked listens on', () => {
-      expect(artifactViewUrl('demo')).toBe(PROXY('demo'));
-      expect(artifactViewUrl('demo', 8080)).toBe(PROXY('demo', 8080));
-      expect(artifactViewUrl('a b&c')).toBe(PROXY('a b&c'));
+    it('is hooked’s editor page, on the port hooked listens on', () => {
+      expect(artifactViewUrl('demo')).toBe(VIEW('demo'));
+      expect(artifactViewUrl('demo', 8080)).toBe(VIEW('demo', 8080));
+      expect(artifactViewUrl('a b&c')).toBe(VIEW('a b&c'));
     });
   });
 });

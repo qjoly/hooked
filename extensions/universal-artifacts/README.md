@@ -16,6 +16,15 @@ through its `artifacts_create`, `artifacts_update`, `artifacts_open` and `artifa
   hooked so that the lens's web view needs no token:
   - HTML, SVG, images: as they are, in a sandbox
   - Markdown: rendered to a minimal HTML page (stdlib only)
+- Lets a person change the words of an HTML or Markdown artifact from the lens, without the agent
+  and without its source: **Edit**, click a text, type, Enter saves (Esc cancels). **Undo** restores
+  the version before the last save. Each save becomes a version on the artifacts server, and the
+  agent cannot overwrite it before reading it. Needs an artifacts server with the edit routes
+  (`PUT`/`PATCH /api/artifacts/<slug>`, `POST …/restore`).
+- Lists every version in a column beside the artifact: **History** shows who wrote each one (you or
+  the agent), when, and the words it changed. **Restore** puts any of them back as a new version, so
+  the one it replaces stays in the list and Undo can return to it. Needs an artifacts server with
+  `GET /api/artifacts/<slug>/history`; with an older one the column says so, and the rest works.
 
 ## Requirements
 
@@ -41,7 +50,7 @@ needs the new one too.
 
 - **`GET /api/universal-artifacts?id=<session>`** (`api.js` + `server/transcript.js`): the session's
   universal artifacts, oldest first — `{ artifacts: [{ slug, type, name, at, url }] }`. `url` is
-  **hooked's own** `http://127.0.0.1:<hooked port>/api/universal-artifacts/content?slug=<slug>`,
+  **hooked's own** `http://127.0.0.1:<hooked port>/api/universal-artifacts/view?slug=<slug>`,
   never a URL of the artifacts server: every route there needs `Authorization: Bearer`, which a
   native web view cannot send, and the `url` of `artifacts_create`'s result (`/app/artifacts/<slug>`)
   names a web app the server no longer has. The transcript is read incrementally (only the
@@ -55,7 +64,28 @@ needs the new one too.
   (`charset=utf-8` added to text). Markdown is rendered to a minimal HTML page (`renderMarkdown` in
   `server/index.js`). 400 without slug; 404 for a slug the server does not generate (never sent),
   an unknown artifact or a refused token (the server does not tell them apart); 503 while no token
-  is set; 502 when the server cannot be reached.
+  is set; 502 when the server cannot be reached. With `&embed=1` (the editor's frame), an HTML or
+  Markdown page comes from the server's JSON route instead, for the version it shows, and gets
+  `editor/frame.js` before its `</body>`.
+- **`GET /api/universal-artifacts/view?slug=<slug>`** (`api.js` + `server/editor.js`): the editor
+  shell, the page `url` opens. The artifact fills it, in a frame on the content route with
+  `embed=1`, and a bar floats over it (`editor/shell.js`): Edit, Undo, History, and Reload after a
+  conflict. An SVG or an image has no Edit, but has its history.
+  Its own CSP lets only its nonce'd script and style run, and frame hooked's pages only.
+- **`POST /api/universal-artifacts/edit`** `{ slug, baseVersion, edits: [{ oldText, newText, occurrence? }] }`
+  → `{ ok, version }`: changes the words of the artifact as it was at `baseVersion`. HTML and SVG
+  go to the server's `PATCH`, which matches the visible text in the markup and escapes the new text.
+  The server takes Markdown only whole: `lib/markdown-edits.js` finds the text in the source
+  (paragraph lines read as joined by a space, link destinations and code fence lines never
+  matched), and the new source goes to its `PUT`. 409 with the current `version` when the artifact
+  changed since; 422 with `edit` and `matches` when a text is not found once; 400, 404, 503, 502 as
+  above.
+- **`POST /api/universal-artifacts/restore`** `{ slug, version, baseVersion }` → `{ ok, version }`:
+  the server's `POST /api/artifacts/<slug>/restore`, for Undo and the History column. 409 as above.
+- **`GET /api/universal-artifacts/history?slug=<slug>`** → `{ ok, version, history }`: the server's
+  `GET /api/artifacts/<slug>/history`, newest first, the current `version` included. Each entry is
+  `{ version, at, by, restoredFrom?, change }`, where `change` is `{ before, after }` or null.
+  Asked only while the column is open: when it opens, and after each save, restore or reload.
 - **A session lens** (`contributes.lens` in `extension.json`, key `universal-artifacts`, kbd `7` in
   the desktop app): the desktop polls the endpoint while the session moves, shows the tab once the
   session has at least one, opens a new one by itself, and lays the selected artifact's page in the
@@ -71,6 +101,21 @@ needs the new one too.
   `Content-Security-Policy: sandbox allow-scripts allow-popups allow-forms`: the page's scripts
   run, but in an opaque origin, so they cannot call hooked's API as the user. An artifact that
   needs `localStorage` or cookies does not get them.
+- **The artifact's page cannot save on its own.** Sandboxed, its origin is opaque: hooked's API
+  refuses it (no CORS, SvelteKit's CSRF check, the auth guard). It posts each change to the shell,
+  hooked's own page, which calls the API. Never give the frame `allow-same-origin` instead: the
+  agent's scripts would get hooked's API.
+- **The frame runs the agent's scripts too.** They can post the same messages as
+  `editor/frame.js`, so the shell accepts from its frame only edits of this artifact, which the agent
+  can make anyway. Undo, Restore and Reload stay on the shell's own buttons.
+- **The History column quotes the artifact's words on hooked's own page**, outside the sandbox. They
+  go in with `textContent` or `append`, never as HTML: an agent's markup would run with hooked's API.
+- **The editor finds a text by its place in the page.** `editor/frame.js` sends a text node's
+  whole text, and counts the same text before it to tell which one it is (`occurrence`), the way
+  the server counts in the source. A script that writes the same text earlier in the page shifts
+  that count; a text the page's script wrote is not in the source at all, and comes back 422.
+  Only words change: an edit that adds or removes an element, or types where there was no text,
+  is put back.
 - **One account.** The lens shows the artifacts of the token's account: a session whose MCP client
   uses another account lists its artifacts, but their content answers 404.
 
@@ -78,5 +123,8 @@ needs the new one too.
 
 `test/artifacts.test.mjs`: detection from transcript rows (including the shape Claude Code
 records), the incremental transcript scan, and both routes, the content one against a stand-in
-artifacts server that checks the Bearer token. Run with `npm test` (the full hooked suite) or
+artifacts server that checks the Bearer token. `test/editor.test.mjs`: the shell, the editable page
+and the edit, restore and history routes, against a stand-in server with versions and the write routes.
+`test/markdown-edits.test.mjs`: Markdown text mapped back to its source. The browser scripts
+(`editor/`) have no unit test: no DOM in the suite. Check them in a browser on a real server. Run with `npm test` (the full hooked suite) or
 `npx vitest run extensions/universal-artifacts`.

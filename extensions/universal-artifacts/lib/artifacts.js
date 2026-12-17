@@ -52,7 +52,7 @@ function resultFromToolResultRow(row, block) {
  * artifacts_update: input = { slug, content }, result = { slug, version }
  * artifacts_open:   input = { slug }, result = { url }
  * artifacts_get:    input = { slug }, result = { slug, name, type, content, … }
- * The result's `url` is not kept: the apps open hooked's content route (artifactViewUrl).
+ * The result's `url` is not kept: the apps open hooked's editor page (artifactViewUrl).
  */
 function extractArtifactInfo(toolName, input, result) {
   if (!ARTIFACT_TOOLS.has(baseToolName(toolName))) return null;
@@ -197,14 +197,14 @@ export function isArtifactsTool(toolName) {
 export const DEFAULT_HOOKED_PORT = 4123;
 
 /**
- * The URL the apps open in their web view for an artifact: hooked's own content route (api.js),
- * which fetches it from the artifacts server with the account's token. Whatever URL a tool result
- * hands out cannot be opened instead: the artifacts server's routes all need that token, which a
- * native web view cannot send, and its result URL (/app/artifacts/<slug>) names a web app it no
- * longer has.
+ * The URL the apps open in their web view for an artifact: hooked's own editor page (api.js
+ * `view`), which shows it through hooked's content route, fetched from the artifacts server with
+ * the account's token. Whatever URL a tool result hands out cannot be opened instead: the
+ * artifacts server's routes all need that token, which a native web view cannot send, and its
+ * result URL (/app/artifacts/<slug>) names a web app it no longer has.
  */
 export function artifactViewUrl(slug, hookedPort = DEFAULT_HOOKED_PORT) {
-  return `http://127.0.0.1:${hookedPort}/api/universal-artifacts/content?slug=${encodeURIComponent(slug)}`;
+  return `http://127.0.0.1:${hookedPort}/api/universal-artifacts/view?slug=${encodeURIComponent(slug)}`;
 }
 
 export { ARTIFACT_TOOLS, SUPPORTED_TYPES, baseToolName };
