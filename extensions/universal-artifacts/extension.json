@@ -3,7 +3,7 @@
   "label": "Universal Artifacts",
   "version": "1.0.0",
   "api": 1,
-  "description": "Inline preview of universal artifacts (from the artifacts server) created, updated, opened or read by sessions through artifacts_create, artifacts_update, artifacts_open and artifacts_get tool calls, whose words a person can edit in place.",
+  "description": "Inline preview of universal artifacts (from the artifacts server) created, updated, opened or read by sessions through artifacts_create, artifacts_update, artifacts_open and artifacts_get tool calls, whose words a person can edit in place, and whose blocks (in an HTML page) can be dragged.",
   "icon": "image",
   "default": true,
   "contributes": {

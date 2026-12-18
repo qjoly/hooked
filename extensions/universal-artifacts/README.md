@@ -25,6 +25,12 @@ through its `artifacts_create`, `artifacts_update`, `artifacts_open` and `artifa
   a menu with its type (paragraph, heading 1 to 6, quote, bullet, numbered or task list, code). Picking
   another one saves a new version, which Undo and History handle like any other. Needs an artifacts
   server that gives the `blocks` of a Markdown artifact; with an older one there is no menu.
+- Lets a person move the blocks of an HTML artifact, in **Edit** too: drag a block (a card, a title,
+  a table row, a list item), a blue line shows where it will land, drop it. The block taken is the one
+  outlined under the pointer; ↑ while dragging takes the block around it (a card grabbed by its
+  title), ↓ goes back, Esc cancels. The move is saved as a version, so Undo and History apply. Needs an
+  artifacts server with moves (`?elementIds=1`); with an older one the bar says the blocks cannot
+  be moved, and the rest works.
 - Lists every version in a column beside the artifact: **History** shows who wrote each one (you or
   the agent), when, and the words it changed. **Restore** puts any of them back as a new version, so
   the one it replaces stays in the list and Undo can return to it. Needs an artifacts server with
@@ -71,6 +77,8 @@ needs the new one too.
   is set; 502 when the server cannot be reached. With `&embed=1` (the editor's frame), an HTML or
   Markdown page comes from the server's JSON route instead, for the version it shows, and gets
   `editor/frame.js` before its `</body>`.
+  An HTML page is asked with `?elementIds=1`, which puts a
+  `data-artifact-element` id on each element that can be moved, and gets `editor/drag.js` too.
   A Markdown page is then rendered from the `blocks` of that answer (`lib/markdown-blocks.js`), each
   element carrying its block's id and type; from `renderMarkdown` when an older server gives none.
 - **`GET /api/universal-artifacts/view?slug=<slug>`** (`api.js` + `server/editor.js`): the editor
@@ -87,6 +95,9 @@ needs the new one too.
   typed words changed the blocks (a paragraph emptied, a `# ` typed): the shell reloads the page. 409 with the current `version` when the artifact
   changed since; 422 with `edit` and `matches` when a text is not found once; 400, 404, 503, 502 as
   above.
+  With `move: { element, before | after }` in place of `edits`, moves a block of an HTML page: passed
+  to the server's `PATCH` as it is. The server finds the elements in the source, checks the move and
+  rewrites the page; 422 with the reason in `error` when the block cannot go there.
 - **`POST /api/universal-artifacts/convert`** `{ slug, baseVersion, block, type }` → `{ ok, version }`:
   changes the type of a Markdown block, through the server's `PATCH` with `blocks`. `block` is the id
   the page carries, `type` one of the server's `blockTypes`. 409 as above; 422 when the block cannot
@@ -133,6 +144,18 @@ needs the new one too.
   shell) would end up naming one block and converting another. Only inline markup is read here.
 - **A block's id is only good for the page it was read from.** The shell reloads the page after each
   conversion, and after a text edit that changed the blocks; it drops a conversion picked before that.
+- **`editor/drag.js` never moves anything itself.** It sends two ids, and the shell loads the page again
+  once the move is saved: the ids hold for one version only, so after a move they would name other
+  elements. The shell keeps the scroll position; what the page's scripts had changed (an open tab) is not.
+  A text edit keeps the ids, so it needs no reload.
+- **Only what is in the source can be dragged.** An element a script created has no id, and one a script
+  copied shares its id with the original (`hasOwnId`): pressing either takes the block around it. In a
+  page whose markup the browser rearranges, the server gives no id at all.
+- **`editor/drag.js` listens on the window, `editor/frame.js` on the document**, both in the capture phase:
+  that is how the click that ends a drag never opens a text. Its marks are boxes over the page, not
+  classes on the elements, whose HTML `frame.js` keeps to put it back.
+- **The drop line is a guess, the server decides.** `SLOTS` only keeps the line away from places refused
+  every time (a row outside a table). Put no other rule there: it belongs to the server.
 - **One account.** The lens shows the artifacts of the token's account: a session whose MCP client
   uses another account lists its artifacts, but their content answers 404.
 

@@ -1,5 +1,5 @@
 // The page the apps open for a universal artifact (api.js `view`): the artifact in a sandboxed
-// frame, a bar to edit its words, and a column listing its versions. The frame's script (editor/frame.js) hands each change over;
+// frame, a bar to edit its words and move its blocks, and a column listing its versions. The frame's scripts (editor/frame.js, editor/drag.js) hand each change over;
 // this page saves it through hooked's API, which holds the artifacts server's token. Called with
 // { slug }. The frame runs the agent's scripts too, so a message from it is only ever an edit of
 // this artifact, which the agent can make anyway, or the block selected in it: changing its type,
@@ -25,6 +25,7 @@
   let scroll = 0; // where the frame is scrolled to
   let restored = null; // { scroll, block }: what to show again once the frame is back
   let loads = 0; // a block's id only means something on the page it was read from
+  let movable = null; // whether the frame's blocks can be dragged; null in a Markdown page, which has no drag
   const undoable = []; // the version before each save or restore, newest last
   let queue = Promise.resolve(); // one save, restore or history at a time, each on the version the previous left
 
@@ -114,6 +115,25 @@
     if (answer.status === 409) return conflict();
     show(answer.status === 422 ? 'This block cannot take that type: nothing was changed.'
       : `Not saved: ${answer.error || `HTTP ${answer.status}`}`, 'error');
+  };
+
+  // The ids the frame holds name the elements of one version: once the move is saved, the page
+  // loads again to get the new ones, and to show what was saved.
+  const saveMove = async (move) => {
+    if (version === null) return send({ type: 'move-refused' });
+    show('Moving…');
+    const answer = await post('edit', { slug: config.slug, baseVersion: version, move });
+    if (answer.ok) {
+      undoable.push(version);
+      latest = answer.version;
+      undoButton.hidden = false;
+      show(`Moved, version ${latest}`);
+      reload();
+      return loadHistory();
+    }
+    send({ type: 'move-refused' });
+    if (answer.status === 409) return conflict();
+    show(`Not moved: ${answer.error || `HTTP ${answer.status}`}`, 'error');
   };
 
   // Puts a saved version back, as a new version: the one it replaces stays in the history. Resolves
@@ -223,6 +243,10 @@
       showBlock(Number.isInteger(id) && typeof type === 'string' && type ? { id, type } : null);
     } else if (message.type === 'edit') {
       queue = queue.then(() => save(message));
+    } else if (message.type === 'move') {
+      queue = queue.then(() => saveMove(message.move));
+    } else if (message.type === 'movable') {
+      movable = message.movable === true;
     } else if (message.type === 'error' && typeof message.message === 'string') {
       show(message.message.slice(0, 200), 'error');
     }
@@ -234,7 +258,10 @@
     editButton.setAttribute('aria-pressed', String(editing));
     bar.classList.toggle('editing', editing);
     send({ type: 'mode', editing });
-    show(!editing ? '' : `Click a text to change it. Enter saves, Esc cancels.${blockTypes.length ? ' The menu changes its type.' : ''}`);
+    const hint = blockTypes.length ? ' The menu changes its type.'
+      : movable ? ' Drag a block to move it; ↑ while dragging takes the block around it.'
+        : movable === false ? ' The blocks of this page cannot be moved.' : '';
+    show(editing ? `Click a text to change it. Enter saves, Esc cancels.${hint}` : '');
   });
   blockType.addEventListener('change', () => {
     const [block, type, page] = [selected, blockType.value, loads];

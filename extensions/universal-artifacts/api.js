@@ -11,17 +11,19 @@
  *
  * /api/universal-artifacts/view: GET ?slug= → the page `url` opens: hooked's editor shell around
  * the artifact (server/editor.js), which shows it in a sandboxed frame and lets a person change
- * its words.
+ * its words and move its blocks.
  *
  * /api/universal-artifacts/content: GET ?slug= → the artifact's raw bytes, fetched from the
  * artifacts server (settings `universalArtifacts.url` and `universalArtifacts.token`) and served
  * with its content type, so the web view needs no token. Markdown is rendered to a minimal HTML
  * page. With `&embed=1` (the shell's frame), an HTML or Markdown page also gets the editor's
- * script and the version it shows.
+ * scripts and the version it shows.
  *
  * /api/universal-artifacts/edit: POST { slug, baseVersion, edits } → { ok, version }: changes the
- * words of the artifact as it was at `baseVersion`. /api/universal-artifacts/restore: POST
- * { slug, version, baseVersion } → { ok, version }: restores a saved version (the shell's undo).
+ * words of the artifact as it was at `baseVersion`. With `move: { element, before | after }` in place
+ * of `edits`, moves a block of an HTML page, named by the ids of the embedded page.
+ * /api/universal-artifacts/restore: POST { slug, version, baseVersion } → { ok, version }: restores
+ * a saved version (the shell's undo).
  * Both refuse with 409 and the current `version` when the artifact changed since.
  *
  * /api/universal-artifacts/convert: POST { slug, baseVersion, block, type } → { ok, version }: changes
@@ -34,7 +36,7 @@ import { randomBytes } from 'node:crypto';
 import { transcriptUniversalArtifacts } from './server/transcript.js';
 import {
   fetchArtifactRaw, fetchArtifactList, fetchArtifact, fetchArtifactHistory,
-  editArtifactText, replaceArtifactContent, convertArtifactBlock, restoreArtifactVersion,
+  editArtifactText, moveArtifactElement, replaceArtifactContent, convertArtifactBlock, restoreArtifactVersion,
 } from './lib/client.js';
 import { renderMarkdown } from './server/index.js';
 import { editorShellCsp, editorShellPage, editorFrameScript, withEditorFrameScript } from './server/editor.js';
@@ -165,7 +167,7 @@ export default (ctx) => {
 
         // The JSON route, not the raw one: the editor needs the version of the content it edits.
         if (params.get('embed') === '1') {
-          const current = await fetchArtifact(serverUrl, token, slug);
+          const current = await fetchArtifact(serverUrl, token, slug, { elementIds: true });
           if (!current.ok) return serverFailure(current);
           const { type, version, content, blocks, blockTypes } = current.artifact;
           if (type === 'html') return htmlPage(withEditorFrameScript(content, { version, scope: 'document' }));
@@ -194,7 +196,11 @@ export default (ctx) => {
       async POST(request) {
         const { refused, body, serverUrl, token } = await editRequest(request, ['baseVersion']);
         if (refused) return refused;
-        const { slug, baseVersion, edits } = body;
+        const { slug, baseVersion, edits, move } = body;
+        if (move !== undefined) {
+          const saved = await moveArtifactElement(serverUrl, token, slug, { baseVersion, move });
+          return saved.ok ? ctx.ok({ version: saved.version }) : serverFailure(saved);
+        }
         const current = await fetchArtifact(serverUrl, token, slug);
         if (!current.ok) return serverFailure(current);
         const { type, version, content, blocks } = current.artifact;
