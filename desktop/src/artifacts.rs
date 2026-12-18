@@ -196,6 +196,7 @@ impl Hooked {
     pub fn sync_webview(&self) {
         let target = match self.lens {
             Lens::UniversalArtifacts => self.universal_webview_target(),
+            Lens::Ext(ext) => self.web_lens_target(ext),
             _ => {
                 let shown = self.page == Page::Session
                     && self.lens == Lens::Artifacts

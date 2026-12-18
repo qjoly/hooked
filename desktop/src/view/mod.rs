@@ -19,6 +19,7 @@ mod signin;
 mod split;
 mod terminal;
 mod universal_artifacts;
+mod web_lens;
 
 use std::collections::BTreeMap;
 

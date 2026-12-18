@@ -1,0 +1,135 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f4f5;
+  --panel: #ffffff;
+  --text: #18181b;
+  --muted: #71717a;
+  --border: #e4e4e7;
+  --accent: #2563eb;
+  --draft: rgb(245 158 11 / 0.32);
+  --draft-line: #d97706;
+  --sent: rgb(37 99 235 / 0.22);
+  --sent-line: #2563eb;
+  --focus: rgb(37 99 235 / 0.45);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #18181b;
+    --panel: #232326;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --border: #3f3f46;
+  }
+}
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+body { display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+button {
+  font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 6px; padding: 3px 10px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { opacity: 0.5; cursor: default; }
+button[aria-pressed="true"], button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+#bar {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  background: var(--panel); border-bottom: 1px solid var(--border);
+}
+#name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+#status { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#status.error { color: #dc2626; }
+.grow { flex: 1; }
+
+#body { flex: 1; display: flex; min-height: 0; }
+#pages { position: relative; flex: 1; overflow: auto; padding: 16px 0 48px; outline: none; }
+#threads {
+  width: 320px; flex: none; overflow: auto; padding: 10px;
+  background: var(--panel); border-left: 1px solid var(--border);
+}
+#hint { color: var(--muted); margin: 4px 2px 10px; }
+
+.page {
+  position: relative; margin: 0 auto 16px; background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  --scale-round-x: 1px; --scale-round-y: 1px;
+}
+.page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.page .number { position: absolute; right: 100%; margin-right: 8px; top: 0; color: var(--muted); font-size: 11px; }
+.zoning .page { cursor: crosshair; }
+.zoning .textLayer { pointer-events: none; }
+
+.marks { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.mark { position: absolute; border-radius: 2px; }
+.mark.draft { background: var(--draft); }
+.mark.sent { background: var(--sent); }
+.mark.zone { background: none; border: 2px solid var(--sent-line); border-radius: 3px; }
+.mark.zone.draft { border-color: var(--draft-line); border-style: dashed; }
+.mark.stale { opacity: 0.4; }
+.mark.focus { background: var(--focus); }
+.mark.zone.focus { background: rgb(37 99 235 / 0.12); }
+.drawing { position: absolute; border: 2px dashed var(--accent); background: rgb(37 99 235 / 0.08); z-index: 3; pointer-events: none; }
+
+#comment-selection { position: fixed; z-index: 10; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
+#composer {
+  position: fixed; z-index: 11; width: 300px; padding: 10px; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+}
+#composer-anchor { margin: 0 0 6px; color: var(--muted); max-height: 4.2em; overflow: hidden; }
+textarea {
+  box-sizing: border-box; width: 100%; font: inherit; color: inherit; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px; resize: vertical;
+}
+.actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+
+#list, #archived-list { list-style: none; margin: 0; padding: 0; }
+.thread {
+  border: 1px solid var(--border); border-left: 3px solid var(--sent-line); border-radius: 6px;
+  padding: 8px; margin-bottom: 8px; cursor: pointer;
+}
+.thread.draft { border-left-color: var(--draft-line); }
+.thread.archived { border-left-color: var(--border); }
+.thread.focus { box-shadow: 0 0 0 2px var(--focus); }
+.thread header { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 11px; }
+.thread .state { text-transform: uppercase; letter-spacing: 0.04em; }
+.thread blockquote {
+  margin: 4px 0; padding-left: 6px; border-left: 2px solid var(--border); color: var(--muted);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.thread .stale-note { color: #b45309; font-size: 11px; }
+.message { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message .author { display: block; font-size: 11px; font-weight: 600; color: var(--muted); }
+.message.agent .author { color: var(--accent); }
+.thread .actions { justify-content: flex-start; }
+
+/* PDF.js's text layer (web/pdf_viewer.css of pdfjs-dist), flattened: transparent text laid over
+   the canvas, so a selection follows the words. */
+.textLayer {
+  position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1;
+  letter-spacing: normal; word-spacing: normal; -webkit-text-size-adjust: none; text-size-adjust: none;
+  forced-color-adjust: none; transform-origin: 0 0; z-index: 1;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer span, .textLayer br {
+  color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%;
+  -webkit-user-select: text; user-select: text;
+}
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent { display: contents; }
+.textLayer ::selection { background: rgb(37 99 235 / 0.3); color: transparent; }
+.textLayer br::selection { background: transparent; }
+.textLayer .endOfContent {
+  display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default;
+  -webkit-user-select: none; user-select: none;
+}
+.textLayer.selecting .endOfContent { top: 0; }

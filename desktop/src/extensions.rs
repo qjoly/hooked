@@ -45,6 +45,8 @@ pub struct ExtInfo {
     pub session_menu: Vec<Value>,
     /// Its toggles for the Review lens's diff (`crate::review_filter`).
     pub review_filter: Vec<Value>,
+    /// Its session lens; one with `items` is a web lens (`crate::web_lens`).
+    pub lens: Option<Value>,
     pub source: String,
     pub origin: Option<Value>,
     pub hash: String,
@@ -57,6 +59,19 @@ impl ExtInfo {
     /// The API route of its declarative desktop view, if it has one.
     pub fn view_route(&self) -> Option<&str> {
         self.desktop.as_ref()?["view"].as_str()
+    }
+
+    /// Its web lens: a session lens this app draws from the `items` route it names.
+    pub fn web_lens(&self) -> Option<WebLensSpec> {
+        let l = self.lens.as_ref()?;
+        let text = |k: &str| l[k].as_str().unwrap_or("").to_string();
+        Some(WebLensSpec {
+            ext: intern(&self.id),
+            items: l["items"].as_str()?.to_string(),
+            label: text("label"),
+            icon: icon_named(l["icon"].as_str().unwrap_or("")),
+            kbd: text("kbd"),
+        })
     }
 
     pub fn page_key(&self) -> Option<&str> {
@@ -102,6 +117,18 @@ impl ExtInfo {
     }
 }
 
+/// A web lens as its extension declares it (docs/extensions.md, "Web lens").
+#[derive(Clone, Debug)]
+pub struct WebLensSpec {
+    pub ext: &'static str,
+    /// Its list route, under `/api/<ext>/`.
+    pub items: String,
+    pub label: String,
+    pub icon: &'static Icon,
+    /// The digit that opens it, empty for none.
+    pub kbd: String,
+}
+
 #[derive(Debug, Default)]
 pub struct ExtState {
     pub list: Vec<ExtInfo>,
@@ -130,6 +157,11 @@ impl ExtState {
         self.rejected = v["rejected"].as_array().cloned().unwrap_or_default();
         self.pending = v["pending"].as_array().cloned().unwrap_or_default();
         self.review_filters = ReviewFilter::of(&self.list);
+    }
+
+    /// The web lenses of the active extensions, in the order the service lists them.
+    pub fn web_lenses(&self) -> Vec<WebLensSpec> {
+        self.list.iter().filter(|e| e.active).filter_map(ExtInfo::web_lens).collect()
     }
 
     /// The page of the active extension whose page has `key`.
@@ -205,6 +237,8 @@ pub fn icon_named(name: &str) -> &'static Icon {
         "settings" | "gear" => &icons::GEAR,
         "refresh" => &icons::REFRESH,
         "lock" => &icons::LOCK,
+        "file" | "file-text" | "pdf" => &icons::FILE_TEXT,
+        "image" => &icons::IMAGE,
         _ => &icons::PLUG,
     }
 }
