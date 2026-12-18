@@ -2133,6 +2133,41 @@ pub fn universal_artifacts(id: &str) -> Result<Vec<UniversalArtifact>, String> {
     decode(v.get("artifacts").cloned().unwrap_or(Value::Array(Vec::new())))
 }
 
+/// What an extension's web lens shows for a session (docs/extensions.md, "Web lens"). `url` is
+/// resolved against the service the session runs on once the list arrives.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WebLensItem {
+    pub id: String,
+    pub name: String,
+    pub detail: Option<String>,
+    pub url: String,
+}
+
+/// Oldest first. `route` is the lens's `items`, a route under `/api/<ext>/`.
+pub fn web_lens_items(ext: &str, route: &str, session: &str) -> Result<Vec<WebLensItem>, String> {
+    let path = if route.is_empty() { format!("/api/{ext}") } else { format!("/api/{ext}/{route}") };
+    let v = get(&format!("{path}?id={}", enc(session)))?;
+    let items: Vec<WebLensItem> = decode(v.get("items").cloned().unwrap_or(Value::Array(Vec::new())))?;
+    let base = base_of(session);
+    Ok(items
+        .into_iter()
+        .filter_map(|i| Some(WebLensItem { url: web_lens_url(&base, &i.url)?, ..i }))
+        .collect())
+}
+
+/// A path on the service becomes a URL of it, an http(s) URL stays as it is, and anything else
+/// (`file:`, `javascript:`…) is no page for the lens.
+pub fn web_lens_url(base: &str, url: &str) -> Option<String> {
+    if url.starts_with('/') && !url.starts_with("//") {
+        Some(format!("{}{url}", base.trim_end_matches('/')))
+    } else if url.starts_with("http://") || url.starts_with("https://") {
+        Some(url.to_string())
+    } else {
+        None
+    }
+}
+
 pub fn trace_tool(id: &str, tool: &str) -> Result<(String, String), String> {
     let v = get(&format!(
         "/api/session/trace?id={}&tool={}",

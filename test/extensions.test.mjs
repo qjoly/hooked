@@ -200,6 +200,8 @@ describe('what the registry refuses', () => {
     ['bad-capability', { 'extension.json': manifest('bad-capability', { requiresCapability: 'claude' }) }, 'requiresCapability must name a provider capability'],
     ['bad-lens', { 'extension.json': manifest('bad-lens', { contributes: { lens: { key: 'review', label: 'R' } } }) }, 'is a core lens'],
     ['bad-kbd', { 'extension.json': manifest('bad-kbd', { contributes: { lens: { key: 'x-ray', label: 'X', kbd: '3' } } }) }, 'is taken or not a digit'],
+    ['bad-lens-items', { 'extension.json': manifest('bad-lens-items', { contributes: { lens: { key: 'x-ray', label: 'X', items: '../up' } } }) }, 'lens.items must name a route of the extension'],
+    ['url-lens-items', { 'extension.json': manifest('url-lens-items', { contributes: { lens: { key: 'x-ray', label: 'X', items: 'http://x/items' } } }) }, 'lens.items must name a route of the extension'],
     ['chip-no-window', { 'extension.json': manifest('chip-no-window', { contributes: { toolChip: [{ match: 'x$', label: 'V' }] } }) }, 'contributes.window is missing'],
     ['bad-chip', { 'extension.json': manifest('bad-chip', { contributes: { window: {}, toolChip: [{ match: '(', label: 'V' }] } }) }, 'not a regular expression'],
     ['bad-block', { 'extension.json': manifest('bad-block', { contributes: { window: {}, codeBlock: [{ lang: 'sql', label: 'V', needsMeta: '[' }] } }) }, 'not a regular expression'],

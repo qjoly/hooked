@@ -1,0 +1,18 @@
+{
+  "id": "pdf",
+  "label": "PDF",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A PDF lens in sessions: the PDFs a session read, wrote or showed, rendered in place, with comments on a passage or a zone sent to the agent, who answers in the margin.",
+  "icon": "file-text",
+  "default": false,
+  "contributes": {
+    "lens": {
+      "key": "pdf",
+      "label": "PDF",
+      "icon": "file-text",
+      "kbd": "8",
+      "items": "items"
+    }
+  }
+}

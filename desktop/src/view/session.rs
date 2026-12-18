@@ -10,6 +10,7 @@ use super::{Shadows, dot, glyph, pill, state_color};
 use crate::api::{Detail, Message, Part, PendingPlan, PendingQuestion, Session, Tool};
 use crate::app::{Hooked, Lens, Popup};
 use crate::knobs::{get, knobs};
+use crate::extensions::intern;
 use crate::{fmt, icons};
 
 knobs! {
@@ -62,6 +63,8 @@ pub fn view(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         Lens::Artifacts => super::artifacts::view(s, k, layer),
         Lens::UniversalArtifacts if !s.lens_on(Lens::UniversalArtifacts) => converse(s, d, k, layer),
         Lens::UniversalArtifacts => super::universal_artifacts::view(s, k, layer),
+        Lens::Ext(_) if !s.lens_on(s.lens) => converse(s, d, k, layer),
+        Lens::Ext(ext) => super::web_lens::view(s, ext, k, layer),
     };
     // No shell for a session of a remote hooked instance: it would open on this machine.
     let shell = d.session.remote.is_none();
@@ -832,9 +835,13 @@ fn lenses(s: &Hooked, d: &Detail, k: &Kit) -> El {
             .radius(3.0)
             .border(1.0, k.c.border_weak)
             .child(text(kbd).font(k.ty.text_xsmall).color(k.c.text_faint));
-        r.child(key_cap)
-            .help(format!("{label} — key {kbd}"))
-            .on_press(move |s: &mut Hooked| s.lens = lens)
+        // A web lens may claim no digit.
+        let r = if kbd.is_empty() {
+            r.help(label)
+        } else {
+            r.child(key_cap).help(format!("{label} — key {kbd}"))
+        };
+        r.on_press(move |s: &mut Hooked| s.lens = lens)
     };
     row()
         .key("lenses")
@@ -896,6 +903,20 @@ fn lenses(s: &Hooked, d: &Detail, k: &Kit) -> El {
                 )
             })
         })
+        // Extensions' web lenses, likewise once the session has something to show in them.
+        .children(s.ext.web_lenses().into_iter().filter_map(|l| {
+            let n = s.web_lens_items(l.ext).len();
+            (n > 0).then(|| {
+                tab(
+                    intern(&format!("lens-{}", l.ext)),
+                    l.icon,
+                    intern(&l.label),
+                    intern(&l.kbd),
+                    n,
+                    Lens::Ext(l.ext),
+                )
+            })
+        }))
 }
 
 pub(super) fn hash_of(v: impl Hash) -> u64 {

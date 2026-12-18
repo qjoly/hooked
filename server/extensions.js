@@ -42,6 +42,8 @@ const RESERVED_PAGES = new Set([...NAV_KEYS, 'deck', 'settings', 'session', 'ses
 const MENU_WHEN = ['any', 'driven', 'live'];
 // The session lenses of the core: an extension lens takes neither their key nor their key binding.
 const CORE_LENSES = { chat: '1', review: '3', mcp: '4' };
+// A web lens's list route, under /api/<id>/: the apps build its URL, so it may not leave it.
+const LENS_ITEMS_ROUTE = /^(?:[\w-]+(?:\/[\w-]+)*)?$/;
 // The key of an extension's entry among the core's agent extensions (server/agentExtensions.js).
 const AGENT_PREFIX = 'extension:';
 const SKIPPED_ENTRIES = new Set(['test', 'node_modules', '.origin.json']);
@@ -136,6 +138,7 @@ function manifestError(m, folder) {
     if (!l || !EXTENSION_ID.test(String(l.key || '')) || typeof l.label !== 'string') return 'lens needs a key and a label';
     if (l.key in CORE_LENSES) return `lens.key "${l.key}" is a core lens`;
     if (l.kbd != null && !(/^[2-9]$/.test(l.kbd) && !Object.values(CORE_LENSES).includes(l.kbd))) return `lens.kbd "${l.kbd}" is taken or not a digit`;
+    if (l.items != null && !(typeof l.items === 'string' && LENS_ITEMS_ROUTE.test(l.items))) return 'lens.items must name a route of the extension (a/b, no leading slash)';
   }
   for (const chip of c.toolChip || []) {
     if (!chip || typeof chip.match !== 'string' || typeof chip.label !== 'string') return 'a toolChip entry needs match and label';

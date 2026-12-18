@@ -97,7 +97,7 @@ describe('lens, window, tool chips, code blocks, review filters, tools, instruct
       'extension.json': {
         id: 'slots-all', label: 'All slots', api: 1, toolsWhen: 'featureFlags.dockActions',
         contributes: {
-          lens: { key: 'x-ray', label: 'X-ray', kbd: '7' }, window: { title: 'W' }, tags: ['x-done'],
+          lens: { key: 'x-ray', label: 'X-ray', kbd: '7', items: 'scans/items' }, window: { title: 'W' }, tags: ['x-done'],
           toolChip: [{ match: '__x_query$', label: 'View' }], codeBlock: [{ lang: '^xql$', label: 'Run', needsMeta: '^db$' }],
           reviewFilter: [{ id: 'xrays', label: 'Hide X-rays', match: ['\\.xray$'] }],
         },
@@ -117,7 +117,7 @@ describe('lens, window, tool chips, code blocks, review filters, tools, instruct
 
   it('lists every slot', () => {
     const e = ext.listExtensions().extensions.find((x) => x.id === 'slots-all');
-    expect(e).toMatchObject({ active: true, errors: [], lens: { key: 'x-ray', kbd: '7' }, window: { title: 'W' }, toolChip: [{ label: 'View' }], codeBlock: [{ label: 'Run' }],
+    expect(e).toMatchObject({ active: true, errors: [], lens: { key: 'x-ray', kbd: '7', items: 'scans/items' }, window: { title: 'W' }, toolChip: [{ label: 'View' }], codeBlock: [{ label: 'Run' }],
       reviewFilter: [{ id: 'xrays', label: 'Hide X-rays' }] });
     expect(e.tools).toEqual(['x_tool']);
     expect(ext.reservedTags()).toContain('x-done');
