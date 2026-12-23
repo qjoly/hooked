@@ -634,8 +634,17 @@ pub struct Hello {
     pub pinned: Option<u64>,
 }
 
-/// The first exchange: what the server can do, with which rights, for whom.
+/// The first exchange: what the server can do, with which rights, for whom. A failed one closes
+/// the connection: the process that gave it would give it again on every later check.
 pub fn hello(c: &Client) -> Result<Hello, String> {
+    let r = handshake(c);
+    if r.is_err() {
+        c.reset();
+    }
+    r
+}
+
+fn handshake(c: &Client) -> Result<Hello, String> {
     let tools: HashSet<String> = c.tools()?.into_iter().collect();
     if !tools.contains("incident_list") {
         return Err("the incident.io server lists no incident tools".into());
@@ -1870,6 +1879,44 @@ mod tests {
         let node = std::process::Command::new("node").arg("--version").output();
         node.is_ok_and(|o| o.status.success())
             .then(|| Client::new(bin))
+    }
+
+    /// A server that answers but lists no incident tools (started before the incident.io app was
+    /// signed in) is not asked again: the next check starts a fresh process.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_handshake_starts_a_fresh_process_on_the_next_check() {
+        if fake().is_none() {
+            eprintln!("skipped: node is not on PATH");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("hooked-inc-reset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let starts = dir.join("starts");
+        let bin = dir.join("incident");
+        std::fs::write(
+            &bin,
+            format!(
+                r#"#!/usr/bin/env node
+require('fs').appendFileSync({starts:?}, 'x');
+require('readline').createInterface({{ input: process.stdin }}).on('line', (l) => {{
+  const m = JSON.parse(l);
+  if (m.id === undefined) return;
+  const result = m.method === 'tools/list' ? {{ tools: [{{ name: 'alert_list' }}] }} : {{}};
+  console.log(JSON.stringify({{ jsonrpc: '2.0', id: m.id, result }}));
+}});
+"#
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let c = Client::new(bin);
+        assert!(hello(&c).is_err());
+        assert!(hello(&c).is_err());
+        assert_eq!(std::fs::read_to_string(&starts).unwrap(), "xx");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The whole path against the stand-in server: never a real incident.

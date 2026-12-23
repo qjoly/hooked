@@ -106,6 +106,13 @@ impl Client {
         Ok(conn)
     }
 
+    /// Closes the connection, so the next request starts a fresh process. For a process that is
+    /// alive but useless, e.g. one started before the incident.io app was signed in, which keeps
+    /// answering without its incident tools.
+    pub fn reset(&self) {
+        *self.conn.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// One JSON-RPC request. A dead connection is replaced before the request goes out, never
     /// after: once it is written, a failure is the caller's to report.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
