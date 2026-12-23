@@ -1473,22 +1473,37 @@ fn folder_section(
         for (sec, units) in s.folder_sections(units.to_vec()) {
             let sub = s.folder_section_collapsed(&folder.id, sec);
             let place = crate::sections::folder_section_key(&folder.id, sec);
+            let rows = section_body(s, sec, sub, place, &units, k, layer);
             body = body
                 .child(folder_status_head(folder, sec, sub, units.len(), k))
-                .children(section_body(s, sec, sub, place, &units, k, layer));
+                .child(
+                    folder_rows(rows, FOLDER_STATUS_INDENT)
+                        .key(format!("folder-rows-{}", sec.label())),
+                );
         }
     } else {
+        let mut rows = Vec::new();
         for u in units {
             let open = std::iter::once(u.mother)
                 .chain(u.children.iter().copied())
                 .any(|x| s.selected.as_deref() == Some(x.id.as_str()));
             if !folded || open {
-                body = body.children(unit_rows(s, u, k, layer));
+                rows.extend(unit_rows(s, u, k, layer));
             }
         }
+        body = body.child(folder_rows(rows, FOLDER_INDENT).key("folder-rows"));
     }
     s.drop_target(k, format!("dir:{}", folder.id), body)
         .key(format!("folder-{}", folder.id))
+}
+
+/// How far a folder's rows sit right of its header, and of its status sections' headers.
+const FOLDER_INDENT: f32 = 14.0;
+const FOLDER_STATUS_INDENT: f32 = 26.0;
+
+/// A folder's rows, shifted under its header.
+fn folder_rows(rows: Vec<El>, indent: f32) -> El {
+    col().w_full().gap(2.0).pl(indent).children(rows)
 }
 
 /// The header of a status section inside a folder, indented under the folder's own.
