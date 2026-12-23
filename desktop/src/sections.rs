@@ -124,6 +124,11 @@ pub fn session_after(order: &[String], current: &str, leaving: &[&str]) -> Optio
         .cloned()
 }
 
+/// The key of a folder's status section, in `collapsed` and `open_sections`.
+pub fn folder_section_key(folder: &str, sec: Section) -> String {
+    format!("folder:{folder}:{}", sec.label())
+}
+
 fn local(ms: i64) -> fmt::Tm {
     fmt::local_tm(ms / 1000)
 }
@@ -250,6 +255,43 @@ impl Hooked {
         }
         buckets.retain(|(_, v)| !v.is_empty());
         buckets
+    }
+
+    /// A folder's groups split by status, as the sidebar's own Waiting, Working and Idle. Snoozed
+    /// groups are not in a folder's list (`folder_units`), and archived ones are not live.
+    pub fn folder_sections<'a>(&self, units: Vec<Unit<'a>>) -> Vec<(Section, Vec<Unit<'a>>)> {
+        let mut buckets: Vec<(Section, Vec<Unit<'a>>)> = Section::ALL
+            .iter()
+            .filter(|x| !x.docked())
+            .map(|x| (*x, Vec::new()))
+            .collect();
+        for u in units {
+            let members: Vec<&Session> = std::iter::once(u.mother)
+                .chain(u.children.iter().copied())
+                .collect();
+            let sec = section_of(
+                &members,
+                |x| self.is_archived(x),
+                |x| self.snoozed_until(&x.id).is_some(),
+            );
+            if let Some((_, v)) = buckets.iter_mut().find(|(x, _)| *x == sec) {
+                v.push(u);
+            }
+        }
+        buckets.retain(|(_, v)| !v.is_empty());
+        buckets
+    }
+
+    /// A folder's status section folds like the sidebar's own, until toggled in that folder.
+    pub fn folder_section_collapsed(&self, folder: &str, sec: Section) -> bool {
+        sec.folded_by_default() != self.collapsed.contains(&folder_section_key(folder, sec))
+    }
+
+    pub fn toggle_folder_section(&mut self, folder: &str, sec: Section) {
+        let key = folder_section_key(folder, sec);
+        if !self.collapsed.remove(&key) {
+            self.collapsed.insert(key);
+        }
     }
 
     pub fn section_collapsed(&self, sec: Section) -> bool {
