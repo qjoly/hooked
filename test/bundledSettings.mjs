@@ -21,3 +21,9 @@ export async function registerBundledSettings() {
   }
   return ids;
 }
+
+// Extensions that were on by default when the settings and tools fixtures were captured, and are
+// off by default since. Tests that replay those fixtures switch them on, as they were then.
+export const ON_AT_CAPTURE = Object.freeze({
+  artifacts: true, digest: true, flows: true, github: true, grafana: true, incidents: true, 'pr-gate': true,
+});

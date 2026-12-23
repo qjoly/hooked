@@ -31,10 +31,12 @@ const known = (k, v) => {
 };
 
 let S;
+let ON_AT_CAPTURE;
 let schema;
 beforeAll(async () => {
   S = await import('../server/settings.js');
   schema = await import('../server/settingsSchema.js');
+  ({ ON_AT_CAPTURE } = await import('./bundledSettings.mjs'));
   await (await import('./bundledSettings.mjs')).registerBundledSettings();
 });
 // Core flags added after the capture (multiple machines, access control): absent from it, off by default.
@@ -47,14 +49,14 @@ const reset = (obj) => fs.writeFileSync(S.SETTINGS_FILE, JSON.stringify(obj));
 
 describe('the same result as before the keys moved', () => {
   it('defaults', () => {
-    fs.rmSync(S.SETTINGS_FILE, { force: true });
+    reset({ extensions: ON_AT_CAPTURE });
     const s = S.readSettings();
     for (const [k, v] of Object.entries(BEFORE.defaults)) expect(asCaptured(k, known(k, s[k])), k).toEqual(v);
   });
 
   it.each(BEFORE.cases.map((c, i) => [i, c]))('case %i', (_i, { input, output }) => {
-    // The captured output ignored the switches; here every bundled extension is on.
-    const s = S.sanitizeSettings({ ...input, extensions: {} });
+    // The captured output ignored the switches; here every extension that owns a key is on.
+    const s = S.sanitizeSettings({ ...input, extensions: { ...ON_AT_CAPTURE } });
     for (const [k, v] of Object.entries(output)) expect(asCaptured(k, known(k, s[k])), `${k} of ${JSON.stringify(input).slice(0, 200)}`).toEqual(v);
   });
 
@@ -74,7 +76,7 @@ describe('the same result as before the keys moved', () => {
 
 describe('an extension switched off', () => {
   it('loses its keys from the settings, keeps them on disk, and gets them back when switched on', () => {
-    reset({});
+    reset({ extensions: { 'pr-gate': true } });
     S.writeSettings({ warmup: { enabled: true, at: '07:00', mode: 'fixed' }, worktrees: { location: '/wt', cleanup: { onArchive: true, inactiveDays: 3 } }, featureFlags: { showPanels: true }, prGate: false });
     const off = S.writeSettings({ extensions: { warmup: false, 'worktree-cleanup': false, panels: false, 'pr-gate': false } });
     expect(off).not.toHaveProperty('warmup');

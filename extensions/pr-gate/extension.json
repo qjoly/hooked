@@ -5,7 +5,7 @@
   "api": 1,
   "description": "Sessions ask for your approval, in a card and in the desktop app's PR window, before they open a pull request.",
   "icon": "github",
-  "default": true,
+  "default": false,
   "toolsWhen": "prGate",
   "contributes": {
     "settingsSection": {

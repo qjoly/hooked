@@ -11,25 +11,25 @@ one needs no rebuild and no restart, so no driven session is cut.
 | Extension | Folder | Kind | What it brings |
 |---|---|---|---|
 | Stats | `extensions/stats` | full contract | The Stats page (cost, sessions, tokens by day, model, project; account limits) |
-| Digest | `extensions/digest` | full contract | The daily AI recap: page, daily scheduler, settings section |
+| Digest | `extensions/digest` | full contract | The daily AI recap: page, daily scheduler, settings section (off by default) |
 | Memory | `extensions/memory` | full contract | The Memory page (Claude Code's per-project memories) |
 | Skills | `extensions/skills` | full contract | The Skills page (every skill the agents can load) |
 | Prompts | `extensions/prompts` | full contract | The Prompts page (the library the New session page offers) |
 | Cron | `extensions/cron` | full contract | Scheduled sessions: a prompt launched on a five-field cron schedule |
 | Trace | `extensions/trace` | full contract | The Trace lens of a session (tool calls as a timed waterfall) |
-| Artifacts | `extensions/artifacts` | full contract | `/api/artifacts`: the claude.ai artifacts a session produced, for the desktop app's Artifacts lens |
-| Grafana views | `extensions/grafana` | full contract | `show_query`, and View on a Grafana tool call or a promql/logql block: a live chart window |
+| Artifacts | `extensions/artifacts` | full contract | `/api/artifacts`: the claude.ai artifacts a session produced, for the desktop app's Artifacts lens (off by default) |
+| Grafana views | `extensions/grafana` | full contract | `show_query`, and View on a Grafana tool call or a promql/logql block: a live chart window (off by default) |
 | Show your work | `extensions/show-work` | full contract | `show_image`, `show_video`, `show_audio` (while `showWork` is on) |
 | Panels | `extensions/panels` | full contract | `show_panel`: JavaScript panels in the desktop app (while the `showPanels` flag is on) |
-| PR approval gate | `extensions/pr-gate` | full contract | The `request_pr_approval` tool and its instructions; the wait stays in the core (below) |
+| PR approval gate | `extensions/pr-gate` | full contract | The `request_pr_approval` tool and its instructions; the wait stays in the core (below) (off by default) |
 | Auto-tags | `extensions/auto-tags` | full contract | Tags new sessions from their content; Suggest in Edit tags |
 | 5-hour window | `extensions/warmup` | full contract | Opens Claude's 5 h window before you start, keeps one open: tick, settings section |
 | Remote control | `extensions/remote-control` | full contract | `claude remote-control` daemons per project: reconcile, settings section |
 | Auto-pull | `extensions/auto-pull` | full contract | Fast-forwards the main checkouts every 10 min: loop, settings section |
 | Worktree cleanup | `extensions/worktree-cleanup` | full contract | Removes hooked's worktrees once archived or idle: loop, settings section |
-| GitHub | `extensions/github` | full contract | The GitHub page (notifications, your PRs, reviews), PR watches that wake a session, PR review tags |
-| incident.io | `extensions/incidents` | full contract | Incidents from the incident.io desktop app: lists, detail, "Investigate in a session" |
-| Flows | `extensions/flows` | full contract | Pipelines of driven sessions, walked like a CI pipeline |
+| GitHub | `extensions/github` | full contract | The GitHub page (notifications, your PRs, reviews), PR watches that wake a session, PR review tags (off by default) |
+| incident.io | `extensions/incidents` | full contract | Incidents from the incident.io desktop app: lists, detail, "Investigate in a session" (off by default) |
+| Flows | `extensions/flows` | full contract | Pipelines of driven sessions, walked like a CI pipeline (off by default) |
 | Side quests | `extensions/side-quests` | full contract | `suggest_session`: an off-task finding offered as a session to start, above the composer (off by default) |
 | Learning | `extensions/learning` | full contract | Driven sessions review themselves into a skill library of hooked's own (off by default) |
 | Hide tests | `extensions/hide-tests` | full contract | A Hide tests button in the Review lens's toolbar |

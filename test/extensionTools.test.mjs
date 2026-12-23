@@ -33,7 +33,12 @@ const { readSettings } = await import('../server/settings.js');
 // the core before they moved.
 const AS_CAPTURED = () => ({ ...readSettings(), showWork: false, prGate: false, featureFlags: { ...readSettings().featureFlags, showPanels: false } });
 
-beforeAll(async () => { await ext.bootExtensions({ service: false }); }, 120000);
+beforeAll(async () => {
+  // The fixtures were captured while these extensions were on by default.
+  const { ON_AT_CAPTURE } = await import('./bundledSettings.mjs');
+  (await import('../server/settings.js')).writeSettings({ extensions: ON_AT_CAPTURE });
+  await ext.bootExtensions({ service: false });
+}, 120000);
 
 describe('tool invariance', () => {
   it('the bundled extensions loaded with no error', () => {
@@ -108,8 +113,9 @@ describe('tool invariance', () => {
     expect(mcp.extensionTools(`${file},${file}`).map((t) => t.name)).toEqual(['own_tool']);
   });
 
-  it('an extension switched off drops its tools from new sessions only', () => {
-    const off = { extensions: { cron: false } };
+  it('an extension switched off drops its tools from new sessions only', async () => {
+    const { ON_AT_CAPTURE } = await import('./bundledSettings.mjs');
+    const off = { extensions: { ...ON_AT_CAPTURE, cron: false } };
     const names = mcp.extensionTools(ext.sessionToolFiles('id', off).join(',')).map((t) => t.name);
     expect(names).not.toContain('list_cron_tasks');
     expect(names).toContain('flow_report');

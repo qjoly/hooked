@@ -5,7 +5,7 @@
   "api": 1,
   "description": "Prometheus and Loki queries drawn live in a floating window: show_query, and View on a Grafana query of a session.",
   "icon": "stats",
-  "default": true,
+  "default": false,
   "contributes": {
     "window": {
       "title": "Grafana query"
