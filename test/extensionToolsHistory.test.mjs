@@ -58,7 +58,12 @@ const legacyFiles = (order) => ['cron', 'flows', 'github']
   .sort((a, b) => (order === 'page' ? ({ github: 50, cron: 80, flows: 90 }[a.id] - { github: 50, cron: 80, flows: 90 }[b.id]) : a.id.localeCompare(b.id)))
   .map((x) => x.file).join(',');
 
-beforeAll(async () => { await ext.bootExtensions({ service: false }); }, 120000);
+beforeAll(async () => {
+  // The fixtures were captured while these extensions were on by default.
+  const { ON_AT_CAPTURE } = await import('./bundledSettings.mjs');
+  (await import('../server/settings.js')).writeSettings({ extensions: ON_AT_CAPTURE });
+  await ext.bootExtensions({ service: false });
+}, 120000);
 
 describe('tools that left the core keep their bytes and their place', () => {
   it('MCP, with Show your work, Panels and the PR gate on', () => {

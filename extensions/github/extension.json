@@ -5,7 +5,7 @@
   "api": 1,
   "description": "The GitHub page (reviews, your PRs, notifications), PR watches that wake a session, and PR review tags.",
   "icon": "pr",
-  "default": true,
+  "default": false,
   "page": {
     "key": "github",
     "order": 50,

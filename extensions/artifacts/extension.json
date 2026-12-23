@@ -5,5 +5,5 @@
   "api": 1,
   "description": "An Artifacts tab in the desktop app's sessions: the claude.ai artifacts, slides and designs a session produces, opened in place, and a selected zone sent back to Claude as a comment.",
   "icon": "image",
-  "default": true
+  "default": false
 }
