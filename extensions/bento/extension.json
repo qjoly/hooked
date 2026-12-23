@@ -1,0 +1,11 @@
+{
+  "id": "bento",
+  "label": "Bento",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "hooked as the interactive runner of Bento agents: their pending sessions, Start on this machine or one of the hub's, and the reports back to Bento.",
+  "icon": "bolt",
+  "default": false,
+  "page": { "key": "bento", "order": 85, "tint": "var(--accent)" },
+  "desktop": { "view": "view" }
+}

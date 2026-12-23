@@ -1,0 +1,13 @@
+{
+  "bento.url": {
+    "type": "string",
+    "trim": true,
+    "allowEmpty": true,
+    "pattern": "^https?://[^\\s]+$",
+    "maxLength": 2048,
+    "default": "",
+    "label": "Bento URL",
+    "placeholder": "https://bento.example.com",
+    "hint": "The Bento server the agents of the Bento page belong to."
+  }
+}
