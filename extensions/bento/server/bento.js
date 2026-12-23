@@ -148,7 +148,7 @@ export async function startSession({ agentId, session, machine, project }, origi
     return { sessionId: sid, machine: m };
   } catch (e) {
     const summary = `hooked could not start it on ${m.label}: ${e.message || e}`;
-    await bento.finish(agent.workspace, claimed.session.id, { status: 'failed', summary: summary.slice(0, 1300) }).catch(() => {});
+    await bento.finish(agent.workspace, claimed.session.id, claimed.claim, { status: 'failed', summary: summary.slice(0, 1300) }).catch(() => {});
     throw e;
   }
 }
@@ -175,7 +175,7 @@ const launch = (opts) => new Promise((resolve, reject) => {
 
 /** Runs a claimed session here: a hooked session on the issue, in a worktree named after it. */
 export async function runSession({ url, key, workspace, claimed, project, externalBase }) {
-  if (!url || !key || !workspace || !claimed?.session?.id || !claimed?.issue?.identifier) throw ctx.err400('a claimed Bento session, its URL and its key are required');
+  if (!url || !key || !workspace || !claimed?.session?.id || !claimed?.claim || !claimed?.issue?.identifier) throw ctx.err400('a claimed Bento session (with its claim), its URL and its key are required');
   const { session, issue, settings } = claimed;
   const model = stringSetting(settings, 'model');
   const base = {
@@ -199,7 +199,7 @@ export async function runSession({ url, key, workspace, claimed, project, extern
   const externalUrl = externalBase ? `${String(externalBase).replace(/\/+$/, '')}/session/${encodeURIComponent(sid)}` : null;
   const runs = readRuns();
   runs[sid] = {
-    url, key, workspace, session: session.id, issue: issue.identifier, title: issue.title, branch, externalUrl,
+    url, key, workspace, session: session.id, claim: claimed.claim, issue: issue.identifier, title: issue.title, branch, externalUrl,
     state: null, reported: totalsOf(null), startedAt: new Date().toISOString(),
   };
   writeRuns(runs);
@@ -241,7 +241,7 @@ async function call(sid, fn) {
 }
 
 async function report(sid, body) {
-  const ok = await call(sid, (b, run) => b.report(run.workspace, run.session, body));
+  const ok = await call(sid, (b, run) => b.report(run.workspace, run.session, run.claim, body));
   if (ok && body.status) updateRun(sid, { state: { status: body.status, waiting_for: body.waiting_for || null } });
   return ok;
 }
@@ -255,7 +255,7 @@ export async function onTurnEnd({ sessionId: sid, toolIters, compact, noop } = {
   const totals = totalsOf(ctx.findSessionAny(sid));
   const text = ctx.agentLastProse(sid);
   const body = { steps: turnSteps({ text, toolIters }), usage: usageSince(totals, run.reported) };
-  const ok = await call(sid, (b) => b.steps(run.workspace, run.session, body));
+  const ok = await call(sid, (b) => b.steps(run.workspace, run.session, run.claim, body));
   if (!ok) return;
   updateRun(sid, { reported: totals, lastWords: text ? text.slice(0, 1300) : run.lastWords });
   await report(sid, currentState(sid));
@@ -278,7 +278,7 @@ export async function finishRun(sid) {
     ...endOf({ reason: run.endReason, summary: summary?.lastReply || run.lastWords, branch: run.branch, prLinks: summary?.prLinks, parse: ctx.parseItemUrl }),
     usage: usageSince(totalsOf(summary), run.reported),
   };
-  await call(sid, (b) => b.finish(run.workspace, run.session, end));
+  await call(sid, (b) => b.finish(run.workspace, run.session, run.claim, end));
   dropRun(sid);
 }
 
@@ -293,7 +293,7 @@ export async function tick() {
     const run = readRuns()[sid];
     if (run?.endReason) updateRun(sid, { endReason: null });
     const now = currentState(sid);
-    if (sameState(run?.state, now)) await call(sid, (b, r) => b.heartbeat(r.workspace, r.session));
+    if (sameState(run?.state, now)) await call(sid, (b, r) => b.heartbeat(r.workspace, r.session, r.claim));
     else await report(sid, now);
   }
 }

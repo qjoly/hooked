@@ -46,16 +46,17 @@ export function bentoClient({ url, key, fetch = globalThis.fetch }) {
     return res.status === 204 ? null : data;
   }
   const ws = (w) => `/api/v1/workspaces/${encodeURIComponent(w)}`;
-  const s = (w, id) => `${ws(w)}/agent-sessions/${encodeURIComponent(id)}`;
+  // Every call on a claimed session carries its claim: once another claim took it, Bento answers 409.
+  const s = (w, id, claim, rest = '') => `${ws(w)}/agent-sessions/${encodeURIComponent(id)}${rest}?claim=${encodeURIComponent(claim)}`;
   return {
     me: () => call('GET', '/api/v1/me'),
     // The agent's open sessions (pending, running, waiting), with their issues, the oldest first.
     sessions: (w) => call('GET', `${ws(w)}/agent-sessions`),
     claim: (w, body) => call('POST', `${ws(w)}/agent-sessions/claim`, body),
-    heartbeat: (w, id) => call('POST', `${s(w, id)}/heartbeat`),
-    steps: (w, id, body) => call('POST', `${s(w, id)}/steps`, body),
-    report: (w, id, body) => call('PATCH', s(w, id), body),
-    finish: (w, id, body) => call('POST', `${s(w, id)}/finish`, body),
+    heartbeat: (w, id, claim) => call('POST', s(w, id, claim, '/heartbeat')),
+    steps: (w, id, claim, body) => call('POST', s(w, id, claim, '/steps'), body),
+    report: (w, id, claim, body) => call('PATCH', s(w, id, claim), body),
+    finish: (w, id, claim, body) => call('POST', s(w, id, claim, '/finish'), body),
     issue: (w, issue) => call('GET', `${ws(w)}/issues/${encodeURIComponent(issue)}`),
     comment: (w, issue, body) => call('POST', `${ws(w)}/issues/${encodeURIComponent(issue)}/comments`, { body }),
   };

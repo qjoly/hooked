@@ -31,9 +31,11 @@ it. Off by default (Settings → Extensions → Bento).
     words, its branch and the last pull request it linked (`prLinks`, what the GitHub extension
     watches). `session:end` only notes how it ended: a hooked restart ends every session, then
     resumes them, so the next tick finishes the run only if its session is still gone.
+- **The claim**: the claim gives a token (`claim`), kept with the run (`runs.json`, and in what a
+  hub hands a machine) and sent as `?claim=` on every `heartbeat`, `steps`, `PATCH` and `finish`.
 - **Cancel** in Bento: the next answer says `canceled`, and the session is killed. Any other end
-  in Bento (409, a lease that ran out and the session taken back) only stops the reporting: the
-  session stays the person's.
+  in Bento (409: the lease ran out, or another claim took the session since) only stops the
+  reporting, nothing more is sent for it: the session stays the person's.
 - **Agent tools** (`tools.cjs`): `bento_issue` reads the session's issue, `bento_comment` writes on
   it as the agent. They post their launch key to `/api/bento/issue` and `/api/bento/comment`; the
   key of the run stays in hooked.
@@ -67,5 +69,5 @@ it. Off by default (Settings → Extensions → Bento).
 ## Data
 
 `agents.json` (`[{ id, name, workspace, workspaceName, key, machine, project }]`) and `runs.json`
-(`{ <hooked session>: { url, key, workspace, session, issue, branch, externalUrl, state, reported } }`),
+(`{ <hooked session>: { url, key, workspace, session, claim, issue, branch, externalUrl, state, reported } }`),
 both 0600 in `~/.claude/hooked/extension-data/bento/`.

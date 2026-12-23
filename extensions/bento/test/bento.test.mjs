@@ -16,15 +16,25 @@ const PENDING = { id: 's1', status: 'pending', runs_on: [], issue: 'i1' };
 // A Bento that answers the runner protocol, and keeps every call.
 function fakeBento() {
   const calls = [];
-  const state = { status: 'running', claim: { session: { ...PENDING, status: 'running' }, issue: ISSUE, settings: {}, lease_seconds: 60 } };
+  const state = { status: 'running', claims: 0, holder: null, claim: { session: { ...PENDING, status: 'running' }, issue: ISSUE, settings: {}, lease_seconds: 60 } };
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
     const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method: init.method || 'GET', path: u.pathname, body, auth: init.headers?.authorization });
+    calls.push({ method: init.method || 'GET', path: u.pathname, claim: u.searchParams.get('claim'), body, auth: init.headers?.authorization });
     const reply = (data, status = 200) => new Response(data === null ? null : JSON.stringify(data), { status });
+    // A call on a claimed session needs the claim holding it: none is a 400, another one a 409.
+    if (/\/agent-sessions\/s1(\/(heartbeat|steps|finish))?$/.test(u.pathname)) {
+      const claim = u.searchParams.get('claim');
+      if (!claim) return reply({ message: 'Send the claim' }, 400);
+      if (claim !== state.holder) return reply({ message: 'This session is not running' }, 409);
+    }
     if (u.pathname.startsWith('/n/')) return reply({ ok: true, sessionId: 'remote-sid' });
     if (u.pathname === '/api/v1/me') return reply({ name: 'Reviewer', workspaces: [{ id: WS, name: 'Acme' }], current_workspace: WS });
-    if (u.pathname.endsWith('/claim')) return body.session === NO_SESSION ? reply(null, 204) : reply(state.claim);
+    if (u.pathname.endsWith('/claim')) {
+      if (body.session === NO_SESSION) return reply(null, 204);
+      state.holder = `claim-${++state.claims}`;
+      return reply({ ...state.claim, claim: state.holder });
+    }
     if (u.pathname.endsWith('/agent-sessions')) return reply([{ session: PENDING, issue: ISSUE }]);
     if (/\/issues\/ENG-1$/.test(u.pathname)) return reply(ISSUE);
     if (u.pathname.endsWith('/comments')) return reply({ id: 'c1', body: body.body });
@@ -227,6 +237,38 @@ describe('a Bento session in hooked', () => {
     await tick();
     expect(ctx.killed).toEqual(['sid-1']);
     expect(readRuns()).toEqual({});
+  });
+
+  it('sends its claim on every call on the session, and keeps it in the run', async () => {
+    await start();
+    ctx.live.get('sid-1').busy = false;
+    await onTurnEnd({ sessionId: 'sid-1' });
+    await tick();
+    const onSession = bento.calls.filter((c) => /agent-sessions\/s1/.test(c.path));
+    expect(onSession.map((c) => c.claim)).toEqual(onSession.map(() => 'claim-1'));
+    expect(onSession.length).toBeGreaterThanOrEqual(3);
+    expect(readRuns()['sid-1'].claim).toBe('claim-1');
+  });
+
+  it('hands the claim to the machine that runs the session', async () => {
+    await start({ machine: 'gpu-box' });
+    expect(bento.last(/^\/n\//).body.claimed.claim).toBe('claim-1');
+  });
+
+  it('sends nothing more once its lease was lost and another claim took the session', async () => {
+    await start();
+    bento.state.holder = 'claim-of-another-runner';
+    await tick();
+    expect(bento.calls.at(-1)).toMatchObject({ path: expect.stringMatching(/heartbeat$/), claim: 'claim-1' });
+    expect(readRuns()).toEqual({});
+    const sent = bento.calls.length;
+    ctx.live.get('sid-1').busy = false;
+    await onTurnEnd({ sessionId: 'sid-1' });
+    await tick();
+    ctx.live.delete('sid-1');
+    await tick();
+    expect(bento.calls.length).toBe(sent);
+    expect(ctx.killed).toEqual([]);
   });
 
   it('stops reporting, but leaves the session, once Bento says it no longer runs', async () => {
