@@ -933,10 +933,12 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("chat-empty"),
         );
     }
+    let busy = d.session.state == "working" || s.live.as_ref().is_some_and(|l| l.busy);
     for (i, m) in d.messages.iter().enumerate().skip(start) {
-        let version = bubble_version(s, &d.session.id, m, k);
+        let steps = Steps::of(m, i + 1 == n, busy);
+        let version = bubble_version(s, &d.session.id, m, k, steps);
         chat = chat.child(memo(format!("msg-{}-{i}", d.session.id), version, || {
-            bubble(s, &d.session.id, m, k, i)
+            bubble(s, &d.session.id, m, k, i, steps)
                 .on_layout_tx(move |s: &mut Hooked, r, tx| s.chat_row_moved(i, r, tx))
         }));
     }
@@ -989,7 +991,6 @@ fn converse(s: &Hooked, d: &Detail, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         chat = chat.child(lane(false, b).key("streaming"));
     }
-    let busy = d.session.state == "working" || s.live.as_ref().is_some_and(|l| l.busy);
     if busy {
         let verb = s
             .live
@@ -1188,7 +1189,7 @@ fn who(k: &Kit, user: bool, extra: &str, agent: &str, ink: Color) -> El {
 }
 
 /// What a bubble draws from beyond the message itself: it is only rebuilt when this changes.
-pub(super) fn bubble_version(s: &Hooked, session: &str, m: &Message, k: &Kit) -> u64 {
+pub(super) fn bubble_version(s: &Hooked, session: &str, m: &Message, k: &Kit, steps: Steps) -> u64 {
     let open_ids: Vec<String> = m
         .render_parts()
         .into_iter()
@@ -1288,13 +1289,152 @@ pub(super) fn bubble_version(s: &Hooked, session: &str, m: &Message, k: &Kit) ->
         m.ts.as_deref(),
         k.dark,
         s.all_tools_open,
-        open_ids,
+        (
+            open_ids,
+            steps,
+            s.tools_open.contains(&steps_id(m, &m.render_parts())),
+        ),
         tall_ids,
         crate::knobs::generation(),
     ))
 }
 
-pub(super) fn bubble(s: &Hooked, session: &str, m: &Message, k: &Kit, i: usize) -> El {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Steps {
+    Flat,
+    Folded,
+    Live,
+}
+
+impl Steps {
+    pub(super) fn of(m: &Message, last: bool, busy: bool) -> Self {
+        if m.role == "assistant" && last && busy {
+            Steps::Live
+        } else {
+            Steps::Folded
+        }
+    }
+}
+
+fn is_step(p: &Part) -> bool {
+    match p {
+        Part::Text(_) => false,
+        Part::Thinking(_) => true,
+        Part::Tool(t) => t.show.is_none() && t.send.is_none(),
+    }
+}
+
+/// Media and files shown to the user stay out; folding a single row is pointless.
+fn folded_parts(parts: &[Part], steps: Steps) -> Vec<usize> {
+    let Some(last) = parts.iter().rposition(is_step) else {
+        return Vec::new();
+    };
+    let end = match steps {
+        Steps::Flat => return Vec::new(),
+        Steps::Folded => last + 1,
+        Steps::Live => last,
+    };
+    let hidden: Vec<usize> = (0..end)
+        .filter(|&i| !matches!(&parts[i], Part::Tool(t) if t.show.is_some() || t.send.is_some()))
+        .collect();
+    if hidden.len() < 2 { Vec::new() } else { hidden }
+}
+
+/// Keyed on the turn's first tool call: the fork point and timestamp move as the turn grows.
+fn steps_id(m: &Message, parts: &[Part]) -> String {
+    match parts.iter().find_map(|p| match p {
+        Part::Tool(t) => t.id.as_deref(),
+        _ => None,
+    }) {
+        Some(id) => format!("steps:{id}"),
+        None => format!("steps:{}", thinking_id(m, 0)),
+    }
+}
+
+fn steps_summary(parts: &[Part], hidden: &[usize]) -> (String, String) {
+    let mut names: Vec<&str> = Vec::new();
+    let (mut calls, mut thoughts) = (0, 0);
+    for p in hidden.iter().map(|&i| &parts[i]) {
+        match p {
+            Part::Tool(t) => {
+                calls += 1;
+                if !names.contains(&t.name.as_str()) {
+                    names.push(&t.name);
+                }
+            }
+            Part::Thinking(_) => thoughts += 1,
+            Part::Text(_) => {}
+        }
+    }
+    let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let label = match (calls, thoughts) {
+        (c, 0) => plural(c, "tool call"),
+        (0, t) => plural(t, "thought"),
+        (c, t) => format!("{} · {}", plural(c, "tool call"), plural(t, "thought")),
+    };
+    (label, names.join(", "))
+}
+
+fn steps_row(k: &Kit, id: String, open: bool, summary: (String, String), key: String) -> El {
+    let (label, peek) = summary;
+    k.interactive(
+        row()
+            .key(key)
+            .role("button")
+            .label(label.clone())
+            .expanded(open)
+            .w_full()
+            .h(28.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(k.radius.md)
+            .border(1.0, k.c.border_weak)
+            .cursor(Cursor::Pointer)
+            .child(glyph(
+                if open {
+                    &icons::CHEVRON_DOWN
+                } else {
+                    &icons::CHEVRON_RIGHT
+                },
+                12.0,
+                k.c.icon_faint,
+            ))
+            .child(glyph(&icons::TOOL, 12.0, k.c.icon_faint))
+            .child(
+                text(label)
+                    .font(k.ty.text_small_medium)
+                    .color(k.c.text_muted),
+            )
+            .child(
+                text(peek)
+                    .font(k.ty.text_small)
+                    .color(k.c.text_faint)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            ),
+    )
+    .help(if open {
+        "Fold the steps"
+    } else {
+        "Show every step"
+    })
+    .on_press(move |s: &mut Hooked| {
+        if !s.tools_open.remove(&id) {
+            s.tools_open.insert(id.clone());
+        }
+    })
+}
+
+pub(super) fn bubble(
+    s: &Hooked,
+    session: &str,
+    m: &Message,
+    k: &Kit,
+    i: usize,
+    steps: Steps,
+) -> El {
     let user = m.role == "user";
     if user && let Some(f) = crate::terminal::pty_fence(&m.text) {
         return row()
@@ -1354,7 +1494,26 @@ pub(super) fn bubble(s: &Hooked, session: &str, m: &Message, k: &Kit, i: usize) 
         .as_ref()
         .and_then(|u| s.full_texts.get(u))
         .cloned();
-    for (pi, p) in m.render_parts().into_iter().enumerate() {
+    let parts = m.render_parts();
+    let hidden = folded_parts(&parts, steps);
+    let steps_key = steps_id(m, &parts);
+    let steps_open = s.all_tools_open || s.tools_open.contains(&steps_key);
+    let mut summary = (!hidden.is_empty()).then(|| steps_summary(&parts, &hidden));
+    for (pi, p) in parts.into_iter().enumerate() {
+        if hidden.first() == Some(&pi)
+            && let Some(sum) = summary.take()
+        {
+            b = b.child(steps_row(
+                k,
+                steps_key.clone(),
+                steps_open,
+                sum,
+                format!("steps-{i}"),
+            ));
+        }
+        if !steps_open && hidden.contains(&pi) {
+            continue;
+        }
         let p = match (p, &full) {
             (Part::Text(_), Some(Some(t))) if user => Part::Text(t.clone()),
             (p, _) => p,
@@ -3300,4 +3459,62 @@ fn composer(s: &Hooked, d: &Detail, k: &Kit, busy: bool, layer: &mut Vec<El>) ->
         );
     }
     c.child(bar).child(hint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool(name: &str) -> Part {
+        Part::Tool(Tool {
+            id: Some(format!("id-{name}")),
+            name: name.into(),
+            ..Default::default()
+        })
+    }
+
+    fn txt(t: &str) -> Part {
+        Part::Text(t.into())
+    }
+
+    #[test]
+    fn a_done_turn_folds_everything_before_its_answer() {
+        let parts = [txt("looking"), tool("Read"), tool("Bash"), txt("done")];
+        assert_eq!(folded_parts(&parts, Steps::Folded), [0, 1, 2]);
+        assert!(folded_parts(&parts, Steps::Flat).is_empty());
+    }
+
+    #[test]
+    fn a_live_turn_keeps_its_latest_step_out() {
+        let parts = [tool("Read"), txt("next"), tool("Bash")];
+        assert_eq!(folded_parts(&parts, Steps::Live), [0, 1]);
+        assert!(folded_parts(&[tool("Read"), tool("Bash")], Steps::Live).is_empty());
+    }
+
+    #[test]
+    fn shown_media_stay_out_of_the_fold() {
+        let shown = Part::Tool(Tool {
+            name: "show_image".into(),
+            show: Some(serde_json::json!({ "kind": "image" })),
+            ..Default::default()
+        });
+        let parts = [tool("Read"), shown, tool("Bash"), txt("done")];
+        assert_eq!(folded_parts(&parts, Steps::Folded), [0, 2]);
+    }
+
+    #[test]
+    fn a_single_step_is_not_folded() {
+        assert!(folded_parts(&[tool("Read"), txt("done")], Steps::Folded).is_empty());
+        assert!(folded_parts(&[txt("only text")], Steps::Folded).is_empty());
+    }
+
+    #[test]
+    fn the_summary_counts_calls_and_lists_each_tool_once() {
+        let parts = [tool("Read"), tool("Bash"), tool("Read"), txt("x")];
+        let (label, peek) = steps_summary(&parts, &[0, 1, 2, 3]);
+        assert_eq!(label, "3 tool calls");
+        assert_eq!(peek, "Read, Bash");
+        let think = [Part::Thinking("hm".into()), tool("Read")];
+        assert_eq!(steps_summary(&think, &[0, 1]).0, "1 tool call · 1 thought");
+    }
 }

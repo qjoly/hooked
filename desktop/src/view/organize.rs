@@ -656,7 +656,14 @@ fn agent(
         }
         Some(ms) => {
             for (i, m) in ms.iter().enumerate() {
-                list = list.child(super::session::bubble(s, &session, m, k, 10_000 + i));
+                list = list.child(super::session::bubble(
+                    s,
+                    &session,
+                    m,
+                    k,
+                    10_000 + i,
+                    super::session::Steps::Flat,
+                ));
             }
         }
     }
