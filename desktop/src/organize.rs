@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rune::TextEdit;
 use serde_json::json;
@@ -65,6 +65,8 @@ pub struct Unit<'a> {
     pub children: Vec<&'a Session>,
     /// Nesting level of each child, counting only the ancestors in the list.
     pub depth: HashMap<String, u8>,
+    /// Members also listed on their own under Working, greyed out here.
+    pub away: HashSet<String>,
 }
 
 /// An agent's cut points are its own transcript's; forking the session at one would be wrong.
@@ -314,6 +316,7 @@ impl Hooked {
                     mother: s,
                     children: Vec::new(),
                     depth: HashMap::new(),
+                    away: HashSet::new(),
                 }),
             }
         }
@@ -446,7 +449,11 @@ impl Hooked {
         });
         units
             .iter()
-            .flat_map(|u| std::iter::once(u.mother).chain(u.children.iter().copied()))
+            .flat_map(|u| {
+                std::iter::once(u.mother)
+                    .chain(u.children.iter().copied())
+                    .filter(|x| !u.away.contains(&x.id))
+            })
             .map(|x| x.id.clone())
             .collect()
     }

@@ -1,7 +1,7 @@
 use rune::{Key, ScrollSpec, col, el, memo, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, TextArea};
 
-use super::session::bubble;
+use super::session::{Steps, bubble};
 use super::{dot, glyph};
 use crate::app::{Hooked, SplitPane};
 use crate::{fmt, icons};
@@ -77,11 +77,14 @@ pub fn view(s: &Hooked, p: &SplitPane, k: &Kit) -> rune::El {
         .py(12.0)
         .gap(12.0);
     if let Some(d) = p.detail.as_ref() {
-        let start = d.messages.len().saturating_sub(30);
+        let n = d.messages.len();
+        let start = n.saturating_sub(30);
+        let busy = d.session.state == "working";
         for (i, m) in d.messages.iter().enumerate().skip(start) {
-            let version = super::session::bubble_version(s, &d.session.id, m, k);
+            let steps = Steps::of(m, i + 1 == n, busy);
+            let version = super::session::bubble_version(s, &d.session.id, m, k, steps);
             chat = chat.child(memo(format!("split-{}-{i}", d.session.id), version, || {
-                bubble(s, &d.session.id, m, k, i)
+                bubble(s, &d.session.id, m, k, i, steps)
             }));
         }
         if let Some(q) = d

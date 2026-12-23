@@ -1668,6 +1668,7 @@ impl Hooked {
     }
 
     pub fn send_followup(&mut self, id: String, text: String) {
+        self.revive(&id);
         self.spawn(
             move || api::reply(&id, &text),
             |s, r, _| {
@@ -1902,7 +1903,7 @@ impl Hooked {
         );
         p.sending = true;
         p.composer = TextEdit::new("");
-        self.wake(&sid);
+        self.revive(&sid);
         self.spawn(
             move || {
                 if live {
@@ -2407,7 +2408,7 @@ impl Hooked {
         if queued {
             self.queued.push(text.clone());
         }
-        self.wake(&id);
+        self.revive(&id);
         let sid = id.clone();
         let sent = text.clone();
         self.spawn(
@@ -2707,6 +2708,24 @@ impl Hooked {
         session_after(order, open, &leaving).or_else(|| self.most_recent_free())
     }
 
+    fn revive(&mut self, id: &str) {
+        self.wake(id);
+        let Some(m) = self.meta.get_mut(id).filter(|m| m.archived) else {
+            return;
+        };
+        m.archived = false;
+        let id = id.to_string();
+        self.spawn(
+            move || api::set_archived(&id, false),
+            |s, r, _| {
+                if let Err(e) = r {
+                    s.flash(format!("✗ Unarchive: {e}"), true);
+                }
+                s.refresh_sessions();
+            },
+        );
+    }
+
     fn archive_one(&mut self, id: &str) {
         let archived = self.meta.get(id).is_some_and(|m| m.archived);
         let live = self.session(id).is_some_and(|s| s.live);
@@ -2935,7 +2954,7 @@ impl Hooked {
             .collect();
         let note = compose_notes(&q.questions, &self.q_sel, &notes);
         let id = d.session.id.clone();
-        self.wake(&id);
+        self.revive(&id);
         self.act("Answered", move || {
             api::answer(
                 &id,
