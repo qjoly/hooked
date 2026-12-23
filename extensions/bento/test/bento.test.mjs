@@ -3,18 +3,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  useBentoContext, addAgent, readAgents, readRuns, startSession, onTurnEnd, onSessionEnd, tick, announce,
+  useBentoContext, addAgent, readAgents, readRuns, startSession, onTurnEnd, onSessionEnd, tick, announce, listen,
   readIssue, writeComment, machines, machineFor,
 } from '../server/bento.js';
-import { stateOf, usageSince, turnSteps, branchFor, endOf, fits, agentIdentity, runnerName, NO_SESSION } from '../lib/protocol.js';
+import { stateOf, usageSince, turnSteps, branchFor, endOf, fits, agentIdentity, runnerName } from '../lib/protocol.js';
 import { listView, startView } from '../lib/view.js';
 
 const WS = 'ws-1';
 const ISSUE = { id: 'i1', identifier: 'ENG-1', title: 'Fix the login', description: 'It fails on Sundays.' };
 const PENDING = { id: 's1', status: 'pending', runs_on: [], issue: 'i1' };
+// A permission card as hooked shows it (server/agent.js permissionQuestion).
+const PERMISSION = {
+  kind: 'permission', id: 'ask-1', toolName: 'Bash',
+  questions: [{ question: 'Claude wants to use Bash — allow?', options: [{ label: 'Allow once' }, { label: 'Allow always' }, { label: 'Deny' }] }],
+};
 
-// A Bento that answers the runner protocol, and keeps every call.
-function fakeBento() {
+// A Bento that answers the runner protocol, and keeps every call. `state.answer` is a person's answer
+// from the issue page: every call on the session carries it, until a PATCH with a status takes it up.
+// It also plays hooked's own /api/reply and /api/plan: they answer the card of `live`.
+function fakeBento(live) {
   const calls = [];
   const state = { status: 'running', claims: 0, holder: null, claim: { session: { ...PENDING, status: 'running' }, issue: ISSUE, settings: {}, lease_seconds: 60 } };
   const fetch = async (url, init = {}) => {
@@ -29,9 +36,15 @@ function fakeBento() {
       if (claim !== state.holder) return reply({ message: 'This session is not running' }, 409);
     }
     if (u.pathname.startsWith('/n/')) return reply({ ok: true, sessionId: 'remote-sid' });
+    if (u.pathname === '/api/reply' || u.pathname === '/api/plan') {
+      const s = live().get(body.id);
+      if (!s || (!s.ask && !body.text)) return reply({ error: 'nothing awaiting an answer for this session' }, 400);
+      Object.assign(s, { ask: null, busy: true });
+      return reply({ ok: true });
+    }
     if (u.pathname === '/api/v1/me') return reply({ name: 'Reviewer', workspaces: [{ id: WS, name: 'Acme' }], current_workspace: WS });
+    if (u.pathname.endsWith('/runners/presence')) return reply(null, 204);
     if (u.pathname.endsWith('/claim')) {
-      if (body.session === NO_SESSION) return reply(null, 204);
       state.holder = `claim-${++state.claims}`;
       return reply({ ...state.claim, claim: state.holder });
     }
@@ -39,7 +52,9 @@ function fakeBento() {
     if (/\/issues\/ENG-1$/.test(u.pathname)) return reply(ISSUE);
     if (u.pathname.endsWith('/comments')) return reply({ id: 'c1', body: body.body });
     if (state.refuse) return reply({ detail: 'This session is not running' }, state.refuse);
-    return reply({ status: state.status, lease_seconds: 60 });
+    const answer = state.answer || null;
+    if (init.method === 'PATCH' && body.status) state.answer = null;
+    return reply({ status: state.status, lease_seconds: 60, answer });
   };
   return { calls, state, fetch, last: (re) => [...calls].reverse().find((c) => re.test(c.path)) };
 }
@@ -78,7 +93,7 @@ let ctx;
 let bento;
 beforeEach(async () => {
   ctx = fakeCtx();
-  bento = fakeBento();
+  bento = fakeBento(() => ctx.live);
   useBentoContext(ctx, { fetch: bento.fetch });
   await addAgent({ key: 'bento_key', machine: 'local', project: '/repo' });
 });
@@ -86,8 +101,13 @@ beforeEach(async () => {
 describe('the protocol pieces', () => {
   it('reads where a session is', () => {
     expect(stateOf({ busy: true, ask: null })).toEqual({ status: 'running' });
-    expect(stateOf({ busy: false, ask: null })).toEqual({ status: 'waiting', waiting_for: 'A reply in hooked' });
-    expect(stateOf({ busy: true, ask: { kind: 'plan' } })).toEqual({ status: 'waiting', waiting_for: 'A plan to approve' });
+    expect(stateOf({ busy: false, ask: null })).toMatchObject({ status: 'waiting', waiting_for: 'A reply in hooked' });
+    expect(stateOf({ busy: false, ask: null }).choices).toBeUndefined();
+    expect(stateOf({ busy: true, ask: { kind: 'plan' } })).toMatchObject({ status: 'waiting', waiting_for: 'A plan to approve', choices: ['Approve', 'Keep planning'] });
+    expect(stateOf({ ask: PERMISSION }).choices).toEqual(['Allow once', 'Allow always', 'Deny']);
+    expect(stateOf({ ask: { kind: 'pr', id: 'pr-1' } })).toMatchObject({ waiting_for: 'A pull request to approve', choices: ['Open', 'Draft', 'Deny'] });
+    expect(stateOf({ ask: { kind: 'question', questions: [{ question: 'Which?', options: [{ label: 'a'.repeat(300) }] }] } }).choices[0]).toHaveLength(66);
+    expect(stateOf({ ask: { kind: 'question', questions: [{ question: 'Which?', multiSelect: true, options: [{ label: 'A' }] }] } }).choices).toBeUndefined();
     expect(stateOf({ ask: { kind: 'question', questions: [{ question: 'Which DB?' }] } }).waiting_for).toBe('Which DB?');
     expect(stateOf({ ask: { kind: 'permission', toolName: 'Bash' } }).waiting_for).toBe('Permission to use Bash');
   });
@@ -153,9 +173,10 @@ describe('agents and machines', () => {
 
   it('shows every online machine in Bento, claiming no session', async () => {
     await announce();
-    const claims = bento.calls.filter((c) => c.path.endsWith('/claim'));
-    expect(claims.map((c) => [c.body.name, c.body.session, c.body.wait])).toEqual([
-      [runnerName(os.hostname()), NO_SESSION, 0], ['gpu-box', NO_SESSION, 0],
+    expect(bento.calls.some((c) => c.path.endsWith('/claim'))).toBe(false);
+    const seen = bento.calls.filter((c) => c.path === `/api/v1/workspaces/${WS}/runners/presence`);
+    expect(seen.map((c) => [c.method, c.body])).toEqual([
+      ['POST', { name: runnerName(os.hostname()), labels: ['hooked'] }], ['POST', { name: 'gpu-box', labels: ['hooked'] }],
     ]);
   });
 });
@@ -229,6 +250,74 @@ describe('a Bento session in hooked', () => {
     ctx.live.get('sid-1').ask = { kind: 'plan' };
     await tick();
     expect(bento.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { status: 'waiting', waiting_for: 'A plan to approve' } });
+  });
+
+  it('asks Bento often while it waits, with the card\'s choices, and only then', async () => {
+    await start();
+    await tick();
+    await listen();
+    expect(bento.calls.filter((c) => c.path.endsWith('/heartbeat'))).toHaveLength(1);
+    ctx.live.get('sid-1').ask = PERMISSION;
+    await tick();
+    expect(bento.last(/agent-sessions\/s1$/).body).toEqual({ status: 'waiting', waiting_for: 'Permission to use Bash', choices: ['Allow once', 'Allow always', 'Deny'] });
+    await listen();
+    expect(bento.calls.at(-1).path).toMatch(/s1\/heartbeat$/);
+  });
+
+  const hookedCalls = () => bento.calls.filter((c) => /^\/api\/(reply|plan)$/.test(c.path));
+  const waitOn = async (ask) => {
+    await start();
+    Object.assign(ctx.live.get('sid-1'), { busy: false, ask });
+    await tick();
+  };
+
+  it('hands an answer to a permission card from Bento to hooked\'s card, then takes it up', async () => {
+    await waitOn(PERMISSION);
+    bento.state.answer = 'Allow always';
+    await listen();
+    expect(hookedCalls()).toEqual([expect.objectContaining({
+      method: 'POST', path: '/api/reply', auth: 'Bearer hki_internal', body: { id: 'sid-1', selections: [{ multi: false, indices: [1] }] },
+    })]);
+    expect(ctx.live.get('sid-1').ask).toBeNull();
+    expect(bento.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { status: 'running' } });
+    expect(bento.state.answer).toBeNull();
+    await listen();
+    expect(hookedCalls()).toHaveLength(1);
+  });
+
+  it('hands a free-text answer to a waiting reply as the next message', async () => {
+    await waitOn(null);
+    expect(bento.last(/agent-sessions\/s1$/).body.choices).toBeUndefined();
+    bento.state.answer = 'Use Postgres, please.';
+    await listen();
+    expect(hookedCalls().map((c) => c.body)).toEqual([{ id: 'sid-1', text: 'Use Postgres, please.' }]);
+    expect(bento.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { status: 'running' } });
+  });
+
+  it('approves a plan, and keeps planning, as the card\'s buttons would', async () => {
+    await waitOn({ kind: 'plan', id: 'plan-1' });
+    bento.state.answer = 'Keep planning';
+    await listen();
+    expect(hookedCalls().map((c) => [c.path, c.body])).toEqual([['/api/plan', { id: 'sid-1', action: 'keep' }]]);
+  });
+
+  it('drops an answer for a card answered in hooked first, and still takes it up', async () => {
+    await waitOn(PERMISSION);
+    Object.assign(ctx.live.get('sid-1'), { ask: { ...PERMISSION, id: 'ask-2', toolName: 'Edit' } });
+    bento.state.answer = 'Deny';
+    await listen();
+    expect(hookedCalls()).toEqual([]);
+    expect(bento.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { status: 'waiting', waiting_for: 'Permission to use Edit' } });
+    expect(bento.state.answer).toBeNull();
+  });
+
+  it('drops an answer for a reply once the session works again', async () => {
+    await waitOn(null);
+    ctx.live.get('sid-1').busy = true;
+    bento.state.answer = 'Too late';
+    await listen();
+    expect(hookedCalls()).toEqual([]);
+    expect(bento.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { status: 'running' } });
   });
 
   it('stops the session when Bento cancels it', async () => {

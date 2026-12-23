@@ -2,7 +2,8 @@
 
 hooked as the **interactive runner** of [Bento](https://github.com/bento-pm/bento) agents. Bento
 keeps the issue, the agent and the history of its runs; hooked runs the session and a person drives
-it. Off by default (Settings → Extensions → Bento).
+it. Off by default (Settings → Extensions → Bento). It needs a Bento with the runner presence route and answers
+(bento-pm/bento#148).
 
 - **Settings**: `bento.url`, the Bento server (Settings → Extensions → Bento). The agents are added
   on the page, each with its API key (Bento's Settings → Agents), a default machine and a project.
@@ -26,22 +27,31 @@ it. Off by default (Settings → Extensions → Bento).
     `server/pricing.js`'s), then `waiting` (with what for: a question, a plan, a permission, or a
     reply) or `running`. hooked's own `/compact` is no turn;
   - every 20 s (three calls a lease): `heartbeat`, or a `PATCH` when the session moved between
-    working and waiting;
+    working and waiting, or to another card; every 3 s while it waits, a `heartbeat`, so an answer
+    from Bento arrives quickly;
   - the session gone → `finish`: `failed` when it ended on an error, else `succeeded`, with its last
     words, its branch and the last pull request it linked (`prLinks`, what the GitHub extension
     watches). `session:end` only notes how it ended: a hooked restart ends every session, then
     resumes them, so the next tick finishes the run only if its session is still gone.
 - **The claim**: the claim gives a token (`claim`), kept with the run (`runs.json`, and in what a
   hub hands a machine) and sent as `?claim=` on every `heartbeat`, `steps`, `PATCH` and `finish`.
+- **Answers from Bento.** `waiting` sends the card's options as `choices`, which a person picks
+  from on the issue page: `Allow once` / `Allow always` / `Deny` for a permission, the options of a
+  question (one question, single choice), `Approve` / `Keep planning` for a plan, `Open` / `Draft` /
+  `Deny` for a pull request. A reply in hooked, or a question with several parts, sends none: any
+  text. A call's answer carrying `answer` hands it to that card through hooked's own `/api/reply`
+  or `/api/plan` (the path a click in hooked takes, with the internal token), then `PATCH`
+  `running` takes it up. A card answered in hooked first (it is no longer open, or another took its
+  place) drops the answer, and the `PATCH` of where the session is takes it up all the same.
 - **Cancel** in Bento: the next answer says `canceled`, and the session is killed. Any other end
   in Bento (409: the lease ran out, or another claim took the session since) only stops the
   reporting, nothing more is sent for it: the session stays the person's.
 - **Agent tools** (`tools.cjs`): `bento_issue` reads the session's issue, `bento_comment` writes on
   it as the agent. They post their launch key to `/api/bento/issue` and `/api/bento/comment`; the
   key of the run stays in hooked.
-- **Presence**: every 45 s, each agent claims on each machine online with Bento's nil session id,
-  which takes nothing but keeps the runner listed online (`GET …/runners`), so people launching in
-  Bento see the machines.
+- **Presence**: every 45 s, each agent posts each machine online to `POST …/runners/presence`
+  (`{ name, labels }`), which takes nothing but keeps the runner listed online (`GET …/runners`),
+  so people launching in Bento see the machines.
 - The loops start from `afterResume`. Every process holds the runs of the sessions it drives (a
   `npm run live` too); only the service finishes the runs whose session is gone, and announces the
   machines: a `npm run live` next to it shares `runs.json`, and must not end the service's runs.

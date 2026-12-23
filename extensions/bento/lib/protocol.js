@@ -5,13 +5,12 @@
  * (sdk/typescript/src/runner.ts), which is not published.
  */
 
-// Claiming this session takes nothing, but Bento still records the runner: how a machine shows as
-// online in Bento without taking a session nobody picked.
-export const NO_SESSION = '00000000-0000-0000-0000-000000000000';
 export const LABELS = ['hooked'];
 // Bento's limits are in bytes; a UTF-16 unit is at most 3 bytes of UTF-8.
 const STEP_TEXT_MAX = Math.floor((16 * 1024) / 3);
 const SESSION_TEXT_MAX = Math.floor(4096 / 3);
+const CHOICE_MAX = Math.floor(200 / 3);
+const CHOICES_MAX = 16;
 const U32 = 0xffffffff;
 
 const clip = (s, max) => {
@@ -53,6 +52,8 @@ export function bentoClient({ url, key, fetch = globalThis.fetch }) {
     // The agent's open sessions (pending, running, waiting), with their issues, the oldest first.
     sessions: (w) => call('GET', `${ws(w)}/agent-sessions`),
     claim: (w, body) => call('POST', `${ws(w)}/agent-sessions/claim`, body),
+    // A runner that waits for a person to pick a session stays listed online, taking nothing.
+    presence: (w, runner) => call('POST', `${ws(w)}/runners/presence`, runner),
     heartbeat: (w, id, claim) => call('POST', s(w, id, claim, '/heartbeat')),
     steps: (w, id, claim, body) => call('POST', s(w, id, claim, '/steps'), body),
     report: (w, id, claim, body) => call('PATCH', s(w, id, claim), body),
@@ -93,24 +94,59 @@ export function branchFor(identifier, suffix = '') {
   return `bento/${slug}${suffix ? '-' + suffix : ''}`;
 }
 
+// The PR approval gate's card (server/agent.js answerPendingSelection), in its order.
+const PR_CHOICES = ['Open', 'Draft', 'Deny'];
+export const PLAN_CHOICES = ['Approve', 'Keep planning'];
+
+const choicesOf = (labels) => labels.slice(0, CHOICES_MAX).map((l) => clip(l, CHOICE_MAX));
+
 /**
  * Where the session is, for Bento: `running` while it works, `waiting` (with what for) when it waits on
- * a person, for a decision (a question, a plan, a permission) or for the next message.
+ * a person, for a decision (a question, a plan, a permission) or for the next message. A card with
+ * options sends them as `choices`, which a person picks from on the issue; a reply takes any text.
+ * `card` (not sent) names the wait, so an answer from Bento reaches the card it was given for:
+ * the pending ask's id.
  */
 export function stateOf({ busy, ask }) {
   if (ask) {
-    const q = ask.questions?.[0]?.question;
+    const qs = ask.questions || [];
+    const q = qs[0]?.question;
     const what = ask.kind === 'plan' ? 'A plan to approve'
       : ask.kind === 'permission' ? `Permission to use ${ask.toolName || 'a tool'}`
-        : q || 'An answer to a question';
-    return { status: 'waiting', waiting_for: clip(what, SESSION_TEXT_MAX) };
+        : ask.kind === 'pr' ? 'A pull request to approve'
+          : q || 'An answer to a question';
+    const labels = ask.kind === 'plan' ? PLAN_CHOICES
+      : ask.kind === 'pr' ? PR_CHOICES
+        : qs.length === 1 && !qs[0].multiSelect ? (qs[0].options || []).map((o) => o.label).filter(Boolean) : [];
+    return {
+      status: 'waiting', waiting_for: clip(what, SESSION_TEXT_MAX),
+      ...(labels.length ? { choices: choicesOf(labels) } : {}),
+      card: { kind: ask.kind, id: String(ask.id ?? ask.kind) },
+    };
   }
   if (busy) return { status: 'running' };
-  return { status: 'waiting', waiting_for: 'A reply in hooked' };
+  return { status: 'waiting', waiting_for: 'A reply in hooked', card: { kind: 'reply', id: 'reply' } };
 }
 
-const sameState = (a, b) => !!a && !!b && a.status === b.status && (a.waiting_for || null) === (b.waiting_for || null);
+/** What a state sends to Bento: all but its card. */
+export const reportOf = ({ card, ...body }) => body;
+
+const sameState = (a, b) => !!a && !!b && a.status === b.status && (a.waiting_for || null) === (b.waiting_for || null)
+  && (a.card?.id || null) === (b.card?.id || null);
 export { sameState };
+
+/**
+ * How an answer from Bento reaches hooked's card, through hooked's own API (the path a person's
+ * click takes): `{ path, body }` for `/api/reply` or `/api/plan`, null when it fits no choice.
+ */
+export function answerCall(sid, card, choices, answer) {
+  const i = (choices || []).indexOf(answer);
+  if (card.kind === 'reply') return { path: '/api/reply', body: { id: sid, text: answer } };
+  if (card.kind === 'plan') return i < 0 ? null : { path: '/api/plan', body: { id: sid, action: ['approve', 'keep'][i] } };
+  if (i >= 0) return { path: '/api/reply', body: { id: sid, selections: [{ multi: false, indices: [i] }] } };
+  // Any text for a question: its free-text answer. A permission or a PR card takes a choice only.
+  return card.kind === 'question' ? { path: '/api/reply', body: { id: sid, text: answer } } : null;
+}
 
 /** What a session used so far, from hooked's summary of it (its cost is priced by server/pricing.js). */
 export function totalsOf(summary) {

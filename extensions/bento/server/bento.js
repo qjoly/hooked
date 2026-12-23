@@ -15,16 +15,18 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
-  bentoClient, agentIdentity, runnerName, issuePrompt, branchFor, stateOf, sameState, totalsOf, usageSince,
-  turnSteps, endOf, fits, NO_SESSION, LABELS,
+  bentoClient, agentIdentity, runnerName, issuePrompt, branchFor, stateOf, sameState, reportOf, answerCall,
+  totalsOf, usageSince, turnSteps, endOf, fits, LABELS,
 } from '../lib/protocol.js';
 
 const TICK_MS = 20000;      // three calls a lease of 60 s: one may fail without losing the session
 const PRESENCE_MS = 45000;  // Bento shows a runner online for 90 s after it heard from it
+const WAITING_MS = 3000;    // a waiting session hears a person's answer from Bento this soon
 
 let ctx = null;
 let deps = { fetch: (...a) => globalThis.fetch(...a) };
 let timers = [];
+const taking = new Set(); // runs handing an answer over: a second copy of it waits for the PATCH that takes it up
 
 export function useBentoContext(c, d = {}) { ctx = c; deps = { ...deps, ...d }; }
 
@@ -228,7 +230,10 @@ async function call(sid, fn) {
   if (!run) return false;
   const bento = client(run.url, run.key);
   try {
-    return settle(sid, await fn(bento, run));
+    const state = await fn(bento, run);
+    if (!settle(sid, state)) return false;
+    if (state?.answer) await takeAnswer(sid, state.answer);
+    return true;
   } catch (e) {
     if (e.status === 409 || e.status === 404 || e.status === 401 || e.status === 403) {
       ctx.log(`Bento refused ${sid} (${e.status}): ${e.message}; no longer reporting it`);
@@ -240,10 +245,47 @@ async function call(sid, fn) {
   }
 }
 
-async function report(sid, body) {
-  const ok = await call(sid, (b, run) => b.report(run.workspace, run.session, run.claim, body));
-  if (ok && body.status) updateRun(sid, { state: { status: body.status, waiting_for: body.waiting_for || null } });
+// A state as stateOf gives it: what it waits for, with its choices, and the card they answer.
+async function report(sid, state) {
+  const ok = await call(sid, (b, run) => b.report(run.workspace, run.session, run.claim, reportOf(state)));
+  if (ok && state.status) updateRun(sid, { state: { waiting_for: null, ...state } });
   return ok;
+}
+
+/**
+ * A person's answer from the issue page reaches the card it was given for, as their click in hooked
+ * would, then `running` takes it up in Bento. A card answered in hooked first, or an answer that fits
+ * none of its choices, is dropped: saying where the session is takes it up all the same.
+ */
+async function takeAnswer(sid, answer) {
+  if (taking.has(sid)) return;
+  taking.add(sid);
+  try {
+    const asked = readRuns()[sid]?.state;
+    const now = currentState(sid);
+    const open = asked?.card && now.card && asked.card.kind === now.card.kind && asked.card.id === now.card.id;
+    const to = open ? answerCall(sid, now.card, asked.choices, answer) : null;
+    if (to && await answerInHooked(sid, to)) await report(sid, { status: 'running' });
+    else await report(sid, now);
+  } finally {
+    taking.delete(sid);
+  }
+}
+
+async function answerInHooked(sid, { path: route, body }) {
+  try {
+    const res = await deps.fetch(`http://127.0.0.1:${ctx.port}${route}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ctx.internalToken()}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return true;
+    const data = await res.json().catch(() => ({}));
+    ctx.log(`Bento answer for ${sid}: hooked answered ${res.status} ${data?.error || ''}`);
+  } catch (e) {
+    ctx.log(`Bento answer for ${sid}: ${e.message}`);
+  }
+  return false;
 }
 
 const currentState = (sid) => stateOf({ busy: ctx.agentBusy(sid), ask: ctx.agentPendingAsk(sid) });
@@ -298,6 +340,14 @@ export async function tick() {
   }
 }
 
+/** Every WAITING_MS: the runs waiting on a person ask Bento whether one answered from the issue. */
+export async function listen() {
+  for (const [sid, run] of Object.entries(readRuns())) {
+    if (run.state?.status !== 'waiting' || !ctx.agentAlive(sid)) continue;
+    await call(sid, (b, r) => b.heartbeat(r.workspace, r.session, r.claim));
+  }
+}
+
 /** Every PRESENCE_MS: each agent shows in Bento as a runner on each machine online, taking nothing. */
 export async function announce() {
   const url = bentoUrl();
@@ -306,7 +356,7 @@ export async function announce() {
   for (const agent of readAgents()) {
     const bento = client(url, agent.key);
     for (const m of online) {
-      await bento.claim(agent.workspace, { ...m.runner, session: NO_SESSION, wait: 0 }).catch((e) => ctx.log(`Bento presence of ${m.runner.name}: ${e.message}`));
+      await bento.presence(agent.workspace, m.runner).catch((e) => ctx.log(`Bento presence of ${m.runner.name}: ${e.message}`));
     }
   }
 }
@@ -338,6 +388,7 @@ export function startLoops() {
   stopLoops();
   const every = (ms, fn) => { const t = setInterval(() => { fn().catch((e) => ctx.log(e.message)); }, ms); t.unref?.(); timers.push(t); };
   every(TICK_MS, tick);
+  every(WAITING_MS, listen);
   if (!ctx.service) return;
   every(PRESENCE_MS, announce);
   announce().catch(() => {});
