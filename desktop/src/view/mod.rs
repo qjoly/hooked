@@ -20,7 +20,7 @@ mod split;
 mod terminal;
 mod universal_artifacts;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use rune::{Color, Cursor, Cx, El, Icon, Phase, col, el, row, text};
 use rune_kit::shell::{Sidebar, SidebarSection};
@@ -842,6 +842,7 @@ fn unit_rows(s: &Hooked, u: &crate::organize::Unit<'_>, k: &Kit, layer: &mut Vec
         k,
         0,
         (members.len() > 1).then_some(members.as_slice()),
+        &u.away,
         layer,
     )];
     if !s.folded_groups.contains(&u.mother.id) {
@@ -859,7 +860,15 @@ fn unit_rows(s: &Hooked, u: &crate::organize::Unit<'_>, k: &Kit, layer: &mut Vec
                 .chain(u.children[i + 1..].iter().copied().take_while(|x| depth_of(x) > depth))
                 .collect();
             let heads = subtree.len() > 1;
-            out.push(session_row(s, c, k, depth, heads.then_some(subtree.as_slice()), layer));
+            out.push(session_row(
+                s,
+                c,
+                k,
+                depth,
+                heads.then_some(subtree.as_slice()),
+                &u.away,
+                layer,
+            ));
             if heads && s.folded_groups.contains(&c.id) {
                 folded_at = Some(depth);
             }
@@ -941,9 +950,11 @@ fn session_row(
     k: &Kit,
     depth: u8,
     group: Option<&[&Session]>,
+    away: &HashSet<String>,
     layer: &mut Vec<El>,
 ) -> El {
     let id = x.id.clone();
+    let gone = away.contains(&x.id);
     let wake = s.snoozed_until(&x.id);
     let mut detail = fmt::ago_short(x.last_activity.as_deref(), s.now);
     let window = s.setting("sidebarCache")["windowMin"]
@@ -979,7 +990,8 @@ fn session_row(
     } else {
         s.title_of(x)
     };
-    let selected = s.page == Page::Session && s.selected.as_deref() == Some(x.id.as_str());
+    let selected =
+        !gone && s.page == Page::Session && s.selected.as_deref() == Some(x.id.as_str());
     let renaming = s
         .renaming
         .as_ref()
@@ -1042,7 +1054,14 @@ fn session_row(
     }
     // A folded group's mark stands for the children it hides.
     let face = match group {
-        Some(members) if folded => group_face(members),
+        Some(members) if folded => {
+            let here: Vec<&Session> = members
+                .iter()
+                .copied()
+                .filter(|m| !away.contains(&m.id))
+                .collect();
+            group_face(if here.is_empty() { members } else { &here })
+        }
         _ => x,
     };
     let mark: El = if archived {
@@ -1185,13 +1204,19 @@ fn session_row(
     let menu_id = id.clone();
     let (open, rename) = (id.clone(), id.clone());
     let mut r = list_row(k, depth)
-        .key(format!("row-{}", x.id))
+        .key(format!("{}-{}", if gone { "away" } else { "row" }, x.id))
         .role("button")
         .checked(selected)
         .label(s.title_of(x))
         .focusable(true)
         .focus_selected(selected)
-        .opacity(if archived || wake.is_some() { 0.7 } else { 1.0 })
+        .opacity(if gone {
+            0.4
+        } else if archived || wake.is_some() {
+            0.7
+        } else {
+            1.0
+        })
         .child(body)
         .child(actions.pin(None, Some(4.0), Some(6.0), None));
     if selected {
@@ -1203,7 +1228,11 @@ fn session_row(
             .border_sides([0.0, 0.0, 0.0, 3.0], crate::theme::remote_color(k.dark));
     }
     let drag = id.clone();
-    let r = s.drop_target(k, format!("sb:{}", x.id), r);
+    let r = if gone {
+        r
+    } else {
+        s.drop_target(k, format!("sb:{}", x.id), r)
+    };
     k.interactive(r)
         .on_press(move |s: &mut Hooked| s.open_session(&open))
         .on_drag(move |s: &mut Hooked, d: &mut rune::Drag, _| s.drag_session(&drag, d))
@@ -1293,7 +1322,7 @@ fn section_body(
     let cur = units.iter().position(|u| {
         std::iter::once(u.mother)
             .chain(u.children.iter().copied())
-            .any(|x| s.selected.as_deref() == Some(x.id.as_str()))
+            .any(|x| !u.away.contains(&x.id) && s.selected.as_deref() == Some(x.id.as_str()))
     });
     let mut out = Vec::new();
     if s.section_collapsed(sec) {

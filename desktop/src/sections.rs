@@ -78,6 +78,23 @@ pub fn section_of(
     }
 }
 
+/// Empty when no awake member would stay behind: a group busy throughout stays whole.
+pub fn busy_away<'a>(
+    members: &[&'a Session],
+    archived: impl Fn(&Session) -> bool,
+    snoozed: impl Fn(&Session) -> bool,
+) -> Vec<&'a Session> {
+    let awake = |s: &Session| !archived(s) && !snoozed(s);
+    if !members.iter().any(|s| awake(s) && !is_busy(s)) {
+        return Vec::new();
+    }
+    members
+        .iter()
+        .copied()
+        .filter(|s| awake(s) && is_busy(s))
+        .collect()
+}
+
 /// The member whose state a folded group wears, with `section_of`'s precedence: a member at
 /// work before a pending decision. Ties go to the earliest member, so the mother by default.
 pub fn group_face<'a>(members: &[&'a Session]) -> &'a Session {
@@ -183,19 +200,40 @@ impl Hooked {
                 v.push(u);
             }
         };
-        for u in self.units(live) {
+        let is_archived = |x: &Session| self.is_archived(x);
+        let is_snoozed = |x: &Session| self.snoozed_until(&x.id).is_some();
+        for mut u in self.units(live) {
             let members: Vec<&Session> = std::iter::once(u.mother)
                 .chain(u.children.iter().copied())
                 .collect();
-            let sec = section_of(
-                &members,
-                |x| self.is_archived(x),
-                |x| self.snoozed_until(&x.id).is_some(),
-            );
+            let sec = section_of(&members, is_archived, is_snoozed);
             // folder_units lists it instead.
-            if sec == Section::Snoozed || self.folder_of(&u.mother.id).is_none() {
-                push(sec, u);
+            if sec != Section::Snoozed && self.folder_of(&u.mother.id).is_some() {
+                continue;
             }
+            let away = busy_away(&members, is_archived, is_snoozed);
+            if away.is_empty() {
+                push(sec, u);
+                continue;
+            }
+            let rest: Vec<&Session> = members
+                .iter()
+                .copied()
+                .filter(|x| !away.iter().any(|a| a.id == x.id))
+                .collect();
+            for x in &away {
+                push(
+                    Section::Working,
+                    Unit {
+                        mother: x,
+                        children: Vec::new(),
+                        depth: Default::default(),
+                        away: Default::default(),
+                    },
+                );
+            }
+            u.away = away.iter().map(|x| x.id.clone()).collect();
+            push(section_of(&rest, is_archived, is_snoozed), u);
         }
         for u in self.units(archived) {
             push(Section::Archived, u);
@@ -354,6 +392,22 @@ mod tests {
         let g = [&waiting, &c1, &c2];
         assert_eq!(sec(&g, &[], &["c1"]), Section::Waiting);
         assert_eq!(sec(&g, &["c1"], &[]), Section::Waiting);
+    }
+
+    #[test]
+    fn a_working_member_leaves_its_group_unless_the_whole_group_works() {
+        let away = |g: &[&Session], snoozed: &[&str]| -> Vec<String> {
+            busy_away(g, |_| false, |x| snoozed.contains(&x.id.as_str()))
+                .iter()
+                .map(|x| x.id.clone())
+                .collect()
+        };
+        let (m, c1, c2) = (s("m", "idle"), s("c1", "working"), s("c2", "waiting"));
+        assert_eq!(away(&[&m, &c1, &c2], &[]), ["c1"]);
+        assert_eq!(away(&[&s("m", "background"), &c1, &c2], &[]), ["m", "c1"]);
+        assert!(away(&[&s("m", "working"), &c1], &[]).is_empty());
+        assert!(away(&[&c1, &c2], &["c2"]).is_empty());
+        assert!(away(&[&c1], &[]).is_empty());
     }
 
     #[test]
