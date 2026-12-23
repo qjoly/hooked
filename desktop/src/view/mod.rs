@@ -1373,7 +1373,7 @@ fn section_body(
     out
 }
 
-/// A sidebar folder: its header, a drop target with its rows, and the open session when folded.
+/// A sidebar folder: its header and a drop target with its rows, none while folded.
 fn folder_section(
     s: &Hooked,
     folder: &crate::api::Folder,
@@ -1473,7 +1473,12 @@ fn folder_section(
         for (sec, units) in s.folder_sections(units.to_vec()) {
             let sub = s.folder_section_collapsed(&folder.id, sec);
             let place = crate::sections::folder_section_key(&folder.id, sec);
-            let rows = section_body(s, sec, sub, place, &units, k, layer);
+            // Folded hides every row, the open session included: a folder is put away on purpose.
+            let rows = if sub {
+                Vec::new()
+            } else {
+                section_body(s, sec, sub, place, &units, k, layer)
+            };
             body = body
                 .child(folder_status_head(folder, sec, sub, units.len(), k))
                 .child(
@@ -1481,15 +1486,10 @@ fn folder_section(
                         .key(format!("folder-rows-{}", sec.label())),
                 );
         }
-    } else {
+    } else if !folded {
         let mut rows = Vec::new();
         for u in units {
-            let open = std::iter::once(u.mother)
-                .chain(u.children.iter().copied())
-                .any(|x| s.selected.as_deref() == Some(x.id.as_str()));
-            if !folded || open {
-                rows.extend(unit_rows(s, u, k, layer));
-            }
+            rows.extend(unit_rows(s, u, k, layer));
         }
         body = body.child(folder_rows(rows, FOLDER_INDENT).key("folder-rows"));
     }
