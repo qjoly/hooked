@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> hooked moved to **[hookedlabs/hooked](https://github.com/hookedlabs/hooked)**. This repository is
+> archived and gets no more changes or releases.
+>
+> To move an existing install, clone the new repository and run `mise run setup` in it. The new
+> repository has a shorter history, so `git pull` from this one cannot reach it.
+
 # 🪝 hooked
 
 > [!NOTE]
