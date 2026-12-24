@@ -235,7 +235,7 @@ pub struct Hooked {
     pub hide_old: bool,
     pub layout: String,
     pub flipped_sections: HashSet<&'static str>,
-    pub open_sections: HashSet<&'static str>,
+    pub open_sections: HashSet<String>,
     pub snooze_menu: Option<String>,
     pub collapsed: HashSet<String>,
     pub pinned: Vec<String>,

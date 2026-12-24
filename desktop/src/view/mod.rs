@@ -1312,9 +1312,13 @@ fn drag_ghost(s: &Hooked, k: &Kit, d: &crate::dnd::Dnd) -> El {
         )
 }
 
+/// The rows of a status section. `place` names it: the section's label in the sidebar, the
+/// folder's key for a folder's own section (`folder_section_key`).
 fn section_body(
     s: &Hooked,
     sec: Section,
+    folded: bool,
+    place: String,
     units: &[crate::organize::Unit<'_>],
     k: &Kit,
     layer: &mut Vec<El>,
@@ -1325,13 +1329,13 @@ fn section_body(
             .any(|x| !u.away.contains(&x.id) && s.selected.as_deref() == Some(x.id.as_str()))
     });
     let mut out = Vec::new();
-    if s.section_collapsed(sec) {
+    if folded {
         if let Some(i) = cur {
             out.extend(unit_rows(s, &units[i], k, layer));
         }
         return out;
     }
-    let open = s.open_sections.contains(sec.label());
+    let open = s.open_sections.contains(&place);
     let take = match sec.window() {
         Some(w) if !open => w.max(cur.map_or(0, |i| i + 1)),
         _ => units.len(),
@@ -1354,19 +1358,22 @@ fn section_body(
                 })
                 .variant(ButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
-                .on_press(move |s: &mut Hooked| {
-                    if !s.open_sections.remove(sec.label()) {
-                        s.open_sections.insert(sec.label());
+                .on_press({
+                    let place = place.clone();
+                    move |s: &mut Hooked| {
+                        if !s.open_sections.remove(&place) {
+                            s.open_sections.insert(place.clone());
+                        }
                     }
                 })
                 .build(k)
-                .key(format!("more-{}", sec.label())),
+                .key(format!("more-{place}")),
         );
     }
     out
 }
 
-/// A sidebar folder: its header, a drop target with its rows, and the open session when folded.
+/// A sidebar folder: its header and a drop target with its rows, none while folded.
 fn folder_section(
     s: &Hooked,
     folder: &crate::api::Folder,
@@ -1462,16 +1469,87 @@ fn folder_section(
         .gap(2.0)
         .child(head)
         .child(folder_menu(s, folder, k, layer));
-    for u in units {
-        let open = std::iter::once(u.mother)
-            .chain(u.children.iter().copied())
-            .any(|x| s.selected.as_deref() == Some(x.id.as_str()));
-        if !folded || open {
-            body = body.children(unit_rows(s, u, k, layer));
+    if s.by_status() && !folded {
+        for (sec, units) in s.folder_sections(units.to_vec()) {
+            let sub = s.folder_section_collapsed(&folder.id, sec);
+            let place = crate::sections::folder_section_key(&folder.id, sec);
+            // Folded hides every row, the open session included: a folder is put away on purpose.
+            let rows = if sub {
+                Vec::new()
+            } else {
+                section_body(s, sec, sub, place, &units, k, layer)
+            };
+            body = body
+                .child(folder_status_head(folder, sec, sub, units.len(), k))
+                .child(
+                    folder_rows(rows, FOLDER_STATUS_INDENT)
+                        .key(format!("folder-rows-{}", sec.label())),
+                );
         }
+    } else if !folded {
+        let mut rows = Vec::new();
+        for u in units {
+            rows.extend(unit_rows(s, u, k, layer));
+        }
+        body = body.child(folder_rows(rows, FOLDER_INDENT).key("folder-rows"));
     }
     s.drop_target(k, format!("dir:{}", folder.id), body)
         .key(format!("folder-{}", folder.id))
+}
+
+/// How far a folder's rows sit right of its header, and of its status sections' headers.
+const FOLDER_INDENT: f32 = 14.0;
+const FOLDER_STATUS_INDENT: f32 = 26.0;
+
+/// A folder's rows, shifted under its header.
+fn folder_rows(rows: Vec<El>, indent: f32) -> El {
+    col().w_full().gap(2.0).pl(indent).children(rows)
+}
+
+/// The header of a status section inside a folder, indented under the folder's own.
+fn folder_status_head(
+    folder: &crate::api::Folder,
+    sec: Section,
+    folded: bool,
+    count: usize,
+    k: &Kit,
+) -> El {
+    let id = folder.id.clone();
+    k.interactive(
+        row()
+            .w_full()
+            .h(24.0)
+            .pl(22.0)
+            .pr(8.0)
+            .gap(6.0)
+            .center_y()
+            .radius(k.radius.md)
+            .cursor(Cursor::Pointer)
+            .child(glyph(
+                if folded {
+                    &icons::CHEVRON_RIGHT
+                } else {
+                    &icons::CHEVRON_DOWN
+                },
+                11.0,
+                k.c.icon_faint,
+            ))
+            .child(
+                text(sec.label())
+                    .font(k.ty.text_xsmall_medium)
+                    .color(k.c.text_muted),
+            )
+            .child(
+                text(count.to_string())
+                    .font(k.ty.text_xsmall_medium)
+                    .color(k.c.text_faint),
+            ),
+    )
+    .role("button")
+    .label(format!("{} in {}", sec.label(), folder.name))
+    .expanded(!folded)
+    .on_press(move |s: &mut Hooked| s.toggle_folder_section(&id, sec))
+    .key(format!("folder-sec-{}", sec.label()))
 }
 
 /// The right-click menu of a folder header, at the click.
@@ -1518,7 +1596,7 @@ fn section_dock(
     layer: &mut Vec<El>,
 ) -> El {
     let folded = s.section_collapsed(sec);
-    let body = section_body(s, sec, units, k, layer);
+    let body = section_body(s, sec, folded, sec.label().to_string(), units, k, layer);
     let head = k
         .interactive(
             row()
@@ -1835,7 +1913,7 @@ fn sidebar(s: &Hooked, k: &Kit, layer: &mut Vec<El>) -> El {
         for (sec, units) in sections.iter().filter(|(x, _)| !x.docked()) {
             let sec = *sec;
             let folded = s.section_collapsed(sec);
-            let body = section_body(s, sec, units, k, layer);
+            let body = section_body(s, sec, folded, sec.label().to_string(), units, k, layer);
             let (rows, after) = if folded {
                 (Vec::new(), body)
             } else {

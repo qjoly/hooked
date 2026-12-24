@@ -59,6 +59,7 @@ pub enum Picker {
 }
 
 /// A sidebar entry: a session, and the sessions grouped under it when it leads a group.
+#[derive(Clone)]
 pub struct Unit<'a> {
     pub mother: &'a Session,
     /// Depth-first: each child follows the member it nests under.
@@ -426,7 +427,16 @@ impl Hooked {
         let mut units: Vec<Unit> = self
             .folder_units(&live)
             .into_iter()
-            .flat_map(|(_, units)| units)
+            .flat_map(|(_, units)| {
+                if self.by_status() {
+                    self.folder_sections(units)
+                        .into_iter()
+                        .flat_map(|(_, units)| units)
+                        .collect()
+                } else {
+                    units
+                }
+            })
             .collect();
         let loose: Vec<&Session> = live
             .iter()
