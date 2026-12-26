@@ -270,7 +270,7 @@ Every session belongs to exactly one group. A session on its own is an implicit 
 
 Every optional feature is an extension: one folder each (`extensions/<id>/` with an
 `extension.json`), switched as a whole in Settings → Extensions (`settings.extensions`). Pages:
-Stats, Digest, Memory, Skills, Prompts, Cron, GitHub, incident.io, Flows, Learning (off by default: a
+Stats, Digest, Memory, Skills, Prompts, Cron, GitHub, incident.io, Flows, Bento (off by default), Learning (off by default: a
 `featureFlags.learning` left on carries over to its switch, `learningFromFlag` in
 `server/settings.js`). Session lens: Trace, and Artifacts (desktop app only). Review filter: Hide
 tests (desktop app, native and web). Window: Grafana views. Service builds of the desktop app: Client builds (off by default). Agent tools only: Show your work, Panels, Side quests (off by default). Tool and instructions: PR approval gate (its wait, `/api/pr-approval`, stays in the core and answers `extension_off` while it is off).

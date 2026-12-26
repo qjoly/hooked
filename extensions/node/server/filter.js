@@ -19,7 +19,8 @@
  *     GitHub, a Claude Code upgrade), what opens a window here, and every route that is not listed,
  *     an extension's or a future one's included (extensions/node/test/filterRoutes.test.mjs keeps
  *     the core's routes classified). Forks, scheduled and pipelined sessions (cron, flows) count as
- *     launches; auto-approving escalations counts as bypassPermissions.
+ *     launches, and so does a Bento session a hub hands over (/api/bento/run); auto-approving
+ *     escalations counts as bypassPermissions.
  */
 
 import { core } from './core.js';
@@ -39,7 +40,7 @@ const WRITE_ALLOWED = [
 const GUARDED = [
   { key: 'terminal', match: (p) => p === '/api/terminal' || p.startsWith('/api/terminal/') || p.startsWith('/api/terminal-') },
   { key: 'runCommand', match: (p) => p === '/api/run-command' || p.startsWith('/api/run-command/') },
-  { key: 'launch', match: (p) => ['/api/launch', '/api/fork', '/api/cron', '/api/flows'].some((b) => p === b || p.startsWith(b + '/')) },
+  { key: 'launch', match: (p) => ['/api/launch', '/api/fork', '/api/cron', '/api/flows', '/api/bento/run'].some((b) => p === b || p.startsWith(b + '/')) },
   { key: 'bypassPermissions', match: (p) => p === '/api/auto-approve' },
 ];
 const under = (p, list) => list.some((b) => p === b || p.startsWith(b + '/'));

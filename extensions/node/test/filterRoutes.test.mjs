@@ -53,6 +53,10 @@ describe('the hub\'s writes on a node', () => {
     }
     expect(checkRequest({ method: 'POST', path: '/api/fork' }, { allow: {}, drive: true })).toMatchObject({ error: expect.stringMatching(/launch/) });
     expect(checkRequest({ method: 'POST', path: '/api/fork' }, { allow: { launch: true }, drive: true })).toBeNull();
+    // A Bento session the hub hands over is a launch; the rest of the Bento extension stays this machine's.
+    expect(checkRequest({ method: 'POST', path: '/api/bento/run' }, { allow: {}, drive: true })).toMatchObject({ error: expect.stringMatching(/launch/) });
+    expect(checkRequest({ method: 'POST', path: '/api/bento/run' }, { allow: { launch: true }, drive: true })).toBeNull();
+    expect(checkRequest({ method: 'POST', path: '/api/bento/view' }, { allow: { launch: true }, drive: true })).toMatchObject({ status: 403 });
     expect(checkRequest({ method: 'POST', path: '/api/auto-approve' }, { allow: {}, drive: true })).toMatchObject({ error: expect.stringMatching(/bypassPermissions/) });
     expect(checkRequest({ method: 'GET', path: '/api/extensions' }, { allow: {}, drive: false })).toBeNull();
   });

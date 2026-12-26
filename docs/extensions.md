@@ -36,6 +36,7 @@ one needs no rebuild and no restart, so no driven session is cut.
 | Machines | `extensions/hub` | full contract | A hub for other hooked instances: their sessions in the list, the Machines page, enrolment; Eclipse Che workspaces as machines (off by default) |
 | Node | `extensions/node` | full contract | Lets a hub reach this machine: `/api/node/info`, the tunnel to the hub (`hub.json`), no page (off by default) |
 | Client builds | `extensions/client-builds` | full contract | Builds the desktop app from the service's checkout on demand and serves it: `/api/client-builds`, the desktop app's Builds → This service (off by default) |
+| Bento | `extensions/bento` | full contract | hooked as the interactive runner of Bento agents: their pending sessions, Start here or on a machine of the hub, reports back to Bento, `bento_issue` / `bento_comment` (off by default) |
 | Desk panel | `extensions/desk-panel` | full contract | Pushes the agents' state to hooked panel tablets over WebSocket, no page (off by default) |
 
 Everything else is the core: see "What stays in the core" below. Each extension's README holds its
@@ -94,7 +95,7 @@ Folders starting with `.` or ending in `.next` / `.prev` are ignored (the launch
 - **`page.key`** must not be a core page (`src/lib/nav.js`, plus `settings`, `session`, `new`,
   `api`…) nor the page of an extension already loaded. Tool names follow the same rule: a
   tool named like a core tool or another extension's gets the extension rejected. `order` places the tab among the core pages (Sessions 10) and the other extensions (Stats 20, Digest 30,
-  Memory 40, GitHub 50, incident.io 55, Skills 70, Cron 80, Flows 90, Prompts 100), `tint` colours
+  Memory 40, GitHub 50, incident.io 55, Skills 70, Cron 80, Bento 85, Flows 90, Prompts 100), `tint` colours
   it when active. `defaultNav: true` puts the tab in the navigation of a fresh install (`navTabs`
   unset; Stats, Digest, Memory and GitHub), so the core's defaults name no extension page.
 - **`stop()` undoes `start()`.** The registry drops routes and listeners itself; timers, watchers and
